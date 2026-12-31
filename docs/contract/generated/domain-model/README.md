@@ -31,6 +31,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | interfaces | references | common (library) | 44 refs |
 | interfaces | references | drawing (library) | 5 refs |
 | label-claim | references | common (library) | 3 refs |
+| list (library) | references | common (library) | 1 ref |
 | manufacturing-capabilities | references | common (library) | 56 refs |
 | manufacturing-check-result | references | common (library) | 9 refs |
 | manufacturing-evidence | references | bundle-manifest | 1 ref |
@@ -249,6 +250,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/evidence-assessment`](record/evidence-assessment.md) |
 | [`record/interfaces`](record/interfaces.md) |
 | [`record/label-claim`](record/label-claim.md) |
+| [`record/list`](record/list.md) |
 | [`record/manufacturing-capabilities`](record/manufacturing-capabilities.md) |
 | [`record/manufacturing-check-result`](record/manufacturing-check-result.md) |
 | [`record/manufacturing-evidence`](record/manufacturing-evidence.md) |
@@ -277,8 +279,10 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | Contract |
 |---|
 | [`release/approve`](release/approve.md) |
+| [`release/compose`](release/compose.md) |
 | [`release/prepare`](release/prepare.md) |
 | [`release/view`](release/view.md) |
+| [`release/withdraw`](release/withdraw.md) |
 
 ### `report`
 
@@ -314,6 +318,8 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`serve/diff`](serve/diff.md) |
 | [`serve/error`](serve/error.md) |
 | [`serve/events`](serve/events.md) |
+| [`serve/exploration`](serve/exploration.md) |
+| [`serve/explorations`](serve/explorations.md) |
 | [`serve/files`](serve/files.md) |
 | [`serve/flow`](serve/flow.md) |
 | [`serve/interfaces`](serve/interfaces.md) |
@@ -322,6 +328,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`serve/project`](serve/project.md) |
 | [`serve/requirements`](serve/requirements.md) |
 | [`serve/shared`](serve/shared.md) |
+| [`serve/tools`](serve/tools.md) |
 | [`serve/versions`](serve/versions.md) |
 
 ### `server`
@@ -351,16 +358,20 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/intent`](store/intent.md) |
 | [`store/job-owner`](store/job-owner.md) |
 | [`store/large-pointer`](store/large-pointer.md) |
+| [`store/live-job-pin`](store/live-job-pin.md) |
 | [`store/location`](store/location.md) |
 | [`store/machine-snapshot`](store/machine-snapshot.md) |
 | [`store/manifest`](store/manifest.md) |
+| [`store/okh`](store/okh.md) |
 | [`store/one-path-plan`](store/one-path-plan.md) |
 | [`store/part-cache-entry`](store/part-cache-entry.md) |
+| [`store/part-cache-process`](store/part-cache-process.md) |
 | [`store/part-key`](store/part-key.md) |
 | [`store/pending-save`](store/pending-save.md) |
 | [`store/receipt`](store/receipt.md) |
 | [`store/recovered`](store/recovered.md) |
 | [`store/release-manifest`](store/release-manifest.md) |
+| [`store/release-tag`](store/release-tag.md) |
 | [`store/replay`](store/replay.md) |
 | [`store/result`](store/result.md) |
 | [`store/save-result`](store/save-result.md) |
@@ -388,6 +399,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 
 | Contract |
 |---|
+| [`version/delete`](version/delete.md) |
 | [`version/diff`](version/diff.md) |
 | [`version/list`](version/list.md) |
 | [`version/parts`](version/parts.md) |
@@ -395,3 +407,9 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`version/save`](version/save.md) |
 | [`version/seal`](version/seal.md) |
 | [`version/verify`](version/verify.md) |
+
+### `viewer`
+
+| Contract |
+|---|
+| [`viewer/glb-extras`](viewer/glb-extras.md) |

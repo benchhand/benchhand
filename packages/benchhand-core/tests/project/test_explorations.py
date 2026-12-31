@@ -50,7 +50,7 @@ from benchhand_core.project.version_diff import WORKING, VersionsDiff, diff_vers
 from git_support import git, plain_git
 
 from .checks.support import edit, findings, orderable_lamp, save_checks
-from .save_support import World, saved, world
+from .save_support import World, saved, stopped, world
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
@@ -681,6 +681,28 @@ def _held(tree: pygit2.Tree, path: str) -> bytes | None:
 
 def _check_findings(found: named_save.Saved, check: str) -> list[tuple[str, str, str | None]]:
     return findings(next(each for each in found.checks if each.check == check))
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+@pytest.mark.parametrize("held", [False, True])
+def test_a_folder_at_a_sketch_a_round_names_is_refused_never_saved_as_absent(
+    tmp_path: Path, held: bool, ignored: bool
+) -> None:
+    bracket = _bracket(tmp_path)
+    if ignored:
+        ignore = bracket.folder / ".gitignore"
+        ignore.write_text((ignore.read_text() if ignore.exists() else "") + "*.png\n")
+    if held:
+        saved(bracket.save())
+    tags_before = bracket.git("tag", "--list")
+    sketch = bracket.folder / SKETCH
+    sketch.unlink()
+    sketch.mkdir()
+
+    outcome = stopped(bracket.save())
+
+    assert (outcome.finding.code, outcome.finding.path) == ("record.path_refused", SKETCH)
+    assert bracket.git("tag", "--list") == tags_before
 
 
 def test_an_ignored_sketch_a_round_names_is_drafted_and_saved_and_an_unrelated_one_is_not(

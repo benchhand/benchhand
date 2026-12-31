@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -62,7 +63,9 @@ __all__ = [
     "PRUNE_BATCH",
     "RESULT_MAX_AGE_DAYS",
     "Pruned",
+    "WorktreeRef",
     "draft_refs",
+    "live_worktree_refs",
     "prune_drafts",
     "prune_results",
     "results_bucket",
@@ -79,7 +82,7 @@ ROOT_UNREADABLE = "gc.root_unreadable"
 _EXPIRING = {("benchhand.save-result/1", "save"), ("benchhand.result/1", "restore")}
 _RESULT_READ_CAP = 64 * 1024  # bytes of a result blob read to learn its kind; a larger one is never pruned
 _DAY_MS = 86_400_000
-_SYMBOLIC_DEPTH = 5  # git's own limit on a chain of symbolic refs (refs.c, SYMREF_MAXDEPTH)
+SYMBOLIC_DEPTH = 5  # git's own limit on a chain of symbolic refs (refs.c, SYMREF_MAXDEPTH)
 _HEAD_CAP = 4096  # bytes of a worktree's HEAD file read; one holds a ref name or an object id
 _SYMBOLIC_PREFIX = "ref: "
 
@@ -232,8 +235,7 @@ def _roots(store: Store, project_id: str, prefix: str) -> _Roots:
     roots = _Roots()
     try:
         _state_roots(store, project_id, roots)
-        for git_dir in _live_git_dirs(store):
-            _ref_roots(store, git_dir, prefix, roots)
+        _ref_roots(store, prefix, roots)
     except (pygit2.GitError, OSError, KeyError, ValueError) as failed:
         raise _Unreadable(f"the repository's refs ({failed})") from failed
     return roots
@@ -289,20 +291,43 @@ def _live_git_dirs(store: Store) -> list[Path]:
     ]
 
 
-def _ref_roots(store: Store, git_dir: Path, prefix: str, roots: _Roots) -> None:
-    """What the refs that the worktree whose git dir is ``git_dir`` sees keep: its ``HEAD``, the refs of the common
-    dir and its own per-worktree refs."""
-    repo = store.repo if git_dir == store.git_dir else pygit2.Repository(str(git_dir))
-    for reference in repo.references.iterator():
-        if reference.type == ReferenceType.SYMBOLIC:
-            roots.names.update(_chain(repo, str(reference.target)))
-        elif not reference.name.startswith(prefix):
-            roots.commits.update(_named(repo, reference.name, reference.target))
-    head = read_regular(git_dir / "HEAD", _HEAD_CAP).decode("utf-8", errors="strict").strip()
-    if head.startswith(_SYMBOLIC_PREFIX):
-        roots.names.update(_chain(repo, head[len(_SYMBOLIC_PREFIX) :]))
-    else:
-        roots.commits.update(_named(repo, str(git_dir / "HEAD"), pygit2.Oid(hex=head)))
+@dataclass(frozen=True)
+class WorktreeRef:
+    """A ref a live worktree sees: ``repo``, the repository opened on that worktree's git dir, which resolves the
+    worktree's own refs; ``name``; ``target``, the object id a direct ref names or the ref name a symbolic one
+    names. A worktree's ``HEAD`` is named by the path of its file."""
+
+    repo: pygit2.Repository
+    name: str
+    target: pygit2.Oid | str
+
+
+def live_worktree_refs(store: Store) -> Iterator[WorktreeRef]:
+    """Every ref of every live worktree (:func:`_live_git_dirs`): the refs of the common dir, each worktree's own
+    refs (``refs/worktree/``, ``refs/bisect/`` and the like) and its ``HEAD``, detached or not. Shared by draft
+    retention and ``benchhand gc``, whose roots they are. A ref or ``HEAD`` that can't be read raises
+    ``pygit2.GitError``, ``OSError``, ``KeyError`` or ``ValueError``; a caller reads them all before it deletes
+    anything."""
+    for git_dir in _live_git_dirs(store):
+        repo = store.repo if git_dir == store.git_dir else pygit2.Repository(str(git_dir))
+        for reference in repo.references.iterator():
+            symbolic = reference.type == ReferenceType.SYMBOLIC
+            yield WorktreeRef(repo, reference.name, str(reference.target) if symbolic else reference.target)
+        head = read_regular(git_dir / "HEAD", _HEAD_CAP).decode("utf-8", errors="strict").strip()
+        if head.startswith(_SYMBOLIC_PREFIX):
+            yield WorktreeRef(repo, str(git_dir / "HEAD"), head[len(_SYMBOLIC_PREFIX) :])
+        else:
+            yield WorktreeRef(repo, str(git_dir / "HEAD"), pygit2.Oid(hex=head))
+
+
+def _ref_roots(store: Store, prefix: str, roots: _Roots) -> None:
+    """What the refs every live worktree sees keep (:func:`live_worktree_refs`), but a draft ref of the bucket
+    ``prefix`` itself."""
+    for ref in live_worktree_refs(store):
+        if isinstance(ref.target, str):
+            roots.names.update(_chain(ref.repo, ref.target))
+        elif not ref.name.startswith(prefix):
+            roots.commits.update(_named(ref.repo, ref.name, ref.target))
 
 
 def _named(repo: pygit2.Repository, name: str, target: object) -> list[pygit2.Oid]:
@@ -317,7 +342,7 @@ def _chain(repo: pygit2.Repository, name: str) -> list[str]:
     """The ref names a symbolic ref to ``name`` depends on: ``name`` and, while it is symbolic itself, each name it
     leads to. A chain longer than git's limit raises :class:`_Unreadable`."""
     names: list[str] = []
-    for _ in range(_SYMBOLIC_DEPTH):
+    for _ in range(SYMBOLIC_DEPTH):
         names.append(name)
         reference = repo.references.get(name)
         if reference is None:
@@ -325,4 +350,4 @@ def _chain(repo: pygit2.Repository, name: str) -> list[str]:
         if reference.type != ReferenceType.SYMBOLIC:
             return names
         name = str(reference.target)
-    raise _Unreadable(f"the symbolic ref to {names[0]}, a chain longer than {_SYMBOLIC_DEPTH}")
+    raise _Unreadable(f"the symbolic ref to {names[0]}, a chain longer than {SYMBOLIC_DEPTH}")

@@ -98,7 +98,7 @@ class OwnProvider:
         return tuple(sorted((*SHARED_PINS, self.project)))
 
 
-FLATMAT = OwnProvider("sheet-flatmat", "benchhand-flatmat", Path("providers/sheet-flatmat"))
+FLATMAT = OwnProvider("sheet-flatmat", "benchhand-flatmat", Path("providers/flatmat"))
 OWN_PROVIDERS = (
     FLATMAT,
     OwnProvider("solver-calculix", "benchhand-solver-calculix", Path("providers/solver-calculix")),
@@ -449,12 +449,17 @@ def sdist_metadata(path: Path) -> tuple[str, str, list[str]]:
         return _metadata(_read_capped(handle.read() if handle else None, path.name), path.name)
 
 
-def _pin_problems(what: str, requires: list[str], version: str, internal: set[str]) -> list[str]:
+def _pin_problems(what: str, requires: list[str], pins: dict[str, str], conditional: set[str]) -> list[str]:
+    """What is wrong with the requirements `requires` of one artifact: each on a project of `pins` (normalised name to
+    the version it must be pinned to) must read exactly ``name==<version>``. Only a project of `conditional` (benchhand's
+    celcheck pin applies where a wheel ships) may carry an environment marker after a ``;``; on another project, or
+    with a direct reference (``name @ url``) or any other specifier, the whole string is held to the pin."""
     problems = []
     for requirement in requires:
-        name = _normalise(re.split(r"[ ;<>=!~\[(]", requirement, maxsplit=1)[0])
-        if name in internal and requirement.replace(" ", "") != f"{name}=={version}":
-            problems.append(f"{what}: {requirement!r} is not pinned to =={version}")
+        name = _project(requirement)
+        text = requirement.split(";", 1)[0] if name in conditional else requirement
+        if name in pins and text.replace(" ", "") != f"{name}=={pins[name]}":
+            problems.append(f"{what}: {requirement!r} is not pinned to =={pins[name]}")
     return problems
 
 
@@ -476,17 +481,28 @@ def _artifact_problems(
     problems = [] if found == version else [f"{path.name}: version {found}, not {version}"]
     if _normalise(name) not in internal:
         problems.append(f"{path.name}: {name} is not a workspace package")
-    return _normalise(name), problems + _pin_problems(path.name, requires, version, internal)
+    pins = {**dict.fromkeys(internal, version), **own}
+    return _normalise(name), problems + _pin_problems(path.name, requires, pins, set(own))
 
 
-def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str] | None = None) -> list[str]:
+def check_dist(
+    dist: Path,
+    version: str,
+    packages: set[str],
+    own: dict[str, str] | None = None,
+    platforms: dict[str, dict[str, str]] | None = None,
+) -> list[str]:
     """What is wrong with `dist`: it must hold exactly one wheel and one sdist of each package, nothing else, each
     at `version` and pinning the other packages to it, and of each project of `own` (built from a folder of its own,
-    such as benchhand-flatmat), at its own version there. An empty list means the directory is right."""
+    such as benchhand-flatmat), at its own version there; a package that requires a project of `own` (benchhand's
+    benchhand-celcheck) pins it to that version. A project of `platforms` (pypi.WHEEL_PLATFORMS) has exactly
+    one wheel for each of its platforms instead (platform_wheels_problem). An empty list means the directory is
+    right."""
     own = {_normalise(name): found for name, found in (own or {}).items()}
     internal = {_normalise(name) for name in packages}
     problems: list[str] = []
     seen: dict[str, list[str]] = {}
+    names: dict[str, list[str]] = {}
     for path in sorted(dist.iterdir()):
         if path.name == ".gitignore":  # uv build writes one into its output directory
             continue
@@ -497,10 +513,42 @@ def check_dist(dist: Path, version: str, packages: set[str], own: dict[str, str]
         problems += found
         if name is not None:
             seen.setdefault(name, []).append("wheel" if path.suffix == ".whl" else "sdist")
-    for name in sorted(internal | set(own)):
-        if sorted(seen.get(name, [])) != ["sdist", "wheel"]:
-            problems.append(f"{name}: expected one wheel and one sdist, found {sorted(seen.get(name, []))}")
-    return problems
+            names.setdefault(name, []).append(path.name)
+    tags = {_normalise(name): found for name, found in (platforms or {}).items()}
+    per_package = (
+        _files_problem(name, seen.get(name, []), names.get(name, []), tags.get(name))
+        for name in sorted(internal | set(own))
+    )
+    return problems + [problem for problem in per_package if problem is not None]
+
+
+def _files_problem(name: str, kinds: list[str], names: list[str], tags: dict[str, str] | None) -> str | None:
+    """What is wrong with the files of one package in check_dist's directory, given their `kinds` and `names`: one
+    wheel and one sdist, or for a project of `tags` one wheel per platform (platform_wheels_problem)."""
+    if tags is not None:
+        return platform_wheels_problem(name, names, tags)
+    if sorted(kinds) != ["sdist", "wheel"]:
+        return f"{name}: expected one wheel and one sdist, found {sorted(kinds)}"
+    return None
+
+
+def platform_wheels_problem(project: str, names: list[str], tags: dict[str, str]) -> str | None:
+    """The one check of a project that ships one wheel per platform (pypi.WHEEL_PLATFORMS gives `tags`, each platform
+    with its wheel's platform tag), shared by check-dist, check-published and the complete check-pypi. `names`, the
+    file names of its wheels and sdists, must be one sdist and exactly one ``py3-none-<tag>`` wheel of each platform:
+    a wheel of another tag, a second one of a platform (a build tag included) or a missing one is a problem. None when
+    they are right."""
+    sdists = [name for name in names if name.endswith(".tar.gz")]
+    wheels = sorted(_wheel_tags(name) for name in names if name.endswith(".whl"))
+    if len(sdists) == 1 and wheels == sorted(f"py3-none-{tag}" for tag in tags.values()):
+        return None
+    return f"{project}: expected one sdist and one wheel for each of {', '.join(tags)}, found {sorted(names)}"
+
+
+def _wheel_tags(name: str) -> str:
+    """A wheel file name's ``<python>-<abi>-<platform>`` tags. A build tag before them is left out, so a second
+    wheel of a platform that differs only in its build tag counts twice."""
+    return "-".join(name.removesuffix(".whl").split("-")[-3:])
 
 
 def _wheels_by_name(dist: Path) -> dict[str, Path]:
@@ -690,8 +738,8 @@ def _kernel_lock_problems(text: str, where: str, version: str) -> list[str]:
     ``KERNEL_PINS`` once, at `version` and the empty file's sha256 alone, and no other pin at that sha256 or of
     benchhand's; once those agree, each placeholder pin on a line of the one form the runtime replaces."""
     from benchhand_core.freecad.workspace import placeholder_form_problem
-    from benchhand_core.providers.environments.builder import DEFAULT_INDEX
     from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+    from benchhand_core.providers.environments.sources import DEFAULT_INDEX
 
     try:
         resolved = parse_resolved_set(text, default_index=DEFAULT_INDEX)

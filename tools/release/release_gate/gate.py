@@ -21,6 +21,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -31,7 +32,7 @@ from urllib.parse import urlparse
 from . import rulesets
 from .tags import RC, STABLE, Tag, parse_tag
 
-PASS, FAIL, INCOMPLETE = "pass", "fail", "incomplete"
+PASS, FAIL, INCOMPLETE, RETIRED = "pass", "fail", "incomplete", "retired"
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CONFIG = REPO_ROOT / "tools" / "release" / "release-gate.toml"
@@ -45,16 +46,35 @@ Runner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
 # exits 5 when the marker selects no test, so a candidate whose acceptance tests don't exist fails.
 TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc1": ("uv", "run", "--locked", "pytest", "-m", "rc1", "-p", "no:cacheprovider"),
-    "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
-    "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
     "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
+    "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
+    "acceptance-rc10": ("uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"),
     # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
     # with a skip in it, as `task eval-smoke` does.
     "acceptance-eval-smoke": ("uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"),
 }  # fmt: skip
+# A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
+# until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
+# request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
+# stable tag, runs it.
+CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10}
+
+# A retired acceptance runs nothing: what it checked went with the old layout, and the row says so, with the reason
+# pinned here, so it is never reported as a pass and an edit to release-gate.toml alone can't retire a live command.
+# Its entry holds `retired`, equal to the reason here, and no `run`. A candidate may still name it.
+RETIRED_COMMANDS: dict[str, str] = {
+    "acceptance-rc2": (
+        "design-v8.7 §13 retires test_acceptance_rc2 before M5.7d/f; the M5.6 journey replaces it; D15"
+    ),
+    "acceptance-rc4": (
+        "design-v8.7 §1/§13: the old layout's record.validate, profile tools and seal went in M5.7 f2; "
+        "the M5.6 journey replaces it; D15, D16"
+    ),
+}
+
 # The sandboxed doctor check (`pytest -m doctor_sandbox`, tests/test_release_doctor_sandbox.py) is not an item: a
 # hosted runner has no unprivileged user namespaces or strace, and the gate has no waiver. It runs by hand on a
 # provisioned host (bead bhn-goo6z).
@@ -66,6 +86,8 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
 TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
+    "gate-m3": ("uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"),
+    "gate-m4": ("uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"),
 }
 
 REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
@@ -162,7 +184,8 @@ def _configured_problems(config: dict, key: str, pins: dict[str, tuple[str, ...]
     missing = [command for command in pins if command not in entries]
     if missing:
         problems.append(f"missing: {', '.join(missing)}")
-    extra = [command for command in entries if command not in pins]
+    retired = RETIRED_COMMANDS if key == "command" else {}
+    extra = [command for command in entries if command not in pins and command not in retired]
     if extra:
         problems.append(f"not a trusted {key}: {', '.join(extra)}")
     for command in pins:
@@ -170,6 +193,22 @@ def _configured_problems(config: dict, key: str, pins: dict[str, tuple[str, ...]
             bad = _pin_problem(command, entries[command].get("run"), pins)
             if bad:
                 problems.append(f"{command}: {bad}")
+    problems += [
+        problem for command in retired for problem in _retired_problems(command, entries.get(command))
+    ]
+    return problems
+
+
+def _retired_problems(command_id: str, entry: dict | None) -> list[str]:
+    """What is wrong with the entry of a retired command: it is missing, it holds a `run`, or its `retired` reason
+    isn't the pinned one."""
+    if entry is None:
+        return [f"missing: {command_id}"]
+    problems = []
+    if "run" in entry:
+        problems.append(f"{command_id}: a retired command has no run")
+    if entry.get("retired") != RETIRED_COMMANDS[command_id]:
+        problems.append(f"{command_id}: retired must be exactly `{RETIRED_COMMANDS[command_id]}`")
     return problems
 
 
@@ -181,7 +220,8 @@ def check_commands_configured(config: dict) -> Result:
     problems += _configured_problems(config, "scenario", TRUSTED_SCENARIOS)
     if problems:
         return Result("commands-configured", title, FAIL, "; ".join(problems))
-    return Result("commands-configured", title, PASS, ", ".join([*TRUSTED_COMMANDS, *TRUSTED_SCENARIOS]))
+    trusted = ", ".join([*TRUSTED_COMMANDS, *TRUSTED_SCENARIOS])
+    return Result("commands-configured", title, PASS, f"{trusted}; retired: {', '.join(RETIRED_COMMANDS)}")
 
 
 def _candidate(entry: object) -> Candidate:
@@ -356,38 +396,83 @@ def _vacuous(command_id: str, argv: Sequence[str], output: str) -> str | None:
     return _none_passed(output) or _required_not_passed(command_id, output)
 
 
-def check_command(runner: Runner, entry: dict) -> Result:
-    """Run one trusted command; a missing program, an unknown exit with a registered reason, or an exit of 0 where
-    no test passed or a required test isn't shown passed, is incomplete."""
+def new_run_folder() -> Path:
+    """A fresh folder for the logs of one gate run, under the temporary directory (TMPDIR)."""
+    return Path(tempfile.mkdtemp(prefix="release-gate-"))
+
+
+def _write_log(
+    logs: Path, command_id: str, argv: Sequence[str], done: subprocess.CompletedProcess[str]
+) -> str:
+    """Write the command's whole stdout and stderr to `<logs>/<command_id>.log`, and return the row's pointer to
+    it. A log that can't be written is named in the row, so a missing log is never read as an empty one."""
+    path = logs / f"{command_id}.log"
+    text = (
+        f"$ {' '.join(argv)}\nexit {done.returncode}\n"
+        f"--- stdout ---\n{done.stdout}\n--- stderr ---\n{done.stderr}\n"
+    )
+    try:
+        path.write_text(text, encoding="utf-8")
+    except OSError as err:
+        return f"log not written: {err}"
+    return f"log {path}"
+
+
+def check_command(runner: Runner, entry: dict, logs: Path) -> Result:
+    """Run one trusted command and keep its full output in `logs`; a missing program, an unknown exit with a
+    registered reason, or an exit of 0 where no test passed or a required test isn't shown passed, is
+    incomplete. Every row of a command that ran names its log."""
     argv: list[str] = entry["run"]
     title = str(entry.get("title") or entry["id"])
     if shutil.which(argv[0]) is None:
         return Result(entry["id"], title, INCOMPLETE, f"{argv[0]} is not installed")
     done = runner(argv)
     command = f"`{' '.join(argv)}` exit {done.returncode}"
+    kept = _write_log(logs, entry["id"], argv, done)
     if done.returncode == 0:
         vacuous = _vacuous(entry["id"], argv, done.stdout)
         if vacuous is not None:
-            return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {vacuous}")
-        return Result(entry["id"], title, PASS, command)
+            return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {vacuous}; {kept}")
+        return Result(entry["id"], title, PASS, f"{command}; {kept}")
     reason = _unknown_reason(f"{done.stdout}\n{done.stderr}") if done.returncode == UNKNOWN_EXIT else None
     if reason is not None:
-        return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {reason}")
+        return Result(entry["id"], title, INCOMPLETE, f"{command}: unknown, {reason}; {kept}")
     tail = (done.stdout + done.stderr).strip().splitlines()[-3:]
-    return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}")
+    return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}; {kept}")
 
 
-def _command_results(config: dict, runner: Runner) -> list[Result]:
-    """Run the commands that are configured as trusted; check_commands_configured reports the rest."""
+def _covered_numbers(config: dict, tag_name: str | None) -> set[int]:
+    """The numbers of the candidates a gate for `tag_name` covers: none without a tag, or for a tag that fails
+    check_candidate's reading, which reports why."""
+    if tag_name is None:
+        return set()
+    try:
+        covered, _, refusal = _covered(config, parse_tag(tag_name))
+    except (TypeError, ValueError):
+        return set()
+    return set() if refusal is not None else {candidate.n for candidate in covered}
+
+
+def _command_results(config: dict, runner: Runner, logs: Path, tag_name: str | None = None) -> list[Result]:
+    """Run the commands that are configured as trusted, but a CANDIDATE_COMMANDS entry whose candidate the tag
+    doesn't cover; check_commands_configured reports the rest."""
     entries, _ = _commands(config)
-    return [
-        check_command(runner, entry)
+    covered = _covered_numbers(config, tag_name)
+    ran = [
+        check_command(runner, entry, logs)
         for command_id, entry in entries.items()
-        if command_id in TRUSTED_COMMANDS and _pin_problem(command_id, entry.get("run")) is None
+        if command_id in TRUSTED_COMMANDS
+        and _pin_problem(command_id, entry.get("run")) is None
+        and CANDIDATE_COMMANDS.get(command_id, 0) in covered | {0}
+    ]
+    return ran + [
+        Result(command_id, str(entry.get("title") or command_id), RETIRED, f"retired, nothing run: {reason}")
+        for command_id, reason in RETIRED_COMMANDS.items()
+        if (entry := entries.get(command_id)) is not None and not _retired_problems(command_id, entry)
     ]
 
 
-def _scenario_results(config: dict, runner: Runner, tag: Tag) -> list[Result]:
+def _scenario_results(config: dict, runner: Runner, tag: Tag, logs: Path) -> list[Result]:
     """Run the owner scenario of each candidate `tag` covers, when it is configured as trusted. Full mode only:
     a scenario needs the owner's private record, which the lead's machine holds and CI doesn't."""
     covered, _, refusal = _covered(config, tag)
@@ -396,7 +481,7 @@ def _scenario_results(config: dict, runner: Runner, tag: Tag) -> list[Result]:
     entries, _ = _commands(config, "scenario")
     wanted = [c.owner_scenario for c in covered if c.owner_scenario in entries]
     return [
-        check_command(runner, entries[scenario])
+        check_command(runner, entries[scenario], logs)
         for scenario in dict.fromkeys(wanted)
         if _pin_problem(scenario, entries[scenario].get("run"), TRUSTED_SCENARIOS) is None
     ]
@@ -619,8 +704,10 @@ def run_gate(
 ) -> list[Result]:
     """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
     reads the tag rulesets of the repository release.toml names, and runs the owner scenario of each candidate
-    the tag covers."""
+    the tag covers. A CANDIDATE_COMMANDS command runs only when the tag covers its candidate. Each command's full
+    output goes to a log in a new run folder under TMPDIR, which its row names."""
     results = [check_commands_configured(config), check_candidate(config, tag)]
+    run_folder = new_run_folder()
     if not commands_only:
         try:
             release = parse_tag(tag or "")
@@ -631,8 +718,10 @@ def run_gate(
             "sign-offs", "Recorded sign-offs", lambda: check_sign_offs(config, release, evidence)
         )
         results += tag_ruleset_results(runner, release_repo())
-        results += _guard("scenarios", "Owner scenarios", lambda: _scenario_results(config, runner, release))
-    return results + _command_results(config, runner)
+        results += _guard(
+            "scenarios", "Owner scenarios", lambda: _scenario_results(config, runner, release, run_folder)
+        )
+    return results + _command_results(config, runner, run_folder, tag)
 
 
 def exit_code(results: Sequence[Result]) -> int:

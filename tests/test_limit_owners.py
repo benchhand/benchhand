@@ -147,6 +147,8 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
             "016",
             {
                 "kernel.build_workers",
+                "kernel.diff_time_budget_s",
+                "kernel.diff_reply_headroom_s",
                 "kernel.source_max_files",
                 "kernel.source_max_bytes",
             },
@@ -155,8 +157,6 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
             "benchhand_core.record.limits",
             "007",
             {
-                "record.quote_max_chars",
-                "record.yaml_max_bytes",
                 "evidence.job_threshold_packets",
                 "evidence.job_threshold_bytes",
             },

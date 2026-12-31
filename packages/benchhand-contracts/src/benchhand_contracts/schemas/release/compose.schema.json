@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/release/compose.schema.json",
+  "title": "benchhand release.compose arguments, provisional",
+  "description": "Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult",
+  "x-status": "provisional",
+  "x-version": "0.3.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version, by its name or its tag's",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  },
+  "examples": [
+    {
+      "version": "0.1.0"
+    }
+  ],
+  "$defs": {
+    "ReleaseComposeResult": {
+      "description": "What release.compose returns: ReleaseComposePayload on ok, the issued release, and ReleaseComposeStopped on the error of a write that stopped, which says whether the release tag is in place",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReleaseComposePayload"
+        },
+        {
+          "$ref": "#/$defs/ReleaseComposeStopped"
+        }
+      ]
+    },
+    "ReleaseComposeStopped": {
+      "description": "A compose that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publication"
+      ],
+      "properties": {
+        "publication": {
+          "description": "Whether the release tag that holds this approval is in place: published, the release is issued and the next open or a rerun finishes it; not_published, the read of that ref proves it isn't, the approval stays pending and a rerun composes it; unknown, libgit2 couldn't read it, so the tag may be in place and rerunning release.compose settles either way",
+          "$ref": "#/$defs/ReleaseComposePublication"
+        }
+      },
+      "examples": [
+        {
+          "publication": "not_published"
+        },
+        {
+          "publication": "published"
+        },
+        {
+          "publication": "unknown"
+        }
+      ]
+    },
+    "ReleaseComposePublication": {
+      "description": "Whether the commit point of a stopped write is in place: published, not_published as its read proves, or unknown when libgit2 couldn't read it",
+      "enum": [
+        "published",
+        "not_published",
+        "unknown"
+      ]
+    },
+    "ReleaseComposePayload": {
+      "description": "What release.compose returns on ok: the release tag and its object, the zip's path in the project folder and its sha256, and whether git signed the tag",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "release_tag",
+        "tag_object",
+        "zip",
+        "zip_sha256",
+        "signed"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "release_tag": {
+          "description": "refs/tags/release/<pfx><semver>",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "tag_object": {
+          "description": "The id of the release tag object",
+          "$ref": "../store/manifest.schema.json#/$defs/CommitId"
+        },
+        "zip": {
+          "description": "exports/<project>-<pfx><semver>-<sha8>.zip, relative to the project folder",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 420
+        },
+        "zip_sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "signed": {
+          "description": "Whether git signed the release tag",
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

@@ -4,25 +4,14 @@
 
 [[module]]
 path = "tests/test_acceptance_rc1.py"
-disposition = "retire"
-reason = "§13 and INV-16: runs record migrate, removed in M5.7d; the M5.6 installed-wheel journey replaces it"
-
-[[module]]
-path = "tests/test_acceptance_rc2.py"
-disposition = "retire"
-reason = "§13 and INV-16: converts the lamp with migrate, validates the old record and uses the record transaction and the state database; the M5.6 journey replaces it"
+disposition = "keep"
+reason = "the release gate's acceptance-rc1: the installed wheels report their version and refuse the prototype's layout with project.old_layout; its migrate cases left with M5.7 slice (d) and its validate() case with slice (f2)"
 
 [[module]]
 path = "tests/test_acceptance_rc3.py"
 disposition = "port"
 bead = "M3.7"
 reason = "§13 and INV-16: the killed job service and the kept short result move to jobs.sqlite and the real jobs.* tools; the chain and envelope case stays"
-
-[[module]]
-path = "tests/test_acceptance_rc4.py"
-disposition = "port"
-bead = "M5.6"
-reason = "§13: replaced by the M5.6 installed-wheel journey; today it runs migrate and the seal service"
 
 [[module]]
 path = "tests/test_acceptance_rc5.py"
@@ -35,6 +24,41 @@ path = "tests/test_acceptance_rc6.py"
 disposition = "keep"
 bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's rc.6 acceptance, benchhand mcp from installed wheels saving a copy of lamp-fdm twice, diffing, restoring, approving and retitling decisions, and replaying a killed restore both ways"
+
+[[module]]
+path = "tests/test_acceptance_rc9.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the M3 gate's rc.9 acceptance, benchhand mcp from the release tooling's installed wheels building a saved copy of lamp-fdm-fea as a job three times, its receipt, checks, print readback, joint sweep and static analysis, with the part cache reusing its parts and missing an edited one"
+
+[[module]]
+path = "tests/test_acceptance_rc10.py"
+disposition = "keep"
+bead = "bhn-hdcaj.36"
+reason = "new v8 test module: the M4 lamp sheets' rc.10 acceptance, benchhand mcp from the release tooling's installed wheels building lamp-fdm-sheets verbatim, with the known unsupported items taken out and once per item, so both reference sheets draw but for the listed items and no listed item is stale"
+
+[[module]]
+path = "tests/test_install_platforms.py"
+disposition = "keep"
+reason = "new v8 test module: the install page's supported-platforms table is what a wheel-only resolve of 0.3.0's locked runtime closure finds (bhn-vlro3)"
+
+[[module]]
+path = "tests/test_rc_sheets.py"
+disposition = "keep"
+bead = "bhn-hdcaj.36"
+reason = "new v8 test module: the rc.10 acceptance's judgement of the lamp's sheets on the committed blocks, so an item missing from both the painted list and the known list, or hidden by a cascade, is never credited"
+
+[[module]]
+path = "tests/test_acceptance_journey.py"
+disposition = "keep"
+bead = "M5.6"
+reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; lamp-fdm-full is a strict xfail until bhn-hdcaj.36"
+
+[[module]]
+path = "tests/test_fresh_install.py"
+disposition = "keep"
+bead = "bhn-ph5oq"
+reason = "new v8 test module: the benchhand wheel installed alone by name, as a user's uv tool install is, holds both kernel providers, its doctor's fixes name no upgrade, its environment fixes name benchhand doctor --warm, and the MCP env.doctor of a server that project.open bound checks the providers and names BENCHHAND_WHEELHOUSE"
 
 [[module]]
 path = "tests/test_acceptance_document.py"
@@ -141,12 +165,6 @@ disposition = "keep"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
 
 [[module]]
-path = "tests/test_cel_smoke.py"
-disposition = "port"
-bead = "bhn-yxm1r.8"
-reason = "the CEL rules smoke runs the flow activation, item state and obligation modules, which go; it ports to the flow.toml conditions (O3 (c))"
-
-[[module]]
 path = "tests/test_cel_spec.py"
 disposition = "keep"
 reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the cel-go checks stay with the flow.toml port"
@@ -155,6 +173,11 @@ reason = "cel/ stays under O3 (c): the CEL contracts, the compile tool and the c
 path = "tests/test_celcheck_build_hook.py"
 disposition = "keep"
 reason = "the benchhand-celcheck wheel's build hook (ADR-0020): its target, its Go settings and its pinned Go"
+
+[[module]]
+path = "tests/test_celcheck_install.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-1nxul): benchhand installed by name from a release's wheels, the tool's among them and every benchhand package taken from them, compiles a project's own rules with no Go and no BENCHHAND_CELCHECK, and names the fix without the tool's wheel"
 
 [[module]]
 path = "tests/test_chain_run.py"
@@ -190,9 +213,8 @@ reason = "contract tooling (ADR-0017): two parallel contract changes merge with 
 
 [[module]]
 path = "tests/test_contracts.py"
-disposition = "port"
-bead = "M5.7f"
-reason = "every published contract is valid and its examples validate, whatever the set; its record/decision section loads the record store, which M5.7f removes"
+disposition = "keep"
+reason = "every published contract is valid and its examples validate, whatever the set; its record/decision and capabilities cases judge the contracts directly, since the record store's reader went in M5.7f"
 
 [[module]]
 path = "tests/test_contracts_class_names.py"
@@ -272,12 +294,6 @@ bead = "M1.3"
 reason = "the decision front matter shape stays in the generated models: port the owner approval rules (approver, channel and quote refused when blank or auto without a person), a gate decision unable to accept and a design decision unable to commit; the commitment scopes, provisional, void, bundle acceptance and migrated-decision cases retire"
 
 [[module]]
-path = "tests/test_decision_records.py"
-disposition = "port"
-bead = "M1.4"
-reason = "every committed decision file and example validates through the reader; v8 decisions are TOML front matter, so the reader is M1.4's loader and the set is found the same way"
-
-[[module]]
 path = "tests/test_doctor_trace.py"
 disposition = "keep"
 reason = "new v8 test module (bhn-goo6z): the strace reader of the doctor-sandbox release item names each call, descriptor, path and child that the allowlist doesn't permit, and a trace that is missing, empty or unfinished"
@@ -296,6 +312,11 @@ reason = "envelope contract; envelope/ is kept"
 path = "tests/test_envelope_retrieve_contract.py"
 disposition = "keep"
 reason = "envelope retrieve contract; kept"
+
+[[module]]
+path = "tests/test_envelope_example_next_actions.py"
+disposition = "keep"
+reason = "new v8 test module: the envelope example's next action names a tool the registry ships (bhn-ygz0f, after M5.7 slice e)"
 
 [[module]]
 path = "tests/test_equiv_decoded.py"
@@ -367,8 +388,8 @@ reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml
 [[module]]
 path = "tests/test_flow_migration_contract.py"
 disposition = "retire"
-slice = "M5.7b"
-reason = "flow.migrate contract; removed with flow_migrate (M5.7b)"
+slice = "M5.7h"
+reason = "the flow/migration contract; flow.migrate went in M5.7b, and the contract goes in M5.7h"
 
 [[module]]
 path = "tests/test_flow_view_contract.py"
@@ -413,6 +434,18 @@ bead = "bhn-gp6tx.16"
 reason = "new v8 test module: the M2 gate's owner scenario, rc.6's flow from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
+path = "tests/test_gate_m3.py"
+disposition = "keep"
+bead = "bhn-ni4ib.27"
+reason = "new v8 test module: the M3 gate's owner scenario, rc.9's build flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
+path = "tests/test_gate_m4.py"
+disposition = "keep"
+bead = "bhn-hdcaj.24"
+reason = "new v8 test module: the M4 gate's owner scenario, M4's release flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
 path = "tests/test_hold_cost.py"
 disposition = "keep"
 bead = "bhn-v5uvu"
@@ -450,6 +483,12 @@ disposition = "keep"
 reason = "jobs.* tool contract; kept, M3.7 gives the bodies"
 
 [[module]]
+path = "tests/test_journeys.py"
+disposition = "port"
+bead = "M5.6"
+reason = "new v8 test module: the user journeys of journeys/ through the relay and the checkout's benchhand mcp, on demand under the journey marker that the addopts leave out, never in CI (task journeys -- <id>); agent mode judges a run with release_eval.agent_judge, which reads the v8 decision files a run wrote (bhn-avjc0)"
+
+[[module]]
 path = "tests/test_kernel_contracts.py"
 disposition = "keep"
 reason = "kernel contracts; kept, M3.3b and M3.4 extend them"
@@ -473,7 +512,7 @@ reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load throu
 path = "tests/test_limit_measure.py"
 disposition = "port"
 bead = "M5.7c"
-reason = "the limit measurement stays for the registry; tools/limit_measure imports the recheck limit owner, which M5.7c drops"
+reason = "the limit measurement stays for the registry; M5.7c dropped its recheck rows and the recheck file-set measurement with recheck/"
 
 [[module]]
 path = "tests/test_limit_owners.py"
@@ -492,8 +531,8 @@ reason = "merge queue ruleset"
 
 [[module]]
 path = "tests/test_manufacturing_findings_contract.py"
-disposition = "retire"
-reason = "the accepted_not_verified disposition names a sealed result bundle and its manifest sha256; seals and bundles are dropped"
+disposition = "keep"
+reason = "record/manufacturing-findings contract, which still ships: an accepted_not_verified disposition missing any part of its scope is refused by both validators; its record-store reader test retired with the store (M5.7 slice f3, PR #1672 review r1)"
 
 [[module]]
 path = "tests/test_mcp_pin.py"
@@ -613,6 +652,11 @@ disposition = "keep"
 reason = "function map from prototype; not in §13"
 
 [[module]]
+path = "tests/test_release_celcheck_dependency.py"
+disposition = "keep"
+reason = "new v8 test module (bhn-1nxul): benchhand's dependency on the compile tool is pinned to the tool's version, its marker holds on the platforms of the tool's wheels from their macOS floor, and an installer on any other platform resolves benchhand without the tool's sdist"
+
+[[module]]
 path = "tests/test_release_dist.py"
 disposition = "keep"
 reason = "release tooling"
@@ -649,9 +693,19 @@ disposition = "keep"
 reason = "release tooling; the release provenance rule of a stable tag, not the tool provenance stamp"
 
 [[module]]
+path = "tests/test_release_published.py"
+disposition = "keep"
+reason = "release tooling; a project of its own builds the bytes PyPI holds for its version, or has a new version"
+
+[[module]]
 path = "tests/test_release_pypi.py"
 disposition = "keep"
 reason = "release tooling; the PyPI inventory and what PyPI holds before and after an upload"
+
+[[module]]
+path = "tests/test_release_rule_scope.py"
+disposition = "keep"
+reason = "release tooling; the scope of the ast-grep release-write rules"
 
 [[module]]
 path = "tests/test_release_workflows.py"
@@ -722,21 +776,6 @@ disposition = "retire"
 reason = "part setup.stock.coating has no v8 field (§2)"
 
 [[module]]
-path = "tests/test_storage_run.py"
-disposition = "retire"
-reason = "tools/storage_run seal quickstart; the seal is dropped"
-
-[[module]]
-path = "tests/test_storage_run_chain.py"
-disposition = "retire"
-reason = "tools/storage_run through the chain; the seal is dropped"
-
-[[module]]
-path = "tests/test_storage_run_collection.py"
-disposition = "retire"
-reason = "tools/storage_run --collect gate; object store dropped (M5.2 ports test_collect.py instead)"
-
-[[module]]
 path = "tests/test_hook_stages.py"
 disposition = "keep"
 reason = "git hook tooling: the stages each hook runs at (a push runs no fixer), and the push hook reports a finding that another package's names would hide (bhn-wt9p3)"
@@ -791,3 +830,19 @@ reason = "provider warm state; providers kept"
 path = "tests/test_celcheck_findings.py"
 disposition = "keep"
 reason = "M2.14 ported it to <name>.cel.toml: each finding of a bad rule list names its TOML line, and an excluded field is refused before the policy compiler runs"
+
+[[module]]
+path = "tests/test_acceptance_serve_mcp.py"
+disposition = "keep"
+reason = "new v8 test module: M6.1d's acceptance from installed wheels, serve.start giving a loopback URL that answers, a second start giving the same URL, serve.status and serve.stop, and benchhand mcp --serve ending its serve with the server"
+
+[[module]]
+path = "tests/test_rc_m4.py"
+disposition = "keep"
+bead = "bhn-hdcaj.24"
+reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only PDF and a blank viewer"
+
+[[module]]
+path = "tests/test_rc_mcp.py"
+disposition = "keep"
+reason = "new v8 test module: the wheel tests' stdio client fails within its reply wait on a server that never answers, and kills it"

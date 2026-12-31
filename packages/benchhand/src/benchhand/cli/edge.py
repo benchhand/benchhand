@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -97,7 +98,13 @@ from benchhand_core.middleware.provenance import ProviderHost as StampHost
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.project.job_service import project_job_service
-from benchhand_core.project.open import Opened, SettingsWrite, SettingsWritten, inspect_project
+from benchhand_core.project.open import (
+    Opened,
+    SettingsWrite,
+    SettingsWritten,
+    inspect_project,
+    old_layout_finding,
+)
 from benchhand_core.providers import (
     InputRoots,
     ProviderFailure,
@@ -110,16 +117,15 @@ from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, wheelhouse_root
 from benchhand_core.providers.inputs import open_inputs, read_file, settings_file
 from benchhand_core.record.finding import error as finding_error
-from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
 from benchhand.cli.binding import ProjectLimits
 from benchhand.cli.output import NO_PROVIDER, print_envelope
-from benchhand.cli.read_commands import RETIRED_ON_V8, V8_READ_ONLY_COMMANDS
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.server.caller import CallingClient, new_session_id
 from benchhand.server.jobs_port import BUILD_TOOL, ChainBuilds, ServerRuntime, SessionHosts, SessionJobs
+from benchhand.server.warm import warm_host
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
 if TYPE_CHECKING:
@@ -130,8 +136,6 @@ if TYPE_CHECKING:
     from typer._click.core import Command, Context
 
 APP_NAME = "benchhand"
-RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
-"""The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
 PROJECT_FILE = "benchhand.toml"
 """The file that marks a project on the v8 layout, which ``benchhand mcp`` binds (design-v8.7 §1; spec 014, FR-055)."""
 SERVER_NO_PROJECT = "the --project folder holds no benchhand.toml, so the server doesn't start on it"
@@ -148,37 +152,6 @@ classification needs it, inside a project or outside one, and outside a project 
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 DEBUG_CALL = ("debug", "call")
 """The command path of ``debug call``, the one command that runs a job service (FR-048)."""
-V8_COMMANDS = frozenset(
-    {
-        ("setup",),
-        ("rules", "compile"),
-        DEBUG_CALL,
-        ("config", "list"),
-        ("config", "get"),
-        ("config", "set"),
-        ("doctor",),
-        *V8_READ_ONLY_COMMANDS,
-        *RETIRED_ON_V8,
-    }
-)
-"""The commands that bind a project on the v8 layout as well as on the old one, each by its command path. A folder
-that ``design/`` marks is an old-layout project, and the command serves it as before: ``setup``'s storage source
-plans from ``design/product.yaml`` there alone (``env.steps.StorageSource``). Any other folder is a project when its
-``benchhand.toml`` marks it, as ``benchhand mcp`` binds one (``resolve_server_project``; design-v8.7 §1), and the
-run's session is then a v8 one (``OneShotSession.on_v8``). The folder's project state is judged where a command
-writes it, by the v8 opener's ``inspect_project`` (``cel.compile.publish_project_bundle``): on a v8 session every
-hard refusal of the opener, ``project.old_layout`` and ``git.enclosing_repo`` among them, refuses the write, and
-only a folder no open has recorded yet writes under the folder lock. ``doctor`` reads a v8 project's ``.mcp.json``
-registration (``harness.check``). The read-only commands 0.3.0 keeps there run the MCP tools of
-``read_commands.V8_READ_ONLY_COMMANDS``, and each FR-049 command it retires there, ``read_commands.RETIRED_ON_V8``,
-binds the project only to be refused before any tool runs. Every other one-shot command resolves its project by
-``design/`` alone (``resolve_project``), except those of ``SERVER_RULE_COMMANDS``."""
-SERVER_RULE_COMMANDS = frozenset({("install",), ("serve",)})
-"""The commands that bind a project by the server's own rule alone (``resolve_server_project``): ``install``
-registers ``benchhand mcp --project DIR``, which starts only on a folder whose ``benchhand.toml`` is a regular file
-inside it, so a folder that ``design/`` alone marks is no project for it, and the registration is refused with
-``cli.project_required`` before anything is written (FR-011). ``serve`` shows the kept builds of a v8 project, which
-only such a folder has (FR-003)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -205,7 +178,7 @@ ProjectOption = Annotated[
     typer.Option(
         PROJECT_OPTION,
         metavar="DIR",
-        help="The project folder, which holds design/; default: the working directory.",
+        help="The project folder, which holds benchhand.toml; default: the working directory.",
     ),
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before
@@ -308,8 +281,7 @@ class Host:
 class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
     the host. The configuration files are each file the loader read, user file first, with the digest of the
-    bytes it parsed, including a file it couldn't use (critique C7). ``yaml_max_bytes`` is the value of
-    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body.
+    bytes it parsed, including a file it couldn't use (critique C7).
 
     ``session`` is the run's one-shot session, bound at start to the project the run resolved, or never, and
     ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the run's job port: for ``benchhand mcp``,
@@ -319,7 +291,6 @@ class EdgeInputs:
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
-    yaml_max_bytes: int | None
     limits: ResolvedLimits
     """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
     home: Path | None
@@ -348,7 +319,8 @@ class EdgeInputs:
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
     settle_binding: Callable[[Path], tuple[Finding, ...]] | None = None
     """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
-    snapshot (``ProjectLimits.read``): the findings that refuse the folder, or none. None for a command."""
+    snapshot (``ProjectLimits.read``): the errors that refuse the folder, or the warnings of the values the snapshot
+    ignored, with which the binding goes ahead (FR-040). None for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -424,9 +396,8 @@ class Edge:
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     """The run's project binding, the one the tool bodies were bound over: a ``OneShotSession`` for a command, and
     for ``benchhand mcp`` a ``ServerSession``, which ``project.open`` may bind after start."""
-    project_marker: str = f"{RECORD_FOLDER}/ folder"
-    """What marks a project for the run's command, which its refusal outside one names: ``design/`` for most, and
-    ``benchhand.toml`` for a command in ``V8_COMMANDS``."""
+    project_marker: str = PROJECT_FILE
+    """What marks a project, which a command's refusal outside one names: ``benchhand.toml``."""
 
     discovered: Callable[[], discovery.Discovery] | None = None
     """The run's one discovery of its settings, run once when first asked, the provider host's in a project, or None.
@@ -450,8 +421,10 @@ class Edge:
     roots are known or unavailable and no root holds a record (spec 014, FR-026); None otherwise."""
 
     def close(self) -> None:
-        """End what the run still holds: the server's job thread and later provider host, then the start's host."""
+        """End what the run still holds: every serve the run started, the server's job thread and later provider host,
+        then the start's host."""
         try:
+            _stop_every_serve()
             if self.runtime is not None:
                 self.runtime.close()
         finally:
@@ -465,6 +438,16 @@ class Edge:
             return self.provider_roots()
         host = self.runtime.hosts(root)
         return () if host is None else host.input_roots.provider
+
+    def start_bound_host(self) -> None:
+        """Make the provider host of the project the session is bound to now, for a server whose session was bound
+        after start, so its warm-up starts when the project binds and not at the next call that asks for the host
+        (bead bhn-qmn20). A start host, a session still unbound and a command have nothing to make. A host that
+        can't be made is logged, and the next call that asks for it makes it again."""
+        binding = self.session.binding()
+        if self.providers is not None or self.runtime is None or binding is None:
+            return
+        self.runtime.hosts.make_at_bind(binding.root)
 
     def provider_authority(
         self, tool: str | None = None, surface: Surface = Surface.cli, arguments: bytes | None = None
@@ -703,50 +686,64 @@ def _help_given(ctx: Context) -> bool:
     return source is not None and source.name == "COMMANDLINE"
 
 
-def resolve_project(given: Path | None, cwd: Path) -> Path | None:
-    """The project folder: ``given`` (relative to ``cwd``), else ``cwd``, resolved, when it holds the record
-    folder; else None."""
+def _folder(given: Path | None, cwd: Path) -> Path | None:
+    """The folder a command runs on: ``given`` (relative to ``cwd``), else ``cwd``, resolved; None when it can't be
+    resolved."""
     try:
-        folder = (cwd / given if given is not None else cwd).resolve()
-        return folder if (folder / RECORD_FOLDER).is_dir() else None
-    except (OSError, RuntimeError):
+        return (cwd / given if given is not None else cwd).resolve()
+    except (OSError, RuntimeError, ValueError):  # ValueError: a path that holds a NUL
         return None
 
 
 def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
-    """The project folder ``benchhand mcp`` binds at start, on the v8 layout: ``given`` (relative to ``cwd``), else
-    ``cwd``, resolved, when its ``benchhand.toml``, with links resolved, is a regular file inside it (spec 014,
-    FR-026, FR-055); else None. The file isn't read."""
+    """The project folder ``benchhand mcp`` binds, on the v8 layout: ``given`` (relative to ``cwd``), else ``cwd``,
+    resolved, when its ``benchhand.toml``, with links resolved, is a regular file inside it (spec 014, FR-026,
+    FR-055) and it holds none of the prototype's layout markers, ``design/`` or ``.benchhand/sealed/``
+    (``old_layout_finding``; M5.7 slice (f2)); else None. So root discovery never binds a mixed-layout folder. The
+    file isn't read."""
+    folder = _folder(given, cwd)
+    if folder is None or old_layout_finding(folder) is not None:
+        return None
     try:
-        folder = (cwd / given if given is not None else cwd).resolve()
         marker = (folder / PROJECT_FILE).resolve()
         return folder if marker.is_relative_to(folder) and marker.is_file() else None
     except (OSError, RuntimeError, ValueError):  # ValueError: a path that holds a NUL
         return None
 
 
-def _session(
-    given: Path | None, host: Host, *, server: bool, v8: bool = False, server_rule: bool = False
-) -> tuple[Path | None, ProjectSession]:
-    """The run's project and session. A command's is resolved by ``design/`` and bound once at start; with ``v8``,
-    for a command in ``V8_COMMANDS``, a folder with no ``design/`` is resolved on the v8 layout instead, and its
-    session is a v8 one. The server's is resolved on the v8 layout and may bind later; a ``--project`` folder that
-    isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without ``--project`` the server's session starts
-    unbound: the working directory binds only once the client's roots are known or unavailable
-    (``benchhand.server.session.RootsDiscovery``), because a client root outranks it. With ``server_rule``, for a
-    command in ``SERVER_RULE_COMMANDS``, the
-    folder is resolved on the v8 layout alone, as the server resolves it, with a v8 session."""
-    if not server and server_rule:
-        project = resolve_server_project(given, host.cwd)
-        return project, _one_shot_session(project, given, on_v8=project is not None)
+OLD_LAYOUT_REFUSED = "the folder holds the prototype's layout, which benchhand no longer opens"
+"""Fixed text of the edge failure of a one-shot command on a folder that holds ``design/`` or
+``.benchhand/sealed/`` (design-v8.7 §1)."""
+
+
+def _refuse_old_layout(given: Path | None, cwd: Path) -> None:
+    """Raise ``EdgeFailed`` with the opener's ``project.old_layout`` finding and its fix when the folder a one-shot
+    command runs on, ``given`` or ``cwd``, holds the prototype's layout, before the run binds or writes anything, as
+    ``benchhand mcp``'s ``project.open`` refuses it (design-v8.7 §1; M5.7 slice (f2))."""
+    folder = _folder(given, cwd)
+    finding = None if folder is None else old_layout_finding(folder)
+    if finding is not None:
+        raise EdgeFailed([finding], OLD_LAYOUT_REFUSED)
+
+
+def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | None, ProjectSession]:
+    """The run's project and session. A command's is bound once at start, to the folder ``benchhand mcp`` would bind,
+    ``given`` or the working directory, when its ``benchhand.toml`` marks it (``resolve_server_project``;
+    design-v8.7 §1), with a v8 session; outside a project it binds none. Before it binds anything, a command refuses a
+    folder that holds the prototype's layout with the opener's ``project.old_layout`` finding (``_refuse_old_layout``;
+    M5.7 slice (f2)). The folder's project state is judged where a command writes it, by the opener's
+    ``inspect_project`` (``cel.compile.publish_project_bundle``). The server's is resolved on the v8 layout and may
+    bind later; a ``--project`` folder that holds the prototype's layout is refused as a one-shot command's is, before
+    any binding, and one that isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without
+    ``--project`` the server's session starts unbound: the working directory binds only once the client's roots are
+    known or unavailable (``benchhand.server.session.RootsDiscovery``), because a client root outranks it."""
     if not server:
-        project = resolve_project(given, host.cwd)
-        if project is not None or not v8:
-            return project, _one_shot_session(project, given)
+        _refuse_old_layout(given, host.cwd)
         project = resolve_server_project(given, host.cwd)
         return project, _one_shot_session(project, given, on_v8=project is not None)
     if given is None:
         return None, ServerSession()
+    _refuse_old_layout(given, host.cwd)
     project = resolve_server_project(given, host.cwd)
     if project is None:
         raise EdgeFailed(
@@ -783,12 +780,10 @@ def build_edge(
     state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything.
     With ``server``, the edge is ``benchhand mcp``'s: its session is a ``ServerSession`` over a v8 project
     (``_session``), so its registry and chain hold only the tools that work on the v8 layout. ``command`` is the path
-    of the command that runs (``Invocation.command``): one in ``V8_COMMANDS`` binds a v8 project too."""
+    of the command that runs (``Invocation.command``): ``debug call`` runs a job service."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    server_rule = tuple(command) in SERVER_RULE_COMMANDS
-    v8 = server_rule or tuple(command) in V8_COMMANDS
-    project, session = _session(given, host, server=server, v8=v8, server_rule=server_rule)
+    project, session = _session(given, host, server=server)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,
@@ -819,7 +814,6 @@ def build_edge(
         flags=decisions,
         config_files=loaded.reads,
         project_root=project,
-        yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
         limits=limits,
         home=paths.home,
         config_findings=tuple(loaded.findings),
@@ -832,7 +826,9 @@ def build_edge(
             _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
-        settings_written=_settings_written(paths, project, providers) if server else None,
+        settings_written=_settings_written(paths, (project, providers), runtime, bound_limits)
+        if server
+        else None,
         settle_binding=settle,
     )
     try:
@@ -860,15 +856,37 @@ def build_edge(
         session=session,
         discovered=search.found,
         authorized=authorized,
-        project_marker=PROJECT_FILE if v8 else f"{RECORD_FOLDER}/ folder",
+        project_marker=PROJECT_FILE,
         runtime=runtime,
         bound_limits=bound_limits,
         **_server_fields(server, given, host),
     )
-    if server and runtime is not None and BUILD_TOOL in registry.view(Surface.mcp):
-        runtime.builds.chain = chain  # with model.build off, an open dispatches nothing
-        runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
+    if server and runtime is not None:
+        _wire_server_runtime(edge, runtime)
     return edge
+
+
+def _wire_server_runtime(edge: Edge, runtime: ServerRuntime) -> None:
+    """Give a server's runtime what it needs of the edge, which exists only now: the chain and the provider roots of
+    the builds an open queues, and the warm-up of each project host it makes (bead bhn-qmn20)."""
+    if BUILD_TOOL in edge.registry.view(Surface.mcp):
+        runtime.builds.chain = edge.chain  # with model.build off, an open dispatches nothing
+        runtime.builds.roots_of = edge.provider_roots_of  # each build has its own project's provider roots
+    runtime.hosts.warm = _bound_warm(edge)
+
+
+def _bound_warm(edge: Edge) -> Callable[[ProviderHost, Path], None]:
+    """What starts the warm-up of the host of a project bound after start: ``warm_host`` over the files that host
+    builds from, opened as a call on the bound project (bead bhn-qmn20). The host was made from the project's own
+    binding snapshot, so the warm-up runs on its limits."""
+
+    def warm(host: ProviderHost, root: Path) -> None:
+        context = replace(
+            edge.context(Surface.mcp), project_root=root, provider_roots=host.input_roots.provider
+        )
+        warm_host(host, ToolReport(context))
+
+    return warm
 
 
 def _settle_bindings(
@@ -883,7 +901,14 @@ def _settle_bindings(
     limits.discovery_refusal = lambda: tuple(
         finding for finding in session.refusal() if isinstance(finding, Finding)
     )
-    return lambda folder: tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
+
+    def settled(folder: Path) -> tuple[Finding, ...]:
+        refusals = tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
+        if refusals:  # whatever its severity, a refusal refuses: the open reads an error as one
+            return tuple(each.model_copy(update={"severity": Severity.error}) for each in refusals)
+        return limits.ignored_of(Path(os.path.realpath(folder)))
+
+    return settled
 
 
 def _runtime(
@@ -916,7 +941,20 @@ def _runtime(
         bound = limits.bound(root)
         return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
 
-    return ServerRuntime(SessionJobs(session, open_service), SessionHosts(make_host), ChainBuilds())
+    def bound_root() -> Path | None:
+        binding = session.binding()
+        return None if binding is None else binding.root
+
+    hosts = SessionHosts(make_host, bound_root)
+    return ServerRuntime(SessionJobs(session, open_service), hosts, ChainBuilds())
+
+
+def _stop_every_serve() -> None:
+    """Stop each serve this process runs, when a serve tool or ``--serve`` loaded the module that holds them: a run
+    that never did loads none of it."""
+    serving = sys.modules.get("benchhand_core.preview.running")
+    if serving is not None:
+        serving.stop_all()
 
 
 def _runtime_inputs(
@@ -936,20 +974,30 @@ def _runtime_inputs(
 
 
 def _settings_written(
-    paths: ConfigPaths, project: Path | None, providers: ProviderHost | None
-) -> SettingsWritten | None:
-    """What a server's ``project.open`` tells once it wrote ``benchhand.toml`` in ``folder``: for the project bound at
-    start, whose provider host read the file before, the files ``paths`` names are loaded again and offered to the
-    host with the digests of the bytes the write started from and installed, and the host takes them only when that
-    write is the one change. A server with no start host has nothing to tell: the host of a project bound later is
-    made after the open."""
-    if providers is None or project is None:
-        return None
+    paths: ConfigPaths,
+    start: tuple[Path | None, ProviderHost | None],
+    runtime: ServerRuntime | None,
+    limits: ProjectLimits,
+) -> SettingsWritten:
+    """What a server's ``project.open``, ``flow.advance`` and ``flow.loop_back`` tell once they wrote
+    ``benchhand.toml`` in ``folder``: the provider host that read the file before, the start's for the project bound
+    at start or the one made for a project bound later, is offered the files it read, loaded again as it loaded them,
+    with the digests of the bytes the write started from and installed, and takes them only when that write is the one
+    change (``ProviderHost.adopt_settings``; beads bhn-9v7xw, bhn-l33a3). A folder with no host made yet has nothing
+    to tell: its host is made later from the file as it is then."""
+    project, providers = start
 
     def written(folder: Path, write: SettingsWrite) -> None:
-        if folder == project:
-            loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
-            providers.adopt_settings(loaded, start=write.start, installed=write.installed)
+        if providers is not None and folder == project:
+            providers.adopt_settings(
+                load_config(paths, limit_paths=REGISTRY.key_paths()),
+                start=write.start,
+                installed=write.installed,
+            )
+            return
+        host = None if runtime is None or providers is not None else runtime.hosts.made(folder)
+        if host is not None:
+            host.adopt_settings(limits.load(folder), start=write.start, installed=write.installed)
 
     return written
 
@@ -994,6 +1042,7 @@ def _provider_host(
         input_roots=roots,
         uv_missing=host.uv is None,
         cli_limits=cli,
+        cache_refusal=_cache_refusal(host),
     )
 
 
@@ -1153,6 +1202,18 @@ def _authority(
     return authority
 
 
+def _cache_refusal(host: Host) -> Finding | None:
+    """The finding of a ``BENCHHAND_CACHE_DIR`` that can't name the cache, when the host has ``uv``: the reason
+    ``_builder`` gives the host none, which setup reports rather than plan no provider step (PR #1572 review)."""
+    if host.uv is None:
+        return None
+    try:
+        cache_root(host.environ)
+    except CacheDirRefused as refused:
+        return refused.finding
+    return None
+
+
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
     ``BENCHHAND_CACHE_DIR`` or the platform's with its links resolved, which the tool body checks before any build,
@@ -1175,6 +1236,7 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     return EnvironmentBuilder(
         host.uv,
         cache,
+        environ=host.environ,
         wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
         build_timeout_s=value("providers.build_timeout_s"),
         lock_wait_s=value("providers.build_lock_wait_s"),

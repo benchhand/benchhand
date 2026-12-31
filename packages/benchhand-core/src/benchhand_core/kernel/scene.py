@@ -16,12 +16,18 @@ records, and gives one ``ExportTree`` for the kernel's ``assemble`` stage plus t
 - **Roles.** An occurrence takes its own ``role``, else the role of the nearest subassembly that states one: the
   subassembly it sits in, then the one that holds that instance, and so on to the top (design-v8.7 §2; spec 006
   FR-002, R4). Else it is ``context`` for an ``existing`` part and ``product`` for any other. The occurrence that
-  places a subassembly gives its instance no role. A part that is ``existing`` can't be ``product`` or ``kit``:
+  places a subassembly gives its instance no role. A leaf also carries what it is to a viewer, its ``role``: the
+  part's supply (``make``, ``buy`` or ``existing``) for an occurrence that ships or an existing part, else
+  ``context`` or ``tooling``. A part that is ``existing`` can't be ``product`` or ``kit``:
   it would ship, so it is refused.
 - **Two trees.** The product tree holds the ``product`` and ``kit`` occurrences, and the scene tree holds every
   occurrence. A group is a subassembly instance: its key is the subassembly id, or for a placed instance the id of
   the occurrence that placed it, and its label is that key, so a label stays short however deep its path. The product tree leaves out groups that hold
   no leaf. A leaf's ``occurrence`` is its instance path (``KernelInstancePath``).
+- **Joints.** The tree's ``joints`` are the record's joints whose parent and child are both occurrences of the
+  scene, a fixed one too, in joint id order, each as the record has it; the ``assemble`` stage writes them into the
+  scene GLB as joint frames, which the viewer poses the scene from (design-v8.8 M6.3b). A joint that names a
+  subassembly path or nothing has no frame, as the kernel's sweep poses no such joint either.
 - **BOM.** Each part number with a placed ``product`` or ``kit`` occurrence or a kit line gets one row: ``placed``
   is the number of placed occurrences (the leaves of the product tree) and ``spare`` the sum of its kit lines'
   ``qty``. For every part number the product tree's leaf count equals ``placed``, since both come from the same
@@ -375,6 +381,12 @@ def _leaf_role(layout: _Layout, frame: _Frame, own: ProjectRole | None, part: Pa
     return own or _sub_role(layout, frame.container) or frame.inherited or _default_role(part)
 
 
+def _viewer_role(role: ProjectRole, part: PartFile) -> str:
+    """What the occurrence is to a viewer (``viewer/glb-extras``): the part's supply when it ships or is existing,
+    else its role, ``context`` or ``tooling``."""
+    return part.supply.value if role in SHIPPED or part.supply is PartSupply.existing else role.value
+
+
 def _walk(layout: _Layout, parts: Mapping[str, PartFile], roots: tuple[Node, Node]) -> list[Instance]:
     """Every part occurrence below the top, with the leaf of each in the scene tree and, when it ships, in the
     product tree, and a group for each subassembly instance."""
@@ -407,7 +419,7 @@ def _leaf(layout: _Layout, frame: _Frame, placing: tuple[str, str, Occurrence], 
     if path == pn.lower():
         raise _refuse(f"the occurrence {path} reads as the implicit occurrence of {pn}")
     placement = _compose(frame.world, _local(ident, each))
-    leaf = {"occurrence": path, "pn": pn, "placement": list(placement)}
+    leaf = {"occurrence": path, "pn": pn, "placement": list(placement), "role": _viewer_role(role, part)}
     frame.scene["children"].append(leaf)
     if role in SHIPPED:
         frame.product["children"].append(leaf)
@@ -466,7 +478,7 @@ def _leaves(root: Node) -> Iterator[Node]:
                 yield child
 
 
-def _validated(model: str, product: Node, scene: Node) -> ExportTree:
+def _validated(model: str, product: Node, scene: Node, joints: list[Node]) -> ExportTree:
     """The message, once its bounds are checked and each leaf has been judged alone, as a bad leaf in a union of
     node and leaf reports the node's missing fields first."""
     for root in (product, scene):
@@ -478,10 +490,46 @@ def _validated(model: str, product: Node, scene: Node) -> ExportTree:
                 raise _refuse(f"two leaves name the occurrence {leaf['occurrence']}")
             seen.add(leaf["occurrence"])
             _judge(ExportTreeLeaf, leaf, f"the leaf {leaf['occurrence'][:64]} of {model}")
+    message: Node = {"model": model, "product": product, "scene": scene}
+    if joints:
+        message["joints"] = joints
     try:
-        return ExportTree.model_validate({"model": model, "product": product, "scene": scene})
+        return ExportTree.model_validate(message)
     except ValidationError as refusal:
         raise _refuse(_why(f"the tree of {model}", refusal)) from refusal
+
+
+def _scene_joints(assembly: AssemblyFile, found: list[Instance]) -> list[Node]:
+    """The joints the scene GLB holds as joint frames (design-v8.8 M6.3b), in joint id order, each as the record has
+    it: every joint whose parent and child are both occurrences of the scene, a fixed one too, since a fixed joint's
+    child rides on its parent. A joint that names a subassembly path or nothing gets no frame, as the kernel's sweep
+    poses no such joint either. A joint with a frame whose ``nominal`` lies outside its ``range`` is refused, as the
+    kernel's sweep refuses it: a slider over the range can't start where the scene shows it (PR #1464 review r1)."""
+    paths = {each.path for each in found}
+    framed = [
+        (ident, joint)
+        for ident, joint in sorted((assembly.joint or {}).items())
+        if joint.parent in paths and joint.child in paths
+    ]
+    for ident, joint in framed:
+        low, high = joint.range
+        if not low <= joint.nominal <= high:
+            raise _refuse(
+                f"the nominal of joint {ident}, {joint.nominal:g}, is outside its range [{low:g}, {high:g}]"
+            )
+    return [
+        {
+            "joint": ident,
+            "type": joint.type.value,
+            "parent": joint.parent,
+            "child": joint.child,
+            "axis": list(joint.axis),
+            "origin": list(joint.origin),
+            "nominal": joint.nominal,
+            "range": list(joint.range),
+        }
+        for ident, joint in framed
+    ]
 
 
 def _judge(kind: type[ExportTreeLeaf], leaf: Node, subject: str) -> None:
@@ -522,7 +570,7 @@ def build_scene(model: str, assembly: AssemblyFile, parts: Mapping[str, PartFile
     found = _walk(layout, parts, (product, scene))
     bom = _bom(assembly, parts, found)
     _prune(product)
-    return Built(_validated(model, product, scene), tuple(found), bom)
+    return Built(_validated(model, product, scene, _scene_joints(assembly, found)), tuple(found), bom)
 
 
 def load_scene(root: Path, model: str) -> Built | Refused:

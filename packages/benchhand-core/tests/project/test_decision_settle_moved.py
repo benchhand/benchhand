@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import os
 import threading
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -30,6 +29,7 @@ from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.plan import ABORT, replay
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git
+from pause_support import wait_until_ready
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
@@ -44,8 +44,6 @@ BUSHINGS = "decisions/DR-004-bushings.md"
 SPEC = "spec.md"
 SPEC_TEXT = "# Lamp\n\nThe pins: [DR-003](decisions/DR-003-press-fit-pivot-pins.md#why).\n"
 EDITED = "\nAn editor's line.\n"
-_WAIT_SECONDS = 20.0
-_POLL_SECONDS = 0.002
 
 
 @pytest.fixture(scope="module")
@@ -92,12 +90,11 @@ class Retitle:
 
     def wait(self, point: str) -> None:
         """Return once the plan stands at ``point``; a plan that left first fails the test."""
-        ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            self.thread.join(_POLL_SECONDS)
-            assert self.thread.is_alive(), f"the retitle left before {point}: {self.failure!r} {self.reply}"
-            assert time.monotonic() < deadline, f"the retitle never reached {point}"
+        wait_until_ready(
+            signal_file(self.pauses, point, "ready"),
+            lambda: not self.thread.is_alive(),
+            lambda: f"the retitle left before {point}: {self.failure!r} {self.reply}",
+        )
 
     def release(self, point: str) -> None:
         signal_file(self.pauses, point, "go").write_bytes(b"")
@@ -105,8 +102,7 @@ class Retitle:
     def finish(self, *points: str) -> dict[str, Any]:
         for point in points:
             self.release(point)
-        self.thread.join(_WAIT_SECONDS)
-        assert not self.thread.is_alive(), "the retitle never left its pause point"
+        self.thread.join()
         os.environ.pop(PAUSE_AT, None)
         assert self.failure is None, repr(self.failure)
         return self.reply

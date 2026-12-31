@@ -8,7 +8,7 @@ bhn-mlgww; docs/release/candidates.md, Install a candidate).
 
 With ``BENCHHAND_RC_DIST`` set, as the release workflows' smoke jobs set it, the candidate is that folder of the
 release's own wheels, at the version of its ``benchhand`` wheel, and nothing is stamped or built. Without it a copy
-of the checkout is stamped and built once, as release-candidate.yml does it: ``release_gate stamp``, ``uv build
+of the checkout is stamped and built once, as release.yml's build job does it: ``release_gate stamp``, ``uv build
 --all-packages`` and ``uv build`` of each provider's folder (``OWN_PROVIDERS``: sheet-flatmat, solver-calculix and
 topopt-scikit). Either way the host wheels go into a fresh venv outside the checkout, and each provider's
 distribution stays in the downloaded wheel folder. Each test then runs the installed host with fresh uv and
@@ -23,12 +23,13 @@ benchhand's own four distributions at the placeholder sha256, and the host fills
 checked against the release's ``SHA256SUMS``, before kernel-cadquery and kernel-build123d each build a box part
 (bhn-qhi2r).
 A copy of lamp-fdm, unpatched, is saved and built through the installed ``benchhand mcp`` on kernel-cadquery
-(M3.7e), and, with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
+(M3.7e), and so is a copy of sheet-bracket, whose sheet part sheet-flatmat unfolds into its cut files (M4.16a); with ``BENCHHAND_TEST_LAMP_FEA=1``, two clean builds of lamp-fdm-fea solve its load case on the real
 gmsh and ccx (M3.18). The builds and the installs of flatmat, OCP, CadQuery, build123d and scikit-topt make it a ``wheel`` test.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -37,41 +38,33 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
-from dataclasses import dataclass
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import _rc_candidate
 import pytest
 from _fea_evidence import fea_faults
+from _rc_candidate import Candidate, user_of
+from _rc_candidate import build_candidate as _candidate
 from _rc_mcp import Served
-from _rc_wheels import (
-    UV,
-    build_own_providers,
-    copy_sources,
-    install_host,
-    ok_in,
-    outside_env,
-    stamp_and_build,
-)
+from _rc_wheels import UV, ok_in
 from release_gate.cli import main as release_gate
 from release_gate.dist import (
     FLATMAT,
-    OWN_PROVIDERS,
-    check_kernel_dist,
-    check_own_dist,
     own_version,
-    wheel_metadata,
 )
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.3.0rc1"
-"""The version the scratch candidate is stamped at, when no ``BENCHHAND_RC_DIST`` gives the release's wheels."""
 BRACKET = ROOT / FLATMAT.folder / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001: a 40 mm U of 2 mm DC01, 30 mm deep. At a K of 0.42 its flat length is
 32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm (packages/benchhand-core/tests/api/test_sheet_flatmat_host.py)."""
@@ -107,96 +100,10 @@ print(json.dumps({
 over the call's opened inputs, and one call, printed as JSON with the source discovery found the provider at."""
 
 
-@dataclass(frozen=True)
-class Candidate:
-    """The candidate: the tree its providers' own versions come from, its wheel folder, the venv outside the checkout
-    that holds its host, and its version."""
-
-    root: Path
-    dist: Path
-    venv: Path
-    version: str
-
-
-def _release(root: Path, dist: Path) -> None:
-    """The candidate's stamp and builds on ``root``, as release-candidate.yml runs them, into ``dist``, and the
-    ``SHA256SUMS`` it publishes beside them (``sha256sum -- *``)."""
-    stamp_and_build(root, dist, VERSION)
-    build_own_providers(root, dist)
-    sums = [
-        f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n" for path in sorted(dist.iterdir())
-    ]
-    (dist / "SHA256SUMS").write_text("".join(sums), encoding="utf-8")
-
-
 @pytest.fixture(scope="module")
 def candidate(tmp_path_factory: pytest.TempPathFactory) -> Candidate:
     """The candidate, once for the module."""
     return _candidate(tmp_path_factory.mktemp("candidate"))
-
-
-def _supplied_version(dist: Path) -> str:
-    """The version of the one ``benchhand`` wheel in the release's ``dist``: the candidate's."""
-    wheels = sorted(dist.glob("benchhand-*.whl"))
-    assert len(wheels) == 1, f"{dist} holds {len(wheels)} benchhand wheels, not one"
-    return wheel_metadata(wheels[0])[1]
-
-
-def _candidate(base: Path) -> Candidate:
-    """The release's wheels in ``BENCHHAND_RC_DIST``, or with none given a candidate stamped and built in ``base``,
-    and its host wheels installed into a fresh venv in ``base``, outside the checkout. Each provider's own wheel, and
-    its code, stays out of the host's venv."""
-    assert UV is not None
-    assert not base.resolve().is_relative_to(ROOT)
-    given = os.environ.get("BENCHHAND_RC_DIST")
-    if given:
-        root, dist = ROOT, Path(given)
-        version = _supplied_version(dist)
-    else:
-        root, dist, version = base / "root", base / "wheels", VERSION
-        root.mkdir()
-        copy_sources(root)
-        _release(root, dist)
-    for provider in OWN_PROVIDERS:
-        assert check_own_dist(dist, version, own_version(root, provider), provider) == [], provider.name
-    assert check_kernel_dist(dist, version) == []
-    env = {**outside_env(), "UV_CACHE_DIR": str(base / "uv-cache"), "UV_NO_CONFIG": "1"}
-    venv = install_host(base, env, dist)
-    host_site = {path.name.split("-")[0] for path in venv.glob("lib/python*/site-packages/*.dist-info")}
-    own = {provider.project.replace("-", "_") for provider in OWN_PROVIDERS}
-    assert not (own | {"flatmat", "scikit_topt"}) & host_site  # the providers' code stays out of the host
-    return Candidate(root, dist, venv, version)
-
-
-def _python_dir() -> str:
-    """Where this runner's uv keeps its managed Pythons. The host finds an interpreter with ``uv python find``,
-    which never downloads one, so a user's host sees the Pythons their own uv installed (``uv python install 3.12``,
-    which the ``wheels`` job runs). The child's fresh HOME would hide them, so its ``UV_PYTHON_INSTALL_DIR`` names
-    this folder and nothing else of the runner's uv state."""
-    assert UV is not None
-    done = subprocess.run([UV, "python", "dir"], capture_output=True, text=True, check=True, timeout=60)
-    return done.stdout.strip()
-
-
-def _user(candidate: Candidate, tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
-    """A project of the user's in ``tmp_path``, the installed host's environment with fresh uv and benchhand caches
-    and the candidate's wheel folder, and the benchhand cache folder."""
-    caches = {name: tmp_path / name for name in ("uv-cache", "benchhand-cache", "config", "state", "home")}
-    env = {
-        **outside_env(),
-        "HOME": str(caches["home"]),
-        "UV_CACHE_DIR": str(caches["uv-cache"]),
-        "UV_NO_CONFIG": "1",
-        "UV_PYTHON_INSTALL_DIR": _python_dir(),
-        "XDG_CONFIG_HOME": str(caches["config"]),
-        "BENCHHAND_CACHE_DIR": str(caches["benchhand-cache"]),
-        "BENCHHAND_STATE_DIR": str(caches["state"]),
-        "BENCHHAND_WHEELHOUSE": str(candidate.dist),
-    }
-    project = tmp_path / "project"
-    (project / "design").mkdir(parents=True)
-    (project / "out").mkdir()
-    return project, env, caches["benchhand-cache"]
 
 
 def _call(
@@ -218,7 +125,7 @@ def _installed(cache: Path) -> set[str]:
 def test_an_installed_candidate_builds_sheet_flatmat_from_its_wheel_folder_and_unfolds_sheet_bracket(
     candidate: Candidate, tmp_path: Path
 ) -> None:
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     shutil.copyfile(BRACKET, project / "BRK-0001.step")
     unfold = {
         "step": str(project / "BRK-0001.step"),
@@ -254,7 +161,7 @@ def test_an_installed_candidate_builds_solver_calculix_from_its_wheel_folder_and
 ) -> None:
     """``benchhand solver-calculix probe``, run as the user runs the installed CLI. Stand-in gmsh 5.0.0 and ccx 2.24
     on PATH are the only fakes; no FreeCAD install is there, so the provider takes them from PATH."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     tools = tmp_path / "tools"
     tools.mkdir()
     _stand_in(tools, "gmsh", "5.0.0\n")
@@ -300,7 +207,7 @@ def test_an_installed_candidate_builds_topopt_scikit_from_its_wheel_folder_and_a
 def _answers_a_density_call(candidate: Candidate, tmp_path: Path) -> None:
     """Two iterations on the cantilever: the run stops short of converging, so it returns its field with
     ``topopt.not_converged``, which is the provider's answer, not a failure of the start."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     mesh, groups = project / "mesh.msh", project / "groups.json"
     shutil.copyfile(CANTILEVER / "cantilever.msh", mesh)
     shutil.copyfile(CANTILEVER / "cantilever.groups.json", groups)
@@ -349,8 +256,98 @@ def test_an_installed_candidate_starts_each_kernel_provider_from_its_wheelhouse_
     benchhand-kernel, benchhand-provider and benchhand-sdk take the candidate's wheels from the wheelhouse, and a
     ``kernel/build`` of the ``parts`` stage builds the box. About 20 to 30 s, since it builds the kernel's whole
     environment: a ``wheel`` test, which the merge queue and the release smoke run, never a PR's fast tier."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     _builds_a_box(candidate, project, env, cache, name)
+
+
+@pytest.mark.enable_socket  # the loopback index
+@pytest.mark.parametrize("name", sorted(BOXES))
+def test_a_tool_install_from_an_index_with_no_wheelhouse_takes_benchhands_own_pins_from_it_and_builds_a_part(
+    candidate: Candidate, tmp_path: Path, name: str
+) -> None:
+    """A stable install as a user makes it (bhn-l1veq): a clean home whose ``UV_DEFAULT_INDEX`` names the one index
+    uv takes packages from, which holds the release's wheels and sends uv to PyPI for every other project, as a
+    company mirror does; ``uv tool install benchhand`` from it, and no ``BENCHHAND_*`` variable. The only other
+    ``UV_*`` one names the runner's Pythons, which a user's own uv has. The kernel's lock pins benchhand's own four
+    distributions at the placeholder; with no wheelhouse the host takes the sha256s that index lists for their exact
+    version, the sync takes every wheel from it, and the box builds. ``UV_DEFAULT_INDEX`` is the supported way to
+    name the index: a second source in uv's settings is refused (PR #1581 review). It builds the kernel's whole
+    environment: a ``wheel`` test, never a PR's fast tier."""
+    assert UV is not None
+    project, env, _ = user_of(candidate, tmp_path)
+    env = {key: value for key, value in env.items() if not key.startswith(("BENCHHAND_", "UV_"))}
+    with _index_over_pypi(candidate.dist) as index:
+        env["UV_DEFAULT_INDEX"] = index
+        install = (
+            "tool",
+            "install",
+            "--quiet",
+            "--python",
+            sys.executable,
+            f"benchhand=={candidate.version}",
+        )
+        ok_in(tmp_path, env, UV, *install)
+        tool = Path(ok_in(tmp_path, env, UV, "tool", "dir").strip()) / "benchhand"
+        assert (Path(ok_in(tmp_path, env, UV, "tool", "dir", "--bin").strip()) / "benchhand").exists()
+        cache = Path(env["HOME"]) / ".cache" / "benchhand"
+        env["PATH"] = os.pathsep.join([str(Path(UV).parent), "/usr/bin", "/bin"])
+        env["UV_PYTHON_INSTALL_DIR"] = (
+            _rc_candidate.python_dir()
+        )  # the runner's Pythons, which a user's uv has
+        _builds_a_box(dataclasses.replace(candidate, venv=tool), project, env, cache, name)
+
+
+@contextmanager
+def _index_over_pypi(dist: Path) -> Iterator[str]:
+    """A loopback simple index (PEP 503) while the block runs, its URL: the page of each project of a wheel in
+    ``dist`` lists those wheels with their sha256, and any other project's page is a redirect to PyPI's."""
+    wheels = {wheel.name: wheel for wheel in sorted(dist.glob("*.whl"))}
+    projects: dict[str, list[Path]] = {}
+    for wheel in wheels.values():
+        projects.setdefault(wheel.name.split("-")[0].replace("_", "-").lower(), []).append(wheel)
+
+    class Index(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            parts = [part for part in self.path.split("?")[0].split("/") if part]
+            if len(parts) == 2 and parts[0] == "files" and parts[1] in wheels:
+                self._send(200, wheels[parts[1]].read_bytes(), "application/octet-stream")
+            elif len(parts) == 1 and parts[0] in projects:
+                links = "".join(
+                    f'<a href="/files/{wheel.name}#sha256={hashlib.sha256(wheel.read_bytes()).hexdigest()}">'
+                    f"{wheel.name}</a>\n"
+                    for wheel in projects[parts[0]]
+                )
+                self._send(200, f"<html><body>\n{links}</body></html>\n".encode(), "text/html")
+            elif len(parts) == 1:
+                self.send_response(302)
+                self.send_header("Location", f"https://pypi.org/simple/{parts[0]}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            else:
+                self._send(404, b"", "text/plain")
+
+        do_HEAD = do_GET  # uv asks a wheel's size before it reads its metadata
+
+        def _send(self, status: int, body: bytes, kind: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the handler's own signature
+            """No request log on the test's stderr."""
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Index)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_the_kernel_provider(
@@ -360,7 +357,7 @@ def test_an_installed_candidate_with_no_managed_python_installs_one_and_starts_t
     managed Pythons, so the runner's own 3.12 isn't found): the host runs ``uv python install`` once, which
     downloads the CPython, then builds kernel-build123d's environment and the box (bhn-w4kce). It downloads a CPython
     and builds the kernel's whole environment: a ``wheel`` test, never a PR's fast tier."""
-    project, env, cache = _user(candidate, tmp_path)
+    project, env, cache = user_of(candidate, tmp_path)
     pythons = tmp_path / "no-pythons"
     pythons.mkdir()
     env |= {"UV_PYTHON_INSTALL_DIR": str(pythons), "UV_PYTHON_PREFERENCE": "only-managed"}
@@ -409,6 +406,9 @@ def _builds_a_box(candidate: Candidate, project: Path, env: dict[str, str], cach
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350, "bed_max_c": 120}
 LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+ENVIRONMENT_MARKER = "benchhand-environment.json"
+"""The marker a finished environment holds (``providers/environments/store.py``, ``MARKER_FILE``): a build or
+warm-up the server's exit cut short leaves a ``<key>.partial-<random>`` folder without it."""
 
 
 def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -416,21 +416,8 @@ def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
     return envelope["payload"]
 
 
-def _kernel_tools_on(venv: Path) -> None:
-    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on, since the shipped one leaves the
-    ``model.*`` tools off until the end-to-end lamp build passes (spec 016, plan.md, Closing)."""
-    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
-    text = flags.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    if on == tail:  # the candidate's venv is the module's: an earlier test turned the flag on
-        assert 'defaultVariant: "on"' in tail, tail
-        return
-    flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
-
-
 def _served(candidate: Candidate, env: dict[str, str], cwd: Path, home: Path) -> Served:
-    """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``_user``."""
+    """The installed ``benchhand mcp`` in ``cwd``, with the user's environment ``env`` of ``user_of``."""
     return Served(candidate.venv, cwd, home, env)
 
 
@@ -438,11 +425,10 @@ def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], P
     """A copy of lamp-fdm initialised, given its printer, saved and built through the installed ``benchhand mcp``:
     the job's ``jobs.result`` payload and its job folder. The server starts twice, since ``init`` writes the project
     id into ``benchhand.toml``, which a server started before it would find changed."""
-    project, env, _ = _user(candidate, tmp_path)
+    project, env, _ = user_of(candidate, tmp_path)
     shutil.rmtree(project)
     shutil.copytree(LAMP_FDM, project)
     lamp = project.resolve()
-    _kernel_tools_on(candidate.venv)
     home = Path(env["HOME"])
     first = _served(candidate, env, tmp_path, home)
     try:
@@ -500,23 +486,32 @@ def test_an_installed_candidate_sweeps_every_joint_of_lamp_fdm_on_the_real_kerne
         assert swept[side]["report"]["left_out"] == []
         assert swept[side]["report"]["samples"] >= 46, "fewer poses than one per degree of the 45 deg travel"
     # The parts are CadQuery models, built by kernel-cadquery; the sweep ran where python-fcl is, in build123d's own.
+    # The server also warms every runnable provider's environment once the project binds (spec 014 FR-003), so the
+    # cache holds those as well: only the finished environments that hold a kernel are the build's, one per kernel,
+    # shared with the warm-up.
     records = sorted((job / "kernel" / "cadquery" / "parts").glob("*/build.json"))
     assert [path.parent.name for path in records] == LAMP_PARTS
     assert {json.loads(path.read_bytes())["kernel"]["name"] for path in records} == {"cadquery"}
     assert [path.name for path in (job / "kernel").iterdir()] == ["cadquery"]
     environments = {
-        env.name: {path.name for path in env.glob("lib/python*/site-packages/*.dist-info")}
-        for env in (_cache(tmp_path) / "envs").iterdir()
-        if env.is_dir()
+        marker.parent.name: {
+            path.name for path in marker.parent.glob("lib/python*/site-packages/*.dist-info")
+        }
+        for marker in (_cache(tmp_path) / "envs").glob(f"*/{ENVIRONMENT_MARKER}")
     }
-    assert sorted(
-        (
-            "cadquery-2.8.0.dist-info" in names,
-            "build123d-0.14.0.dist-info" in names,
-            "python_fcl-0.7.0.11.dist-info" in names,
+    kernels = [
+        flags
+        for flags in (
+            (
+                "cadquery-2.8.0.dist-info" in names,
+                "build123d-0.14.0.dist-info" in names,
+                "python_fcl-0.7.0.11.dist-info" in names,
+            )
+            for names in environments.values()
         )
-        for names in environments.values()
-    ) == [(False, True, True), (True, False, False)], environments
+        if any(flags)
+    ]
+    assert sorted(kernels) == [(False, True, True), (True, False, False)], environments
 
 
 def _cache(tmp_path: Path) -> Path:
@@ -579,8 +574,8 @@ def test_release_smoke_uses_supplied_candidate_wheels(
     shutil.copytree(candidate.dist, supplied)
     _break_topopt_command(supplied)
     monkeypatch.setenv("BENCHHAND_RC_DIST", str(supplied))
-    monkeypatch.setitem(globals(), "stamp_and_build", refused)
-    monkeypatch.setitem(globals(), "_release", refused)
+    monkeypatch.setattr(_rc_candidate, "stamp_and_build", refused)
+    monkeypatch.setattr(_rc_candidate, "release", refused)
     (tmp_path / "candidate").mkdir()
     broken = _candidate(tmp_path / "candidate")
     assert (broken.dist, broken.version) == (supplied, candidate.version)
@@ -633,28 +628,16 @@ def _payload(envelope: dict[str, Any]) -> dict[str, Any]:
     return envelope["payload"]
 
 
-def _model_tools_on(venv: Path) -> None:
-    """The installed ``benchhand`` package's flags.yaml with ``kernel-tools`` on: the shipped one leaves the
-    ``model.*`` tools off (spec 016, plan.md, Closing)."""
-    (flags,) = venv.glob("lib/python3*/site-packages/benchhand/flags.yaml")
-    text = flags.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    if on != tail:
-        flags.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
-
-
 def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> tuple[dict[str, Any], Path]:
     """A copy of ``fixture``, lamp-fdm unless another is given, initialised, given its printer, saved and built
     through the installed ``benchhand mcp``: the ``jobs.result`` payload and the job folder. The server starts twice, since ``init`` writes the project id
     into ``benchhand.toml``, which a server started before it would find changed."""
-    project, env, _ = _user(candidate, tmp_path)
+    project, env, _ = user_of(candidate, tmp_path)
     shutil.rmtree(project)
     shutil.copytree(fixture, project)
     with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write(f'\n[providers.timeouts]\n"kernel-build123d:kernel/inspect" = {LAMP_SWEEP_S}\n')
     lamp = project.resolve()
-    _model_tools_on(candidate.venv)
     home = Path(env["HOME"])
     first = Served(candidate.venv, tmp_path, home, env)
     try:
@@ -690,9 +673,11 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     as the fixture holds them, builds every part and the assembly on kernel-cadquery and publishes the viewer and
     the report, each listed in the receipt. The FDM plugin measures each made part on the same kernel: both fit the
     printer. Each has its 3MF and STL from one kernel-build123d export, whose lib3mf and trimesh read both back
-    (M3.20, bhn-ni4ib.21): each made part's ``fdm.print_readback`` passes. LMP-0004's STEP reference mesh lies
+    (M3.20, bhn-ni4ib.21): LMP-0001's ``fdm.print_readback`` passes. LMP-0004's STEP reference mesh lies
     0.0784 mm from a 1.2 mm fillet's torus, past its 0.0625 mm budget, so that face is measured on the B-rep (M3.20b,
-    bhn-g8glc). It builds the kernel environments and six real parts: a ``wheel`` test, never a PR's fast tier."""
+    bhn-g8glc). At the fixture's 2.4 mm shade wall its rim torus's own mesh lies past the reach, so LMP-0004's readback
+    is unknown with ``readback.not_compared`` (bhn-iradr, bhn-l0vrv). It builds the kernel environments and six real
+    parts: a ``wheel`` test, never a PR's fast tier."""
     result, job = _lamp_build(candidate, tmp_path)
 
     kept = result["result"]
@@ -722,12 +707,56 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     read = (
         dict.fromkeys(LAMP_MADE, ("unknown", "readback.oracle_missing"))
         if arm64
-        else dict.fromkeys(LAMP_MADE, ("pass", None))
+        else {"LMP-0001": ("pass", None), "LMP-0004": ("unknown", "readback.not_compared")}
     )
     assert {pn: (each["status"], each.get("reason")) for pn, each in readback.items()} == read
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, ["3mf", "stl"]
     )
+
+
+SHEET_BRACKET = ROOT / "tests" / "fixtures" / "sheet-bracket"
+BRACKET_CHECKS = {
+    "sheet.unfold": ("pass", None),
+    "sheet.k_factor": ("pass", None),
+    "sheet.min_flange": ("unknown", "bend.tooling_missing"),
+    "sheet.hole_to_bend": ("unknown", "bend.tooling_missing"),
+    "sheet.bend_relief": ("pass", None),
+    "sheet.bend_sequence": ("unknown", "bend.tooling_missing"),
+    "sheet.other_rules": ("unknown", "bend.tooling_missing"),
+}
+"""BRK-0001's sheet results on the fixture's ``brake-a``, whose v12 isn't flatmat's catalogue die
+(``packages/benchhand-core/tests/kernel/test_build_sheet_process.py``)."""
+
+
+def test_an_installed_candidate_builds_sheet_bracket_with_its_cut_files_and_sheet_results(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """M4.16a (bhn-hdcaj.37): from the installed candidate, ``model.build`` of a saved copy of sheet-bracket builds
+    BRK-0001 on kernel-cadquery and runs the sheet plugin: both rounds of ``cad-app/unfold`` on the installed
+    sheet-flatmat, ``cut/BRK-0001.dxf`` from the second, produced by it, and ``cut/BRK-0001.bends.json`` with K
+    0.42 from the press brake's coupon row, each listed in the receipt, and the seven sheet checks judged. It builds
+    the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier."""
+    result, job = _lamp_build(candidate, tmp_path, SHEET_BRACKET)
+
+    kept = result["result"]
+    assert kept["status"] == "ok", kept
+    assert {row["pn"]: row["state"] for row in kept["payload"]["parts"]} == {"BRK-0001": "built"}
+    receipt = json.loads((job / "receipt.json").read_bytes())
+    producers = {row["role"]: row["producer"] for row in receipt["outputs"]}
+    assert {role: producers.get(role) for role in ("cut/BRK-0001.dxf", "cut/BRK-0001.bends.json")} == {
+        "cut/BRK-0001.dxf": "sheet-flatmat",
+        "cut/BRK-0001.bends.json": "benchhand",
+    }
+    bends = json.loads((job / "cut" / "BRK-0001.bends.json").read_bytes())
+    assert {bend["kFactor"] for bend in bends["bends"]} == {0.42}
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    sheet = {
+        each["check"]: (each["status"], each.get("reason"))
+        for each in checks
+        if each["check"].startswith("sheet.")
+    }
+    assert sheet == BRACKET_CHECKS
 
 
 LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"

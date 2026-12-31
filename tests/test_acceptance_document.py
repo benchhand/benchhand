@@ -4,13 +4,12 @@
 
 """M4.18's acceptance from installed wheels (design-v8.7 §14, §22; O26, C-45; bead bhn-hdcaj.18): the document builder.
 
-A copy of the checkout is stamped and built as release-candidate.yml does it, and its host wheels go into a fresh venv
+A copy of the checkout is stamped and built as release.yml's build job does it, and its host wheels go into a fresh venv
 outside the checkout, with fresh uv and benchhand caches and the candidate's wheel folder as ``BENCHHAND_WHEELHOUSE``
 (``tests/_rc_wheels.py``). A copy of ``tests/fixtures/lamp-fdm`` is placed in the folder ``lamp-fdm`` of a new
 repository, so its manifest records the project path ``lamp-fdm``, and its ``head-insert`` occurrence is given a
 translation and a rotation, so a link's whole pose is checked and not only the identity. The installed ``benchhand``
-then serves MCP on stdio, as ``benchhand mcp`` does, with the flag ``kernel-tools`` on through a flags file of the
-test's own (``LAUNCH``): the test opens the project with ``init``, gives it its printer with ``machine.new``, saves
+then serves MCP on stdio, as ``benchhand mcp`` does, with the shipped flags (``LAUNCH``): the test opens the project with ``init``, gives it its printer with ``machine.new``, saves
 0.1.0 with ``version.save`` and builds it with the installed ``model.build``, follows the job with ``jobs.status`` and
 reads it with ``jobs.result``, and replays the same key. The real ``kernel-cadquery`` builds the parts and the assembly,
 and the real ``freecad`` provider, in the environment the host builds from its stamped lock, writes the document,
@@ -23,7 +22,7 @@ and material, with the volume of each part's STEP. Each sentence of the bead's a
 
 It needs the ``freecadcmd`` of the FreeCAD that ``FREECAD_VERSION`` names (``FREECADCMD``, a path or a name on ``PATH``, or ``freecadcmd`` on ``PATH``)
 and skips without it, as the other real-FreeCAD tests do. ``freecad-qualification.yml`` installs FreeCAD and runs it,
-on a dispatch and on a release-candidate tag, and its evidence record needs each case below passed
+on a dispatch, and its evidence record needs each case below passed
 (``tools/ci/freecad_evidence.py``, ``REQUIRED_CASES``): a skip or a deselected case fails the leg. That is a
 qualification run's evidence, not a gate on publishing the candidate, whose release job waits for the smoke job
 only, which installs no FreeCAD. It stamps and builds every wheel, then builds the CadQuery and FreeCAD environments from
@@ -65,19 +64,14 @@ WAIT_S = 1800.0
 
 LAUNCH = r"""
 import dataclasses, os, sys
-from pathlib import Path
 from benchhand import flags
 from benchhand.cli.edge import Host, build_edge
 from benchhand.server.serve import serve
 
-head, _, tail = flags.FLAGS_FILE.read_text(encoding="utf-8").partition("  kernel-tools:\n")
-on = Path(sys.argv[1])
-on.write_text(head + "  kernel-tools:\n" + tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1))
-host = dataclasses.replace(Host.current(), flag_provider=lambda: flags.file_provider(on))
+host = dataclasses.replace(Host.current(), flag_provider=flags.file_provider)
 raise SystemExit(serve(build_edge(None, host, server=True), exit=os._exit, signals=True))
 """
-"""``benchhand mcp`` as the installed console script starts it, but with ``kernel-tools`` on in the flags file
-``argv[1]``: ``model.build`` is behind it until spec 016 removes the flag."""
+"""``benchhand mcp`` as the installed console script starts it, with the shipped flags."""
 
 AGAIN = """
 import hashlib, json, sys
@@ -232,11 +226,9 @@ class Client(Served):
     them, such as a job's progress, is read past."""
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        stdout = self._process.stdout
-        assert stdout is not None
         self.send(method, params)
         while True:
-            line = stdout.readline()
+            line = self.line()
             assert line, f"the server ended before it answered {method}"
             reply = json.loads(line)
             if reply.get("id") == self._next:
@@ -275,7 +267,7 @@ def _built_through_mcp(venv: Path, env: dict[str, str], base: Path, folder: Path
     """The lamp opened, given its printer, saved and built through the installed server's own tools: the build's
     kept result, its handle, and the answer of a same-key replay."""
     launch = base / "script" / "launch.py"
-    command = [str(venv / "bin" / "python"), str(launch), str(base / "flags.yaml")]
+    command = [str(venv / "bin" / "python"), str(launch)]
     first = Client(venv, base, base / "home", env, command=command)
     try:
         _ok(first.call("project.open", {"folder": str(folder), "init": True, "adopt_repository": True}))
@@ -335,7 +327,8 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     assert FREECADCMD is not None
     subprocess.run([FREECADCMD, str(read)], check=True, capture_output=True, cwd=base, timeout=600)
     tree = json.loads(out.read_text(encoding="utf-8"))
-    return {"built": built, "tree": tree, "document": document, "receipt": receipt}
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    return {"built": built, "tree": tree, "document": document, "receipt": receipt, "checks": checks}
 
 
 def by_label(lamp: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -395,6 +388,9 @@ def test_the_installed_model_build_succeeds_and_publishes_the_document_with_no_d
         hashlib.sha256(data).hexdigest(),
         len(data),
     )
+    # M4.21: a supported FreeCAD served the hook, so the build planned the document, and its cad.document passes.
+    (document,) = [each for each in lamp["checks"] if each["check"] == "cad.document"]
+    assert (document["subject"], document["status"]) == ("project", "pass"), document
 
 
 def test_a_same_key_model_build_replays_the_credited_build(lamp: dict[str, Any]) -> None:

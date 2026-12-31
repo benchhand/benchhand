@@ -32,7 +32,7 @@ export type JobText = string;
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
- * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
+ * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
  */
 export type OwnToolJobKind =
   "version/seal" | "release/package" | "model/build" | "kernel/build_parts" | "kernel/build_assemble";
@@ -45,7 +45,7 @@ export type OptionalTimestamp = Timestamp | null;
 export interface JobJournalEntry {
   jobId: JobId;
   /**
-   * The tool whose call started the job, such as jobs.start or version.seal.
+   * The tool whose call started the job, such as jobs.start or model.build.
    */
   tool: string;
   kind: JobKind;

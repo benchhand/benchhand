@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -32,8 +33,10 @@ from benchhand_core.kernel import attach as attaching
 from benchhand_core.kernel.attach import attach, attached_build, build_ref
 from benchhand_core.kernel.build_evidence import SCAN_LIMIT
 from benchhand_core.kernel.build_job import BuildDone
+from benchhand_core.preview import host as preview_host
 from benchhand_core.preview.host import (
     LOOPBACK,
+    MOST_HANDLERS,
     PORT_UNAVAILABLE,
     REPORT_PAGE,
     VIEWER_PAGE,
@@ -71,7 +74,7 @@ class Served:
             connection.close()
 
     def links(self) -> list[str]:
-        index = self.get("/")
+        index = self.get("/builds")
         assert index.status == 200, index.body
         return re.findall(r'href="([^"]+)"', index.body.decode())
 
@@ -146,7 +149,7 @@ def test_the_index_links_each_version_s_attached_viewer_and_report_and_serves_th
     assert not isinstance(outcome, Finding) and outcome is not None
     served = _serve(project, serving)
 
-    index = served.get("/")
+    index = served.get("/builds")
     links = served.links()
 
     assert index.status == 200 and index.kind == "text/html; charset=utf-8"
@@ -211,10 +214,10 @@ def test_a_build_is_served_from_its_job_directory_only_once_its_receipt_exists(
     receipt.rename(aside)
     served = _serve(project, serving)
 
-    before = served.get("/")
+    before = served.get("/builds")
     viewer_before = served.get(f"/v/{version}/{VIEWER_PAGE}")
     aside.rename(receipt)
-    after = served.get("/")
+    after = served.get("/builds")
     viewer_after = served.get(f"/v/{version}/{VIEWER_PAGE}")
 
     assert before.status == 200 and "no build with a receipt yet" in before.body.decode()
@@ -291,6 +294,68 @@ def test_serving_writes_nothing_in_the_project_or_the_repository(
     assert _snapshot(project.root) == before
 
 
+@pytest.mark.timeout(30)
+def test_a_serving_loop_that_never_ends_is_stopped_within_its_wait_and_its_url_no_longer_answers(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A serving loop stuck in a step, here its per-turn ``service_actions`` that never returns: ``stop`` gives up
+    on it after its wait and closes the socket, so it returns and the URL is refused, where ``socketserver``'s
+    ``shutdown`` would wait for the loop for ever (bead bhn-bn3w.9.4)."""
+    monkeypatch.setattr(preview_host, "_STOP_WAIT_S", 0.5)
+    project, _, _ = lamp
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    stuck, release = threading.Event(), threading.Event()
+
+    def never_ends() -> None:
+        stuck.set()
+        release.wait(60)
+
+    monkeypatch.setattr(host._server, "service_actions", never_ends)  # noqa: SLF001 - the loop's own step
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    try:
+        assert stuck.wait(10)
+        host.stop()
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection((LOOPBACK, host.port), timeout=10).close()
+    finally:
+        release.set()
+        thread.join(10)
+    assert not thread.is_alive()
+
+
+def test_a_ctrl_c_that_lands_as_a_connection_s_thread_starts_is_still_a_ctrl_c_and_charges_no_place_twice(
+    lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a loaded host the serving thread can wait on ``Thread.start`` for a connection whose thread has already
+    run and ended; a SIGINT there raised ``KeyboardInterrupt`` in ``process_request``, whose clean-up gave the place
+    back a second time, and the ``ValueError`` that raised replaced the interrupt, so ``serve`` went on and Ctrl-C
+    did nothing (bead bhn-ggivb)."""
+    project, _, _ = lamp
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    server = host._server  # noqa: SLF001 - the server a connection reaches
+    client, accepted = socket.socketpair()
+
+    def thread_ran_then_interrupt(self: object, request: socket.socket, client_address: object) -> None:
+        self.process_request_thread(request, client_address)  # type: ignore[attr-defined]  # the thread's whole run
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(socketserver.ThreadingMixIn, "process_request", thread_ran_then_interrupt)
+    monkeypatch.setattr(server, "finish_request", lambda request, client_address: None)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            server.process_request(accepted, ("127.0.0.1", 0))
+        server.drain(0)  # nothing is left in flight
+        places = [server._slots.acquire(blocking=False) for _ in range(MOST_HANDLERS + 1)]  # noqa: SLF001
+    finally:
+        client.close()
+        accepted.close()
+        server.server_close()
+    assert places == [True] * MOST_HANDLERS + [False]
+
+
 def test_a_project_no_open_recorded_and_a_taken_port_are_refused_with_their_finding(
     lamp: tuple[World, str, pygit2.Oid], tmp_path: Path, serving: Serving
 ) -> None:
@@ -321,7 +386,7 @@ def test_a_second_build_s_job_directory_is_never_shown_once_the_version_is_attac
     _build(project, version)
     served = _serve(project, serving)
 
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
 
     assert f"attached, build commit {str(outcome.commit)[:12]}" in index and "job directory" not in index
     assert served.get(f"/v/{version}/{VIEWER_PAGE}").body == _attached_bytes(project, commit, VIEWER_PAGE)
@@ -405,7 +470,7 @@ def test_a_build_ref_moved_to_another_version_s_build_shows_no_build_of_its_own_
 
     repo = pygit2.Repository(str(project.root))
     repo.references.create(build_ref(project.open().project_id, second_commit), outcome.commit)
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
     viewer = served.get(f"/v/{second}/{VIEWER_PAGE}")
 
     assert served.links() == [f"/v/{version}/{VIEWER_PAGE}", f"/v/{version}/{REPORT_PAGE}"]
@@ -432,7 +497,7 @@ def test_a_job_directory_whose_outputs_present_finds_no_output_is_never_shown(
     receipt_file.write_bytes(json.dumps(receipt).encode())
     served = _serve(project, serving)
 
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
     viewer = served.get(f"/v/{version}/{VIEWER_PAGE}")
 
     assert served.links() == []
@@ -464,9 +529,9 @@ def test_more_newer_job_directories_than_the_scan_reads_say_discovery_is_incompl
     fakes = _fake_jobs(project, done, SCAN_LIMIT)
     served = _serve(project, serving)
 
-    beyond = served.get("/").body.decode()
+    beyond = served.get("/builds").body.decode()
     shutil.rmtree(fakes[0])
-    within = served.get("/").body.decode()
+    within = served.get("/builds").body.decode()
 
     assert "no build with a receipt yet" not in beyond
     assert f"only the {SCAN_LIMIT} newest job directories were looked at" in beyond
@@ -507,7 +572,7 @@ def test_an_attached_build_whose_tree_holds_a_link_or_a_row_over_the_cap_is_not_
         _put(repo, index, "receipt.json", json.dumps(receipt).encode())
 
     _rebuilt(project, outcome.commit, commit, over)
-    index = served.get("/").body.decode()
+    index = served.get("/builds").body.decode()
 
     assert link.status == 404 and b"viewer/index.html isn't a regular file" in link.body
     assert served.links() == []
@@ -537,3 +602,36 @@ def test_a_linked_large_folder_and_a_target_that_is_no_path_get_an_answer_and_a_
     assert (typed.status, typed.kind) == (200, "model/gltf-binary")
     assert linked.status == 404 and b"a link" in linked.body
     assert all(each.startswith(b"HTTP/1.0 400 ") for each in targets), targets
+
+
+@pytest.mark.parametrize("gone", [BrokenPipeError, ConnectionResetError, TimeoutError])
+def test_a_client_that_leaves_mid_answer_ends_quietly(
+    gone: type[OSError],
+    tmp_path: Path,
+    serving: Serving,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # The standard library prints a handler's error with its traceback to stderr; a CLI reading stderr (or a test of
+    # one) then sees a traceback no command raised.
+    server = _serve(world(tmp_path), serving).host._server  # noqa: SLF001
+    try:
+        raise gone
+    except OSError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    assert [r for r in caplog.records if r.name == "benchhand_core.preview.host"] == []
+
+
+def test_any_other_connection_error_goes_to_the_log_with_its_traceback(
+    tmp_path: Path, serving: Serving, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    server = _serve(world(tmp_path), serving).host._server  # noqa: SLF001
+    try:
+        raise ValueError("a handler bug")
+    except ValueError:
+        server.handle_error(None, ("127.0.0.1", 1))
+    assert capsys.readouterr().err == ""
+    [record] = [r for r in caplog.records if r.name == "benchhand_core.preview.host"]
+    assert record.exc_info is not None
+    assert record.exc_info[0] is ValueError

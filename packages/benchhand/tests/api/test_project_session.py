@@ -33,7 +33,7 @@ from typing import Any
 import anyio
 import pytest
 from benchhand.cli.edge import Edge, build_edge
-from benchhand.server.serve import serve
+from benchhand.server.serve import bound_value, serve
 from benchhand.server.session import RootsDiscovery, file_root
 from benchhand_core.middleware import Surface
 from benchhand_core.project.open import Opened, open_project
@@ -769,3 +769,393 @@ def test_the_session_id_is_32_random_url_safe_bytes(tmp_path: Path, clients: lis
 
     assert all(re.fullmatch(r"[A-Za-z0-9_-]{43}", each) for each in ids)
     assert ids[0] != ids[1]
+
+
+def _mixed(tmp_path: Path, name: str, marker: str) -> Path:
+    """A lamp copy with the prototype's ``marker`` beside its ``benchhand.toml``: a file there holds ``OLD_TEXT``."""
+    lamp = _lamp(tmp_path, name)
+    (lamp / marker).mkdir(parents=True)
+    (lamp / marker / "kept.yaml").write_text(OLD_TEXT, encoding="utf-8")
+    return lamp
+
+
+OLD_TEXT = "the prototype's record, which benchhand no longer serves\n"
+
+
+@pytest.mark.parametrize("marker", ["design", ".benchhand/sealed"])
+@pytest.mark.parametrize("route", ["root", "working_directory"])
+def test_a_folder_that_holds_the_prototypes_layout_never_binds_and_record_read_gets_nothing_from_it(
+    tmp_path: Path, clients: list[RootsClient], marker: str, route: str
+) -> None:
+    """Root discovery checks the old-layout marker before it binds: a client root, or the working directory, that
+    holds ``benchhand.toml`` beside ``design/`` or ``.benchhand/sealed/`` binds nothing, so ``record.read`` reads
+    nothing of it. Naming the folder to ``project.open`` gives the opener's ``project.old_layout`` and its fix."""
+    mixed = _mixed(tmp_path, "mixed", marker)
+    if route == "root":
+        client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[mixed.as_uri()]]))
+    else:
+        client = _start(clients, tmp_path, mixed, Script(ROOTS, [[]]))
+
+    read = client.call("record.read", {"path": f"{marker}/kept.yaml"})
+    v8_file = client.call("record.read", {"path": "benchhand.toml"})
+    unbound = client.call("project.open", {})
+    refused = client.call("project.open", {"folder": str(mixed)})
+
+    assert read["status"] != "ok", read
+    assert OLD_TEXT.strip() not in json.dumps(read)
+    assert v8_file["status"] != "ok", v8_file
+    assert "root" not in (unbound.get("payload") or {}), unbound
+    assert [finding["code"] for finding in refused["findings"]] == ["project.old_layout"], refused
+    assert "start a new project in another folder" in refused["findings"][0]["message"]
+    assert client.call("record.read", {"path": f"{marker}/kept.yaml"})["status"] != "ok"
+
+
+# The binding snapshot (spec 014, FR-040, FR-056; bead bhn-8c6eo): what the limits, the configuration and the chain of
+# a project bound after start are, and that a call finishes under the snapshot it was admitted under. Each case asserts
+# an envelope's status and codes, a transport error's code or a fact of ``env.doctor``, never a message.
+
+TOO_LARGE = "chain.validation.arguments_too_large"
+OUT_OF_RANGE = "settings.limit_out_of_range"
+GUIDE_STAGE = "ground"
+"""The stage a freshly created lamp is at, which ``flow.guide`` gives the guidance of."""
+REQUEST_TOO_LARGE = "server.request_too_large"
+EDIT_PART = "parts/LMP-0001/part.toml"
+
+
+def _with_settings(tmp_path: Path, name: str, head: str) -> Path:
+    """A lamp copy whose ``benchhand.toml`` holds ``head`` first."""
+    lamp = _lamp(tmp_path, name)
+    settings = lamp / "benchhand.toml"
+    settings.write_text(head + settings.read_text(encoding="utf-8"), encoding="utf-8")
+    return lamp
+
+
+def _codes(envelope: dict[str, Any]) -> list[str]:
+    return [finding["code"] for finding in envelope.get("findings", [])]
+
+
+def _edit(client: RootsClient, size: int) -> dict[str, Any]:
+    """The JSON-RPC reply to a ``record.edit`` of ``size`` characters: a transport error, or the call's answer."""
+    arguments = {"path": EDIT_PART, "start": "0" * 64, "text": "x" * size}
+    return client.request("tools/call", {"name": "record.edit", "arguments": arguments})
+
+
+def _envelope_of(reply: dict[str, Any]) -> dict[str, Any]:
+    """The envelope of a reply that is a result, never a transport error."""
+    assert "result" in reply, reply
+    return reply["result"]["structuredContent"]
+
+
+def _host_made(client: RootsClient, root: Path) -> object | None:
+    """The provider host the server made for ``root``, or None; asking makes nothing."""
+    runtime = client.edge.runtime
+    assert runtime is not None
+    return runtime.hosts.made(root)
+
+
+def _warm_ups_started(client: RootsClient) -> list[Path]:
+    """The project root of each provider warm-up the server starts from now on, filled as the warm-ups start."""
+    runtime = client.edge.runtime
+    assert runtime is not None
+    assert runtime.hosts.warm is not None
+    real, roots = runtime.hosts.warm, []
+
+    def recorded(host: Any, root: Path) -> None:
+        roots.append(root)
+        real(host, root)
+
+    runtime.hosts.warm = recorded
+    return roots
+
+
+def _warm_ups_returned() -> None:
+    """Wait until every warm-up thread the server started has returned, so ``_warm_ups_started`` is complete."""
+    for each in threading.enumerate():
+        if each.name == "benchhand-warm-up":
+            each.join(WAIT_S)
+            assert not each.is_alive(), "a warm-up never returned"
+
+
+def _provider_checks(envelope: dict[str, Any]) -> list[str]:
+    """The ids of the provider checks of an ``env.doctor`` envelope: those of a provider host's inspection."""
+    return [each["id"] for each in envelope["payload"]["checks"] if each["id"].startswith("provider.")]
+
+
+def _config_facts(client: RootsClient) -> dict[str, str]:
+    """The facts of ``env.doctor``'s ``config`` check: each limit in force that isn't the default, with its source."""
+    doctor = client.call("env.doctor", {})
+    check = next(each for each in doctor["payload"]["checks"] if each["id"] == "config")
+    return {fact["name"]: fact["value"] for fact in check.get("facts", [])}
+
+
+LOWERED = "[server]\nmax_request_bytes = 1048576\n\n[chain]\nmax_arguments_bytes = 262144\n\n"
+"""The start's 2 MiB request bound lowered to 1 MiB, with the chain's argument bound at 256 KiB."""
+
+
+def test_binding_snapshot_of_a_late_root_lowers_the_request_bound_from_the_binding_on(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", LOWERED)
+    client = _start(
+        clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[lamp.as_uri()]], delay_s=0.4)
+    )
+
+    before = _edit(client, 1_500_000)  # read under the start's 2 MiB, while the root is still to come
+    after = _edit(client, 1_500_000)
+
+    assert TOO_LARGE in _codes(_envelope_of(before))
+    assert after["error"]["data"]["code"] == REQUEST_TOO_LARGE
+
+
+def test_binding_snapshot_by_project_open_in_a_fresh_server_lowers_the_request_bound_from_the_binding_on(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", LOWERED)
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+
+    before = _edit(client, 1_500_000)
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    after = _edit(client, 1_500_000)
+
+    assert "result" in before, before  # read, and answered by the chain: no project was bound
+    assert opened["status"] == "ok", opened
+    assert after["error"]["data"]["code"] == REQUEST_TOO_LARGE
+
+
+def test_binding_snapshot_of_a_project_that_sets_the_argument_bound_to_256_kib_has_a_chain_that_enforces_it(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", LOWERED)
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    over = _envelope_of(_edit(client, 300_000))
+    within = _envelope_of(_edit(client, 200_000))
+
+    # the project's 1 MiB request bound leaves less than 64 KiB over the default 1 MiB argument bound, so it stands
+    # only because the cross-check ran against the 256 KiB this snapshot's chain enforces
+    assert OUT_OF_RANGE not in _codes(opened)
+    assert TOO_LARGE in _codes(over)
+    assert TOO_LARGE not in _codes(within)
+
+
+def test_binding_snapshot_keeps_the_start_limit_flag_over_a_late_roots_value(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[chain]\nmax_arguments_bytes = 4096\n\n")
+    edge = build_edge(
+        None, host(_empty(tmp_path, "work"), tmp_path), {"chain.max_arguments_bytes": 65536}, server=True
+    )
+    client = RootsClient(edge, Script(ROOTS, [[lamp.as_uri()]]))
+    clients.append(client)
+
+    edit = _envelope_of(_edit(client, 5000))
+    bound = client.edge.session.binding()
+    facts = _config_facts(client)
+
+    assert bound is not None  # the root bound: the start's chain alone proves nothing
+    assert bound.root == lamp.resolve()
+    assert facts.get("chain.max_arguments_bytes") == "65536 (cli)"
+    assert TOO_LARGE not in _codes(edit)
+
+
+def test_binding_snapshot_applies_the_valid_value_of_a_file_whose_other_value_fails_the_cross_check(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    # 2 MiB arguments can't fit the start's 2 MiB request bound, so it is ignored; the 16 KiB result bound applies
+    lamp = _with_settings(
+        tmp_path,
+        "lamp",
+        "[chain]\nmax_arguments_bytes = 2097152\n\n[envelope]\nresult_bound_bytes = 16384\n\n",
+    )
+    (lamp / "notes.txt").write_text("a line of notes\n" * 900, encoding="utf-8")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+
+    opened = client.call("project.open", {"folder": str(lamp), "init": True})
+    read = client.call("record.read", {"path": "notes.txt"})
+    facts = _config_facts(client)
+    over = _envelope_of(_edit(client, 1_100_000))
+
+    assert opened["status"] == "ok", _codes(opened)
+    assert OUT_OF_RANGE in _codes(opened)
+    assert read.get("truncated") is not None  # the valid value applies
+    assert "chain.max_arguments_bytes" not in facts  # the start's 1 MiB stays, as its default
+    assert facts.get("envelope.result_bound_bytes") == "16384 (project, benchhand.toml)"
+    assert TOO_LARGE in _codes(over)
+
+
+def test_binding_snapshot_applies_a_higher_shutdown_grace_within_its_ceiling(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[server]\nshutdown_grace_s = 60\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+    grace = bound_value(client.edge, "server.shutdown_grace_s")
+
+    before = grace()
+    client.call("project.open", {"folder": str(lamp), "init": True})
+
+    assert (before, grace()) == (10, 60)
+
+
+def test_binding_snapshot_puts_the_late_projects_limit_in_force_for_a_call(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[envelope]\nresult_bound_bytes = 16384\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+
+    before = _config_facts(client)
+    client.call("project.open", {"folder": str(lamp), "init": True})
+    after = _config_facts(client)
+
+    assert "envelope.result_bound_bytes" not in before
+    assert after.get("envelope.result_bound_bytes") == "16384 (project, benchhand.toml)"
+
+
+def test_binding_snapshot_leaves_the_session_unbound_and_open_refused_when_the_loader_refuses_the_file(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+
+    refused = client.call("project.open", {"folder": str(lamp), "init": True})
+    unbound = client.call("project.open", {})
+
+    assert (refused["status"], _codes(refused)) == ("error", [OUT_OF_RANGE])
+    assert "root" not in unbound["payload"]
+
+
+def test_binding_snapshot_of_a_failed_rebind_leaves_the_earlier_snapshot_in_force(
+    tmp_path: Path, clients: list[RootsClient]
+) -> None:
+    first = _with_settings(tmp_path, "first", "[chain]\nmax_arguments_bytes = 4096\n\n")
+    other = _with_settings(tmp_path, "other", "[chain]\nmax_arguments_bytes = 16777217\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+    warms = _warm_ups_started(client)
+    opened = client.call("project.open", {"folder": str(first), "init": True})
+    host = _host_made(client, first)
+
+    elsewhere = client.call("project.open", {"folder": str(other), "init": True})
+    _warm_ups_returned()
+    settings = first / "benchhand.toml"
+    settings.write_text(
+        settings.read_text(encoding="utf-8").replace("= 4096", "= 16777217"), encoding="utf-8"
+    )
+    edit = _envelope_of(_edit(client, 5000))
+    bound = client.call("project.open", {})
+
+    assert opened["status"] == "ok", _codes(opened)
+    assert (elsewhere["status"], _codes(elsewhere)) == ("refused", ["project.session_bound"])
+    assert bound["payload"]["root"] == str(first)
+    assert host is not None  # FR-054: the first project's host stays the one its calls use
+    assert _host_made(client, first) is host
+    assert _host_made(client, other) is None  # no host for the refused project, so none to warm
+    assert warms == [first]
+    assert TOO_LARGE in _codes(
+        edit
+    )  # the first file's 4096, as it was bound: a file edited since changes nothing
+
+
+def _doctor_facts(reply: dict[str, Any]) -> dict[str, str]:
+    """The facts of the ``config`` check of an ``env.doctor`` reply."""
+    check = next(each for each in _envelope_of(reply)["payload"]["checks"] if each["id"] == "config")
+    return {fact["name"]: fact["value"] for fact in check.get("facts", [])}
+
+
+def _held_while_a_root_binds(
+    client: RootsClient, monkeypatch: pytest.MonkeyPatch, tool: str
+) -> tuple[dict[str, Any], Any]:
+    """The reply of a ``tool`` call held inside the chain, as admitted, while the root discovery binds the session,
+    and the binding made meanwhile."""
+    chain = client.edge.chain
+    real = chain.call
+    admitted, release = threading.Event(), threading.Event()
+
+    def held(name: str, raw: bytes, context: Any) -> Any:
+        if name == tool and not admitted.is_set():
+            admitted.set()
+            assert release.wait(WAIT_S)  # the root binds while this call is admitted
+        return real(name, raw, context)
+
+    monkeypatch.setattr(chain, "call", held)
+    client.send(
+        {"jsonrpc": "2.0", "id": 900, "method": "tools/call", "params": {"name": tool, "arguments": {}}}
+    )
+    assert admitted.wait(WAIT_S)
+    client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+    deadline = time.monotonic() + WAIT_S
+    while client.edge.session.binding() is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    bound = client.edge.session.binding()
+    release.set()
+    reply = client._replies.get(timeout=WAIT_S)  # noqa: SLF001 - the reply of the raw request above
+    assert reply["id"] == 900
+    return reply, bound
+
+
+def test_binding_snapshot_leaves_a_call_admitted_before_the_bind_under_the_snapshot_it_was_admitted_under(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[chain]\nmax_arguments_bytes = 4096\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[], [lamp.as_uri()]]))
+
+    admitted_call, bound = _held_while_a_root_binds(client, monkeypatch, "env.doctor")
+    next_call = client.request("tools/call", {"name": "env.doctor", "arguments": {}})
+    after = _doctor_facts(next_call)
+
+    assert bound is not None
+    assert "chain.max_arguments_bytes" not in _doctor_facts(admitted_call)  # the start's, as at its admission
+    assert after.get("chain.max_arguments_bytes") == "4096 (project, benchhand.toml)"
+    # FR-054, FR-056: no provider host as at its admission, though the bind made the lamp's while it was held
+    assert _provider_checks(_envelope_of(admitted_call)) == []
+    assert _host_made(client, bound.root) is not None
+    assert _provider_checks(_envelope_of(next_call)) != []
+
+
+def test_binding_snapshot_gives_a_guide_admitted_before_the_bind_the_guidance_of_no_project(
+    tmp_path: Path, clients: list[RootsClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[chain]\nmax_arguments_bytes = 4096\n\n")
+    assert isinstance(open_project(lamp, init=True), Opened)  # a project, at its first stage
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[], [lamp.as_uri()]]))
+
+    admitted_call, bound = _held_while_a_root_binds(client, monkeypatch, "flow.guide")
+    guided = _envelope_of(admitted_call)
+    after = client.call("flow.guide", {})
+
+    assert bound is not None
+    assert [each["tool"] for each in guided["next_actions"]] == ["project.open"]  # no project, as admitted
+    assert "stage" not in guided["payload"], guided["payload"]
+    assert after["payload"].get("stage") == GUIDE_STAGE, after["payload"]
+    assert "project.open" not in [each["tool"] for each in after["next_actions"]]
+
+
+def test_binding_snapshot_warns_on_stderr_of_a_value_the_cross_check_ignored(
+    tmp_path: Path, clients: list[RootsClient], caplog: pytest.LogCaptureFixture
+) -> None:
+    lamp = _with_settings(tmp_path, "lamp", "[chain]\nmax_arguments_bytes = 2097152\n\n")
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[lamp.as_uri()]]))
+
+    client.call("project.open", {})
+
+    logged = [record.getMessage() for record in caplog.records if record.name == "benchhand.server"]
+    assert [message.split(":")[0] for message in logged if OUT_OF_RANGE in message] == [OUT_OF_RANGE]
+
+
+def test_binding_snapshot_logs_nothing_for_a_folder_whose_open_is_refused_after_its_settings_were_read(
+    tmp_path: Path, clients: list[RootsClient], caplog: pytest.LogCaptureFixture
+) -> None:
+    mixed = _mixed(tmp_path, "mixed", "design")
+    settings = mixed / "benchhand.toml"
+    settings.write_text("[chain]\nmax_arguments_bytes = 2097152\n\n" + settings.read_text(encoding="utf-8"))
+    client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+    warms = _warm_ups_started(client)
+
+    refused = client.call("project.open", {"folder": str(mixed)})
+    _warm_ups_returned()
+
+    logged = [record.getMessage() for record in caplog.records if record.name == "benchhand.server"]
+    assert (refused["status"], _codes(refused)) == ("error", ["project.old_layout"])
+    assert client.edge.session.binding() is None
+    assert _host_made(client, mixed) is None  # FR-054: no host made for the refused folder, so none warms
+    assert warms == []
+    assert not [message for message in logged if OUT_OF_RANGE in message]  # nothing bound, so nothing is used

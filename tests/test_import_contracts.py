@@ -38,7 +38,7 @@ PROVIDER_PACKAGE = "The core loads no provider package"
 SHARED_ONLY = "The core takes only the shared modules of benchhand_provider"
 LAYERS = "The packages keep their layers"
 GATE = "The edge reaches a tool body only through the gate"
-JOBS_STORAGE = "The jobs service imports neither storage.layout nor storage.state"
+MIGRATE_GONE = "Nothing imports the deleted record migrate code"
 
 CLEAN = {
     "benchhand/__init__.py": "",
@@ -50,7 +50,6 @@ CLEAN = {
     "benchhand_core/tools/__init__.py": "",
     "benchhand_core/tools/wiring/__init__.py": "",
     "benchhand_core/flow/__init__.py": "",
-    "benchhand_core/jobs/__init__.py": "",
     # The motion contract (M6.9a) names these collision modules, so the scratch workspace has them.
     "benchhand_core/checks/__init__.py": "",
     "benchhand_core/checks/interference.py": "",
@@ -59,25 +58,8 @@ CLEAN = {
     "benchhand_core/kernel/__init__.py": "",
     "benchhand_core/kernel/inspecting.py": "",
     "benchhand_core/kernel/sweep_stage.py": "",
-    "benchhand_core/storage/__init__.py": "",
-    "benchhand_core/storage/layout.py": "",
-    "benchhand_core/storage/state.py": "",
+    # The migrate contract (M5.7 slice (d)) bans a migrate package returned under record/.
     "benchhand_core/record/__init__.py": "",
-    "benchhand_core/record/evidence/__init__.py": "",
-    "benchhand_core/record/impact/__init__.py": "",
-    "benchhand_core/record/migrate/__init__.py": "",
-    # The record store's layers contract (bhn-7fnsg) names its modules, so the scratch workspace has them.
-    "benchhand_core/record/store/__init__.py": "",
-    "benchhand_core/record/store/writing.py": "",
-    "benchhand_core/record/store/transaction.py": "",
-    "benchhand_core/record/store/commit.py": "",
-    "benchhand_core/record/store/reading.py": "",
-    "benchhand_core/record/store/view.py": "",
-    "benchhand_core/record/store/containment.py": "",
-    "benchhand_core/record/store/effects.py": "",
-    "benchhand_core/record/store/validation.py": "",
-    "benchhand_core/record/store/bounds.py": "",
-    "benchhand_core/record/store/vocabulary.py": "",
     "benchhand_core/providers/__init__.py": "",
     "benchhand_core/providers/host.py": (
         "from benchhand_provider import contract, errors, framing\n"
@@ -251,20 +233,41 @@ def test_a_lower_package_that_imports_a_higher_one_breaks_the_layers_contract(
     assert_only_broken(lint_scratch(tmp_path, {module: f"{statement}\n"}), LAYERS)
 
 
-@pytest.mark.parametrize(
-    "statement",
-    [
-        "import benchhand_core.storage.state",
-        "from benchhand_core.storage import layout",
-        "from benchhand_core.storage.state import anything",
-    ],
-)
-def test_a_jobs_module_that_imports_spec_003_s_layout_or_state_breaks_the_jobs_storage_contract(
-    tmp_path: Path, statement: str
-) -> None:
-    result = lint_scratch(tmp_path, {"benchhand_core/jobs/bad.py": f"{statement}\n"})
+THROUGH_OTHER = {"benchhand_core/other.py": "import benchhand_core.record.migrate.service\n"}
 
-    assert_only_broken(result, JOBS_STORAGE)
+
+@pytest.mark.parametrize(
+    ("bad", "extra"),
+    [
+        ("import benchhand_core.record.migrate\n", {}),
+        ("from benchhand_core.record.migrate.service import migrate\n", {}),
+        ("def late():\n    from benchhand_core.record import migrate\n", {}),
+        ("import benchhand_core.other\n", THROUGH_OTHER),
+    ],
+    ids=["package", "module", "inside-a-function", "through-a-core-module"],
+)
+@pytest.mark.parametrize("module", ["benchhand_core/record/profile.py", "benchhand/bad.py"])
+def test_a_module_that_imports_the_deleted_record_migrate_code_breaks_its_contract(
+    tmp_path: Path, module: str, bad: str, extra: dict[str, str]
+) -> None:
+    """M5.7 slice (d): record/migrate/ is gone, and nothing may import a migrate package that came back."""
+    returned = {
+        "benchhand_core/record/migrate/__init__.py": "",
+        "benchhand_core/record/migrate/service.py": "def migrate():\n    pass\n",
+    }
+
+    assert_only_broken(lint_scratch(tmp_path, {**returned, **extra, module: bad}), MIGRATE_GONE)
+
+
+def test_a_returned_migrate_package_that_nothing_imports_keeps_the_contract(tmp_path: Path) -> None:
+    returned = {
+        "benchhand_core/record/migrate/__init__.py": "",
+        "benchhand_core/record/migrate/service.py": "",
+    }
+
+    code, output = lint_scratch(tmp_path, returned)
+
+    assert code == 0, output
 
 
 def lint_ruff(root: Path, relative: str, source: str) -> tuple[int, str]:

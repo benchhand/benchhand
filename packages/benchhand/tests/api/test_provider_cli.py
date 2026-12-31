@@ -785,7 +785,8 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Any:
     built-in folder: the checkout's other built-in manifests aren't read."""
 
     def place(where: World) -> None:
-        (where.project / "design").mkdir(exist_ok=True)
+        where.project.mkdir(parents=True, exist_ok=True)
+        (where.project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
         monkeypatch.chdir(where.project)
         monkeypatch.setattr(builtin_package, "__file__", str(where.root / "builtin" / "__init__.py"))
         real = Host.current
@@ -1537,10 +1538,11 @@ def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusa
     assert code == 2
     assert envelope["findings"][0]["code"] == "infra.provider.manifest_changed"
     assert attempts == []
-    assert sorted(mount_inputs(envelope)) == [
+    assert set(mount_inputs(envelope)) == {
+        (None, "benchhand.toml"),  # the project's own, which marks it (design-v8.7 §1)
         ("user-config", "benchhand.toml"),
         ("user-config", "probe-prov/benchhand-provider.toml"),
-    ]
+    }
     assert envelope["provenance"]["providers"] == []
 
 
@@ -1555,7 +1557,7 @@ def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provid
 
 def record_files(project: Path) -> dict[str, str]:
     """The sha256 of each file of the design record, the sealed output, the releases and the flow state."""
-    zones = ("design", ".benchhand/sealed", "releases", ".benchhand/flow")
+    zones = ("parts", "decisions", "releases", ".benchhand/recovered")
     return {
         path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for zone in zones
@@ -1565,12 +1567,12 @@ def record_files(project: Path) -> dict[str, str]:
 
 
 def fixture_record(project: Path) -> None:
-    """A record with something in each zone: a design document, a sealed version, a release and the flow state."""
+    """A project with something in each zone: a part, a decision, a release and a recovered file."""
     files = {
-        "design/requirements.md": "# Requirements\n\n- R1: the bracket holds 20 kg.\n",
-        ".benchhand/sealed/versions/v1/manifest.json": '{"label": "v1", "files": []}\n',
+        "parts/bracket/part.toml": 'title = "Bracket"\n',
+        "decisions/D-001.md": '+++\nid = "D-001"\n+++\nThe bracket holds 20 kg.\n',
         "releases/A/bracket.step": "ISO-10303-21;\nEND-ISO-10303-21;\n",
-        ".benchhand/flow/state.json": '{"stage": "design"}\n',
+        ".benchhand/recovered/notes.txt": "kept\n",
     }
     for relative, text in files.items():
         (project / relative).parent.mkdir(parents=True, exist_ok=True)

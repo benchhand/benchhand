@@ -10,16 +10,17 @@ reads nothing: the tools' own cases, with a fake kernel behind the link, are ``t
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.kernel import estimate, link
+from benchhand_core.kernel.tools import export_body, inspect_body
 from benchhand_core.middleware import CallContext, ChainSlots, Surface
 from benchhand_core.middleware.step import CallFacts, CallState
 from benchhand_core.providers import InputRoots, ProviderHost
@@ -27,9 +28,10 @@ from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
 from benchhand_core.providers.diagnostics import REQUEST_CANCELLED, provider_failure
 from benchhand_core.providers.discovery import discover
+from benchhand_core.tools import wiring
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
-from api.kernel_support import lamp_arm, mesh_bytes, publish
+from api.kernel_support import JOB, fixed_reader, mesh_bytes
 from api.provider_discovery.support import listed, load, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
@@ -43,11 +45,16 @@ class HostInputs(Inputs):
     providers: ProviderHost | None = None
 
 
+STAGED = {"staged": JOB}
+"""The build job whose files ``kernel_support.fixed_reader`` writes, which a call names by its job id."""
+
+
 @pytest.fixture
 def host(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ProviderHost]:
-    """A host over the lamp-arm project with v1 sealed and the fixture provider, named kernel-build123d, listed."""
-    shutil.move(lamp_arm(tmp_path / "made", tmp_path_factory), tmp_path / "project")
-    publish(tmp_path / "project")
+    """A host over a project folder and the fixture provider, named kernel-build123d, listed. The version a call
+    names is the build job ``fixed_reader`` writes below the project (M5.7 slice (f2) deleted the old layout's
+    staged builds)."""
+    (tmp_path / "project").mkdir()
     write_manifest(
         tmp_path / "user" / "kernel",
         "kernel-build123d",
@@ -80,12 +87,17 @@ def host(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[P
 def call(host: ProviderHost, tmp_path: Path, tool: str, arguments: dict[str, Any]) -> Any:
     root = tmp_path / "project"
     packages = discover(load(tmp_path), builtin_root=tmp_path / "builtin", roots=[tmp_path / "site"]).packages
-    _registry, chain = build_chain(
-        HostInputs(project_root=root, providers=host),
-        defined_flags=SHIPPED_FLAGS,
-        enabled_flags=("kernel-tools",),
-        slots=ChainSlots(providers=host),
-    )
+    versions = fixed_reader(root)
+    over = link.HostLink(host)
+    body = export_body(over, versions) if tool == "model.export" else inspect_body(tool, over, versions)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, tool: lambda _inputs: body}))
+        _registry, chain = build_chain(
+            HostInputs(project_root=root, providers=host),
+            defined_flags=SHIPPED_FLAGS,
+            enabled_flags=("kernel-tools",),
+            slots=ChainSlots(providers=host),
+        )
     context = CallContext(
         project_root=root,
         session_id="session",
@@ -102,7 +114,7 @@ def call(host: ProviderHost, tmp_path: Path, tool: str, arguments: dict[str, Any
 def test_model_measure_reaches_the_kernel_provider_the_host_lists_and_gives_its_value(
     host: ProviderHost, tmp_path: Path
 ) -> None:
-    arguments = {"version": "v1", "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+    arguments = {"version": STAGED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
 
     result = call(host, tmp_path, "model.measure", arguments)
 
@@ -116,11 +128,11 @@ def test_model_export_keeps_the_provider_s_verified_files_under_the_versions_exp
     host: ProviderHost, tmp_path: Path
 ) -> None:
     result = call(
-        host, tmp_path, "model.export", {"version": "v1", "parts": ["LMP-0001"], "formats": ["stl", "3mf"]}
+        host, tmp_path, "model.export", {"version": STAGED, "parts": ["LMP-0001"], "formats": ["stl", "3mf"]}
     )
 
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
-    folder = tmp_path / "project" / ".benchhand" / "exports" / "v1"
+    folder = tmp_path / "project" / ".benchhand" / "exports" / JOB
     assert sorted(path.name for path in folder.iterdir()) == ["LMP-0001.3mf", "LMP-0001.stl"]
     assert (folder / "LMP-0001.stl").read_bytes() == mesh_bytes("stl", "stl of LMP-0001")
     assert (folder / "LMP-0001.3mf").read_bytes() == mesh_bytes("3mf", "3mf of LMP-0001")
@@ -134,7 +146,7 @@ def test_a_provider_still_working_when_the_calls_budget_ends_is_cancelled_and_th
     until they are cancelled; with the budget cut to 2 s the link cancels them and the call ends in an error."""
     monkeypatch.setattr(estimate, "LONG_CALL_S", 2.0)
 
-    result = call(host, tmp_path, "model.mass_props", {"version": "v1", "parts": ["LMP-0001"]})
+    result = call(host, tmp_path, "model.mass_props", {"version": STAGED, "parts": ["LMP-0001"]})
 
     assert result.status is EnvelopeStatus.error
     assert [(finding.code, finding.message) for finding in result.findings] == [
@@ -146,8 +158,7 @@ def test_a_provider_still_working_when_the_calls_budget_ends_is_cancelled_and_th
 def test_a_host_with_no_kernel_provider_ends_the_call_in_an_error_with_the_missing_hook(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
-    shutil.move(lamp_arm(tmp_path / "made", tmp_path_factory), tmp_path / "project")
-    publish(tmp_path / "project")
+    (tmp_path / "project").mkdir()
     (tmp_path / "site").mkdir()
     (tmp_path / "builtin").mkdir()
     (tmp_path / "user").mkdir()
@@ -165,7 +176,7 @@ def test_a_host_with_no_kernel_provider_ends_the_call_in_an_error_with_the_missi
         input_roots=roots,
     )
     try:
-        arguments = {"version": "v1", "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+        arguments = {"version": STAGED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
         result = call(host, tmp_path, "model.measure", arguments)
     finally:
         host.close()

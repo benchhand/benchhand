@@ -10,10 +10,16 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
+import release_eval.round as round_module
+from release_eval.agent_tasks import MISSING_TASK, PORTING_BEAD, REQUIRED_TASKS, TASKS_FOLDER, load_tasks
+from release_eval.budget import BudgetCounter, UncoveredCellError
 from release_eval.cli import main
+from release_eval.coverage import RETIRED_TARGETS, not_covered, uncovered
 from release_eval.findings import build_findings, findings_document, read_drafts
 from release_eval.report import (
     CONDITIONS,
@@ -25,6 +31,7 @@ from release_eval.report import (
     write_report,
 )
 from release_eval.results import result_line
+from release_eval.round import CHECKOUT, write_plan
 from round_support import CELLS, FUZZ_CASE, SCOPE, SIMPLE_CASE, Round, a_failure
 
 
@@ -33,10 +40,61 @@ def statuses(report: object) -> dict[str, str]:
 
 
 def test_a_round_with_every_condition_held_is_clean(tmp_path: Path) -> None:
-    report = build_report(Round(tmp_path).write().folder)
+    """Once no required agent task waits on its port, a round with every condition held is clean."""
+    report = build_report(Round(tmp_path).write().folder, porting={})
 
     assert report.verdict.state == "clean"
     assert dict(report.verdict.conditions) == dict.fromkeys(CONDITIONS, True)
+
+
+def test_a_round_with_a_required_agent_task_unported_names_it_and_is_never_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task a release requires that has no v8 port yet: a frozen round with every other case passing, and with a
+    line that claims a pass for it, names it required but not covered and isn't clean. A01, A03, A09 and A11 are
+    ported (bhn-nti2s), so the same round with none waiting is clean."""
+    porting = {"A98": "waits on its port"}
+    runnable = dict.fromkeys((task.id for task in load_tasks()), "pass")
+    fixture = Round(tmp_path, agents={**runnable, "A98": "pass"}).write()
+    write_plan(fixture.folder, CHECKOUT)
+    ported = build_report(fixture.folder)
+    monkeypatch.setattr(round_module, "PORTING_TASKS", porting)
+    write_plan(fixture.folder, CHECKOUT)
+
+    report = build_report(fixture.folder, porting=porting)
+
+    assert not any(case.status == "not-covered" for case in ported.cases)
+    assert {"A01", "A03", "A09", "A11"} <= {case.id for case in ported.cases if case.status == "pass"}
+    uncovered = {case.id: case.status for case in report.cases if case.status == "not-covered"}
+    assert uncovered == {"A98": "not-covered"}
+    assert report.verdict.state == "not-clean"
+    assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
+    body = dict(report.sections)["Plan"]
+    assert f"- Agent task A98 required but not covered (porting: {PORTING_BEAD}): " in body
+
+
+def test_a_round_on_a_harness_that_predates_a_required_task_names_each_gap_and_is_never_clean(
+    tmp_path: Path,
+) -> None:
+    """A round frozen against the harness before A01, A03, A09 and A11 were ported (5f6987cdd holds only A06, A07
+    and A13), with every other case passing and lines that claim a pass for the four: each of the four is required
+    but not covered, by name, and the round isn't clean."""
+    harness = tmp_path / "harness"
+    tasks = harness / TASKS_FOLDER.relative_to(CHECKOUT)
+    tasks.mkdir(parents=True)
+    for task in ("A06", "A07", "A13"):
+        shutil.copy(TASKS_FOLDER / f"{task}.yaml", tasks)
+    fixture = Round(tmp_path / "rounds", agents=dict.fromkeys(REQUIRED_TASKS, "pass")).write()
+    write_plan(fixture.folder, harness)
+
+    report = build_report(fixture.folder, porting={})
+
+    uncovered = sorted(case.id for case in report.cases if case.status == "not-covered")
+    assert uncovered == ["A01", "A03", "A09", "A11"]
+    assert report.verdict.state == "not-clean"
+    assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
+    body = dict(report.sections)["Plan"]
+    assert all(f"- Agent task {task} required but not covered: {MISSING_TASK}" in body for task in uncovered)
 
 
 def test_a_result_with_another_manifest_digest_is_rejected_and_its_case_stays_unrun(tmp_path: Path) -> None:
@@ -101,6 +159,61 @@ def test_not_built_stands_only_outside_the_scope_with_its_phase(
     fixture.append("fuzz/results.jsonl", result_line(fixture.digest(), result))
 
     assert statuses(build_report(fixture.folder))["ui-1"] == expected
+
+
+RETIRED_CASE = "tests/fuzz/test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project[flow.advance]"
+
+
+def test_a_retired_cell_s_case_is_reported_retired_and_never_as_unrun(tmp_path: Path) -> None:
+    case = RETIRED_CASE
+    assert "F8/flow.advance/two_session" in uncovered()
+    fixture = Round(tmp_path).write()
+    fixture.append("fuzz/plan.jsonl", json.dumps({"case": case, "kind": "fuzz"}))
+    fixture.append(
+        "fuzz/results.jsonl",
+        result_line(fixture.digest(), {"case": case, "kind": "fuzz", "status": "retired"}),
+    )
+
+    report = build_report(fixture.folder)
+
+    assert statuses(report)[case] == "retired"
+    body = dict(report.sections)["Results by suite"]
+    assert f"- retired: {case}" in body
+    assert f"- unrun: {case}" not in body
+
+
+def test_a_retired_line_of_a_required_simple_case_is_unrun_and_blocks_the_verdict(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path, simple={SIMPLE_CASE: "retired"}).write().folder)
+
+    assert statuses(report)[SIMPLE_CASE] == "unrun"
+    assert report.verdict.conditions["suites_ran"] is False
+    assert report.verdict.state != "clean"
+
+
+@pytest.mark.parametrize(
+    ("kind", "case"),
+    [
+        ("simple", RETIRED_CASE),
+        ("fuzz", FUZZ_CASE),
+        (
+            "fuzz",
+            "tests/fuzz/test_f08_concurrent_edits.py::test_f08_interleaving_cell[record.edit]",
+        ),  # credited
+        ("fuzz", "tests/fuzz/test_f08_concurrent_edits.py::test_f08_two_sessions_on_one_project"),
+        ("fuzz", "tests/fuzz/test_other.py::test_f08_two_sessions_on_one_project[flow.advance]"),
+    ],
+)
+def test_a_retired_line_names_a_retired_cell_of_its_own_suite_or_reads_unrun(
+    tmp_path: Path, kind: str, case: str
+) -> None:
+    fixture = Round(tmp_path).write()
+    fixture.append(f"{kind}/plan.jsonl", json.dumps({"case": case, "kind": kind}))
+    fixture.append(
+        f"{kind}/results.jsonl",
+        result_line(fixture.digest(), {"case": case, "kind": kind, "status": "retired"}),
+    )
+
+    assert statuses(build_report(fixture.folder))[case] == "unrun"
 
 
 def test_a_capability_the_candidate_lacks_or_ships_disabled_fails_its_case(tmp_path: Path) -> None:
@@ -230,7 +343,7 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         ],
         digest,
     )
-    fixture.lines("agent-plan/plan.jsonl", [{"case": "A01", "kind": "agent"}], None)
+    fixture.lines("agent-plan/plan.jsonl", [{"case": "A06", "kind": "agent"}], None)
     failure = a_failure(
         oracle="O2", exception_type=None, finding_code="timeout", case_id="F1[b]", target="F1"
     )
@@ -243,7 +356,7 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         "F1[a]": "pass",
         "F1[b]": "incomplete",
         "F1[c]": "unrun",
-        "A01": "unrun",
+        "A06": "unrun",
         FUZZ_CASE: "unrun",
     }
     assert report.verdict.state == "incomplete"
@@ -515,6 +628,93 @@ def test_a_budget_report_that_differs_from_the_frozen_cells_fails_the_budgets(
     assert report.verdict.conditions["fuzz_budgets"] is False
 
 
+@pytest.mark.parametrize("planned", [True, False], ids=["planned", "outside the plan"])
+def test_a_retired_cell_is_not_covered_whatever_its_budget_line_says(tmp_path: Path, planned: bool) -> None:
+    """A cell whose check reaches no kept tool (``coverage.uncovered``) never counts: a spent line of an old
+    harness for it is named not covered, in the plan or outside it."""
+    retired = "F7/no_repository/project"
+    cells = {**CELLS, retired: spent_cell(1)}
+    fixture = Round(tmp_path, budget=cells)
+    if planned:
+        fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert retired in uncovered()
+    assert f"{retired}: not covered: {uncovered()[retired]}" in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+
+
+def test_the_report_names_every_retired_cell_not_covered(tmp_path: Path) -> None:
+    report = build_report(Round(tmp_path).write().folder)
+
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert all(f"- Not covered: {name}: " in body for name in uncovered())
+    assert "- Not covered: F6/truncate/version" not in body
+
+
+def test_a_retired_cell_with_a_budget_line_shows_as_not_covered_and_never_as_a_counted_row(
+    tmp_path: Path,
+) -> None:
+    retired = "F7/no_repository/project"
+    report = build_report(Round(tmp_path, budget={**CELLS, retired: spent_cell(1)}).write().folder)
+
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert f"- Not covered: {retired}: {uncovered()[retired]}" in body
+    assert f"- {retired}: " not in body
+    assert "- F1/cell: 1000 of 1000 counted, 0 unspent, 0 incomplete, 0 failed" in body
+
+
+@pytest.mark.parametrize("planned", [True, False], ids=["planned", "outside the plan"])
+def test_a_cell_of_a_retired_target_is_not_covered_whatever_its_budget_line_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: bool
+) -> None:
+    """A spent line of an old harness for any cell of a retired target is named not covered, in the plan or outside
+    it, and fails the budgets. No target is retired now, so the test retires one."""
+    monkeypatch.setitem(RETIRED_TARGETS, "F11", "its cells went with a tool")
+    retired = "F11/old"
+    cells = {**CELLS, retired: spent_cell(1)}
+    fixture = Round(tmp_path, budget=cells)
+    if planned:
+        fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+
+    report = build_report(fixture.write().folder)
+
+    assert f"{retired}: not covered: {not_covered(retired)}" in report.evidence.budget_problems()
+    assert report.verdict.conditions["fuzz_budgets"] is False
+    body = dict(report.sections)["Fuzz budgets spent"]
+    assert "- Retired target, not covered: F11: its cells went with a tool" in body
+    assert f"- {retired}: " not in body
+
+
+def test_a_retired_target_s_cell_gets_no_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(RETIRED_TARGETS, "F11", "its cells went with a tool")
+
+    with pytest.raises(UncoveredCellError, match="is retired"):
+        BudgetCounter().cell("F11/old", 25)
+
+
+@pytest.mark.parametrize("target", ["F2", "F3"])
+def test_f2_and_f3_are_required_targets_whose_cells_get_a_budget(tmp_path: Path, target: str) -> None:
+    """The release round's budget report names the examples each of their cells ran: a round that spent them is
+    clean, and a frozen plan without a cell of either target fails the budgets."""
+    assert target in REQUIRED_FUZZ_TARGETS
+    assert RETIRED_TARGETS == {}
+    assert BudgetCounter().cell(f"{target}/part", 25).budget == 25
+    assert report_problems(tmp_path / "clean", CELLS) == []
+
+    cells = {name: cell for name, cell in CELLS.items() if not name.startswith(f"{target}/")}
+
+    assert f"{target}: no cell in the frozen plan" in report_problems(tmp_path / "missing", cells)
+
+
+def report_problems(folder: Path, cells: dict[str, Any]) -> list[str]:
+    folder.mkdir()
+    fixture = Round(folder, budget=cells)
+    fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+    return build_report(fixture.write().folder).evidence.budget_problems()
+
+
 def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:
     report = build_report(Round(tmp_path, frozen=None).write().folder)
 
@@ -701,7 +901,7 @@ def test_a_p2_closed_without_its_regression_test_keeps_blocking(tmp_path: Path) 
 def test_a_p2_closed_with_its_regression_test_no_longer_blocks(tmp_path: Path) -> None:
     earlier = an_earlier_round(tmp_path, "P2", status="closed", regression_test="tests/x.py::test_y")
 
-    report = build_report(Round(tmp_path).write().folder, [earlier.folder])
+    report = build_report(Round(tmp_path).write().folder, [earlier.folder], porting={})
 
     assert report.findings == []
     assert report.verdict.state == "clean"

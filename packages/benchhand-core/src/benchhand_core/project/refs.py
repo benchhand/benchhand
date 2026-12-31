@@ -27,20 +27,27 @@
 - **Tag objects** (:func:`write_tag`): the annotated tag object is written to the object database, with no ref, so
   a create of ``refs/tags/<name>`` after B1 publishes it. A tag object past the cap its reader reads, its tagger
   line included, is never written, so a save refuses a tag its reader would ignore.
+- **libgit2's own failures.** pygit2 raises a write libgit2 fails in the OS, such as a folder or lock file it can't
+  make or a full disk, as an ``OSError`` with no errno, and any other generic failure, such as a ``packed-refs`` it
+  can't parse when a ref's delete rewrites it, as ``GitError``. Each native write here, and each one a caller runs in
+  :func:`native_write`, raises that ``GitError`` as :class:`GitWriteError`, an ``OSError``, so a caller that maps a
+  failed write to its outcome maps both. A refusal libgit2 types, such as a ref that is there
+  (``AlreadyExistsError``) or one that moved (:class:`RefMovedError`), keeps its own type.
 
 The helpers write refs in git's common dir only: ``refs/heads``, ``refs/tags`` and ``refs/benchhand``. A per-worktree
 ref (``refs/worktree/``, ``refs/bisect/``, ``refs/rewritten/``) and a pseudo-ref such as ``HEAD`` are refused."""
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import re
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import pygit2
 from pygit2.enums import ObjectType
@@ -57,7 +64,9 @@ __all__ = [
     "REF_ROOT",
     "TAG_MESSAGE_CAP",
     "TAG_OBJECT_CAP",
+    "RELEASE_TAG_MESSAGE_CAP",
     "WORKTREE_REF_KINDS",
+    "GitWriteError",
     "RefMovedError",
     "RefSyncError",
     "TagTooLarge",
@@ -65,10 +74,14 @@ __all__ = [
     "WorktreeState",
     "create_ref",
     "delete_ref",
+    "native_write",
     "sync_deleted",
     "sync_objects",
     "sync_ref",
+    "tombstone_ref",
+    "tombstone_refs",
     "update_ref",
+    "write_release_tag",
     "write_tag",
 ]
 
@@ -89,6 +102,9 @@ TAG_MESSAGE_CAP = 64 * 1024
 """Bytes of a tag object's message read, and written; a version tag's message holds four short fields."""
 TAG_OBJECT_CAP = TAG_MESSAGE_CAP + 4 * 1024
 """Bytes of a whole tag object read, and written: its message and its own lines (object, type, tag, tagger)."""
+RELEASE_TAG_MESSAGE_CAP = 64 * 1024 * 1024
+"""Bytes of a release tag object's message read, and written: it holds the approval with every payload entry and
+waiver (design-v8.7 §5 Release, step 4; bead bhn-hdcaj.6)."""
 
 
 class WorktreeRef(str):
@@ -140,6 +156,16 @@ def worktree_states(project_id: str) -> str:
     return f"{REF_ROOT}{project_id}/wt/"
 
 
+def tombstone_refs(project_id: str) -> str:
+    """``<P>/deleted/``: the folder of refs that holds the project's tombstones (design-v8.7 §3)."""
+    return f"{REF_ROOT}{project_id}/deleted/"
+
+
+def tombstone_ref(project_id: str, tag_object: pygit2.Oid | str) -> str:
+    """``<P>/deleted/<tag-object-oid>``: the tombstone of the version whose tag named ``tag_object``."""
+    return f"{tombstone_refs(project_id)}{tag_object}"
+
+
 class RefMovedError(Exception):
     """A matching update or delete was refused: the ref no longer names the target the caller read. Nothing was
     written."""
@@ -159,6 +185,34 @@ class RefSyncError(OSError):
         super().__init__(error.errno, f"the sync after the write of {ref} failed: {error.strerror or error}")
         self.ref = ref
         self.published = published
+
+
+class GitWriteError(OSError):
+    """libgit2 failed the write of ``what`` with a generic error that isn't the OS's, which pygit2 raises as
+    ``GitError``, such as a ``packed-refs`` it can't parse. Raised as an ``OSError`` with no errno, as pygit2 raises
+    the OS's own, so a write's caller maps it as it maps any other failed write."""
+
+    def __init__(self, what: str, failed: pygit2.GitError) -> None:
+        super().__init__(f"git couldn't write {what}: {failed}")
+        self.what = what
+
+
+def _raise_native(what: str, failed: pygit2.GitError) -> NoReturn:
+    """Raise ``failed`` as a :class:`GitWriteError` when it is libgit2's generic error, else as it is: a refusal
+    libgit2 types, such as ``AlreadyExistsError``, keeps its type and its outcome."""
+    if type(failed) is pygit2.GitError:
+        raise GitWriteError(what, failed) from failed
+    raise failed
+
+
+@contextlib.contextmanager
+def native_write(what: str) -> Iterator[None]:
+    """Run the block's libgit2 write of ``what``, such as ``Repository.create_blob``, raising its generic failure as
+    a :class:`GitWriteError`."""
+    try:
+        yield
+    except pygit2.GitError as failed:
+        _raise_native(what, failed)
 
 
 def sync_objects(store: Store, oids: Iterable[pygit2.Oid]) -> None:
@@ -185,7 +239,8 @@ def create_ref(
     path = _loose_path(name)
     sync_objects(store, [target, *written])
     folders = _folders_to_sync(store.common_dir, path)
-    store.repo.references.create(name, target, force=False)
+    with native_write(name):
+        store.repo.references.create(name, target, force=False)
     fault_point("ref.created")  # the ref is in place and B2 hasn't run: a kill test's point
     _sync_written(store, name, path, folders, published=publishes)
 
@@ -209,7 +264,7 @@ def update_ref(
     except pygit2.GitError as refused:
         if _MOVED in str(refused):
             raise RefMovedError(name, old, _target(store, name)) from refused
-        raise
+        _raise_native(name, refused)
     _sync_written(store, name, path, folders, published=False)
 
 
@@ -223,7 +278,7 @@ def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
     except pygit2.GitError as refused:
         if _MOVED in str(refused):
             raise RefMovedError(name, old, _target(store, name)) from refused
-        raise
+        _raise_native(name, refused)
     sync_deleted(store, name)
 
 
@@ -313,16 +368,33 @@ def write_tag(
     tagger whose name or email holds ``<``, ``>`` or a line break, raise ``ValueError``; a whole tag object past
     :data:`TAG_OBJECT_CAP`, its tagger line included, or a message past :data:`TAG_MESSAGE_CAP`, raises
     :class:`TagTooLarge`, and nothing is written."""
+    return _write_tag(store, (name, target), tagger, message, TAG_MESSAGE_CAP)
+
+
+def write_release_tag(
+    store: Store, *, name: str, target: pygit2.Oid, tagger: pygit2.Signature, message: str
+) -> pygit2.Oid:
+    """:func:`write_tag` of a release tag object, whose message may hold up to :data:`RELEASE_TAG_MESSAGE_CAP`,
+    because it carries the approval with every payload entry and waiver (design-v8.7 §5 Release, step 4)."""
+    return _write_tag(store, (name, target), tagger, message, RELEASE_TAG_MESSAGE_CAP)
+
+
+def _write_tag(
+    store: Store, of: tuple[str, pygit2.Oid], tagger: pygit2.Signature, message: str, message_cap: int
+) -> pygit2.Oid:
+    name, target = of
     if not pygit2.reference_is_valid_name(f"refs/tags/{name}"):
         raise ValueError(f"{name!r} is no valid tag name")
     kind = store.repo[target].type_str
     body = message if message.endswith("\n") else f"{message}\n"
     data = f"object {target}\ntype {kind}\ntag {name}\ntagger {_signature_line(tagger)}\n\n{body}".encode()
-    if len(body.encode()) > TAG_MESSAGE_CAP:
-        raise TagTooLarge("tag message", len(body.encode()), TAG_MESSAGE_CAP)
-    if len(data) > TAG_OBJECT_CAP:
-        raise TagTooLarge("tag object", len(data), TAG_OBJECT_CAP)
-    return store.repo.odb.write(ObjectType.TAG, data)
+    if len(body.encode()) > message_cap:
+        raise TagTooLarge("tag message", len(body.encode()), message_cap)
+    object_cap = message_cap + (TAG_OBJECT_CAP - TAG_MESSAGE_CAP)
+    if len(data) > object_cap:
+        raise TagTooLarge("tag object", len(data), object_cap)
+    with native_write(f"the tag object {name}"):
+        return store.repo.odb.write(ObjectType.TAG, data)
 
 
 class TagTooLarge(ValueError):

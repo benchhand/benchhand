@@ -1,27 +1,18 @@
 {
+  "version": "0.6.0",
+  "build_commit": "6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c6c",
   "requirements": [
     {
       "id": "REQ-001",
-      "text": "The latch holds the lid shut against a 20 N lid spring.",
-      "priority": "must",
-      "verification": {
-        "method": "T"
-      }
-    },
-    {
-      "id": "REQ-002",
-      "text": "The latch opens with one hand.",
-      "priority": "must",
-      "verification": {
-        "method": "D"
-      }
-    },
-    {
-      "id": "REQ-003",
-      "text": "The latch needs no tool to fit.",
-      "priority": "should",
-      "verification": {
-        "method": "I"
+      "requirement": {
+        "text": "The latch holds the cover shut",
+        "priority": "must"
+      },
+      "pairs": [],
+      "outcome": {
+        "credit": "unknown",
+        "reason": "requirement.not_evaluated",
+        "message": "requirements_met has not evaluated REQ-001 for this build"
       }
     }
   ]

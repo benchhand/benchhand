@@ -8,13 +8,15 @@ a tree. No kernel is installed or needed."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import struct
+from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_kernel import assembly_glb, glb, placement
+from benchhand_kernel import assemble, assembly_glb, glb, placement
 
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
@@ -145,7 +147,7 @@ def test_a_byte_stride_under_the_element_width_is_refused_though_the_overlapping
         "key": "product",
         "label": "one",
         "hidden": False,
-        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
     }
 
     with pytest.raises(
@@ -217,8 +219,13 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
         "label": "twice",
         "hidden": False,
         "children": [
-            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY},
-            {"occurrence": "two", "pn": "LMP-0001", "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]]},
+            {"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"},
+            {
+                "occurrence": "two",
+                "pn": "LMP-0001",
+                "placement": [*IDENTITY[:3], 10.0, *IDENTITY[4:]],
+                "role": "existing",
+            },
         ],
     }
 
@@ -235,6 +242,63 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
     assert [each.get("mesh") for each in document["nodes"] if "mesh" in each] == [0, 0]
     assert "matrix" not in document["nodes"][1]
     assert document["nodes"][3]["matrix"][12] == 0.01
+    assert [each["extras"]["benchhand"] for each in document["nodes"] if "mesh" not in each] == [
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "one", "role": "make", "hidden": False},
+        {"kind": "occurrence", "pn": "LMP-0001", "occurrence": "two", "role": "existing", "hidden": False},
+        {"kind": "group", "key": "product", "hidden": False},
+    ]
+
+
+def test_a_leaf_with_no_role_is_refused_rather_than_given_a_mark_the_viewer_cant_read() -> None:
+    root = {
+        "key": "product",
+        "label": "twice",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+    }
+
+    with pytest.raises(glb.GlbError, match="occurrence node's mark is refused: role"):
+        assembly_glb.assemble_glb(root, {"LMP-0001": part_glb()})
+
+
+def test_a_mark_a_part_glb_carries_never_reaches_the_assembly_and_its_other_extras_do() -> None:
+    """``extras.benchhand`` is the assembly writer's alone (PR #1443 review r1): a part GLB whose node carries an
+    occurrence mark, as a part GLB copied from another assembly would, gives an assembly whose only occurrence mark
+    is the leaf's own, so no viewer reads a phantom occurrence inside it."""
+    document, binary = part_glb()
+    stale = {"kind": "occurrence", "pn": "LMP-0002", "occurrence": "ghost", "role": "buy", "hidden": False}
+    document["nodes"][0]["extras"] = {"benchhand": stale, "note": "kept"}
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
+    }
+
+    merged, _ = glb.unpack(assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)}))
+
+    marks = [each["extras"]["benchhand"] for each in merged["nodes"] if "benchhand" in each.get("extras", {})]
+    assert [each["kind"] for each in marks] == ["occurrence", "group"]
+    assert marks[0]["occurrence"] == "one"
+    assert [each.get("extras") for each in merged["nodes"] if "mesh" in each] == [{"note": "kept"}]
+
+
+def test_a_mark_on_a_part_glb_s_mesh_never_reaches_the_assembly_and_its_other_extras_do() -> None:
+    """A viewer copies a mesh's extras to its object as it does a node's (PR #1443 review r2), so a part GLB whose
+    mesh carries an occurrence mark gives an assembly whose meshes carry none, and keep every other key."""
+    document, binary = part_glb()
+    stale = {"kind": "occurrence", "pn": "LMP-0002", "occurrence": "ghost", "role": "buy", "hidden": False}
+    document["meshes"][0]["extras"] = {"benchhand": stale, "note": "kept"}
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"}],
+    }
+
+    merged, _ = glb.unpack(assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)}))
+
+    assert [each.get("extras") for each in merged["meshes"]] == [{"note": "kept"}]
 
 
 def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:
@@ -250,3 +314,90 @@ def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:
         {"name": "bare", "extras": {"benchhand": {"kind": "group", "key": "product", "hidden": False}}}
     ]
     glb.check_nodes(document, 0)
+
+
+# Joint frames (design-v8.8 M6.3b)
+
+QUARTER_ABOUT_Z_AT_10 = [0.0, -1.0, 0.0, 10.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+HINGE = {
+    "joint": "j-001",
+    "type": "revolute",
+    "parent": "base",
+    "child": "arm",
+    "axis": [1.0, 0.0, 0.0],
+    "origin": [5.0, 0.0, 0.0],
+    "nominal": 0.0,
+    "range": [-45.0, 90.0],
+}
+CAP = {**HINGE, "joint": "j-002", "type": "fixed", "parent": "arm", "child": "cap", "origin": [0.0, 0.0, 0.0]}
+
+
+def _jointed() -> dict[str, Any]:
+    return {
+        "key": "scene",
+        "label": "hinge",
+        "hidden": False,
+        "children": [
+            {"occurrence": "base", "pn": "LMP-0001", "placement": QUARTER_ABOUT_Z_AT_10, "role": "make"},
+            {"occurrence": "arm", "pn": "LMP-0001", "placement": IDENTITY, "role": "make"},
+            {"occurrence": "cap", "pn": "LMP-0001", "placement": IDENTITY, "role": "buy"},
+        ],
+    }
+
+
+def test_the_scene_s_joints_become_frames_at_their_origins_under_a_hidden_joints_group() -> None:
+    document, binary = glb.unpack(
+        assembly_glb.assemble_glb(_jointed(), {"LMP-0001": part_glb()}, [HINGE, CAP])
+    )
+
+    glb.check_nodes(document, len(binary))
+    nodes = document["nodes"]
+    top = nodes[document["scenes"][0]["nodes"][0]]
+    group = nodes[top["children"][-1]]
+    assert (group["name"], group["extras"]["benchhand"]) == (
+        "[Joints]",
+        {"kind": "group", "key": "joints", "hidden": True},
+    )
+    hinge, cap = (nodes[each] for each in group["children"])
+    assert (hinge["name"], cap["name"]) == ("j-001 (revolute, -45 to 90 deg)", "j-002 (fixed)")
+    assert hinge["extras"]["benchhand"] == {"kind": "joint", **HINGE, "hidden": True}
+    assert cap["extras"]["benchhand"] == {"kind": "joint", **CAP, "hidden": True}
+    # the origin (5, 0, 0) of the base, turned a quarter about Z and moved 10 along X: (10, 5, 0) mm
+    assert hinge["matrix"][12:15] == [0.01, 0.0, -0.005]
+    assert hinge["matrix"][:3] == [0.0, 0.0, -1.0]
+    assert "matrix" not in cap
+    assert not {"mesh", "children"} & (set(hinge) | set(cap))
+
+
+def test_a_joint_whose_parent_is_no_leaf_of_the_tree_is_refused() -> None:
+    with pytest.raises(glb.GlbError, match="the parent of joint j-001, lid, is no leaf of the scene"):
+        assembly_glb.assemble_glb(_jointed(), {"LMP-0001": part_glb()}, [{**HINGE, "parent": "lid"}])
+
+
+@pytest.mark.parametrize(
+    ("joints", "message"),
+    [
+        (
+            [{**HINGE, "child": "arm/ring"}],
+            "the child of joint j-001, arm/ring, is no leaf of the scene of hinge",
+        ),
+        ([HINGE, HINGE], "a joint of hinge is given twice"),
+    ],
+    ids=["child-not-a-leaf", "twice"],
+)
+def test_the_assemble_stage_refuses_a_joint_it_cant_frame_before_it_reads_any_geometry(
+    tmp_path: Path, joints: list[dict[str, Any]], message: str
+) -> None:
+    job = {
+        "trees": [{"model": "hinge", "product": _jointed(), "scene": _jointed(), "joints": joints}],
+        "geometry": [{"pn": "LMP-0001", "step": {"path": "/nowhere.step"}, "glb": {"path": "/nowhere.glb"}}],
+        "outputs": [{"model": "hinge"}],
+    }
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+
+    result = assemble.assemble_models(
+        {"file": str(tmp_path / "job.json"), "result": str(tmp_path / "out.json")}
+    )
+
+    assert result["error"] == {"code": "kernel.tree_refused", "message": message}
+    assert not (tmp_path / "out.json").exists()

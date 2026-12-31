@@ -37,6 +37,7 @@ writes nothing."""
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -47,11 +48,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
+import tomlkit
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.harness.install_schema import Change
 
-from benchhand_core.harness.hosts import SERVER_KEY, SERVERS_KEY, remote_keys
+from benchhand_core.harness.hosts import SERVER_KEY
+from benchhand_core.harness.shapes import DEFAULT_SHAPE, Shape
 from benchhand_core.storage.atomic import PublishedSyncError, make_dirs, write_atomic, write_new
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -136,7 +139,7 @@ def parse_strict(text: str) -> Any:
 
 
 def _fix(label: str) -> str:
-    return f"Fix {label} so it is one JSON object, or move it aside, then run benchhand install again."
+    return f"Fix {label} so it is one JSON object (one TOML table for Codex), or move it aside, then run benchhand install again."
 
 
 def read_file(path: Path, label: str, *, links: bool) -> bytes | None:
@@ -170,67 +173,158 @@ def _unreadable(label: str, message: str) -> Refused:
     return refusal(CONFIG_UNREADABLE, label, message, _fix(label))
 
 
-def read_document(path: Path, label: str, *, links: bool = False) -> tuple[bytes | None, dict[str, Any]]:
-    """The bytes of ``path`` and the JSON object they hold, or ``(None, {})`` for a file that isn't there. A link,
-    unless ``links``, a file that isn't regular text, is over ``MAX_BYTES``, isn't strict JSON this round trip
-    keeps exactly (``parse_strict``) or isn't an object is refused, naming ``label``."""
+def read_document(
+    path: Path, label: str, *, links: bool = False, toml: bool = False
+) -> tuple[bytes | None, dict[str, Any]]:
+    """The bytes of ``path`` and the JSON object they hold (the TOML table with ``toml``, a ``tomlkit`` document that
+    writes itself back byte for byte), or ``(None, {})`` for a file that isn't there. A link, unless ``links``, a file
+    that isn't regular text, is over ``MAX_BYTES``, isn't strict JSON this round trip keeps exactly
+    (``parse_strict``) or valid TOML, or isn't an object is refused, naming ``label``."""
     data = read_file(path, label, links=links)
     if data is None:
         return None, {}
     try:
-        document = parse_strict(data.decode("utf-8"))
+        text = data.decode("utf-8")
+        document = tomlkit.parse(text) if toml else parse_strict(text)
     except _Inexact as error:
         raise _unreadable(
             label, f"{label} can't be kept exactly: {error}, so nothing was written."
         ) from error
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
-        raise _unreadable(label, f"{label} isn't valid JSON, so nothing was written.") from error
+        kind = "TOML" if toml else "JSON"
+        raise _unreadable(label, f"{label} isn't valid {kind}, so nothing was written.") from error
     if not isinstance(document, dict):
-        raise _unreadable(label, f"{label} isn't a JSON object, so nothing was written.")
+        raise _unreadable(
+            label, f"{label} isn't a {'TOML table' if toml else 'JSON object'}, so nothing was written."
+        )
     return data, document
 
 
 @dataclass(frozen=True)
 class Merge:
-    """What an install does to a document: the document after it, the change, the entry it replaced and the keys
-    of that entry it removed (``hosts.REMOTE_KEYS``)."""
+    """What an install does to a document: the document after it, the change, the entry it replaced, the keys of that
+    entry it removed (``Shape.removed``) and the entry the document holds after it."""
 
     document: dict[str, Any]
     change: Change
     previous: dict[str, Any] | None
     removed: tuple[str, ...] = field(default=())
+    entry: dict[str, Any] = field(default_factory=dict)
 
 
-def merged(document: dict[str, Any], entry: dict[str, object], label: str) -> Merge:
-    """``document`` with ``entry``'s ``command`` and ``args`` set on the ``benchhand`` server, and its remote keys
-    removed. The entry's other keys, the other servers and the other keys stay. A ``mcpServers`` or ``benchhand``
-    that is there and isn't an object, ``null`` included, is refused."""
-    fix = f"Make {SERVERS_KEY} and {SERVER_KEY} in {label} objects, or move the file aside, then run benchhand install again."
-    servers = document.get(SERVERS_KEY, _ABSENT)
-    if servers is _ABSENT:
-        servers = {}
-    elif not isinstance(servers, dict):
-        raise refusal(CONFIG_UNREADABLE, label, f"{SERVERS_KEY} in {label} isn't an object.", fix)
-    existing = servers.get(SERVER_KEY, _ABSENT)
-    if existing is _ABSENT:
-        existing = None
-    elif not isinstance(existing, dict):
+def _plain(value: Any) -> Any:
+    """``value`` as plain data that later edits of the document don't reach: a ``tomlkit`` item unwrapped."""
+    return value.unwrap() if hasattr(value, "unwrap") else copy.deepcopy(value)
+
+
+def _servers_object(document: dict[str, Any], shape: Shape, label: str, fix: str) -> dict[str, Any] | None:
+    """The object that holds the servers, found by the keys of ``shape.servers``; None when it or a level above it
+    isn't there. One that is there and isn't an object, ``null`` included, is refused."""
+    node = document
+    for key in shape.servers:
+        child = node.get(key, _ABSENT)
+        if child is _ABSENT:
+            return None
+        if not isinstance(child, dict):
+            raise refusal(CONFIG_UNREADABLE, label, f"{key} in {label} isn't an object.", fix)
+        node = child
+    return node
+
+
+def merged(
+    document: dict[str, Any], entry: dict[str, object], label: str, shape: Shape = DEFAULT_SHAPE
+) -> Merge:
+    """``document`` with ``entry`` set on the ``benchhand`` server, and its remote keys removed (``Shape.removed``).
+    The document is edited in place, so the keys' order, a TOML file's comments, the other servers and the other keys
+    stay as they were. A servers object or ``benchhand`` entry that is there and isn't an object, ``null`` included,
+    is refused."""
+    where = ".".join(shape.servers)
+    fix = f"Make {where} and {SERVER_KEY} in {label} objects, or move the file aside, then run benchhand install again."
+    servers = _servers_object(document, shape, label, fix)
+    found = _ABSENT if servers is None else servers.get(SERVER_KEY, _ABSENT)
+    if found is not _ABSENT and not isinstance(found, dict):
         raise refusal(CONFIG_UNREADABLE, label, f"{SERVER_KEY} in {label} isn't an object.", fix)
-    removed = tuple(remote_keys(existing or {}))
-    kept = {key: value for key, value in (existing or {}).items() if key not in removed}
-    updated = {**kept, **entry}
-    if existing == updated:
-        return Merge(document, Change.unchanged, existing)
-    change = Change.created if existing is None else Change.updated
-    after = {**document, SERVERS_KEY: {**servers, SERVER_KEY: updated}}
-    return Merge(after, change, existing, removed)
+    held = None if found is _ABSENT else _plain(found)
+    wanted = shape.settle(entry, held)
+    removed = () if held is None else shape.removed(held, wanted)
+    updated = {**{key: value for key, value in (held or {}).items() if key not in removed}, **wanted}
+    if held == updated:
+        return Merge(document, Change.unchanged, held, (), updated)
+    if held is None:
+        target = document
+        for key in shape.servers:
+            target = target.setdefault(key, {})
+        target[SERVER_KEY] = updated
+    else:
+        _edit(found, held, removed, wanted, shape)
+    return Merge(document, Change.created if held is None else Change.updated, held, removed, updated)
 
 
-def encoded(document: dict[str, Any], label: str) -> bytes:
-    """The file's bytes: strict JSON, two-space indent, as the hosts write their own, keys in their order. A text
-    that can't be UTF-8, such as a lone surrogate, or a result past ``MAX_BYTES`` is refused."""
+def _edit(
+    found: dict[str, Any],
+    held: dict[str, Any],
+    removed: tuple[str, ...],
+    wanted: dict[str, object],
+    shape: Shape,
+) -> None:
+    """Bring the ``benchhand`` table ``found`` (``held`` as plain data) to ``wanted`` by touching only what differs: a
+    key whose value is already right is not set again, so a TOML file keeps the comments on it and inside an array it
+    holds; a key that differs is set in place, which keeps the comment after it. A removed key that is the alias of
+    one that ``wanted`` sets keeps its trailing comment (``_remove``)."""
+    for key in removed:
+        _remove(found, key, wanted, shape)
+    for key, value in wanted.items():
+        if key not in held or held[key] != value:
+            found[key] = value
+
+
+def _remove(found: dict[str, Any], key: str, wanted: dict[str, object], shape: Shape) -> None:
+    """Remove ``key`` from ``found`` without losing its trailing comment: an alias of a key that ``wanted`` sets and
+    ``found`` doesn't hold hands the comment to that key; one beside a key that is already there leaves it as a
+    comment line where the alias was, named for the alias, so the comment on that key stays inline."""
+    carried = _comment(found.get(key)) if key in shape.aliases else None
+    target = shape.alias_of
+    if carried is None or target is None:
+        del found[key]
+    elif target not in found and target in wanted:
+        del found[key]
+        found[target] = _with_comment(wanted[target], carried)
+    else:
+        _leave_comment(found, key, f"{key}: {carried}")
+
+
+def _leave_comment(found: dict[str, Any], key: str, text: str) -> None:
+    """Replace ``key`` of the ``tomlkit`` table ``found`` by the comment line ``text``, in the same place. Removing a
+    key leaves a blank item in the table's body, which the comment takes."""
+    body = found.value.body  # type: ignore[attr-defined]
+    position = next(index for index, (name, _) in enumerate(body) if name is not None and name.key == key)
+    del found[key]
+    body[position] = (None, tomlkit.comment(text))
+
+
+def _comment(item: object) -> str | None:
+    """The trailing comment of a ``tomlkit`` item, without its ``#``, or None for no comment or a JSON value."""
+    text = getattr(getattr(item, "trivia", None), "comment", None)
+    return text.removeprefix("#").strip() or None if isinstance(text, str) else None
+
+
+def _with_comment(value: object, comment: str) -> object:
+    item = tomlkit.item(value)
+    item.comment(comment)
+    return item
+
+
+def encoded(document: dict[str, Any], label: str, *, toml: bool = False) -> bytes:
+    """The file's bytes: strict JSON, two-space indent, as the hosts write their own, keys in their order, or the
+    TOML document as it reads back. A text that can't be UTF-8, such as a lone surrogate, or a result past
+    ``MAX_BYTES`` is refused."""
     try:
-        data = (json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+        if toml:
+            data = tomlkit.dumps(document).encode("utf-8")
+        else:
+            data = (json.dumps(document, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode(
+                "utf-8"
+            )
     except (ValueError, RecursionError) as error:
         raise _unreadable(label, f"{label} can't be written back exactly, so nothing was written.") from error
     if len(data) > MAX_BYTES:
@@ -255,20 +349,22 @@ class Plan:
     data: bytes | None
 
 
-def plan_install(path: Path, label: str, entry: dict[str, object]) -> Plan:
+def plan_install(path: Path, label: str, entry: dict[str, object], shape: Shape = DEFAULT_SHAPE) -> Plan:
     """The install of ``entry`` into the file ``path``, worked out whole and with nothing written. A link at
     ``path`` is refused (``read_document``); a link at its folder is followed, so the file is written in the
     folder the host reads."""
     target = Path(os.path.realpath(path.parent)) / path.name
-    snapshot, document = read_document(target, label)
-    result = merged(document, entry, label)
-    data = None if result.change is Change.unchanged else encoded(result.document, label)
+    snapshot, document = read_document(target, label, toml=shape.toml)
+    result = merged(document, entry, label, shape)
+    data = None if result.change is Change.unchanged else encoded(result.document, label, toml=shape.toml)
     return Plan(target, label, snapshot, result, data)
 
 
-def install_entry(path: Path, label: str, entry: dict[str, object], *, dry_run: bool) -> Merge:
+def install_entry(
+    path: Path, label: str, entry: dict[str, object], *, dry_run: bool, shape: Shape = DEFAULT_SHAPE
+) -> Merge:
     """``plan_install`` of ``entry`` into ``path``, then ``publish`` unless ``dry_run``; the merge."""
-    plan = plan_install(path, label, entry)
+    plan = plan_install(path, label, entry, shape)
     if not dry_run:
         publish(plan)
     return plan.merge

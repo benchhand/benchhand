@@ -76,6 +76,23 @@ export function fill(el: Element, ...children: Child[]): Element {
   return el;
 }
 
+/** A table whose rows the style sheet lays out as cards on a phone: `display` other than `table` drops a table's
+ * semantics, so each part says its role. */
+export function reflowing(table: HTMLElement): HTMLElement {
+  const roles: [string, string][] = [
+    ["table", "table"],
+    ["thead, tbody", "rowgroup"],
+    ["tr", "row"],
+    ['th[scope="col"]', "columnheader"],
+    ['th[scope="row"]', "rowheader"],
+    ["td", "cell"],
+  ];
+  table.setAttribute("role", "table");
+  for (const [selector, role] of roles)
+    for (const el of table.querySelectorAll(selector)) el.setAttribute("role", role);
+  return table;
+}
+
 /** The element with `id`, which the page's one HTML file holds. A missing one is a broken page, so it throws. */
 export function byId(id: string): HTMLElement {
   const el = document.getElementById(id);
@@ -86,25 +103,19 @@ export function byId(id: string): HTMLElement {
 /** A vendored Lucide icon, drawn as a CSS mask so it takes the text colour. Decorative: the label carries meaning. */
 export const icon = (name: string) => h(`span.icon.icon-${name}`, { "aria-hidden": "true" });
 
-/** A record value as text: numbers to at most four decimals, a missing value as the fixed word. */
-export const fmt = (v: string | number | boolean | null | undefined): string => {
-  if (v === null || v === undefined) return copy.changes.empty;
-  return typeof v === "number" ? String(Number(v.toFixed(4))) : String(v);
-};
-
 /** An icon button whose accessible name and tooltip are the same words. */
 export const iconButton = (name: string, label: string, attrs: Attrs = {}) =>
   h("button.btn.btn-icon", { type: "button", "aria-label": label, title: label, ...attrs }, icon(name));
 
-export type StatusKind = "fail" | "incomplete" | "warn" | "pass" | "nodata" | "stale" | "accepted";
+export type StatusKind = "fail" | "caution" | "warn" | "pass" | "nodata" | "na" | "waived";
 const STATUS_ICON: Record<StatusKind, string> = {
   fail: "circle-x",
-  incomplete: "circle",
+  caution: "triangle-alert",
   warn: "circle-help",
   pass: "circle-check",
   nodata: "circle-minus",
-  stale: "triangle-alert",
-  accepted: "circle-dot",
+  na: "circle-dot",
+  waived: "circle-minus",
 };
 const STATUS_WORDS: Record<string, string> = copy.status;
 

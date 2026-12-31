@@ -17,7 +17,15 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.guide.service import ActionConcern, FlowState, NoProject, RecordItem, render_fragment
 from benchhand_core.record.finding import Finding, Severity
 
-from .test_guide_service import GateRecord, action, call, job_handle, listed_by_fragment, read_gate_states
+from .test_guide_service import (
+    LIVE_CHECK,
+    GateRecord,
+    action,
+    call,
+    job_handle,
+    listed_by_fragment,
+    read_gate_states,
+)
 
 DESIGNER = "cad-part-designer"
 FIRST = RecordItem("part", "PN-0001")
@@ -28,9 +36,9 @@ TWIN_VARIANT = RecordItem("concept_variant", "PN-0003")
 ITEMS = [FIRST, SECOND, VARIANT, TWIN_PART, TWIN_VARIANT]
 
 TRANSITION = action("flow.advance", {"gate": "parts"}, needs_user=True)
-FIRST_VALIDATE = action("record.validate", {"part": "PN-0001"})
-FIRST_SHOW = action("parts.show", {"pn": "PN-0001"})
-SECOND_BLOCKER = action("record.add_part", {"pn": "PN-0002"}, needs_user=True)
+FIRST_VALIDATE = action(LIVE_CHECK, {"part": "PN-0001"})
+FIRST_SHOW = action("record.edit", {"path": "parts/PN-0001/part.toml"})
+SECOND_BLOCKER = action("record.write_decision", {"title": "PN-0002"}, needs_user=True)
 
 
 def finding(code: str, subject: str | None) -> Finding:
@@ -53,7 +61,7 @@ def parts_state(**changes: Any) -> FlowState:
         "stage": Stage.parts,
         "gates": read_gate_states(records),
         "next_actions": [TRANSITION, SECOND_BLOCKER, action("record.read")],
-        "checks": ["record.validate"],
+        "checks": [LIVE_CHECK],
         "items": ITEMS,
         "item_actions": [
             ActionConcern(action=FIRST_VALIDATE, item=FIRST),
@@ -90,14 +98,14 @@ def test_part_unit_narrows() -> None:
     ]
     assert listed(envelope.next_actions) == listed([FIRST_VALIDATE, FIRST_SHOW])
     tools = [tool["tool"] for tool in result.payload["tools"]]
-    assert "parts.show" not in listed_by_fragment(result.payload["steps"])
-    assert "parts.show" in tools
-    assert "record.add_part" not in listed_by_fragment(result.payload["steps"])
-    assert "record.add_part" not in tools
+    assert "record.edit" not in listed_by_fragment(result.payload["steps"])
+    assert "record.edit" in tools
+    assert "record.write_decision" not in listed_by_fragment(result.payload["steps"])
+    assert "record.write_decision" not in tools
 
 
 def test_unit_action_turned_off_left_out() -> None:
-    result = call(parts_state(checks_off=frozenset({"record.validate"})), role=DESIGNER, unit="PN-0001")
+    result = call(parts_state(checks_off=frozenset({LIVE_CHECK})), role=DESIGNER, unit="PN-0001")
     assert listed(result.envelope.next_actions) == listed([FIRST_SHOW])
 
 

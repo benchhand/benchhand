@@ -144,16 +144,43 @@ for (const i of report.infill) {
     add("p", "Load case " + c.load_case + ", " + c.requirement + ": solid safety factor " + c.solid_safety_factor + ", limit at least " + c.limit_min + ", lowest infill " + pct + " (" + s.label + ")");
   }
 }
+add("h2", "Sheet parts");
+if (report.sheet.length === 0) add("p", "None: no made part is sheet metal.");
+for (const p of report.sheet) {
+  add("h3", p.part);
+  if (p.flat === undefined) add("p", "Flat pattern: none, because sheet.unfold is not a pass.");
+  else {
+    const f = p.flat;
+    add("p", "Flat pattern: " + f.flat_size.x + " x " + f.flat_size.y + " mm, " + f.flat_area + " mm², from " + f.thickness + " mm sheet, as cut/" + p.part + ".dxf and cut/" + p.part + ".bends.json hold it.");
+    table(
+      ["Bend", "Kind", "Direction", "Angle (deg)", "Inner radius (mm)", "K", "Allowance (mm)", "Deduction (mm)"],
+      f.bends.map((b) => [b.id, b.kind, b.direction, b.angle, b.innerRadius, b.kFactor, b.bendAllowance, b.bendDeduction === null ? "undefined" : b.bendDeduction]),
+      "The bend table of " + p.part + ", as cut/" + p.part + ".bends.json holds it",
+    );
+  }
+  if (p.k !== undefined) add("p", "K: " + p.k.k + ", convention " + p.k.convention + ", source " + p.k.source + ". Row: " + p.k.row + ".");
+  if (p.order !== undefined) {
+    const o = p.order;
+    const unchecked = o.unchecked.length === 0 ? "none" : o.unchecked.join(", ");
+    add("p", "Proposed bend order: " + o.order.join(", ") + " (" + o.nodes + " nodes), bends left unchecked: " + unchecked + ". It is a proposal, never a pass: the model flatmat searches with leaves out " + o.leaves_out.join(", ") + ".");
+  }
+  table(
+    ["Check", "Status", "Reason", "Basis", "Message", "Release"],
+    p.checks.map((c) => [c.result.check, c.result.status, c.result.reason, c.result.basis, c.result.message, c.release]),
+  );
+}
 add("h2", "Assembly steps");
 if (report.steps.length === 0) add("p", "None: the project has no assembly operations.");
 else table(
-  ["Step", "Id", "Kind", "Part", "Into", "Interface", "Direction", "Sub-build", "Instructions"],
+  ["Step", "Id", "Kind", "Part", "Into", "Interface", "Direction", "Sub-build", "Tool reach", "Instructions"],
   report.steps.map((s, i) => [
     i + 1, s.id, s.kind, s.part, s.into, s.interface,
     s.direction === undefined ? undefined : "[" + s.direction.join(", ") + "]",
-    s.sub_build, s.instructions === undefined ? "" : s.instructions.join(" "),
+    s.sub_build,
+    s.tool_reach === undefined ? undefined : s.tool_reach.status + (s.tool_reach.reason === undefined ? "" : " (" + s.tool_reach.reason + ")"),
+    s.instructions === undefined ? "" : s.instructions.join(" "),
   ]),
-  "The build guide, assembly.html, sets out each step with its hold fields and the parts it puts in place.",
+  "The build guide, assembly.html, sets out each step with its hold fields, its tool reach and the parts it puts in place.",
 );
 add("h2", "Motion sweeps");
 if (report.sweeps.length === 0) add("p", "Not assessed: the record has no joint to sweep.");
@@ -161,6 +188,12 @@ for (const w of report.sweeps) {
   const c = w.result;
   const travel = c.measured === undefined ? "" : " Travel: " + c.measured.value + " " + c.measured.unit + ".";
   add("p", "Sweep " + c.subject + ": " + c.status + (c.reason === undefined ? "" : " (" + c.reason + ")") + ". " + c.message + travel);
+}
+add("h2", "FreeCAD document");
+if (report.document === undefined) add("p", "Not assessed: this build made no FreeCAD document.");
+else {
+  const d = report.document;
+  add("p", "Document " + d.subject + ": " + d.status + (d.reason === undefined ? "" : " (" + d.reason + ")") + ". " + d.message);
 }
 </script>
 </body>

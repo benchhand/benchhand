@@ -83,6 +83,7 @@ from benchhand_core.jobs.kept_output import (  # noqa: F401 - re-exported after 
 )
 from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD, KeyOutcome, key_outcome
 from benchhand_core.jobs.limits import DEFAULT_LOG_MAX_BYTES, DEFAULT_MAX_RUNNING_JOBS, RESULT_MAX_BYTES
+from benchhand_core.jobs.log_folder import check_log_folder
 from benchhand_core.jobs.paths import job_logs
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, CommandLauncher
 from benchhand_core.jobs.recovery import (
@@ -340,6 +341,9 @@ class JobService:
         unconfirmed start's job failed to launch (FR-050). Raises what `start` raises otherwise."""
         spec = start.spec
         _check_spec(spec, self._job_logs)
+        check_log_folder(
+            self.project_root
+        )  # before any write: a link on the way to the logs folder is refused
         cwd = Path(spec.cwd) if spec.cwd is not None else self.project_root
         with self._locked():
             retry_of = self._unconfirmed_start_of(start)

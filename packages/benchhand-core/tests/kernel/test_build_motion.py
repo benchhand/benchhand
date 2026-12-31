@@ -343,7 +343,12 @@ def test_a_head_step_replaced_while_the_case_runs_withholds_the_motion_credit(
         row["pn"]: (row["state"], row["error"]["code"]) for row in done.rows if row["state"] != "built"
     } == {"LMP-0004": ("failed", "build.output_changed")}
     held = _held(done)
-    assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "build.output_changed", None)
+    assert (held["status"], held["reason"], held.get("measured"), held.get("limit")) == (
+        "unknown",
+        "build.output_changed",
+        None,
+        None,
+    )
     ((reported),) = [each for each in done.checks if each.check == "motion.hold"]
     assert (reported.status.value, reported.reason, reported.measured) == (
         "unknown",
@@ -376,7 +381,12 @@ def test_a_head_step_removed_after_the_checks_withdraws_the_motion_pass_with_the
     assert [finding.code for finding in done.errors] == ["build.output_changed"]
     assert not (done.job.folder / "receipt.json").exists()
     held = _held(done)
-    assert (held["status"], held["reason"], held.get("measured")) == ("unknown", "build.output_changed", None)
+    assert (held["status"], held["reason"], held.get("measured"), held.get("limit")) == (
+        "unknown",
+        "build.output_changed",
+        None,
+        None,
+    )
     assert "step/LMP-0004.step was removed or replaced" in held["message"]
     ((reported),) = [each for each in done.checks if each.check == "motion.hold"]
     assert (reported.status.value, reported.reason, reported.measured) == (

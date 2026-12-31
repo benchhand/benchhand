@@ -13,7 +13,8 @@ export type ServeEvent =
   | BuildFailedEvent
   | ReleaseComposedEvent
   | FlowStageChangedEvent
-  | ResyncEvent;
+  | ResyncEvent
+  | FeedDegradedEvent;
 
 /**
  * A named save made a version: its tag points at its version commit
@@ -67,7 +68,7 @@ export interface BuildFinishedEvent {
   version: string;
 }
 /**
- * A finished build was attached as the version's kept build, <P>/builds/<V>
+ * A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read
  */
 export interface BuildAttachedEvent {
   type: "build.attached";
@@ -91,7 +92,7 @@ export interface BuildFailedEvent {
    */
   version: string;
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason: string;
 }
@@ -125,4 +126,10 @@ export interface FlowStageChangedEvent {
  */
 export interface ResyncEvent {
   type: "resync";
+}
+/**
+ * The feed can't read the project's version tags or build refs, so it tells no tag or ref event until it reads them again: the client shows no live updates, shows no build as running, and reads every route again; resync ends it
+ */
+export interface FeedDegradedEvent {
+  type: "feed.degraded";
 }

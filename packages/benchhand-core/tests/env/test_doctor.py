@@ -25,10 +25,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 import pytest
-import yaml
 from api.wheel_support import FakeUv
 from benchhand_contracts import Finding, validation
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
@@ -36,7 +35,6 @@ from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedSta
 from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
 from benchhand_core.config import REGISTRY, ConfigPaths, ResolvedLimits, load_config, resolve_limits
 from benchhand_core.env import (
-    CHROMIUM_PLACEHOLDER,
     DEFAULT_PROBE_LIMITS,
     FREECAD_PROBE,
     GIT_PROBE,
@@ -44,7 +42,6 @@ from benchhand_core.env import (
     PROBE_TIMEOUT_S,
     PROVIDER_NAMES_CHECK_ID,
     UV_PROBE,
-    VIEWER_PLACEHOLDER,
     CheckSource,
     ConfigCheck,
     DoctorService,
@@ -57,6 +54,7 @@ from benchhand_core.env import (
     ProbeResult,
     ProviderNameError,
     UvCheck,
+    ViewerCheck,
     check_from_finding,
     phase3_sources,
     provider_id_segment,
@@ -65,6 +63,7 @@ from benchhand_core.env import (
 )
 from benchhand_core.env import freecad_check as freecad_check_module
 from benchhand_core.env import probe as probe_module
+from benchhand_core.env.checks import VIEWER_FIX
 from benchhand_core.env.probe import probe_environment
 from benchhand_core.env.providers import Places, ProviderEnvironmentCheck, provider_checks
 from benchhand_core.freecad.host import Host
@@ -73,12 +72,11 @@ from benchhand_core.freecad.versions import VersionList, read_versions
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware import CallContext, CallState, Surface
 from benchhand_core.middleware.provenance import ProvenanceStep
+from benchhand_core.providers.diagnostics import host_failure
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
-from record_support import convert
-from repo_support import CHECKOUT
 
 from .provider_support import SYSTEM, Session, manifest_text, select, selected, session, switch_link
 from .provider_support import UV as UV_ENVIRONMENT
@@ -443,49 +441,15 @@ def test_finding_message_and_action_reach_the_check() -> None:
 
 # --- Phase 3 sources (B4) -----------------------------------------------------------------------------------
 
-TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
 SECRET = "sk-SEEDED-0123456789abcdef"  # gitleaks:allow (a seeded test value, never a credential)
-PROFILE = {
-    "stack_up": "auto",
-    "critique": "light",
-    "motion": "auto",
-    "storage_results_in_git": False,
-    "processes": {
-        "fdm": {
-            "orientation": "propose",
-            "supports": "allowed",
-            "overhang_deg": "calibrated",
-            "bridge_mm": "calibrated",
-            "min_wall_mm": "calibrated",
-            "min_feature_mm": "calibrated",
-            "warp": "calibrated",
-            "cosmetic_faces": False,
-            "print_in_place": False,
-            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
-        }
-    },
-}
-FEA_OFF = {"enabled": False}
-FEA_ON = {"enabled": True, "mode": "accurate"}
 SMALL = ProbeLimits(timeout_s=1.5, max_output_bytes=1024)
 
 
-@pytest.fixture(scope="session")
-def template_product(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    """The project template's product.yaml, migrated to this release's record version once per session."""
-    work = tmp_path_factory.mktemp("template")
-    design = convert(TEMPLATE_HW, work)
-    return yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
-
-
-def project_with(tmp_path: Path, template: dict[str, Any], profile: Any = None) -> Path:
-    """A project root whose design/product.yaml is the template's, with ``profile`` as flow.profile (none if None)."""
+def v8_project(tmp_path: Path) -> Path:
+    """A project folder its ``benchhand.toml`` marks (design-v8.7 §1)."""
     root = tmp_path / "project"
-    (root / "design").mkdir(parents=True)
-    product = json.loads(json.dumps(template))
-    if profile is not None:
-        product["flow"]["profile"] = profile
-    (root / "design" / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+    root.mkdir(parents=True)
+    (root / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return root
 
 
@@ -969,7 +933,7 @@ def test_the_most_severe_finding_sets_the_status_and_every_finding_is_a_fact() -
         f'token = "{SECRET}\n',
     ],
 )
-def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], user_text: str) -> None:
+def test_doctor_secret_absent(tmp_path: Path, user_text: str) -> None:
     """A secret seeded in a malformed config, and in the caller's environment, reaches no fact, reason or fix."""
     findings = config_findings(tmp_path, user_text)
     assert findings, "the seeded config must be malformed"
@@ -977,7 +941,7 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
     sources = phase3_sources(
         environ=environ,
         config=ConfigCheck(findings),
-        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
+        project_root=v8_project(tmp_path),
         freecad=freecad_for(environ),
     )
     report = DoctorService(sources, benchhand_version="1").run()
@@ -1065,86 +1029,6 @@ def test_fea_without_a_project_is_skipped() -> None:
     assert check.reason
 
 
-def test_fea_off_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF})))
-    assert (check.status, check.reason) == (S, "The project's profile doesn't enable FEA.")
-
-
-def test_fea_on_is_unknown_until_the_solver_provider_lands(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
-    assert check.status is U
-    assert check.reason and check.fix
-
-
-def test_fea_on_names_the_tools_on_path_and_the_platforms_whose_bundled_tools_have_run(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    """gmsh and CalculiX come from PATH or the FreeCAD install (bead bhn-u9dh5). The bundled tools have run on Linux
-    aarch64 only, and ``benchhand setup`` isn't built, so the fix is the one a user can follow today: PATH."""
-    check = only(FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})))
-    assert check.reason == (
-        "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx "
-        "2.23 or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools "
-        "have run on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
-    )
-    assert check.fix == "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
-
-
-def test_a_product_without_a_profile_is_skipped(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    """FR-025: no profile enables FEA, so the check is skipped; the default FEA on is for a profile's fea."""
-    root = project_with(tmp_path, template_product, None)
-    product = yaml.safe_load((root / "design" / "product.yaml").read_text(encoding="utf-8"))
-    assert product["flow"].get("profile") is None
-    check = only(FeaSolverCheck(root))
-    assert (check.status, check.reason) == (
-        S,
-        "The project's product.yaml has no profile, so no profile enables FEA.",
-    )
-
-
-def test_a_record_version_value_reaches_no_fact(tmp_path: Path, template_product: dict[str, Any]) -> None:
-    """FR-065: the record service's message quotes the record_version it found; the check keeps the finding's
-    code and location under the doctor's own message."""
-    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
-    product = tmp_path / "project" / "design" / "product.yaml"
-    data = yaml.safe_load(product.read_text(encoding="utf-8"))
-    product.write_text(yaml.safe_dump({**data, "record_version": SECRET}), encoding="utf-8")
-    report = DoctorService([FeaSolverCheck(root)], benchhand_version="1").run()
-    check = report.checks[0]
-    assert SECRET not in report.model_dump_json()
-    assert check.status is F
-    assert [(fact.name, fact.value) for fact in check.facts or []] == [
-        ("code", "record.version_unsupported"),
-        ("message", "product.yaml's record_version isn't the one this release reads."),
-        ("path", "design/product.yaml"),
-        ("pointer", "/record_version"),
-    ]
-    assert SECRET not in json.dumps(report.model_dump(mode="json"))
-
-
-def test_a_malformed_profile_fails_with_its_validation_finding(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    check = only(
-        FeaSolverCheck(project_with(tmp_path, template_product, {**PROFILE, "fea": {"enabled": SECRET}}))
-    )
-    assert check.status is F
-    facts = [(fact.name, fact.value) for fact in check.facts or []]
-    assert ("code", "record.schema") in facts
-    assert ("path", "design/product.yaml") in facts
-    assert ("pointer", "/flow/profile/fea/enabled") in facts
-    assert SECRET not in check.model_dump_json()
-    assert check.fix
-
-
-def test_a_missing_product_fails_with_the_record_finding(tmp_path: Path) -> None:
-    (tmp_path / "project" / "design").mkdir(parents=True)
-    check = only(FeaSolverCheck(tmp_path / "project"))
-    assert (check.status, facts_of(check)["code"]) == (F, "record.missing")
-
-
 def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path) -> None:
     """A v8 project has no design/ folder and no product.yaml (design-v8.7 §1), so nothing enables FEA yet."""
     project = tmp_path / "project"
@@ -1180,7 +1064,7 @@ def test_no_git_is_a_warning_with_the_runner_s_code_and_reason_not_installed(tmp
 def test_a_missing_git_leaves_the_report_passing_because_the_check_is_optional(tmp_path: Path) -> None:
     environ = git_machine(tmp_path, None)
     report = DoctorService(
-        [UvCheck(environ), GitCheck(environ), ConfigCheck(()), freecad_for(environ), VIEWER_PLACEHOLDER],
+        [UvCheck(environ), GitCheck(environ), ConfigCheck(()), freecad_for(environ), ViewerCheck()],
         benchhand_version="1",
     ).run()
     assert [(check.id, check.status) for check in report.checks][:2] == [("uv", P), ("git", W)]
@@ -1246,7 +1130,7 @@ def test_a_git_that_gives_no_answer_leaves_the_report_passing_because_the_check_
             GitCheck(environ, budget=ProbeLimits(0.5, 1024)),
             ConfigCheck(()),
             freecad_for(environ),
-            VIEWER_PLACEHOLDER,
+            ViewerCheck(),
         ],
         benchhand_version="1",
     ).run()
@@ -1254,22 +1138,40 @@ def test_a_git_that_gives_no_answer_leaves_the_report_passing_because_the_check_
     assert report.status is DoctorStatus.pass_
 
 
-# placeholders
+# the viewer bundle (bhn-ph5oq, F9)
 
 
-@pytest.mark.parametrize(
-    ("placeholder", "required"),
-    [(CHROMIUM_PLACEHOLDER, True), (VIEWER_PLACEHOLDER, False)],
-    ids=lambda value: getattr(value, "id", str(value)),
-)
-def test_a_placeholder_is_unknown_with_its_reason_and_fix(placeholder: CheckSource, required: bool) -> None:
-    check = only(placeholder)
-    assert (check.status, check.required) == (U, required)
-    assert check.reason and check.reason.endswith("isn't installed.")
-    assert check.fix and check.fix.startswith("Upgrade benchhand")
+def test_the_viewer_check_passes_on_the_bundle_the_package_ships() -> None:
+    check = only(ViewerCheck())
+    assert (check.id, check.status, check.required, check.fix) == ("viewer.threejs", P, False, None)
 
 
-def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -> None:
+def test_a_package_without_the_viewer_bundle_warns_with_a_reinstall_as_its_fix(tmp_path: Path) -> None:
+    check = only(ViewerCheck(tmp_path / "viewer.js"))
+    assert (check.status, check.required) == (W, False)
+    assert check.fix == VIEWER_FIX
+    assert "uv tool install --reinstall benchhand" in check.fix
+
+
+@pytest.mark.parametrize("content", [b"", b"  \n", b"\xff"], ids=["empty", "blank", "not-utf8"])
+def test_a_viewer_bundle_that_is_empty_or_not_utf8_warns_with_a_reinstall_as_its_fix(
+    tmp_path: Path, content: bytes
+) -> None:
+    """The page reads ``viewer.js`` as UTF-8 and inlines it, so an empty or undecodable bundle can't give a viewer."""
+    bundle = tmp_path / "viewer.js"
+    bundle.write_bytes(content)
+    check = only(ViewerCheck(bundle))
+    assert (check.status, check.required, check.fix) == (W, False, VIEWER_FIX)
+
+
+def test_a_viewer_bundle_that_is_not_a_regular_file_warns_without_being_read(tmp_path: Path) -> None:
+    check = only(ViewerCheck(tmp_path))
+    assert (check.status, check.required, check.fix) == (W, False, VIEWER_FIX)
+
+
+def test_phase3_report_passes_on_a_host_with_uv_and_freecad_never_changes_it(tmp_path: Path) -> None:
+    """With the Chromium placeholder gone (design-v8.7 §13; bhn-ph5oq, F4), no required check of a host with uv and
+    no project is unknown, and the optional FreeCAD check that finds none leaves the report passing."""
     environ = machine(tmp_path, UV_OK)
     report = DoctorService(
         phase3_sources(
@@ -1281,14 +1183,13 @@ def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -
         "uv",
         "git",
         "config",
-        "chromium",
         "viewer.threejs",
         "freecad",
         "fea.solver",
     ]
-    assert report.status is DoctorStatus.unknown
+    assert report.status is DoctorStatus.pass_
     optional_only = DoctorService(
-        [UvCheck(environ), ConfigCheck(()), freecad_for(environ), VIEWER_PLACEHOLDER], benchhand_version="1"
+        [UvCheck(environ), ConfigCheck(()), freecad_for(environ), ViewerCheck()], benchhand_version="1"
     ).run()
     assert optional_only.status is DoctorStatus.pass_
 
@@ -1296,7 +1197,7 @@ def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -
 # every fix (SC-001)
 
 
-def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
+def every_fix(tmp_path: Path) -> dict[str, str]:
     """Each fix the sources can give, by the case that gives it."""
     scripts = {
         "uv.missing": None,
@@ -1310,21 +1211,13 @@ def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
         check = only(UvCheck(machine(tmp_path / case, script), budget=budget))
         fixes[case] = check.fix or ""
     fixes["config"] = only(ConfigCheck(config_findings(tmp_path, "[providers\n"))).fix or ""
-    fixes["fea.on"] = (
-        only(FeaSolverCheck(project_with(tmp_path / "on", template, {**PROFILE, "fea": FEA_ON}))).fix or ""
-    )
-    malformed = project_with(tmp_path / "bad", template, {**PROFILE, "fea": {"enabled": "yes"}})
-    fixes["fea.malformed"] = only(FeaSolverCheck(malformed)).fix or ""
-    placeholders = [CHROMIUM_PLACEHOLDER, VIEWER_PLACEHOLDER, freecad_for(machine(tmp_path / "freecad"))]
-    for source in placeholders:
+    for source in [ViewerCheck(tmp_path / "no-viewer.js"), freecad_for(machine(tmp_path / "freecad"))]:
         fixes[source.id] = only(source).fix or ""
     return fixes
 
 
-def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(
-    tmp_path: Path, template_product: dict[str, Any]
-) -> None:
-    fixes = every_fix(tmp_path, template_product)
+def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(tmp_path: Path) -> None:
+    fixes = every_fix(tmp_path)
     assert all(fixes.values()), fixes
     assert [case for case, fix in fixes.items() if "mise" in fix.lower()] == []
     assert "benchhand setup" in fixes["uv.missing"]
@@ -1333,16 +1226,14 @@ def test_every_fix_is_present_names_no_mise_and_missing_uv_names_setup(
 # the probe budget (security S6)
 
 
-def test_probe_allowlist(
-    tmp_path: Path, template_product: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_probe_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Each check is passive or runs its one named probe: only uv runs one, uv --version, and no check opens a
     network connection."""
     environ = machine(tmp_path, UV_OK)
     sources = phase3_sources(
         environ=environ,
         config=ConfigCheck([]),
-        project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
+        project_root=v8_project(tmp_path),
         freecad=freecad_for(environ),
     )
     assert {source.id: source.probe for source in sources if source.probe is not None} == {
@@ -1381,9 +1272,9 @@ def test_probe_allowlist(
     assert next(check for check in report.checks if check.id == "uv").status is P
 
 
-def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_product: dict[str, Any]) -> None:
+def test_running_the_sources_imports_no_new_package(tmp_path: Path) -> None:
     """No provider code reaches core: running every source loads no package that importing them hadn't."""
-    root = project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON})
+    root = v8_project(tmp_path)
     script = textwrap.dedent(
         """
         import json, sys
@@ -1498,7 +1389,12 @@ def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_
     live.host.close()
     assert before.warm is not None and after.warm is not None
     assert (before.status, before.warm.state.value) == (U, "missing")
-    assert before.fix and "benchhand setup" in before.fix
+    assert before.fix is not None
+    assert before.fix.startswith(
+        "Run benchhand doctor --warm, which resolves the current environment key of beta"
+    )
+    assert "reuses a finished environment for that key" in before.fix
+    assert "builds a new one when none matches" in before.fix
     assert (after.status, after.fix, after.reason) == (P, None, None)
     assert (after.warm.state.value, facts_of(after)) == (
         "finished",
@@ -1519,7 +1415,8 @@ def test_doctor_environment_check_fails_with_its_own_fix_after_a_failed_build(
     assert check.reason == "The last build of the environment failed."
     assert facts_of(check)["code"] == "infra.provider.environment_failed"
     assert check.fix == (
-        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again."
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand doctor --warm to build "
+        "the environment of beta again."
     )
     assert report.status is DoctorStatus.fail
 
@@ -1542,7 +1439,8 @@ def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake
     assert fixes == [
         UV_MISSING_FIX,
         MANIFEST_INVALID_FIX,
-        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again.",
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand doctor --warm to build "
+        "the environment of beta again.",
     ]
     assert [checks[name].status for name in ("uv", "provider.manifests", "provider.environment.beta")] == [
         F,
@@ -1571,6 +1469,9 @@ class Sorting:
 
     def check_inputs(self) -> Any:
         return self.host.check_inputs()
+
+    def check_locks(self, names: Any) -> Any:
+        return self.host.check_locks(names)
 
 
 def test_doctor_manifest_check_keeps_the_reserved_name_facts_and_action_beside_a_more_severe_finding(
@@ -1695,7 +1596,63 @@ def inspected_as(live: Session, environment: EnvironmentState) -> Any:
     replaced = dataclasses.replace(
         inspection, providers=(dataclasses.replace(entry, environment=environment),)
     )
-    return SimpleNamespace(inspect=lambda: replaced, check_inputs=live.host.check_inputs)
+    return SimpleNamespace(
+        inspect=lambda: replaced, check_inputs=live.host.check_inputs, check_locks=live.host.check_locks
+    )
+
+
+def test_doctor_environment_check_does_not_pass_a_built_environment_whose_lock_the_host_refuses(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """PR #1549 review, P0: ``check_inputs`` leaves locks to the build, so a cached ``ready`` state passed after the
+    lock was removed or edited, though a build of the environment is refused."""
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspect = inspected_as(live, EnvironmentState("beta", "finished", "ready"))
+    live.host.close()
+    refusal = host_failure("environment_failed", "a lock changed")
+    inspect.check_locks = lambda names: refusal if tuple(names) == ("beta",) else None
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert (check.status, check.required) == (F, True)
+    assert "lock" in (check.reason or "")
+    assert check.fix == (
+        "Restore the original lock the provider's manifest names. If the change is intended, update the lock's "
+        "sha256 in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, "
+        "then run benchhand doctor again."
+    )
+    assert facts_of(check)["code"] == refusal.code
+    inspect.check_locks = lambda names: None
+    assert only(ProviderEnvironmentCheck("beta", "beta", inspect)).status == P
+
+
+@pytest.mark.parametrize("warm_up", ["missing", "stopped"])
+def test_doctor_environment_fix_of_a_provider_built_at_its_start_is_not_the_warm_up(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warm_up: Literal["missing", "stopped"]
+) -> None:
+    """PR #1549 review, P1: ``doctor --warm`` builds nothing for a FreeCAD provider with a ``warm_gap``, which the host
+    builds when the provider starts, so its fix names no command that can't build it."""
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspection = live.host.inspect()
+    (entry,) = inspection.providers
+    gapped = dataclasses.replace(
+        entry,
+        warm_gap="the warm-up builds no freecad environment",
+        environment=EnvironmentState("beta", warm_up, "unavailable"),
+    )
+    inspect: Any = SimpleNamespace(
+        inspect=lambda: dataclasses.replace(inspection, providers=(gapped,)),
+        check_inputs=live.host.check_inputs,
+        check_locks=live.host.check_locks,
+    )
+    live.host.close()
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert check.status in {U, F}
+    assert check.fix is not None
+    assert "builds nothing for it" in check.fix
+    assert not check.fix.startswith("Run benchhand doctor --warm")
+    assert check.reason == (
+        "The environment of this provider is built when it starts, under the FreeCAD found then, and the warm-up "
+        "builds nothing for it, so the host can't tell whether it is built yet."
+    )
 
 
 @pytest.mark.parametrize(

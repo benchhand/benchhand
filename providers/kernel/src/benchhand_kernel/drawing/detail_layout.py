@@ -26,9 +26,9 @@ from functools import reduce
 from typing import Any
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import Annotations, Dimension, ToleranceFrame
+from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Dimension, ToleranceFrame
 from benchhand_kernel.drawing.detail import DetailView, callouts, circle_strokes, crossings, parent_circle
-from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, refused
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, DrawingRefused, refused
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.layout import (
     Layout,
@@ -38,6 +38,7 @@ from benchhand_kernel.drawing.layout import (
     centre_lines,
     linear_dimension,
     tolerance_frame,
+    unplaced_findings,
 )
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import PlacedFrame, Primitive, Tag, text_at, text_size
@@ -60,6 +61,8 @@ class Item:
     key: str
     places: Callable[[], Iterator[Any]]
     draw: Callable[[Any], Layout]
+    frames: tuple[str, ...] = ()
+    """The ids of the frames drawn with it, which a refusal to place it names (``layout.unplaced_findings``)."""
 
 
 def _letter_item(detail: DetailView, parent: View) -> Item:
@@ -143,7 +146,7 @@ def _dimension_item(
             out.extend(_frames_beneath(frames, out, view))
         return out
 
-    return Item(f"dimension {dimension.id}", places, draw)
+    return Item(f"dimension {dimension.id}", places, draw, tuple(f.id for f in frames))
 
 
 def detail_frames(dimension: Dimension, annotations: Annotations) -> list[ToleranceFrame]:
@@ -154,7 +157,9 @@ def detail_frames(dimension: Dimension, annotations: Annotations) -> list[Tolera
     ordinary = [d for d in diameters if d.detail is None]
     if ordinary or diameters[0] is not dimension:
         return []
-    return [f for f in annotations.frames if f.feature == name]
+    return [
+        f for f in annotations.frames if f.feature == name and f.characteristic not in RUNOUT
+    ]  # runout: rim_frame
 
 
 def _items(views: dict[str, View], annotations: Annotations, features: dict[str, Feature]) -> list[Item]:
@@ -230,7 +235,7 @@ def place_details(
 ) -> Details:
     """The detail views to the right of the other views, top to bottom, and a placement for each letter, label and
     dimension that clashes with nothing placed before it. ``DrawingRefused`` with ``drawing.layout_unplaced`` names
-    two circles that cross, or the first item that has no placement."""
+    two circles that cross, or the first item that has no placement and each frame drawn with it."""
     if not drawn:
         return Details({}, ())
     circles = callouts(drawn, ordinary_views)
@@ -256,5 +261,6 @@ def place_details(
                 choices.append(candidate)
                 break
         else:
-            raise refused(LAYOUT_UNPLACED, f"{item.key}: no placement passes the overlap lint")
+            message = f"{item.key}: no placement passes the overlap lint"
+            raise DrawingRefused(unplaced_findings(message, item.key, item.frames))
     return Details(placed, tuple(choices))

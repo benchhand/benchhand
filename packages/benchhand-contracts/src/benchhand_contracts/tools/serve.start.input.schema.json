@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/serve.start.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/serve/tools.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand serve.start arguments, provisional",
+  "description": "Provisional: the arguments and payloads of serve.start, serve.status and serve.stop (design-v8.8-m6 §M6.1). The root is serve.start's arguments, none; its payload is ServeStarted",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}

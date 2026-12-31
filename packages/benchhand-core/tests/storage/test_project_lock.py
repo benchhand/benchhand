@@ -22,9 +22,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from benchhand_core.flow.boundary import WriteBoundary
-from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.record import documents, store
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.inside import PathOutsideRootError
 from benchhand_core.storage.lock import (
@@ -35,7 +32,6 @@ from benchhand_core.storage.lock import (
     hold_folder_lock,
     hold_store_lock,
 )
-from record_support import convert
 from repo_support import CHECKOUT
 
 WAIT = 60  # seconds: the most any step waits for the child
@@ -188,29 +184,6 @@ def test_a_lock_is_passed_down_only_while_it_is_held_and_only_to_its_own_project
             lock.check(other)
     with pytest.raises(ValueError, match="while its holder holds it"):
         lock.check(tmp_path)
-
-
-@pytest.mark.usefixtures("short_wait")
-def test_a_flow_write_that_nests_a_record_transaction_does_not_wait_for_itself(tmp_path: Path) -> None:
-    """A write session holds the project lock. A record transaction inside it, given the session's lock, takes no
-    lock of its own: it writes at once instead of waiting out the bound on a second open of the same file, and the
-    session then commits its own decision and effect."""
-    root = tmp_path / "lamp-arm"
-    convert(LAMP_ARM_HW, root)
-    product, requirements = documents.PRODUCT.path, documents.REQUIREMENTS.path
-    requirements_text = (root / requirements).read_text(encoding="utf-8") + "# nested\n"
-    product_text = (root / product).read_text(encoding="utf-8") + "# flow\n"
-    decision = store.read_decision(root, sorted((root / documents.DECISIONS_DIR).iterdir())[0].name)
-
-    with WriteBoundary(root, RecordStoreDecisionWriter()).write([product]) as session:
-        with store.RecordTransaction(root, lock=session.lock) as transaction:
-            transaction.write(requirements, requirements_text)
-        outcome = session.commit(decision, {product: product_text})
-
-    assert outcome.written, outcome.findings
-    assert (root / requirements).read_text(encoding="utf-8") == requirements_text
-    assert (root / product).read_text(encoding="utf-8") == product_text
-    assert store.read_record(root).errors == []
 
 
 # --- the store lock, <git-common-dir>/benchhand/<project-id>.lock (design-v8.7 §5) ---------------------------------

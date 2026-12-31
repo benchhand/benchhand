@@ -321,7 +321,7 @@ def test_the_root_examples_load_into_the_generated_models() -> None:
 
 def test_an_empty_kernel_table_takes_the_defaults() -> None:
     settings = KernelSettings.model_validate({})
-    assert settings.build_workers == 4
+    assert (settings.build_workers, settings.diff_time_budget_s, settings.diff_reply_headroom_s) == (4, 30, 5)
     assert (settings.source_max_files, settings.source_max_bytes) == (4096, 268435456)
 
 
@@ -329,6 +329,8 @@ def test_an_empty_kernel_table_takes_the_defaults() -> None:
     "field",
     [
         "build_workers",
+        "diff_time_budget_s",
+        "diff_reply_headroom_s",
         "source_max_files",
         "source_max_bytes",
     ],
@@ -399,6 +401,12 @@ def test_a_placement_is_sixteen_numbers() -> None:
     assert _paths(_def("ExportTreeLeaf"), leaf) == [
         ("/placement", f"{_def('ExportTreeLeaf')}/properties/placement/minItems")
     ]
+
+
+def test_a_leaf_role_is_one_of_the_roles_a_viewer_knows() -> None:
+    leaf = {**TREE_LEAF, "role": "buy"}
+    assert _paths(_def("ExportTreeLeaf"), leaf) == []
+    assert [where for where, _ in _paths(_def("ExportTreeLeaf"), {**leaf, "role": "product"})] == ["/role"]
 
 
 def _node(key: str, *children: dict[str, Any]) -> dict[str, Any]:
@@ -1088,7 +1096,8 @@ def test_an_oversized_part_build_record_is_refused(pointer: str, value: Any, key
     ("instance", "keyword"),
     [
         ({"parts": [{"pn": "LMP-0001", "state": "added"}] * 10001}, "properties/parts/maxItems"),
-        ({"a": "v" + "1" * 16}, "$defs/DiffVersion/maxLength"),
+        # Three members since model/diff 0.4.0, so the refusal is reported at the selector's oneOf
+        ({"a": "v" + "1" * 16}, "$defs/DiffVersionSelector/oneOf"),
     ],
 )
 def test_an_oversized_diff_result_is_refused(instance: dict[str, Any], keyword: str) -> None:
@@ -1520,6 +1529,10 @@ def test_model_export_takes_a_sealed_label_or_a_staged_job_id(version: Any, vali
 
 VERSIONS = [
     ("v4", True),
+    ("0.1.0", True),
+    ("1.2.3-lamp.2", True),
+    ("01.1.0", False),
+    ("0.1", False),
     ({"staged": "build-01JDQ4"}, True),
     ("latest", False),
     ("v0", False),
@@ -1533,8 +1546,8 @@ VERSIONS = [
     ({}, False),
     (4, False),
 ]
-"""Version selectors, each with whether model.diff and model.export accept it: a sealed label, a staged build by its
-job id, and malformed labels of either kind."""
+"""Version selectors, each with whether model.diff accepts it: a sealed label, a saved version's name, a staged build
+by its job id, and malformed ones of each kind."""
 
 
 @pytest.mark.parametrize(("version", "valid"), VERSIONS)
@@ -1568,6 +1581,14 @@ def test_the_diff_job_id_is_the_jobs_job_id() -> None:
     assert copy_of == _schema("jobs/job.schema.json")["$defs"]["JobId"]
 
 
+def test_the_diff_saved_version_is_the_manifest_semver() -> None:
+    """Bead bhn-hdcaj.4: model.diff names a saved version as store/manifest names it, bounded."""
+    copy_of = _schema("model/diff.schema.json")["$defs"]["DiffSavedVersion"]
+    semver = _schema("store/manifest.schema.json")["$defs"]["ManifestSemver"]
+    assert copy_of["pattern"] == semver["pattern"]
+    assert copy_of["maxLength"] == 256  # noqa: PLR2004 - the bound version.diff's sides have
+
+
 def test_sdk_describe_takes_no_argument_and_lists_each_functions_kernels() -> None:
     assert violations(DESCRIBE, {}) == []
     assert violations(DESCRIBE, {"module": "benchhand_sdk"})
@@ -1591,7 +1612,6 @@ class _RunInputs:
 
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
-    yaml_max_bytes: int | None = None
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
@@ -1640,7 +1660,7 @@ def test_with_kernel_tools_on_the_mcp_view_holds_all_eight_model_tools(tmp_path:
     assert _mcp_kernel_view({"kernel-tools"}, tmp_path) == [*KERNEL_TOOLS, "sdk.describe"]
 
 
-def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date() -> None:
+def test_the_kernel_tools_flag_ships_on_with_its_owner_and_removal_date() -> None:
     assert (KERNEL_TOOLS_FLAG.key, KERNEL_TOOLS_FLAG.default, KERNEL_TOOLS_FLAG.owner) == (
         "kernel-tools",
         False,
@@ -1649,7 +1669,7 @@ def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date
     assert KERNEL_TOOLS_FLAG.remove_by == date(2027, 6, 30)
     assert KERNEL_TOOLS_FLAG in FLAGS
     shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]["kernel-tools"]
-    assert shipped["variants"][shipped["defaultVariant"]] is False
+    assert shipped["variants"][shipped["defaultVariant"]] is True
 
 
 def _history() -> str:
@@ -1705,7 +1725,7 @@ def _child(name: str) -> dict[str, Any]:
 
 def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
     assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.2.0", "provisional")
-    assert _schema("jobs/job.schema.json")["x-version"] == "5.0.0"
+    assert _schema("jobs/job.schema.json")["x-version"] == "5.0.1"
     doc = _history()
     assert "`kernel/build-jobs.schema.json` (version `0.2.0`) is provisional." in doc
     assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc

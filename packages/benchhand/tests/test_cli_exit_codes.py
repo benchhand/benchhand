@@ -29,6 +29,7 @@ from benchhand_core.config.limits import (
     SETTINGS_LIMIT_OUT_OF_RANGE,
 )
 from benchhand_core.config.load import SETTINGS_RETIRED_KEY
+from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from platformdirs import user_config_path
 from provider_world import CLI_RUN, SYNTHETIC, manifest_text
@@ -142,7 +143,7 @@ SWEEP = [
     (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
     (["version"], ["--undo"], USAGE, "No such option"),
     (["version"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "No such option"),
-    (["doctor"], [], REFUSED, "chromium (required)"),
+    (["doctor"], [], REFUSED, "viewer.threejs (optional)"),
     (["debug", "call"], [], USAGE, "Missing argument"),
     (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
     (["debug", "call"], ["env.setup", "{}"], USAGE, "It offers:"),
@@ -161,12 +162,12 @@ SWEEP = [
     # `serve` on a project serves until Ctrl-C, so the sweep gives it only arguments that stop it first.
     (["serve"], ["--no-such-option"], USAGE, "No such option"),
     (["serve"], ["--port", "0"], USAGE, "Invalid value"),
-    # The working directory holds no benchhand.toml, so `serve` has no project.
-    (["serve"], [], REFUSED, "error cli.project_required"),
+    # The working directory's benchhand.toml names no project id yet, so `serve`'s open is refused.
+    (["serve"], [], REFUSED, "error project.not_found"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
-    # Claude Code with no option registers the working directory, which design/ alone marks: no benchhand.toml.
-    (["install"], ["--harness", "claude-code"], REFUSED, "error cli.project_required"),
+    # Claude Code with no option registers the working directory, which its benchhand.toml marks.
+    (["install"], ["--harness", "claude-code"], OK, "benchhand starts"),
     (["install"], ["--harness", "claude-code", "--user", "--project", "."], USAGE, "not both"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
@@ -183,19 +184,20 @@ SWEEP = [
     ),
     (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
     (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
-    # The working directory holds the prototype's design/, which no v8 tool opens.
-    (["recovered", "list"], [], REFUSED, "error project.old_layout"),
+    # The working directory's benchhand.toml names no project id yet, so no v8 tool opens it.
+    (["recovered", "list"], [], REFUSED, "error project.not_found"),
     (["recovered", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["recovered", "clear"], [], REFUSED, "error recovered.target_missing"),
-    (["recovered", "clear"], ["--all"], REFUSED, "error project.old_layout"),
+    (["recovered", "clear"], ["--all"], REFUSED, "error project.not_found"),
     (["replay"], [], USAGE, "give exactly one of --resume and --abort"),
     (["replay"], ["--resume", "--abort"], USAGE, "give exactly one of --resume and --abort"),
     (["replay"], ["--no-such-option"], USAGE, "No such option"),
-    (["replay"], ["--resume"], REFUSED, "error project.old_layout"),
+    (["replay"], ["--resume"], REFUSED, "error project.not_found"),
     (["rules", "compile"], [], REFUSED, "error rules.compile.root_invalid"),
     (["rules", "compile"], ["--no-such-option"], USAGE, "No such option"),
     (["rules", "compile"], ["a", "b"], USAGE, "unexpected extra argument"),
     (["rules", "compile"], ["\x00"], USAGE, "embedded null character"),
+    # `setup` runs a source that can't plan (``_BrokenSource``), so neither row downloads or builds anything.
     (["setup"], [], REFUSED, "error setup.source_failed"),
     (["setup"], ["--yes"], REFUSED, "error setup.source_failed"),
     (["setup"], ["--no-such-option"], USAGE, "No such option"),
@@ -218,7 +220,10 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(name, str(tmp_path / folder))
     project = tmp_path / "project"
     shutil.copytree(LAMP_ARM_HW, project / "hw")
-    (project / "design").mkdir()  # the record folder marks the project (spec 003, FR-001)
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks the project (design-v8.7 §1)
     monkeypatch.chdir(project)
     return project
 
@@ -227,6 +232,18 @@ def _run_main(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int,
     """The exit code and the combined output of ``main(args)``."""
     code, out, err = _run_main_split(args, capsys)
     return code, out + err
+
+
+class _BrokenSource:
+    """A setup source that can't plan: ``setup`` refuses with ``setup.source_failed`` and runs nothing."""
+
+    name = "double.broken"
+
+    def plan(self, context: object) -> list[object]:
+        raise RuntimeError("not built")
+
+    def run(self, step: object, context: object) -> object:
+        raise AssertionError("nothing runs")
 
 
 def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
@@ -242,7 +259,10 @@ def _run_main_split(args: list[str], capsys: pytest.CaptureFixture[str]) -> tupl
 
 @pytest.mark.parametrize("row", SWEEP, ids=[" ".join([*path, *extra]) for path, extra, _, _ in SWEEP])
 def test_sweep_each_row_ends_with_its_outcome(
-    row: tuple[list[str], list[str], int, str], isolated_host: Path, capsys: pytest.CaptureFixture[str]
+    row: tuple[list[str], list[str], int, str],
+    isolated_host: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Every registered command, given malformed input, ends cleanly through ``main()`` with the outcome the row
     names: parsing the invocation, building the edge and running the command raise nothing, print no traceback,
@@ -250,6 +270,7 @@ def test_sweep_each_row_ends_with_its_outcome(
     (``error `` and exit 2) or a disabled command (exit 1), fails here."""
     path, extra, expected, text = row
     assert isolated_host.is_dir()
+    monkeypatch.setattr(env_tools, "installed_sources", lambda: (_BrokenSource(),))
     code, output = _run_main([*path, *extra], capsys)
     assert "Traceback" not in output
     assert code == expected, output
@@ -414,8 +435,8 @@ def test_a_bad_limit_value_refuses_a_command_that_reads_it(
 
 REPORTED_BAD_VALUES = {
     **{kind: (text, code) for kind, (text, code, _, _) in BAD_LIMIT_VALUES.items()},
-    "record-limit-quoted": ('[record]\nquote_max_chars = "5"\n', "settings.invalid_value"),
-    "record-limit-below": ("[record]\nquote_max_chars = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
+    "evidence-limit-quoted": ('[evidence]\njob_threshold_packets = "5"\n', "settings.invalid_value"),
+    "evidence-limit-below": ("[evidence]\njob_threshold_packets = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
 }
 """Each bad limit value of the refusal matrix, and two of a record limit, which shares the gate."""
 
@@ -538,8 +559,7 @@ def test_a_misspelt_key_in_the_providers_table_leaves_the_command_running(
 ) -> None:
     """PR #210 review r2 (spec 009, FR-073): a key of ``[providers]`` that is no limit, such as a misspelt
     ``manifests``, with both provider limits set to valid values, refuses nothing: the loader's finding is printed
-    and the command runs. Only an unusable limit value refuses; ``[record]`` is the one table whose unknown key
-    does."""
+    and the command runs. Only an unusable limit value refuses."""
     _write_config(
         isolated_host, user="[providers]\nmanfiests = []\nhook_timeout_s = 300\nlong_hook_timeout_s = 3600\n"
     )
@@ -588,9 +608,6 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
     ("layer", "text", "code"),
     [
         pytest.param(
-            "user", "[record]\nquote_max_char = 1\n", "settings.unknown_key", id="misspelt in [record]"
-        ),
-        pytest.param(
             "project",
             '[providers]\nhook_timeout_s = "30"\n',
             "settings.invalid_value",
@@ -604,12 +621,12 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
         ),
     ],
 )
-def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
+def test_a_bad_provider_limit_refuses_the_command(
     layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key of ``[record]`` the contract doesn't
-    declare may be a record limit spelt wrong, so it leaves the table's limits unknown, and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
-    with the loader's or the registry's finding, quoting no value."""
+    """PR #210 review r1 (spec 009, FR-073): a bad value at a provider limit's own path is that limit's. It refuses
+    the command before dispatch with the loader's or the registry's finding, quoting no value. PR #184 review r3's
+    misspelt ``[record]`` key went with the table's last limit (config/benchhand 0.27.0)."""
     _write_config(isolated_host, **{layer: text})
 
     status, out, err = _run_main_split(["version"], capsys)
@@ -625,13 +642,18 @@ def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
 @pytest.mark.parametrize(
     ("layer", "text", "code"),
     [
-        pytest.param("user", '[record]\nquote_max_chars = "5"\n', "settings.invalid_value", id="user quotes"),
         pytest.param(
-            "project", '[record]\nquote_max_chars = "64"\n', "settings.invalid_value", id="project quotes"
+            "user", '[evidence]\njob_threshold_packets = "5"\n', "settings.invalid_value", id="user quotes"
         ),
-        pytest.param("user", "record = 5\n", "settings.invalid_value", id="user record is not a table"),
         pytest.param(
-            "user", "[record]\nquote_max_chars = 0\n", "settings.limit_out_of_range", id="user below"
+            "project",
+            '[evidence]\njob_threshold_packets = "64"\n',
+            "settings.invalid_value",
+            id="project quotes",
+        ),
+        pytest.param("user", "evidence = 5\n", "settings.invalid_value", id="user evidence is not a table"),
+        pytest.param(
+            "user", "[evidence]\njob_threshold_packets = 0\n", "settings.limit_out_of_range", id="user below"
         ),
     ],
 )
@@ -688,7 +710,9 @@ def test_an_unreadable_config_file_refuses_the_command_and_never_takes_the_defau
     assert "Traceback" not in err
 
 
-@pytest.mark.parametrize("layer", ["user", "project"])
+# The user's layer alone: a project's benchhand.toml is what marks it (design-v8.7 §1), so a dangling one marks no
+# project, as ``benchhand mcp`` reads it, and there is no project layer to refuse (M5.7 slice (f2)).
+@pytest.mark.parametrize("layer", ["user"])
 def test_a_dangling_config_link_inside_its_folder_refuses_the_command_and_never_takes_the_defaults(
     layer: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -739,17 +763,17 @@ def test_a_missing_config_file_still_gives_the_defaults(
     assert "settings." not in err
 
 
-LOWERED = "4321"
-"""The record limit each broken file lowers, which no line of the refusal may quote."""
+LOWERED = "123"
+"""The evidence limit each broken file lowers, which no line of the refusal may quote."""
 
 # Each kind of file that exists and can't be used: its text, and the loader's own finding code.
 BROKEN_SETTINGS: dict[str, tuple[str, str]] = {
-    "toml-syntax": (f"[record\nquote_max_chars = {LOWERED}\n", "settings.parse_error"),
+    "toml-syntax": (f"[evidence\njob_threshold_packets = {LOWERED}\n", "settings.parse_error"),
     "whole-file-check": (
-        f"[record]\nquote_max_chars = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
+        f"[evidence]\njob_threshold_packets = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
         "settings.invalid_value",
     ),
-    "record-wrong-type": (f'[record]\nquote_max_chars = "{LOWERED}"\n', "settings.invalid_value"),
+    "evidence-wrong-type": (f'[evidence]\njob_threshold_packets = "{LOWERED}"\n', "settings.invalid_value"),
 }
 
 

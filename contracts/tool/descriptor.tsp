@@ -28,6 +28,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.1",
+      note: """
+        `tool/descriptor.schema.json` 0.4.1 changes one `@@example` (bead `bhn-am9yq`; the lead's check of fix1). The descriptor of `version.seal` is the descriptor of `version.save` now, as the registry holds it, because no registry holds `version.seal` since M5.7b. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `tool/descriptor.schema.json` (version `0.4.0`) is provisional. It is what each benchhand tool declares about itself: name, access, stage-gate class, execution mode and MCP annotations. The spec that owns a tool writes its descriptor as a TypeSpec `const` on the tool's input model, as the `x-tool` extension, beside `x-tool-payload`, which names the payload contract (spec 011, research R2). `NoArguments` and `NoPayload` are the closed empty objects for a tool without arguments or without a payload of its own. Version `0.2.0` adds the optional `cli_command`, the command line of an admin tool whose form isn't `benchhand` followed by the words of its name (bead `bhn-mol-rk7c.11`). It must start with `benchhand` and a space, followed by a word. A word in angle brackets is one that the user fills in. `provider/cli`'s `providerCliAdmin` sets it to `benchhand <provider> <admin-cmd>`, the mount's form for an admin entry (spec 010, FR-051), so `registry.json` carries it. The chain's admin refusal on `mcp` and `debug` names that command. For an admin tool without `cli_command`, it names `benchhand` followed by the words of the tool's name (spec 011, FR-064). The change is minor, because the field is optional. Migration note: none, because a `0.1.0` descriptor is still valid. Version `0.4.0` adds the optional `v8_layout`, true on a tool whose body works on the v8 project layout (design-v8.7 §§1, 14, M1.7; bead `bhn-yxm1r.7`). `benchhand mcp` binds only a v8 project, so it lists and dispatches only those tools, and a call to any other non-admin tool there is `chain.dispatch.unknown_tool`. `project.open`, `flow.guide`, `record.read`, `env.doctor`, `sdk.describe` and `result.retrieve` set it. The change is minor, because the field is optional. Migration note: none; a descriptor without it is a tool the server hides.
@@ -46,7 +52,7 @@ namespace Tool.Descriptor;
 /** Provisional: what a benchhand tool declares about itself. Every MCP tool and every admin command has exactly one. The descriptor sits on the tool's input model as the x-tool extension, beside x-tool-payload, which names the payload contract; the generator lifts both into the tool registry. annotations are the MCP hints, and must agree with access: a read tool is read-only, not destructive and idempotent, and a write tool is not read-only */
 @summary("benchhand tool descriptor, provisional")
 @id("https://benchhand.dev/contracts/tool/descriptor.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 model ToolDescriptor {
   name: ToolName;
@@ -162,18 +168,19 @@ model NoPayload {}
 @@example(
   ToolDescriptor,
   #{
-    name: "version.seal",
-    title: "Seal a version",
-    description: "Seals the latest staged build and the authored record as a new version vN, carrying forward that build's check results. Needs a completed staged build whose recorded record inputs match the record, the main line, and no unresolved label collision.",
+    name: "version.save",
+    title: "Save a version",
+    description: "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
     access: "write",
-    stage_gate_class: "seal",
-    execution_mode: "sync-or-job",
-    idempotency_key: "idempotency_key",
+    stage_gate_class: "none",
+    execution_mode: "sync",
+    idempotency_key: "op_id",
     phase: 3,
+    v8_layout: true,
     annotations: #{
       read_only: false,
       destructive: false,
-      idempotent: false,
+      idempotent: true,
       open_world: false,
     },
   }

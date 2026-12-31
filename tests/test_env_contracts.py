@@ -89,7 +89,7 @@ MAIN_LINE = "record.main_line"
 DESCRIPTIONS = {
     "env.doctor": (
         "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, "
-        "`benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD "
+        "`benchhand.toml`, the provider manifests and environments, the viewer bundle, FreeCAD "
         "against the supported list, and the registered hosts. In a project whose profile enables FEA, it also "
         "checks the solver. Installs, downloads and starts nothing."
     ),

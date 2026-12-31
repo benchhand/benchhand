@@ -20,17 +20,21 @@ project folder, with no link followed and every read bounded:
   ``source`` (design-v8.7 §9 Part cache, Binding; M3.9). A reused row names its own entry, ``part-cache/<key>``, and
   every file that entry gave is an output the receipt lists with the entry as its producer
   (:func:`~benchhand_core.kernel.reuse.reused_paths`), its build record hashing to the row's
-  ``measurements_sha256``; no output of another part, and no output of a built part, names an entry. A reused part
+  ``measurements_sha256``; no output of another part, and no output of a built part, names an entry. A reused part's
+  sheet ``drawings/<pn>.pdf`` is never its entry's (a sheet is never cached): it names no entry, whatever its row
+  claims, and is the bytes the build's own ``drawing.sheet`` result says it published. A reused part
   the version commit's ``part.toml`` makes has its published STEP ``step/<pn>.step`` listed too, with its entry as
   its producer and the sha256 and size of the kernel STEP that entry gave;
-- each part row with a key bound to the version: its key is its key document's, and
-  :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the job's staged source, a ``source`` folder
-  that is no link, the ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt
-  both record, and the environment keys the row holds. Each staged file that document reads, the part's files and
-  ``lib/``, its ``part.toml``, ``benchhand.toml``, ``materials.toml`` and its process's machine snapshot, must be
+- each part row, keyed or not, bound to the version, through a ``source`` folder that is no link and the
+  ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt both record. A row with a
+  key has its key be its key document's, and :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the
+  job's staged source and the environment keys the row holds. Each staged file that document reads, the part's files
+  and ``lib/``, its ``part.toml``, ``benchhand.toml``, ``materials.toml`` and its process's machine snapshot, must be
   the version commit's, by the commit's manifest or its tree, so a job directory holding another version's source
-  binds nothing. No part-cache entry and no provider is read, so an evicted entry or a host with no provider
-  installed changes nothing; one pass hashes each staged file once.
+  binds nothing. A row with no key, a part whose provider's code no key covers, holds the same files to the same
+  manifest, its part's files and ``lib/`` exactly the manifest's there, so a model edited in the staged copy is the
+  version's no more because the part has no key (bead bhn-vtrqj). No part-cache entry and no provider is read, so an
+  evicted entry or a host with no provider installed changes nothing; one pass hashes each staged file once.
 - for a build with an assembly, as its kept payload or its receipt's ``viewer/product.glb`` says, a row for every
   document the core renders: the viewer's page and each file of the report (``checks.outputs.DOCUMENT_ROLES``), so
   a receipt written before the build made them is no document build. A reused part's outputs and the documents
@@ -65,6 +69,7 @@ commits: ``benchhand serve`` shows a build of a job directory so (spec 009, FR-0
 from __future__ import annotations
 
 import contextlib
+import enum
 import errno
 import hashlib
 import json
@@ -97,10 +102,11 @@ from benchhand_core.checks.outputs import (
 )
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
+from benchhand_core.kernel.part_key import staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
+from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
-from benchhand_core.middleware.digest import file_sha256
 from benchhand_core.project.committed import CommittedVersion, committed_version
 from benchhand_core.project.job import SOURCE_DIR
 from benchhand_core.project.manifest import MANIFEST_FILE
@@ -133,6 +139,7 @@ __all__ = [
     "receipts_by_commit",
     "receipts_of",
     "unbound_part",
+    "unbound_rows",
 ]
 
 EVIDENCE_MISSING = "build.evidence_missing"
@@ -144,6 +151,8 @@ DONE = frozenset({"built", "reused"})
 """The part states a kept payload reports a part's outputs with, each of which the receipt has a row for."""
 GLB_MAX_BYTES = 1 << 28
 """The most bytes of a part's GLB :func:`built_version` hashes: 256 MiB."""
+STAGED_MAX_BYTES = GLB_MAX_BYTES
+"""The most bytes of one staged source file a build's credit hashes: a file over it is not the manifest's."""
 SCAN_LIMIT = 64
 """The most job directories :func:`receipts_of` looks at, newest first."""
 READ_FILES = ("benchhand.toml", "materials.toml")
@@ -574,12 +583,11 @@ def _verified_folder(root: Path | None, build: tuple[str, str], payload: Mapping
         receipt, checks, digest = _check_folder(folder, (job_id, project_id, commit), assembled=assembled)
         if payload is not None:
             _check_states(receipt["parts"], payload)
-        _check_rows(receipt)
-        keyed = [row for row in receipt["parts"] if "key" in row]
-        if keyed:
+        _check_rows(receipt, _drawn_sheets(checks))
+        if receipt["parts"]:
             _source_folder(folder)
             source = root / JOB_DIRS / f"{JOB_DIR_PREFIX}{job_id}" / SOURCE_DIR
-            _check_parts(root, (source, project_id), receipt, keyed)
+            _check_parts(root, (source, project_id), receipt, receipt["parts"])
     except BaseException:
         os.close(folder)
         raise
@@ -709,14 +717,38 @@ def _check_folder(
     return receipt, document, hashlib.sha256(data).hexdigest()
 
 
-def _check_rows(receipt: Mapping[str, Any]) -> None:
-    """The receipt's part rows against its outputs (the module's rules)."""
+def _drawn_sheets(checks: Mapping[str, Any]) -> dict[str, str]:
+    """The sheets a build's ``checks.json`` says it drew and published itself: the sha256 of each ``drawings/<PN>.pdf``
+    by its role, from each ``drawing.sheet`` result that reads ``pass``, or ``unknown`` with
+    ``drawing.texture_open``, and whose report names that part's sheet role and its bytes (``sheet_stage``)."""
+    drawn: dict[str, str] = {}
+    for result in checks.get("checks") or ():
+        if not isinstance(result, Mapping) or result.get("check") != "drawing.sheet":
+            continue
+        if (result.get("status"), result.get("reason")) not in (("pass", None), ("unknown", TEXTURE_OPEN)):
+            continue
+        report = result.get("report")
+        subject = result.get("subject")
+        if (
+            isinstance(report, Mapping)
+            and isinstance(subject, str)
+            and report.get("role") == sheet_role(subject)
+        ):
+            sha256 = report.get("sha256")
+            if isinstance(sha256, str):
+                drawn[sheet_role(subject)] = sha256
+    return drawn
+
+
+def _check_rows(receipt: Mapping[str, Any], drawn: Mapping[str, str]) -> None:
+    """The receipt's part rows against its outputs (the module's rules). ``drawn`` names the sheets the build drew
+    itself (:func:`_drawn_sheets`), which a reused part's outputs may hold beside its entry's."""
     rows: Sequence[Mapping[str, Any]] = receipt["parts"]
     pns = [row["pn"] for row in rows]
     if len(set(pns)) != len(pns):
         raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
-    _check_producers(receipt["outputs"], entries)
+    _check_producers(receipt["outputs"], entries, drawn)
     for row in entries.values():
         _check_reused(row, receipt["outputs"])
 
@@ -748,15 +780,27 @@ def _entries(rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return entries
 
 
-def _check_producers(outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]]) -> None:
-    """No output names an entry but its own reused part's, and every output of a reused part names its entry."""
+def _check_producers(
+    outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]], drawn: Mapping[str, str]
+) -> None:
+    """No output names an entry but its own reused part's, and every output of a reused part names its entry, but
+    the part's sheet: a sheet is never cached (M4.12), so a reused part's sheet is drawn again, and its
+    ``drawings/<PN>.pdf`` names no entry, whatever producer its row claims. It is held to the bytes this build's
+    ``drawing.sheet`` says it published (``drawn``), so a sheet left over or planted beside a reused part gets no
+    credit, its row naming the build or the part's own entry."""
     by_part = {row["pn"]: entry for entry, row in entries.items()}
     for output in outputs:
-        producer, subject = output["producer"], output["subject"]
+        producer, subject, role = output["producer"], output["subject"], output["role"]
         owner = entries.get(producer)
         foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
-        if foreign or (subject in by_part and producer != by_part[subject]):
-            raise _Missing(f"its output {output['role']} names a producer its part row doesn't give it")
+        if subject not in by_part:
+            bound = not foreign
+        elif role == sheet_role(subject):
+            bound = not producer.startswith(_ENTRY) and drawn.get(role) == output["sha256"]
+        else:
+            bound = producer == by_part[subject]
+        if not bound:
+            raise _Missing(f"its output {role} names a producer its part row doesn't give it")
 
 
 def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:
@@ -778,29 +822,52 @@ def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) 
         raise _Missing(f"its {paths['part-build']} isn't the build record {row['pn']}'s row names")
 
 
-def unbound_part(root: Path, source: Path, receipt: Mapping[str, Any]) -> str | None:
-    """Why a part row of ``receipt`` that has a key isn't bound to its version commit through ``source``, a folder
+def unbound_rows(receipt: Mapping[str, Any], checks: Mapping[str, Any]) -> str | None:
+    """Why the part rows of ``receipt`` don't bind to its outputs, or None: no part twice, each key with its key
+    document, each reused row naming its key's entry, and each output named by a part-cache entry owned by its part's
+    reused row, but a reused part's sheet, which ``checks``, the build's validated ``checks.json``, says it drew
+    (the module's rules, the job reader's). A receipt whose rows were dropped, its outputs left naming entries, is
+    so."""
+    try:
+        _check_rows(receipt, _drawn_sheets(checks))
+    except _Missing as missing:
+        return missing.why
+    return None
+
+
+def unbound_part(
+    root: Path, source: Path, receipt: Mapping[str, Any], checks: Mapping[str, Any]
+) -> str | None:
+    """Why a part row of ``receipt``, keyed or not, isn't bound to its version commit through ``source``, a folder
     holding the version's source as a job stages it, or None when every one is (the module's rules). A release
-    reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone."""
-    keyed = [row for row in receipt["parts"] if "key" in row]
-    if not keyed:
+    reads a kept build's receipt so (design-v8.7 §2 Required outputs, O19), with the job directory long gone. The
+    rows are held to the receipt's outputs first, with the build's validated ``checks`` (:func:`unbound_rows`)."""
+    rows = unbound_rows(receipt, checks)
+    if rows is not None:
+        return rows
+    if not receipt["parts"]:
         return None
     try:
-        _check_parts(root, (source, receipt["project_id"]), receipt, keyed)
+        _check_parts(root, (source, receipt["project_id"]), receipt, receipt["parts"])
     except _Missing as missing:
         return missing.why
     return None
 
 
 def _check_parts(
-    root: Path, staged: tuple[Path, str], receipt: Mapping[str, Any], keyed: Sequence[Mapping[str, Any]]
+    root: Path, staged: tuple[Path, str], receipt: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]
 ) -> None:
-    """Each part row with a key bound to the version commit through the staged ``source`` (the module's rules)."""
+    """Each part row, keyed or not, bound to the version commit through the staged ``source`` (the module's rules)."""
     source, project_id = staged
     version = _version(root, source, receipt["recipe"]["version_commit"], project_id)
     inputs = _staged_inputs(source, receipt["recipe"]["inputs"], version.manifest)
     digests: dict[Path, str] = {}
-    for row in keyed:
+    for row in rows:
+        if "key" not in row:
+            if not _unkeyed_held(source, row["pn"], version, digests):
+                why = f"its part row {row['pn']}'s staged files aren't the version commit's"
+                raise _Missing(why, REUSE_UNBOUND)
+            continue
         document = bound_key(source, row, inputs, digests)
         if document is None or not _committed(source, document, version, digests):
             why = f"its part row {row['pn']} names a key the version commit's source and the row don't give"
@@ -897,39 +964,95 @@ def _staged_inputs(
     return {name: StagedFile(source / entry.path, entry.sha256) for name, entry in manifest.inputs.items()}
 
 
+def _listed(version: _Version, pn: str) -> dict[str, str]:
+    """The version manifest's files under ``parts/<pn>/`` and ``lib/``, except ``parts/<pn>/part.toml``, by path."""
+    own = f"parts/{pn}/part.toml"
+    return {
+        path: sha256
+        for path, sha256 in version.manifest.source.items()
+        if path.startswith((f"parts/{pn}/", "lib/")) and path != own
+    }
+
+
+def _read_held(source: Path, pn: str, version: _Version, digests: dict[Path, str]) -> bool:
+    """Whether the staged ``parts/<pn>/part.toml``, which the manifest must list, and :data:`READ_FILES` are the
+    manifest's, by sha256."""
+    own = f"parts/{pn}/part.toml"
+    if own not in version.manifest.source:
+        return False
+    return all(
+        _matches(_staged_sha256(source / path, digests), version.manifest.source.get(path))
+        for path in (own, *READ_FILES)
+    )
+
+
+def _unkeyed_held(source: Path, pn: str, version: _Version, digests: dict[Path, str]) -> bool:
+    """Whether every staged file a part with no key is built from, its ``part.toml``, its files and ``lib/``, is
+    the version commit's: exactly the manifest's files there, by sha256. A part the build credits has no key when
+    its provider's code isn't keyed, and its model is no less the version's for that. The names are compared to the
+    manifest's before any file is read, so a file the manifest doesn't list is never hashed."""
+    listed = _listed(version, pn)
+    staged = staged_paths_or_none(source, pn)
+    if staged is None or staged.keys() != listed.keys():
+        return False
+    return all(
+        _matches(_staged_sha256(path, digests), listed[name]) for name, path in staged.items()
+    ) and _read_held(source, pn, version, digests)
+
+
 def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
     """Whether each staged file the binding of ``document``'s part read is the version commit's: its files under
     ``parts/<pn>/`` and ``lib/``, exactly the manifest's there, its ``part.toml`` and :data:`READ_FILES`, by the
     manifest's sha256, and its process's machine snapshot by the commit's blob."""
     pn = document.pn
-    own = f"parts/{pn}/part.toml"
-    listed = {
-        path: sha256
-        for path, sha256 in version.manifest.source.items()
-        if (path.startswith((f"parts/{pn}/", "lib/"))) and path != own
-    }
-    if document.files != listed:
+    if document.files != _listed(version, pn) or not _read_held(source, pn, version, digests):
         return False
-    for path in (own, *READ_FILES):
-        if _staged_sha256(source / path, digests) != version.manifest.source.get(path):
-            return False
     process = document.part.get("process")
     if not isinstance(process, str):
         return True
     snapshot = f"{SNAPSHOT_DIR}/{process}.json"
-    return _staged_sha256(source / snapshot, digests) == _blob_sha256(version.tree, snapshot)
+    return _matches(_staged_sha256(source / snapshot, digests), _blob_sha256(version.tree, snapshot))
 
 
-def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | None:
-    """The sha256 of the staged regular file ``path``, kept in ``digests``; None when there is none."""
+class Staged(enum.Enum):
+    """What a staged path holds when it isn't a regular file read whole: nothing at all, or something not read."""
+
+    ABSENT = "nothing exists at the path"
+    UNREADABLE = "a link, a directory, a file over the bound, or a file that can't be read"
+
+
+def _matches(staged: str | Staged, expected: str | None) -> bool:
+    """Whether a staged path is the manifest's: its sha256 is the one listed, or, where the manifest lists none,
+    nothing exists there. A path that holds something not read is never the manifest's, listed or not."""
+    if isinstance(staged, Staged):
+        return staged is Staged.ABSENT and expected is None
+    return staged == expected
+
+
+def _staged_sha256(path: Path, digests: dict[Path, str]) -> str | Staged:
+    """The sha256 of the staged regular file ``path``, kept in ``digests``, read within :data:`STAGED_MAX_BYTES`
+    with no link followed; :attr:`Staged.ABSENT` when nothing exists there, and :attr:`Staged.UNREADABLE` when
+    something does that is a link, not a regular file, over the bound or can't be read."""
+    if path in digests:
+        return digests[path]
     try:
-        if not stat.S_ISREG(os.lstat(path).st_mode):
-            return None
-    except FileNotFoundError:
-        return None
-    if path not in digests:
-        digests[path] = file_sha256(path)
-    return digests[path]
+        fd = os.open(path, _FILE)
+    except (FileNotFoundError, NotADirectoryError):
+        return Staged.ABSENT
+    except OSError:
+        return Staged.UNREADABLE
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return Staged.UNREADABLE
+        digest, size = _hash_into(fd, STAGED_MAX_BYTES)
+    except OSError:
+        return Staged.UNREADABLE
+    finally:
+        os.close(fd)
+    if size > STAGED_MAX_BYTES:
+        return Staged.UNREADABLE
+    digests[path] = digest
+    return digest
 
 
 def _blob_sha256(tree: pygit2.Tree, path: str) -> str | None:

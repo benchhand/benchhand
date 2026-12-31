@@ -823,19 +823,24 @@ def test_a_hold_whose_duration_is_open_leaves_its_step_undecided(tmp_path: Path)
 # --------------------------------------------------------------------------- access
 
 
-def test_a_step_with_tool_access_is_unknown_with_reach_unknown(tmp_path: Path) -> None:
-    """record TestOrder test_the_access_plan_lists_obstacles_and_keeps_a_named_tool_unknown: a tool's reach is no
-    fact, so the step that names one in tool_access can't pass, while a plain tools name is display text."""
+def test_a_step_with_tool_access_is_judged_for_its_order_alone(tmp_path: Path) -> None:
+    """Retires the test that a step with ``tool_access`` is ``unknown`` on a save (bhn-bn3w.9.21). A save once left such
+    a step ``unknown`` with a code that said no check established the tool's reach, for no geometric access check ran on
+    a save. A tool's reach is no fact the record holds, so the save judges the step's order only, and the build's
+    ``assembly.tool_reach`` judges its reach from the kernel (``kernel/test_build_reach.py``). A plain ``tools`` name
+    stays display text."""
     items = steps(*VALID)
     items[2]["tool_access"] = [{"tool": "3 mm hex socket on a ratchet", "approach": [0, 0, -1]}]
     items[3]["tools"] = ["torque driver"]
     results = order(project(tmp_path, items))
-    [found] = (results["fasten-cover"].report or {})["findings"]
-    assert (results["fasten-cover"].status.value, found["code"]) == ("unknown", "access.reach_unknown")
-    assert found["message"].startswith(
-        "fasten-cover needs 3 mm hex socket on a ratchet to reach it past 3 occurrence(s) in place"
-    )
-    assert (results["mount-bracket"].status.value, results[PRODUCT].status.value) == ("pass", "pass")
+    assert {key: each.status.value for key, each in results.items()} == {
+        "seat-bearing": "pass",
+        "fit-cover": "pass",
+        "fasten-cover": "pass",
+        "mount-bracket": "pass",
+        PRODUCT: "pass",
+    }
+    assert [each.report for each in results.values()] == [None] * 5
 
 
 # --------------------------------------------------------------------------- never a pass on what isn't judged
@@ -982,6 +987,28 @@ def test_steps_at_the_bound_with_no_tool_make_no_access_request(
     results = order(project(tmp_path, _inspections(MAX_STEPS), ONE))
     assert (len(results), {each.status.value for each in results.values()}) == (MAX_STEPS + 1, {"pass"})
     assert made == []
+
+
+def test_unchanged_steps_share_one_state_so_an_assembly_past_one_state_per_step_still_passes(
+    tmp_path: Path,
+) -> None:
+    """record test_step_state_budget test_steps_that_change_nothing_share_their_state_so_a_record_at_the_caps_keeps_
+    it_bounded: a thousand rings joined to the housing one step each, then an inspection per step left. Once they are
+    in place one snapshot of the build fits the walk's state bound and one per inspection would pass it. A step that
+    changes nothing shares the snapshot before it, so every step passes rather than the walk stopping with
+    ``assembly.too_large``."""
+    rings = 1_000
+    layout = {
+        "occurrences": {
+            "housing": {"pn": "TST-0101"},
+            **{f"ring-{number}": {"pn": "TST-0104"} for number in range(rings)},
+        }
+    }
+    joins = [{**BRACKET, "id": f"join-{number}", "part": f"@ring-{number}"} for number in range(rings)]
+    looks = _inspections(MAX_STEPS - rings)
+    assert rings * rings // 2 < walk.MAX_STEP_STATE < len(looks) * (rings + 1)
+    results = order(project(tmp_path, joins + looks, layout))
+    assert (len(results), {each.status.value for each in results.values()}) == (MAX_STEPS + 1, {"pass"})
 
 
 def test_an_older_save_list_still_gets_assembly_order_but_never_credited(tmp_path: Path) -> None:

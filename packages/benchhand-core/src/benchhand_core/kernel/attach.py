@@ -76,11 +76,12 @@ from typing import Any, Final
 
 import pygit2
 from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
+from benchhand_core.checks.matching import CHECK_EXCLUDED
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
 from benchhand_core.jobs.paths import RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_evidence import credited_receipt, outputs_present_refusal
@@ -118,6 +119,7 @@ __all__ = [
     "attach",
     "attached_build",
     "attached_output",
+    "attached_receipt",
     "build_ref",
     "failed_refs",
 ]
@@ -168,11 +170,13 @@ class Attached:
 
 @dataclass(frozen=True)
 class AttachedBuild:
-    """A whole attached build: its commit, its receipt and the sha256 of each output by role."""
+    """A whole attached build: its commit, its receipt, the sha256 of each output by role, and its ``checks.json``,
+    the ``store/checks`` document of the version commit whose bytes the receipt names."""
 
     commit: pygit2.Oid
     receipt: Mapping[str, Any]
     outputs: Mapping[str, str]
+    checks: Mapping[str, Any]
 
 
 class _Changed(Exception):
@@ -257,9 +261,23 @@ def _not_whole(opened: Opened, done: BuildDone) -> list[Finding] | str:
     present = [each for each in done.checks if each.check == "outputs_present"]
     if len(present) != 1 or present[0].status is not CheckResultStatus.pass_:
         missing = [each for each in done.findings if each.code == "output.missing"]
-        return missing or [error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")]
+        return missing or [_not_present(present)]
     credited = credited_receipt(opened.folder, done.job_id, {"payload": done.payload()})
     return [credited] if isinstance(credited, Finding) else credited
+
+
+def _not_present(present: Sequence[CheckResult]) -> Finding:
+    """Why a build whose one ``outputs_present`` isn't ``pass`` and that names no missing output isn't attached. A
+    ``[release]`` list that leaves the check out (``check.excluded``) says what to add to ``flow.toml``, since
+    nothing else shows the build is whole (design-v8.7 §2, C-01; bead bhn-uapln)."""
+    if len(present) == 1 and present[0].reason == CHECK_EXCLUDED:
+        message = (
+            "flow.toml's [release] checks leave outputs_present out, so nothing shows that the build holds every "
+            'output it planned and it isn\'t attached; add "outputs_present" to the checks of [release] in '
+            "flow.toml, save and build again"
+        )
+        return error(CHECK_EXCLUDED, "flow.toml", message)
+    return error("output.missing", RECEIPT_FILE, "the build's outputs_present isn't pass")
 
 
 def _attach_locked(
@@ -601,6 +619,35 @@ def attached_build(
 def _attached(
     store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
 ) -> AttachedBuild:
+    commit, receipt, checks = _attached_receipt(store, project_id, version_commit, planned)
+    repo = store.repo
+    large = _open_large(store, project_id)
+    try:
+        outputs = {
+            row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
+        }
+    finally:
+        if large is not None:
+            os.close(large)
+    return AttachedBuild(commit.id, receipt, outputs, checks)
+
+
+def attached_receipt(store: Store, project_id: str, version_commit: pygit2.Oid) -> AttachedBuild | Finding:
+    """The build ``<P>/builds/<version_commit>`` names, checked as :func:`attached_build` checks it but for the
+    bytes of each output, which the returned build lists none of: its ref, commit, parent, receipt, checks and tree
+    inventory. A reader that names a missing output itself, such as ``release.compose``, reads each one with
+    :func:`attached_output`, which holds it to its receipt row (bead bhn-hdcaj.6, M4.6). Nothing is written."""
+    try:
+        commit, receipt, checks = _attached_receipt(store, project_id, version_commit, ())
+    except _Invalid as invalid:
+        message = f"the build of {version_commit} isn't whole: {invalid}"
+        return error(WRONG_VERSION, RECEIPT_FILE, message, subject=str(version_commit))
+    return AttachedBuild(commit.id, receipt, {}, checks)
+
+
+def _attached_receipt(
+    store: Store, project_id: str, version_commit: pygit2.Oid, planned: Collection[str]
+) -> tuple[pygit2.Commit, Mapping[str, Any], Mapping[str, Any]]:
     repo = store.repo
     reference = repo.references.get(build_ref(project_id, version_commit))
     if reference is None:
@@ -613,23 +660,15 @@ def _attached(
         raise _Invalid(f"its ref names {target}, no commit")
     if commit.parent_ids != [version_commit]:
         raise _Invalid("its parent isn't the version commit")
-    receipt = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
+    receipt, checks = _committed_receipt(repo, commit.tree, (project_id, version_commit), planned)
     _check_sizes(receipt["outputs"])
     _check_inventory(repo, commit.tree, receipt["outputs"])
-    large = _open_large(store, project_id)
-    try:
-        outputs = {
-            row["role"]: _committed_output(repo, commit.tree, large, row) for row in receipt["outputs"]
-        }
-    finally:
-        if large is not None:
-            os.close(large)
-    return AttachedBuild(target, receipt, outputs)
+    return commit, receipt, checks
 
 
 def _committed_receipt(
     repo: pygit2.Repository, tree: pygit2.Tree, of: tuple[str, pygit2.Oid], planned: Collection[str]
-) -> Mapping[str, Any]:
+) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
     project_id, version_commit = of
     data = _blob(repo, tree, RECEIPT_FILE, RECEIPT_MAX_BYTES).data
     try:
@@ -641,8 +680,9 @@ def _committed_receipt(
     checks = _blob(repo, tree, CHECKS_FILE, RECEIPT_MAX_BYTES).data
     if hashlib.sha256(checks).hexdigest() != receipt["checks_sha256"]:
         raise _Invalid("its checks.json isn't the bytes its receipt names")
-    _check_present(_checks_of(checks, version_commit), receipt["outputs"], planned)
-    return receipt
+    document = _checks_of(checks, version_commit)
+    _check_present(document, receipt["outputs"], planned)
+    return receipt, document
 
 
 def _checks_of(data: bytes, version_commit: pygit2.Oid) -> Mapping[str, Any]:

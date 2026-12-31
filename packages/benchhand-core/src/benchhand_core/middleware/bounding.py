@@ -304,7 +304,8 @@ def refit(call: CallState, bound_bytes: int, store: ResultStore | None = None) -
     ``after_cut``, and cut to the bound less the reserve, or sent as its fallback. One already cut, or a fallback,
     becomes the fallback over the same handle, whose first part now starts at the saved whole's beginning, so the
     findings the part showed are retrieved; the fallback shows the later findings that fit and counts the others,
-    which the saved whole doesn't hold. A refit that raises gives ``chain.result.cut_failed``."""
+    which the saved whole doesn't hold; one the fallback doesn't show makes the saved whole lossy (``mark_lossy``), as a
+    stand-in does, so no digest it names is served whole. A refit that raises gives ``chain.result.cut_failed``."""
     before = call.envelope
     if before is None or not holds_findings(before.findings):
         return
@@ -373,7 +374,11 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
             findings=_plus(truncated.left_out.findings, shown), payload_bytes=truncated.left_out.payload_bytes
         )
     truncation = EnvelopeTruncation(left_out=left, handle=truncated.handle)
-    return fallback(envelope, truncation, budget, later, left=saved)
+    sent = fallback(envelope, truncation, budget, later, left=saved)
+    if len(later) > sum(bool(item.after_cut) for item in sent.findings):
+        # a finding the chain added is in no part, so nothing of the result was served whole
+        held.mark_lossy(call.context, handle, dropped=True)
+    return sent
 
 
 def _plus(

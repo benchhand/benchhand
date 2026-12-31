@@ -17,6 +17,8 @@ from dataclasses import dataclass, replace
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
     CheckResultBasis,
+    CheckResultLimit,
+    CheckResultMeasured,
     CheckResultMilestone,
     CheckResultStatus,
 )
@@ -77,9 +79,14 @@ def settle(steps: Sequence[Step]) -> Step:
 
 
 def finish(
-    pn: str, check: str, steps: Sequence[Step], report: dict[str, object] | None = None
+    pn: str,
+    check: str,
+    steps: Sequence[Step],
+    report: dict[str, object] | None = None,
+    judged: tuple[CheckResultMeasured, CheckResultLimit | None] | None = None,
 ) -> CheckResult:
-    """The build-milestone result of ``check`` on ``pn`` from its ``steps``."""
+    """The build-milestone result of ``check`` on ``pn`` from its ``steps``, with ``judged``, the value the check
+    measured and the limit it was judged by, when it gives them."""
     step = settle(steps)
     return CheckResult(
         milestone=CheckResultMilestone.build,
@@ -89,5 +96,7 @@ def finish(
         basis=step.basis,
         reason=step.code,
         message=step.message,
+        measured=judged[0] if judged is not None else None,
+        limit=judged[1] if judged is not None else None,
         report=report,
     )

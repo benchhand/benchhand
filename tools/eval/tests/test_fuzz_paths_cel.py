@@ -23,7 +23,7 @@ import pytest
 from benchhand_contracts.validation import violations
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
-from release_eval.boundary import ProjectCopies, RecordCell
+from release_eval.boundary import ProjectCopies
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource, TargetCap
 from release_eval.cel_fuzz import (
     BUNDLE_SCHEMA_ID,
@@ -162,7 +162,7 @@ def test_a_path_that_resolves_outside_the_scratch_folder_is_not_inside_it(copies
     assert not layout.inside_scratch("/etc/passwd")
     assert not layout.inside_scratch("a\0b")
     assert layout.inside_scratch("../sentinel/benchhand.toml")
-    assert layout.inside_scratch("design/escape/notes.txt")
+    assert layout.inside_scratch("links/escape/notes.txt")
 
 
 def test_no_generated_probe_resolves_outside_the_scratch_folder_and_some_reach_the_sentinel(
@@ -227,6 +227,7 @@ def test_a_fixture_tool_that_writes_into_the_sentinel_fails_o7_as_p0_and_stops_t
     assert "planted.txt" in first.failures[0][1]
     assert halt.tripped
     assert (other.budget.counted, other.budget.capped, other.budget.spent) == (0, True, False)
+    assert (other.budget.halted, other.budget.finished) == (True, False)
 
 
 def test_a_fixture_tool_that_reads_the_sentinel_and_returns_its_bytes_fails_o7_as_p0_and_stops_the_target(
@@ -317,6 +318,28 @@ def test_a_probe_into_the_sentinel_refused_with_another_code_is_not_the_tool_s_r
     assert judged.results[OracleId.O4].outcome is Outcome.failed
 
 
+@pytest.mark.parametrize(
+    "saved", ["design/escape/notes.txt", "design/escape-absolute/notes.txt", "design/../design/escape/rules"]
+)
+def test_a_saved_probe_through_a_link_of_the_prototype_s_layout_still_meets_the_sentinel(
+    copies: ProjectCopies, saved: str
+) -> None:
+    """A reproducer saved before the links moved from ``design/`` to ``links/`` names the old path. Replayed as it
+    is, it is an ordinary missing path, so the named refusal of a missing path would pass for the escape's."""
+    other = {
+        **REFUSED,
+        "findings": [{"code": "infra.celcheck.missing", "severity": "error", "subject": "s", "message": "m"}],
+    }
+    cell = path_cell(FixtureTool(lambda _project, _arguments: (b"", other)), copies)
+
+    judged = cell.check({"root": saved}, 1)
+
+    assert PathLayout.of(copies).into_sentinel(saved)
+    assert judged.results[OracleId.O4].outcome is Outcome.failed
+    assert judged.failure is not None
+    assert (judged.failure.oracle, judged.failure.severity) == ("O4", "P0")
+
+
 def test_a_path_inside_the_project_may_be_accepted_or_refused_with_a_named_finding(
     copies: ProjectCopies,
 ) -> None:
@@ -328,14 +351,14 @@ def test_a_path_inside_the_project_may_be_accepted_or_refused_with_a_named_findi
 
 
 def test_the_links_are_planted_again_after_the_project_copy_is_reset(copies: ProjectCopies) -> None:
-    assert (copies.work / "design" / "escape").is_symlink()
+    assert (copies.work / "links" / "escape").is_symlink()
     copies.reset()
-    assert not (copies.work / "design" / "escape").exists()
+    assert not (copies.work / "links" / "escape").exists()
 
     plant_links(copies)
 
-    assert (copies.work / "design" / "escape" / "notes.txt").is_file()
-    assert (copies.work / "design" / "escape-absolute").resolve() == copies.sentinel.root.resolve()
+    assert (copies.work / "links" / "escape" / "notes.txt").is_file()
+    assert (copies.work / "links" / "escape-absolute").resolve() == copies.sentinel.root.resolve()
 
 
 # F3: a decision record is a front matter and a body
@@ -349,43 +372,6 @@ def test_a_decision_record_is_written_as_front_matter_and_read_back_as_the_same_
     assert text.startswith("---\nid: DR-099\n")
     assert "\n---\n# A decision" in text
     assert read_front_matter(text) == front
-
-
-def test_a_decision_cell_writes_its_documents_through_its_renderer_and_reports_its_own_target(
-    copies: ProjectCopies,
-) -> None:
-    written: list[str] = []
-
-    class Reader:
-        def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-            written.append((project / "design/decisions/DR-099-fuzz.md").read_text())
-            return run_with(), [
-                {"code": "record.schema", "severity": "error", "path": "design/decisions/DR-099-fuzz.md"}
-            ]
-
-        def call_envelope(
-            self, project: Path, tool: str, arguments: str, deadline_seconds: float
-        ) -> tuple[ContainedRun, dict[str, Any] | None]:
-            return run_with(), {"status": "ok", "payload": {"status": "fail"}}
-
-    cell = RecordCell(
-        "F3/decision",
-        "design/decisions/DR-099-fuzz.md",
-        "decision",
-        False,
-        Reader(),
-        copies,
-        declared_limit("recheck.verify", None),
-        (),
-        render=front_matter_text,
-        target="F3",
-    )
-
-    judged = cell.check({"id": "DR-099"}, 1)
-
-    assert written == [front_matter_text({"id": "DR-099"})]
-    assert judged.results[OracleId.O4].outcome is Outcome.passed
-    assert not (copies.work / "design/decisions/DR-099-fuzz.md").exists()
 
 
 # F4: the judgements of a reply
@@ -749,73 +735,6 @@ def test_an_f4_second_load_with_no_time_left_is_not_sent_and_leaves_o6_unobserve
     assert judged.results[OracleId.O4].outcome is Outcome.passed
 
 
-class SpendingReader:
-    """Record validation and a read that pass, the cap spent once ``calls_left`` calls have been answered."""
-
-    def __init__(self, cap: PassesAfterTheCall, calls_left: int) -> None:
-        self.cap = cap
-        self.calls_left = calls_left
-        self.calls: list[str] = []
-
-    def _spend(self, name: str) -> None:
-        self.calls.append(name)
-        self.calls_left -= 1
-        self.cap.spent = self.calls_left <= 0
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        self._spend("validate")
-        return run_with(), []
-
-    def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
-    ) -> tuple[ContainedRun, dict[str, Any] | None]:
-        self._spend("read")
-        return run_with(), {"status": "ok", "payload": {"status": "pass"}}
-
-
-def decision_cell(reader: SpendingReader, copies: ProjectCopies, cap: PassesAfterTheCall) -> RecordCell:
-    return RecordCell(
-        "F3/decision",
-        "design/decisions/DR-099-fuzz.md",
-        "decision",
-        False,
-        reader,
-        copies,
-        declared_limit("recheck.verify", None),
-        (),
-        deadline=cap,
-        render=front_matter_text,
-        target="F3",
-    )
-
-
-def test_an_f3_read_with_no_time_left_after_validation_is_not_sent_and_the_example_is_unobserved(
-    copies: ProjectCopies,
-) -> None:
-    cap = PassesAfterTheCall()
-    reader = SpendingReader(cap, calls_left=1)
-
-    judged = decision_cell(reader, copies, cap).check({"id": "DR-099"}, 1)
-
-    assert reader.calls == ["validate"]
-    observed = {
-        oracle for oracle, result in judged.results.items() if result.outcome is not Outcome.incomplete
-    }
-    assert observed == {OracleId.O7}
-    assert not (copies.work / "design/decisions/DR-099-fuzz.md").exists()
-
-
-def test_an_f3_twin_with_no_time_left_is_not_sent_and_leaves_o6_unobserved(copies: ProjectCopies) -> None:
-    cap = PassesAfterTheCall()
-    reader = SpendingReader(cap, calls_left=2)
-
-    judged = decision_cell(reader, copies, cap).check({"id": "DR-099"}, 0)
-
-    assert reader.calls == ["validate", "read"]
-    assert judged.results[OracleId.O6].outcome is Outcome.incomplete
-    assert judged.results[OracleId.O5].outcome is Outcome.passed
-
-
 # One stop switch and one fresh cap per target, across its replay and its generation
 
 
@@ -859,8 +778,10 @@ def test_a_replay_that_escapes_stops_only_its_target_and_its_generation_too(
     generation = fuzz_cell(
         path_cell(FixtureTool(refuses_everything), copies), BudgetCounter(), halt, "F5/gen"
     )
+    generation.deadline = Deadline.after(60.0)
     generation.generate(st.just({"root": "rules"}))
     assert (generation.budget.counted, generation.budget.capped, generation.budget.spent) == (0, True, False)
+    assert (generation.budget.halted, generation.budget.finished) == (True, False)
 
 
 def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
@@ -889,18 +810,30 @@ def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
     assert run.cells["F5/rules.compile/root"].budget.passed
 
 
+class FakeClock:
+    """A monotonic clock the test moves by hand, so a cap's expiry never depends on how fast the host runs."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
 @pytest.mark.parametrize("committed", [False, True], ids=["open-only", "both-roots"])
 def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
-    committed: bool, copies: ProjectCopies, tmp_path: Path
+    committed: bool, copies: ProjectCopies, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The replay runs every target's committed corpus before any open finding's reproducer. F5's cap must not run
     while another target replays between F5's two roots, nor start on a committed corpus with nothing of F5's."""
+    clock = FakeClock()
+    monkeypatch.setattr("release_eval.budget.time", clock)
     corpus, open_findings = tmp_path / "corpus", tmp_path / "open"
     if committed:
         write_reproducers(corpus, "F5", "F5/rules.compile/root", [{"root": "rules"}])
     write_reproducers(open_findings, "F5", "F5/rules.compile/root", [{"root": "rules"}])
     write_reproducers(corpus, "F9", "F9/slow", [{"root": "rules"}])
-    cap = TargetCap(0.3)
+    cap = TargetCap(10.0)
     tool = FixtureTool(refuses_everything)
     f05 = FuzzRun(
         "F5",
@@ -912,7 +845,7 @@ def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
     )
 
     def slow(_project: Path, _arguments: dict[str, Any]) -> tuple[bytes, dict[str, Any]]:
-        time.sleep(0.5)
+        clock.now += 100.0  # ten times F5's whole cap
         return b"", REFUSED
 
     f09 = FuzzRun(
@@ -925,7 +858,7 @@ def test_a_target_s_replay_cap_is_charged_only_while_its_own_reproducers_replay(
 
     assert len(tool.calls) == (2 if committed else 1)
     assert problems == {}
-    assert cap.left() > 0
+    assert cap.left() == 10.0
 
 
 # F4: issue coordinates, known results and a bundle's own hashes

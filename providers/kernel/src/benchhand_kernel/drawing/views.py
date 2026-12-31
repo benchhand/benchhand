@@ -18,7 +18,7 @@ import re
 
 import build123d as bd
 
-from benchhand_kernel.drawing.findings import OVER_BUDGET, UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import OVER_BUDGET, RENDER_FAILED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.plan import HIDDEN_MM, VISIBLE_MM, View, ViewPlan
 
@@ -88,12 +88,13 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
             OVER_BUDGET, f"view {plan.id}: its edges need {points} sampled points, over {MAX_SAMPLES}"
         )
     origin = Point(0.0, 0.0)
+    straight = [edge for edge in seen if edge.geom_type == bd.GeomType.LINE]
     svg = _svg(seen, unseen, scale)
     if len(svg.encode()) > MAX_SVG_BYTES:
         raise refused(OVER_BUDGET, f"view {plan.id}: its SVG is over {MAX_SVG_BYTES} bytes")
     match = VIEWBOX.search(svg)
     if match is None:
-        raise refused(UNSUPPORTED, f"view {plan.id}: ExportSVG wrote no viewBox")
+        raise refused(RENDER_FAILED, f"view {plan.id}: ExportSVG wrote no viewBox")
     x, y, w, h = (float(v) for v in match.groups())
     svg_box = Box(scale * x, scale * y, scale * (x + w), scale * (y + h))
     return View(
@@ -105,4 +106,5 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
         _circles(seen, scale, origin),
         svg,
         svg_box,
+        lines=_segments(straight, [1] * len(straight), scale, origin),
     )

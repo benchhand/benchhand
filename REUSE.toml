@@ -73,6 +73,37 @@ precedence = "closest"
 SPDX-FileCopyrightText = ["2010-2026 three.js authors", "2026 Sjors Robroek"]
 SPDX-License-Identifier = "MIT AND MPL-2.0"
 
+# The companion page, built into package data by `task companion` (ui/companion) and replaced whole by each build, so
+# the table is here and no REUSE.toml sits beside the files. `task companion-check` compares the folder byte for byte.
+# The script holds three.js, fflate, Ajv's runtime helpers and fast-deep-equal (all MIT) and the page's own code. Its
+# banner carries each MIT notice in full (ui/companion/scripts/build.mjs), and a holder listed here without a notice in
+# the banner, or the reverse, fails packages/benchhand-core/tests/preview/test_companion.py. index.html and the style
+# sheets carry their own header. The fonts keep their SIL Open Font License and the icons their ISC licence, each with
+# the licence file of its folder (vendor/fonts/LICENSE-IBM-Plex-*, vendor/lucide/LICENSE), copied unmodified from ui/companion/public/vendor.
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/app.js"
+precedence = "closest"
+SPDX-FileCopyrightText = [
+  "2010-2026 three.js authors",
+  "2026 Arjun Barrett",
+  "2015-2021 Evgeny Poberezkin",
+  "2017 Evgeny Poberezkin",
+  "2026 Sjors Robroek",
+]
+SPDX-License-Identifier = "MIT AND MPL-2.0"
+
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/vendor/fonts/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2017 IBM Corp.", "2019 IBM Corp."]
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "packages/benchhand-core/src/benchhand_core/companion/vendor/lucide/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2022 Lucide Contributors"
+SPDX-License-Identifier = "ISC"
+
 # The prototype's tests and fixtures (reference/, read-only, ADR-0015). The fixtures and the files the
 # tests compare byte for byte cannot take a header.
 [[annotations]]
@@ -121,10 +152,12 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
-# The sheet-flatmat provider's STEP fixtures (providers/sheet-flatmat/tests/fixtures/): sheet-bracket's BRK-0001 as
-# CadQuery builds it from its model.py, which the provider unfolds from installed wheels. A STEP takes no header.
+# The sheet-flatmat provider's STEP fixtures (providers/flatmat/tests/fixtures/): sheet-bracket's BRK-0001 as
+# CadQuery builds it from its model.py, which the provider unfolds from installed wheels, and BRK-0001.dxf, the flat
+# pattern the provider writes for it, which the release tests ship. A STEP takes no header, and the DXF stays the
+# provider's bytes.
 [[annotations]]
-path = "providers/sheet-flatmat/tests/fixtures/**"
+path = "providers/flatmat/tests/fixtures/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
@@ -143,6 +176,14 @@ SPDX-License-Identifier = "MPL-2.0"
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]
 path = "site/public/showcases/gem-harness-anchor/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
+# The phone screenshots of the companion page in the phase summary (docs/phases/m6-2d/), taken by Playwright from the
+# page's own fixtures. They cannot carry a comment.
+[[annotations]]
+path = "docs/phases/m6-2d/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
@@ -228,6 +269,14 @@ SPDX-License-Identifier = "MIT"
 # speckit-beads 2.0.0 (srobroek/harness-plugins): the beads formulas speckit_setup copies in
 [[annotations]]
 path = [".beads/formulas/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "Apache-2.0"
+
+# pi-user-journeys (@srobroek/pi-user-journeys, journey-init): the format spec and its index and lint helper, copied
+# byte for byte into journeys/ as journey-init installs them
+[[annotations]]
+path = ["journeys/FORMAT.md", "journeys/journeys.py"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "Apache-2.0"

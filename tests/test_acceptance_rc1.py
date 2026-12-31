@@ -2,33 +2,27 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Release candidate 1 acceptance (docs/release/candidates.md): what Phases 0 and 1 built, run from installed
-wheels outside this checkout. The release gate runs it as `pytest -m rc1`.
+"""Release candidate 1 acceptance (docs/release/candidates.md): what still holds of Phases 0 and 1, run from
+installed wheels outside this checkout. The release gate runs it as `pytest -m rc1`.
 
-Migrate is deprecated (spec 003 FR-002): no benchhand code path writes under `hw/`. So the installed wheels' dry
-run on the reference lamp-arm record succeeds and writes nothing, and `apply` refuses with `migrate.deprecated` and
-writes nothing. `validate()` reads a prototype `hw/` record only with `legacy_record`, the record-migration flag
-the edge decides (bhn-86zf): with it off a project with only `hw/` is `record.missing`; with it on the record is
-read where it lies, read only, and its findings name the files under `hw/`.
+The migrate cases left with M5.7 slice (d), which deleted `record/migrate/`; the rc.1 tag tested them. The case of
+`validate()` on the prototype's lamp-arm record left with M5.7 slice (f2), which deleted `record.validate` with the
+old layout (design-v8.7 §1, D15); rc.5's acceptance opens the v8 reference record, lamp-fdm, from installed wheels
+(`tests/test_acceptance_rc5.py`).
 
-Historical, owner decision 2026-12-21 (bead bhn-g4zs0): `benchhand record migrate` and its record-migration flag are
-removed from the CLI, so the installed CLI's `feature.disabled` refusal is no longer built and its case is skipped.
-rc.1 was signed off with it; its tag tested it. `migrate()` stays importable and runs through the API case below.
-
-Superseded by bhn-86zf. History: `validate()` reads `design/` only. It never reads a prototype `hw/` record.
+What stays: the installed CLI reports the wheel's version, and refuses a folder that holds the prototype's layout
+with `project.old_layout` and its fix, writing nothing there.
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own.
 """
 
 from __future__ import annotations
 
-import shutil
+import json
 from pathlib import Path
 
 import pytest
-from _rc_wheels import ROOT, UV, install_wheels, ok, run
-
-LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
+from _rc_wheels import UV, install_wheels, ok, run
 
 # One xdist group, so `-n 4 --dist loadgroup` builds the module's venv once, on one worker (`task test-wheel`).
 pytestmark = [
@@ -37,53 +31,6 @@ pytestmark = [
     pytest.mark.xdist_group("rc1"),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
-
-# Runs in the fresh venv on a copy of the prototype's lamp-arm record under hw/ (spec 003 FR-002): the dry run
-# succeeds and writes nothing, apply refuses with migrate.deprecated and writes nothing, validate() with the flag
-# off reads design/ only (a project with only hw/ is a record.missing refusal, never a clean pass), with it on
-# reads hw/ where it lies and writes nothing, and an unreadable authored file under design/ is still
-# record.unreadable.
-MIGRATE_AND_VALIDATE = """
-import sys
-from pathlib import Path
-
-import benchhand_core
-from benchhand_core.record.migrate import MigrationStatus, migrate
-from benchhand_core.record.validate import validate
-
-
-def tree(root):
-    return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
-
-
-assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
-project = Path(sys.argv[2])
-before = tree(project)
-dry = migrate(project)
-assert dry.status == MigrationStatus.ready, (dry.findings, dry.remaining)
-assert dry.remaining == (), dry.remaining
-assert dry.changes, "the dry run lists no change"
-assert tree(project) == before
-assert not (project / "design").exists() and not (project / ".benchhand").exists()
-refused = migrate(project, apply=True)
-assert refused.status == MigrationStatus.refused, refused.status
-assert [finding.code for finding in refused.refusals] == ["migrate.deprecated"], refused.refusals
-assert refused.changes == ()
-assert tree(project) == before
-assert not (project / "design").exists() and not (project / ".benchhand").exists()
-missing = {finding.code for finding in validate(project)}
-assert missing == {"record.missing"}, missing
-legacy = validate(project, legacy_record=True)
-assert legacy and "record.missing" not in {finding.code for finding in legacy}, legacy
-assert all(finding.path is None or finding.path.startswith("hw/") for finding in legacy), legacy
-assert tree(project) == before
-assert not (project / "design").exists() and not (project / ".benchhand").exists()
-(project / "design").mkdir()
-(project / "design" / "product.yaml").write_text("product: [unclosed\\n", encoding="utf-8")
-codes = {finding.code for finding in validate(project)}
-assert "record.unreadable" in codes, codes
-print("ok")
-"""
 
 
 @pytest.fixture(scope="module")
@@ -99,25 +46,24 @@ def test_the_installed_cli_reports_the_wheel_version(venv: Path, tmp_path: Path)
         "-c",
         "import importlib.metadata as m; print(m.version('benchhand'))",
     )
+    assert built.strip(), "the wheel reports no version"
     assert ok(tmp_path, venv / "bin" / "benchhand", "version").strip() == built.strip()
 
 
-def test_the_installed_wheels_dry_run_the_reference_record_and_refuse_apply(
+def test_the_installed_cli_refuses_the_prototype_s_layout_and_writes_nothing(
     venv: Path, tmp_path: Path
 ) -> None:
-    project = tmp_path / "lamp-arm"
-    shutil.copytree(LAMP_ARM_HW, project / "hw")
-    assert ok(tmp_path, venv / "bin" / "python", "-c", MIGRATE_AND_VALIDATE, ROOT, project).strip() == "ok"
+    """M5.7 slice (f2): a one-shot command on a folder with ``design/`` exits 2 with the opener's
+    ``project.old_layout`` and its fix, as ``benchhand mcp``'s open refuses it, and nothing is written there."""
+    project = tmp_path / "prototype"
+    (project / "design").mkdir(parents=True)
+    (project / "design" / "product.yaml").write_text("product: lamp\n", encoding="utf-8")
+    before = sorted(str(path.relative_to(project)) for path in project.rglob("*"))
 
+    done = run(tmp_path, venv / "bin" / "benchhand", "config", "list", "--json", "--project", project)
 
-@pytest.mark.skip(
-    reason="historical: record migrate and its flag were removed from the CLI (owner, 2026-12-21, bhn-g4zs0); "
-    "rc.1 was signed off with it"
-)
-def test_the_installed_cli_refuses_migrate_while_its_flag_is_off(venv: Path, tmp_path: Path) -> None:
-    project = tmp_path / "lamp-arm"
-    shutil.copytree(LAMP_ARM_HW, project / "hw")
-    done = run(project, venv / "bin" / "benchhand", "record", "migrate", "hw")
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert "feature.disabled" in done.stdout + done.stderr
-    assert not (project / ".benchhand").exists()
+    assert done.returncode == 2, done
+    findings = json.loads(done.stdout)["findings"]
+    (old,) = [finding for finding in findings if finding["code"] == "project.old_layout"]
+    assert (old["path"], "start a new project in another folder" in old["message"]) == ("design", True)
+    assert sorted(str(path.relative_to(project)) for path in project.rglob("*")) == before

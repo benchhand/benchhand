@@ -1,6 +1,8 @@
 # Record migration: prototype record version 2 to record version 3
 
-Status: the list of changes the migrate service's dry run reports; its apply is deprecated ([Dry run and apply](#dry-run-and-apply)). Schemas: [`contracts/record/`](../../contracts/record/). Decisions: [ADR-0012](../adr/0012-python-host-rewrite.md), [ADR-0017](../adr/0017-contracts.md).
+Status: history. The migrate code is deleted (see the first amendment below), and nothing in a release reads, refuses or converts a prototype record by these rules. The page records the list of changes the migrate service's dry run reported; its apply was deprecated ([Dry run and apply](#dry-run-and-apply)). Schemas: [`contracts/record/`](../../contracts/record/). Decisions: [ADR-0012](../adr/0012-python-host-rewrite.md), [ADR-0017](../adr/0017-contracts.md).
+
+**Amended 2026-12-30 (M5.7 slice (d), bead bhn-dvcjf.7): the code is deleted.** `benchhand_core.record.migrate` is gone, and an import-linter contract keeps anything from importing it again. This page records what it did. The YAML text editor its rules shared is `benchhand_core.record.yaml_edit` now, for the profile recorder. The tests take the reference records' last conversion frozen (`packages/benchhand-core/tests/record_support.py`).
 
 **Amended 2026-12-21 (owner, bead bhn-g4zs0): the command and the flag are removed, the code is kept.** `benchhand record migrate` and the `record-migration` flag are gone from the CLI, the shipped flags and `docs/cli.md`. The evidence reader no longer upgrades a prototype snapshot or packet in memory: a version sealed at record_version 1 or 2 is refused with `evidence.prototype_sealed` (an approval on it then names `approval.evidence_unavailable`), and a carried packet of that form with `packet.unupgradable`. `benchhand_core.record.migrate`, with its rules and `migrate.sealed`, stays importable and runs through the Python API, but no command, tool or read path reaches it, so the text below describes code kept for a later use, not a surface. The owner: "delete the command, but keep its code without exposing it to users as we may want to use it in the future", and "we don't have any prototypes".
 
@@ -12,7 +14,7 @@ Status: the list of changes the migrate service's dry run reports; its apply is 
 
 To turn the flag on in a checkout, set `flags.record-migration.defaultVariant` to `"on"` in `packages/benchhand/src/benchhand/flags.yaml`. Then run `uv run benchhand record migrate` from that checkout. The flag's definition, with its owner and removal date, is in `packages/benchhand/src/benchhand/flags.py`.
 
-The record service reads `record_version: 3` only. It refuses any other value, or a missing one, with the finding `record.version_unsupported`, and it changes nothing. The migrate service, `benchhand_core.record.migrate`, accepts two sources: prototype record version 2, and the record version 1 of prototype PR #319, which is the same format. This page lists every difference between those sources and record version 3, and the rule that applies each one ([Migrate rules](#migrate-rules)).
+The record service read `record_version: 3` only. It refused any other value, or a missing one, with the finding `record.version_unsupported` (a code the v8 release no longer has), and it changed nothing. The migrate service, `benchhand_core.record.migrate`, accepted two sources: prototype record version 2, and the record version 1 of prototype PR #319, which is the same format. This page lists every difference between those sources and record version 3, and the rule that applies each one ([Migrate rules](#migrate-rules)).
 
 ## Renames
 
@@ -165,7 +167,7 @@ The allow-list is closed. A folder joins it only when no validation rule reads a
 
 A folder whose reads can't be proven this way stays off the list, and its files are copied whole.
 
-The copy checks each file with `lstat` before it opens it, so a named pipe, a device or a link to one refuses the dry run with `migrate.copy_failed` and is never opened. A read, a write or a temporary folder that fails refuses it with `migrate.copy_failed` too. A `record_version: 3` record is a no-op (`migrate.current`) once the record validates. Any version other than 1, 2 or 3 is refused with `record.version_unsupported`, and nothing changes.
+The copy checks each file with `lstat` before it opens it, so a named pipe, a device or a link to one refuses the dry run with `migrate.copy_failed` and is never opened. A read, a write or a temporary folder that fails refuses it with `migrate.copy_failed` too. A `record_version: 3` record is a no-op (`migrate.current`) once the record validates. Any version other than 1, 2 or 3 was refused with `record.version_unsupported` (a code the v8 release no longer has), and nothing changed.
 
 **Apply, `--resume` and `--undo` refuse** with the finding `migrate.deprecated` and exit 1. They read no file and write nothing: no lock, no owner file and no backup. A `.benchhand/migrate-backups/` folder that the prototype or an earlier apply left stays as it is.
 

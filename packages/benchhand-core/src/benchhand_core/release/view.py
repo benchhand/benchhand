@@ -34,12 +34,12 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseView
-from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
+from benchhand_core.checks.result_contract import first_breach
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
-from benchhand_core.kernel.build_evidence import unbound_part
+from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.committed import committed_assembly, load_committed, read_blob
@@ -58,7 +58,7 @@ from benchhand_core.project.named_save import CHECKS_FILE
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.read import Refused
 from benchhand_core.project.store import Store
-from benchhand_core.project.tombstones import deleted_versions
+from benchhand_core.project.tombstones import names_deleted, read_tombstones
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
 from benchhand_core.release.checks import ReleaseFacts, Sorted, release_checks, sort_pairs
@@ -78,6 +78,8 @@ __all__ = [
     "Pinned",
     "Prepared",
     "prepare",
+    "reuse_unbound",
+    "version_tree",
     "view_digest",
 ]
 
@@ -128,16 +130,21 @@ def view_digest(view: ReleaseView) -> str:
 
 
 def _tag(repo: pygit2.Repository, opened: Opened, version: str) -> VersionTag:
+    """The live version tag of ``version``. A tag whose object a tombstone holds is hidden (design-v8.7 §5 Delete),
+    so a deleted version with no live tag of its name, by its exact semver or tag name, is
+    ``release.version_deleted``; a tag of that name with
+    another object, made by another clone, is a version of its own."""
     saved = saved_versions(repo, opened.project_id, opened.project_path)
     found = [tag for tag in saved.tags if version in (tag.version, tag.name) and tag.owned]
+    if not found:
+        deleted = read_tombstones(repo, opened.project_id)
+        if isinstance(deleted, Finding):
+            raise _Stop(deleted)
+        if any(names_deleted(version, record) for _, record in deleted):
+            raise _stop(VERSION_DELETED, f"{version} is deleted: a tombstone holds its tag", version)
     if len(found) != 1 or found[0].commit is None:
         why = "this project saved no version of that name" if not found else "more than one tag names it"
         raise _stop(VERSION_UNKNOWN, f"{version}: {why}, so there is nothing to release", version)
-    deleted = deleted_versions(repo, opened.project_id)
-    if isinstance(deleted, Finding):
-        raise _Stop(deleted)
-    if found[0].version in deleted:
-        raise _stop(VERSION_DELETED, f"{found[0].version} is deleted: a tombstone holds its tag", version)
     return found[0]
 
 
@@ -145,6 +152,20 @@ def _folder_tree(repo: pygit2.Repository, commit: pygit2.Oid, folder: str) -> py
     tree = repo[commit].peel(pygit2.Tree)
     prefix = tree_prefix(folder).rstrip("/")
     return repo[tree[prefix].id].peel(pygit2.Tree) if prefix else tree
+
+
+def version_tree(store: Store, opened: Opened, version: str) -> tuple[VersionTag, pygit2.Tree] | Finding:
+    """The version tag of ``opened``'s version ``version`` and its commit's tree of the project folder, refused as
+    :func:`prepare` refuses a version name or a tombstone (bead bhn-hdcaj.6, M4.6)."""
+    try:
+        tag = _tag(store.repo, opened, version)
+        if tag.commit is None:  # _tag refuses a tag with no commit
+            raise _stop(VERSION_UNKNOWN, f"{version}: its tag names no commit", version)
+        return tag, _folder_tree(store.repo, tag.commit, tag.folder)
+    except _Stop as stopped:
+        return stopped.finding
+    except (KeyError, ValueError):
+        return error(RECORD_UNREADABLE, ".", f"{version}: its project folder can't be read", subject=version)
 
 
 def _blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:
@@ -177,12 +198,18 @@ def _pin(store: Store, opened: Opened, version: str) -> Pinned:
     return Pinned(tag, commit, manifest, tree, build, hashlib.sha256(receipt).hexdigest())
 
 
-def _results(data: bytes, what: str, version: str) -> list[CheckResult]:
+def _results(data: bytes, what: str, version: str, *, document: bool = False) -> list[CheckResult]:
+    """The check results of a ``checks.json``: a bare array on the save path, or (``document``) the
+    ``store/checks`` document of a build that ``attached_build`` has already validated. Each is held
+    to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
+    ``dependentRequired`` out, so a result with a ``limit`` and no ``measured`` value passes the model alone."""
     try:
-        document = json.loads(data)
-        listed = document if isinstance(document, list) else BuildChecks.model_validate(document).checks
+        parsed = json.loads(data)
+        listed = parsed["checks"] if document and isinstance(parsed, dict) else parsed
+        if not isinstance(listed, list) or first_breach(listed) is not None:
+            raise ValueError(what)
         return [CheckResult.model_validate(each) for each in listed]
-    except (ValueError, ValidationError):
+    except (KeyError, ValueError, ValidationError):
         raise _stop(
             RECORD_UNREADABLE, f"{version}: its {what} can't be read as check results", version
         ) from None
@@ -207,16 +234,33 @@ def _snapshots(pinned: Pinned) -> dict[str, str | None]:
 
 def _reuse(store: Store, opened: Opened, pinned: Pinned) -> str | None:
     """Why a receipt part row's key doesn't bind to the version's source, staged from git, or None."""
-    receipt = pinned.build.receipt
+    return reuse_unbound(store, opened, pinned.tag, pinned.manifest, pinned.build)
+
+
+def reuse_unbound(
+    store: Store, opened: Opened, tag: VersionTag, manifest: VersionManifest, build: AttachedBuild
+) -> str | None:
+    """Why a part row of the kept ``build``'s receipt that has a key doesn't bind to the version ``tag`` names,
+    its source staged from git into a temporary folder outside the project, as a job stages it, or None when every
+    one does. No part-cache entry and no provider is read, so the key recomputes after eviction, after a prune and
+    with no provider installed [O19, C-08]; ``version.verify`` reads it too (M4.7). The rows are held to the
+    receipt's outputs before any key is, so a receipt whose rows were dropped doesn't read as one with no key, by the
+    job reader's rule: a reused part's sheet is held to the bytes the build's validated ``checks.json`` says it drew."""
+    receipt, checks = build.receipt, build.checks
+    rows = unbound_rows(receipt, checks)
+    if rows is not None:
+        return rows
     if not any("key" in row for row in receipt["parts"]):
         return None
+    if tag.commit is None:
+        return "the version's tag names no commit to recompute its part keys from"
     with tempfile.TemporaryDirectory(prefix="benchhand-release-") as scratch:
         source = Path(scratch) / "source"
         source.mkdir()
-        staged = materialise_version(store.repo, pinned.commit, pinned.tag.folder, source, pinned.manifest)
+        staged = materialise_version(store.repo, tag.commit, tag.folder, source, manifest)
         if isinstance(staged, Finding):
             return f"the version's source can't be staged to recompute its part keys ({staged.message})"
-        return unbound_part(opened.folder, source, receipt)
+        return unbound_part(opened.folder, source, receipt, checks)
 
 
 def _requirements(pinned: Pinned) -> Any:
@@ -233,7 +277,9 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     repo, version = store.repo, pinned.tag.version
     save = _results(_blob(repo, pinned.tree, CHECKS_FILE, "save checks", version), "save checks", version)
     build_tree = repo[pinned.build.commit].peel(pygit2.Tree)
-    build = _results(_blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version)
+    build = _results(
+        _blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True
+    )
     expected = [(row["check"], row["subject"]) for row in pinned.build.receipt.get("expected", [])]
     return ReleaseFacts(
         save_results=save,

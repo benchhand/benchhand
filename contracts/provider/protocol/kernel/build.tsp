@@ -195,11 +195,15 @@ model PartGeometry {
   source: "built" | "reused";
 }
 
-/** One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021) */
+/** One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, and `joints` the scene's joints, which the assemble stage writes into the scene GLB as joint frames under a hidden `[Joints]` group (spec 006 FR-041; design-v8.8 M6.3b). Nothing else is carried: no pose, envelope, finding, other construction item or saved view, so the assemble stage writes none of them, and no file but the scene GLB holds a joint (FR-021) */
 model ExportTree {
   `model`: KernelModelName;
   product: ExportTreeNode;
   scene: ExportTreeNode;
+
+  /** The scene's joints, in joint id order, each as the record has it: every joint whose `parent` and `child` are both leaves of the scene tree, a fixed one included, because a fixed joint's child rides on its parent. The assemble stage refuses a joint whose `parent` or `child` isn't one, or a joint id given twice, with kernel.tree_refused. Omitted, the scene has none (protocol 2.26.0) */
+  @maxItems(5000)
+  joints?: KernelSweepJoint[];
 }
 
 /** A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params */
@@ -240,6 +244,9 @@ model ExportTreeLeaf {
   @minItems(16)
   @maxItems(16)
   placement: float64[];
+
+  /** What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it */
+  role?: Viewer.GlbExtras.GlbRole;
 }
 
 /** What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran */

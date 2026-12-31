@@ -31,6 +31,7 @@ from benchhand.cli.edge import Edge, Host
 from benchhand.cli.readonly import (
     READ_ONLY_COMMANDS,
     RETIRED,
+    V8_READ_ONLY_COMMANDS,
     Kind,
     Option,
     argument_texts,
@@ -166,10 +167,11 @@ def _body(name: str, calls: Calls) -> Callable[[RunInputs], ToolBody]:
 
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A project with a record folder holding one file, the working directory of the run."""
+    """A folder outside any project holding one file, the working directory of the run: the FR-049 commands are
+    mounted there, and a project retires them (M5.7 slice (f2))."""
     folder = tmp_path / "project"
-    (folder / "design").mkdir(parents=True)
-    (folder / "design" / "decision.yaml").write_text("decision: kept\n")
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "decision.yaml").write_text("decision: kept\n")
     monkeypatch.chdir(folder)
     return folder
 
@@ -315,8 +317,9 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
 ) -> None:
     """The shipped registry names version.parts, here given a placeholder body, as a tool no spec has built has:
     ``parts list`` is named by the registry file, yet the built registry doesn't hold it, so it isn't a command.
-    model.diff, model.inspect and model.measure aren't built, and their flag kernel-tools is off. The file's rows also
-    hold the v8 commands, so a v8 project's command line parses before its layout is known."""
+    model.diff, model.inspect and model.measure are rows of the file, which the shipped flag kernel-tools lists, but
+    this registry has no body for them. The file's rows also hold the v8 commands, so a v8 project's command line
+    parses before its layout is known."""
     placeholder: BodyFactory = lambda _inputs: PlaceholderBody("version.parts")  # noqa: E731
     monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, "version.parts": placeholder}))
     assert sorted(file_rows(REGISTRY_FOLDER)) == [
@@ -327,6 +330,7 @@ def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
         ("measure",),
         ("parts", "list"),
         ("parts", "show"),
+        ("verify",),
         ("versions",),
     ]
     code, out, err = _run(["parts", "list"], capsys)
@@ -359,7 +363,12 @@ def test_a_tool_that_is_not_read_gets_no_subcommand(tmp_path: Path, make_edge: C
     assert registry_rows(edge.registry) == {}
 
 
-AVAILABLE = {words: tool for words, tool in READ_ONLY_COMMANDS.items() if tool is not None}
+AVAILABLE = {
+    words: tool
+    for words, tool in READ_ONLY_COMMANDS.items()
+    if tool is not None and words not in V8_READ_ONLY_COMMANDS
+}
+"""The FR-049 commands a run outside a project mounts: a command of both tables is the v8 one there."""
 
 
 @pytest.mark.parametrize("words", sorted(AVAILABLE), ids=" ".join)
@@ -376,7 +385,7 @@ def test_a_read_only_command_writes_no_file_of_the_project(
     assert code == 0
     assert calls.seen == [(AVAILABLE[words], {"pn": "LMP-0001"})]
     assert _tree(project) == before
-    assert before == {"design/decision.yaml": b"decision: kept\n"}
+    assert before == {"decision.yaml": b"decision: kept\n"}
 
 
 def test_docset_preview_is_unavailable_even_with_every_tool_built(
@@ -811,6 +820,21 @@ def test_on_a_v8_project_a_kept_command_gives_the_mcp_tools_result(
     assert (code, command["status"]) == (debug_code, served["status"]) == (0, "ok")
     assert command["provenance"]["tool"] == tool
     assert (command["findings"], command["payload"]) == (served["findings"], served["payload"])
+
+
+def test_on_a_v8_project_verify_runs_version_verify_s_v8_body_with_its_recompose_option(
+    v8_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``benchhand verify --recompose true`` binds the project and runs ``version.verify``'s v8 body, as the MCP
+    surface does (design-v8.7 §5 Verify; M4.7): with no saved version, the same error and finding."""
+    del v8_project
+    code, out, _ = _run(["verify", "--recompose", "true", "--json"], capsys)
+    command = _envelope(out)
+    _, debug_out, _ = _run(["debug", "call", "version.verify", '{"recompose": true}', "--json"], capsys)
+    served = _envelope(debug_out)
+    assert (code, command["status"], command["provenance"]["tool"]) == (1, "error", "version.verify")
+    assert [finding["code"] for finding in command["findings"]] == ["verify.version_unknown"]
+    assert command["findings"] == served["findings"]
 
 
 def test_outside_a_project_a_v8_command_refuses_with_the_project_it_needs(

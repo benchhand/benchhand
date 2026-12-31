@@ -7,6 +7,8 @@
         {},
         {
           "build_workers": 8,
+          "diff_time_budget_s": 60,
+          "diff_reply_headroom_s": 10,
           "source_max_files": 2048,
           "source_max_bytes": 134217728
         }
@@ -34,6 +36,8 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "build_workers": 8,
+            "diff_time_budget_s": 60,
+            "diff_reply_headroom_s": 10,
             "source_max_files": 2048,
             "source_max_bytes": 134217728,
             "x-conformance-unknown": true
@@ -45,6 +49,8 @@
           "pointer": "/build_workers",
           "instance": {
             "build_workers": "not-a-number",
+            "diff_time_budget_s": 60,
+            "diff_reply_headroom_s": 10,
             "source_max_files": 2048,
             "source_max_bytes": 134217728
           }

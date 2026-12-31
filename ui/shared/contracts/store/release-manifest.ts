@@ -329,7 +329,7 @@ export interface ApprovedResult {
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   message: string;
@@ -353,7 +353,14 @@ export interface CheckResultMeasured {
    * The quantity's name, as a requirement's quantity names it, such as mass
    */
   quantity: string;
+  /**
+   * The value as a float, as the report shows it
+   */
   value: number;
+  /**
+   * The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value
+   */
+  exact?: string;
   /**
    * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
@@ -413,7 +420,7 @@ export interface ReleasePair {
   /**
    * @maxItems 1000
    *
-   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * Items: A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reasons: string[];
   message: string;

@@ -7,15 +7,23 @@ the wheels the real ``uv build`` makes from this checkout for the shipped lock."
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import os
 import shutil
+import socket
+import sys
+import tarfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import benchhand_core
 import pytest
+from api.wheel_support import dist_wheel, served_folder
+from benchhand_core.freecad import workspace
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS, read_lock
 from benchhand_core.freecad.workspace import (
     CALCULIX_MEMBERS,
@@ -30,16 +38,18 @@ from benchhand_core.freecad.workspace import (
     checkout_wheels,
     source_checkout,
     unpublished_pins,
-    uv_lock_with_wheelhouse_wheels,
+    uv_lock_with_release_wheels,
     uv_lock_with_workspace_wheels,
 )
 from benchhand_core.providers.discovery import DiscoveredProvider, Source
 from benchhand_core.providers.environments.builder import (
-    DEFAULT_INDEX,
+    BuildRequest,
     EnvironmentBuilder,
     EnvironmentBuildFailure,
 )
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.providers.environments.sources import DEFAULT_INDEX
+from benchhand_core.providers.environments.store import MARKER_FILE
 from benchhand_core.providers.host import _installed_locked
 from benchhand_core.providers.manifests import load_manifest
 from repo_support import CHECKOUT
@@ -377,9 +387,7 @@ def wheelhouse(root: Path, *, sums: bool = True) -> dict[str, str]:
 
 def from_wheelhouse(lock: str, house: Path | None, tmp_path: Path) -> str:
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
-    return uv_lock_with_wheelhouse_wheels(
-        builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=house
-    )
+    return uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=house)
 
 
 def test_each_installed_providers_entry_is_a_kernel_manifest_the_benchhand_kernel_wheel_ships() -> None:
@@ -423,9 +431,205 @@ def test_an_installed_kernel_lock_takes_each_placeholders_sha256_from_the_wheelh
     assert not (tmp_path / "cache").exists()  # nothing is built
 
 
-def test_an_installed_kernel_lock_with_no_wheelhouse_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(EnvironmentBuildFailure, match="no wheelhouse is set: set BENCHHAND_WHEELHOUSE"):
-        from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), None, tmp_path)
+def test_an_unstamped_kernel_lock_with_no_wheelhouse_is_refused_before_uv_runs_with_a_fix_that_names_the_variable(
+    tmp_path: Path,
+) -> None:
+    """A lock still at ``0.0.0``, as this checkout ships it, has no release on any index, so no index is asked; the
+    fix is what the doctor's environment check names, whose reason holds no build text (bhn-ph5oq, F3)."""
+    lock = (KERNEL_MANIFESTS / "locks" / "kernel-cadquery.txt").read_text(encoding="utf-8")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        from_wheelhouse(lock, None, tmp_path)
+    assert refused.value.message == (
+        "the lock pins benchhand-contracts, benchhand-kernel, benchhand-provider, benchhand-sdk at the unpublished "
+        "version 0.0.0, which no index holds, and no wheelhouse is set: set BENCHHAND_WHEELHOUSE to the folder of "
+        "the release's downloaded wheels and its SHA256SUMS"
+    )
+    assert refused.value.fix == workspace.WHEELHOUSE_FIX
+    assert not (tmp_path / "cache").exists()  # uv never ran
+
+
+def index_of(root: Path) -> dict[str, str]:
+    """A simple index (PEP 503) at ``root`` with a real wheel of each of ``KERNEL_PINS`` at ``RC``, each linked with
+    its sha256 as an index lists it; each wheel's sha256."""
+    files = root / "files"
+    files.mkdir(parents=True)
+    digests = {
+        name: dist_wheel(files, name.replace("-", "_"), RC, {f"{name.replace('-', '_')}/__init__.py": ""})
+        for name in sorted(KERNEL_PINS)
+    }
+    for name, digest in digests.items():
+        wheel = files / f"{name.replace('-', '_')}-{RC}-py3-none-any.whl"
+        (root / "simple" / name).mkdir(parents=True)
+        (root / "simple" / name / "index.html").write_text(
+            f'<html><body><a href="{wheel.as_uri()}#sha256={digest}">{wheel.name}</a></body></html>\n'
+        )
+    return digests
+
+
+@pytest.fixture
+def configured_index(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """uv's configured index, as a user's uv settings give it, and no other."""
+    if UV is None:
+        pytest.skip("needs uv")
+    index = tmp_path / "index"
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_INDEX_URL", (index / "simple").as_uri())
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    return index
+
+
+@pytest.mark.parametrize("name", sorted(INSTALLED_PROVIDERS))
+def test_an_installed_kernel_lock_with_no_wheelhouse_takes_each_placeholders_sha256_from_uvs_configured_index(
+    name: str, tmp_path: Path, configured_index: Path
+) -> None:
+    """A stable install from an index has no wheelhouse: each placeholder pin takes the sha256 the index lists for
+    its exact version, and every other line stays (bhn-l1veq, option b)."""
+    assert UV is not None
+    digests = index_of(configured_index)
+    lock = stamped_kernel_lock(name)
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+
+    filled = uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+
+    expected = lock
+    for pin, digest in digests.items():
+        expected = expected.replace(
+            f"{pin}=={RC} --hash=sha256:{EMPTY}\n", f"{pin}=={RC} --hash=sha256:{digest}\n"
+        )
+    assert filled == expected
+    assert not (tmp_path / "cache" / "envs").exists()  # nothing is built
+
+
+def test_a_placeholder_uvs_configured_index_has_no_wheel_of_is_refused_with_the_index_fix(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    assert UV is not None
+    index_of(configured_index)
+    shutil.rmtree(configured_index / "simple" / "benchhand-sdk")
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.message.startswith(
+        f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "
+        f"{RC} at the unpublished placeholder, and uv's configured index didn't give the hashes of their wheels (uv "
+        "pip compile exited 1); nothing was installed\n"
+    )
+    assert "benchhand-sdk" in refused.value.message.split("\n", 1)[1]  # uv's own reason follows
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert refused.value.state == "finished"
+
+
+def source_archive(files: Path, dist: str, version: str) -> Path:
+    """A valid source archive of ``dist`` at ``version`` in ``files``, which builds offline: its build backend is in
+    the archive itself, so uv could build and install it from source with no other package."""
+    base = f"{dist.replace('-', '_')}-{version}"
+    module = dist.replace("-", "_")
+    wheel = f"{module}-{version}-py3-none-any.whl"
+    info = f"{module}-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n"
+    backend = (
+        "import zipfile\n"
+        f"def get_requires_for_build_wheel(config=None):\n    return []\n"
+        f"def build_wheel(folder, config=None, metadata=None):\n"
+        f"    with zipfile.ZipFile(folder + '/{wheel}', 'w') as w:\n"
+        f"        w.writestr('{module}/__init__.py', 'BUILT_FROM_SOURCE = True\\n')\n"
+        f"        w.writestr('{info}/METADATA', {metadata!r})\n"
+        f"        w.writestr('{info}/WHEEL', 'Wheel-Version: 1.0\\nGenerator: t\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')\n"
+        f"        w.writestr('{info}/RECORD', '')\n"
+        f"    return '{wheel}'\n"
+    )
+    members = {
+        "pyproject.toml": (
+            f'[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n\n'
+            f'[project]\nname = "{dist}"\nversion = "{version}"\n'
+        ),
+        "backend.py": backend,
+        "PKG-INFO": metadata,
+    }
+    archive = files / f"{base}.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for name, text in members.items():
+            data = text.encode()
+            member = tarfile.TarInfo(f"{base}/{name}")
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+    return archive
+
+
+def serve_only_the_source_archive(index: Path, dist: str) -> str:
+    """``index``'s page of ``dist`` with only a hashed source archive of it at ``RC``, and no wheel; its sha256."""
+    (index / "files" / f"{dist.replace('-', '_')}-{RC}-py3-none-any.whl").unlink()
+    archive = source_archive(index / "files", dist, RC)
+    digest = sha(archive.read_bytes())
+    (index / "simple" / dist / "index.html").write_text(
+        f'<html><body><a href="{archive.as_uri()}#sha256={digest}">{archive.name}</a></body></html>\n'
+    )
+    return digest
+
+
+def test_a_placeholder_the_index_holds_only_as_a_source_archive_is_refused_and_nothing_is_built(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    """An index with all four pins, but only a valid, hashed source archive of benchhand-sdk at the pinned version:
+    no wheel hash is admitted for it, so no environment is built from its source (PR #1572 review, P0)."""
+    assert UV is not None
+    index_of(configured_index)
+    serve_only_the_source_archive(configured_index, "benchhand-sdk")
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "didn't give the hashes of their wheels" in refused.value.message
+    assert "benchhand-sdk" in refused.value.message.split("\n", 1)[1]
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
+
+
+def test_the_sync_never_builds_benchhands_own_pins_from_source(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    """A lock whose benchhand-sdk pin holds a source archive's sha256, as a lock could if anything let one through:
+    the sync takes benchhand's own pins only as wheels, so it fails and leaves no finished environment."""
+    assert UV is not None
+    digests = index_of(configured_index)
+    digests["benchhand-sdk"] = serve_only_the_source_archive(configured_index, "benchhand-sdk")
+    lock = "".join(f"{name}=={RC} --hash=sha256:{digests[name]}\n" for name in sorted(KERNEL_PINS))
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    python = f"=={sys.version_info.major}.{sys.version_info.minor}.*"
+    request = BuildRequest("kernel-build123d", python, (), lock, only_binary=tuple(sorted(KERNEL_PINS)))
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        builder.build(request)
+    assert refused.value.code == "infra.provider.environment_failed"
+    assert "benchhand-sdk" in refused.value.message
+    assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
+
+
+@pytest.mark.enable_socket  # a loopback index
+def test_a_configured_index_that_lists_no_sha256_is_refused_not_trusted_unhashed(
+    tmp_path: Path, configured_index: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configured index, over HTTP, lists the four wheels with no sha256, so uv's answer pins them with no hash:
+    the pins are refused before anything is built, never left for an unchecked install."""
+    assert UV is not None
+    index_of(configured_index)
+    for page in (configured_index / "simple").glob("*/index.html"):
+        wheel = next((configured_index / "files").glob(f"{page.parent.name.replace('-', '_')}-*.whl"))
+        (page.parent / wheel.name).write_bytes(wheel.read_bytes())
+        page.write_text(f'<html><body><a href="{wheel.name}">{wheel.name}</a></body></html>\n')
+    lock = stamped_kernel_lock("kernel-cadquery")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    with served_folder(configured_index / "simple") as url, pytest.raises(EnvironmentBuildFailure) as refused:
+        monkeypatch.setenv("UV_INDEX_URL", url)
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.message == (
+        f"the lock pins benchhand-contracts {RC}, benchhand-kernel {RC}, benchhand-provider {RC}, benchhand-sdk "
+        f"{RC} at the unpublished placeholder, and uv's configured index can't stand in for them: its answer can't "
+        "be read (the lock pins benchhand-contracts without a sha256 hash); nothing was installed"
+    )
+    assert refused.value.fix == workspace.INDEX_FIX
+    assert not (tmp_path / "cache" / "envs").exists()
 
 
 def test_a_wheelhouse_without_its_sha256sums_is_refused(tmp_path: Path) -> None:
@@ -465,7 +669,7 @@ def test_a_placeholder_pin_of_a_distribution_the_kernel_entry_doesnt_list_is_ref
     with pytest.raises(
         EnvironmentBuildFailure,
         match="pins benchhand-core at the unpublished placeholder, and only benchhand-contracts, benchhand-kernel, "
-        "benchhand-provider, benchhand-sdk are taken from the release's wheelhouse",
+        "benchhand-provider, benchhand-sdk are taken from the release's own wheels",
     ):
         from_wheelhouse(lock, tmp_path / "house", tmp_path)
 
@@ -474,7 +678,7 @@ def test_an_installed_kernel_lock_that_differs_from_its_manifests_sha256_is_refu
     wheelhouse(tmp_path / "house")
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     with pytest.raises(EnvironmentBuildFailure, match="but its manifest pins " + "0" * 64):
-        uv_lock_with_wheelhouse_wheels(
+        uv_lock_with_release_wheels(
             builder,
             stamped_kernel_lock("kernel-cadquery"),
             "0" * 64,
@@ -536,8 +740,157 @@ def test_an_empty_wheel_listed_with_its_sha256_is_refused(tmp_path: Path) -> Non
         from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
 
 
+def test_a_wheel_over_the_read_cap_is_refused_and_one_at_the_cap_is_taken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wheel's sha256 is read in chunks and at most ``WHEEL_CAP`` bytes of it, so a huge file in a wheelhouse
+    can't stall a preflight or a launch: one byte over is refused, one at the cap is hashed."""
+    digests = wheelhouse(tmp_path / "house")
+    largest = max((tmp_path / "house").glob("*.whl"), key=lambda path: len(path.read_bytes()))
+    size = len(largest.read_bytes())
+    monkeypatch.setattr(workspace, "_WHEEL_CHUNK", 7)
+    monkeypatch.setattr(workspace, "WHEEL_CAP", size)
+    filled = from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+    assert all(f"--hash=sha256:{digest}" in filled for name, digest in digests.items() if name in filled)
+    monkeypatch.setattr(workspace, "WHEEL_CAP", size - 1)
+    with pytest.raises(EnvironmentBuildFailure, match=f"its {largest.name} is over {size - 1} bytes"):
+        from_wheelhouse(stamped_kernel_lock("kernel-build123d"), tmp_path / "house", tmp_path)
+
+
 def test_a_sha256sums_that_is_a_fifo_is_refused_without_waiting_for_a_writer(tmp_path: Path) -> None:
     wheelhouse(tmp_path / "house", sums=False)
     os.mkfifo(tmp_path / "house" / "SHA256SUMS")
     with pytest.raises(EnvironmentBuildFailure, match="its SHA256SUMS isn't a regular file"):
         from_wheelhouse(stamped_kernel_lock("kernel-cadquery"), tmp_path / "house", tmp_path)
+
+
+# ---- bounds, credentials and wheel-only hashes of the index lookup (PR #1572 review, P2) ------------------------------
+
+
+def test_a_version_the_index_holds_as_a_wheel_and_a_source_archive_is_given_only_the_wheels_sha256(
+    tmp_path: Path, configured_index: Path
+) -> None:
+    """uv's hashes of one version name both files; only the wheel's goes in the lock, so the sync can't take the
+    source archive's bytes for a pin."""
+    assert UV is not None
+    digests = index_of(configured_index)
+    page = configured_index / "simple" / "benchhand-sdk" / "index.html"
+    archive = source_archive(configured_index / "files", "benchhand-sdk", RC)
+    archive_sha = sha(archive.read_bytes())
+    page.write_text(
+        page.read_text().replace(
+            "</body>", f'<a href="{archive.as_uri()}#sha256={archive_sha}">{archive.name}</a></body>'
+        )
+    )
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+
+    filled = uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+
+    assert f"benchhand-sdk=={RC} --hash=sha256:{digests['benchhand-sdk']}\n" in filled
+    assert archive_sha not in filled
+
+
+def test_an_index_answer_at_the_cap_is_read_and_one_byte_over_is_refused(
+    tmp_path: Path, configured_index: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each of uv's two answers is read up to ``INDEX_ANSWER_CAP``: the larger of the real answers, as the cap, is
+    taken, and the cap one byte lower refuses it."""
+    assert UV is not None
+    index_of(configured_index)
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    sizes: list[int] = []
+    compiled = workspace._compiled
+
+    def measured(*args: Any, **kwargs: Any) -> str:
+        text = compiled(*args, **kwargs)
+        sizes.append(len(text.encode()))
+        return text
+
+    monkeypatch.setattr(workspace, "_compiled", measured)
+    expected = uv_lock_with_release_wheels(
+        builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None
+    )
+    assert len(sizes) == 2
+    monkeypatch.setattr(workspace, "_compiled", compiled)
+
+    monkeypatch.setattr(workspace, "INDEX_ANSWER_CAP", max(sizes))
+    at_cap = uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert at_cap == expected
+    monkeypatch.setattr(workspace, "INDEX_ANSWER_CAP", max(sizes) - 1)
+    with pytest.raises(
+        EnvironmentBuildFailure, match=f"its answer is over {max(sizes) - 1} bytes"
+    ) as refused:
+        uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert refused.value.fix == workspace.INDEX_FIX
+
+
+@contextlib.contextmanager
+def served(answer: bytes | None) -> Iterator[int]:
+    """A local HTTP server's port: it replies to each request with ``answer``, a 401 when that is empty, and never
+    replies when it is None."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    stop = threading.Event()
+    held: list[socket.socket] = []
+
+    def serve() -> None:
+        listener.settimeout(0.05)
+        while not stop.is_set():
+            try:
+                client, _ = listener.accept()
+            except OSError:
+                continue
+            held.append(client)
+            if answer is not None:
+                client.settimeout(1)
+                with contextlib.suppress(OSError):
+                    client.recv(65536)
+                    client.sendall(answer)
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    try:
+        yield listener.getsockname()[1]
+    finally:
+        stop.set()
+        thread.join()
+        for client in held:
+            client.close()
+        listener.close()
+
+
+@pytest.mark.enable_socket  # a loopback stub index
+def test_an_index_that_never_answers_stops_the_lookup_at_the_builders_time_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert UV is not None
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache", build_timeout_s=0.1)
+    with served(None) as port:
+        monkeypatch.setenv("UV_INDEX_URL", f"http://127.0.0.1:{port}/simple")
+        with pytest.raises(EnvironmentBuildFailure) as stopped:
+            uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    assert stopped.value.state == "stopped"
+    assert not list((tmp_path / "cache").glob(f"envs/*/{MARKER_FILE}"))
+
+
+@pytest.mark.enable_socket  # a loopback stub index
+def test_an_index_that_refuses_the_credentials_in_its_url_leaks_none_into_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert UV is not None
+    monkeypatch.setenv("UV_NO_CONFIG", "1")
+    monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / "uv-cache"))
+    lock = stamped_kernel_lock("kernel-build123d")
+    builder = EnvironmentBuilder(UV, tmp_path / "cache")
+    refusal = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    with served(refusal) as port:
+        monkeypatch.setenv("UV_INDEX_URL", f"http://someone:s3cret-token@127.0.0.1:{port}/simple")
+        with pytest.raises(EnvironmentBuildFailure) as refused:
+            uv_lock_with_release_wheels(builder, lock, sha(lock.encode()), pins=KERNEL_PINS, wheelhouse=None)
+    shown = f"{refused.value.message}\n{refused.value.fix}"
+    assert "401" in shown or "Unauthorized" in shown  # uv's own reason is there
+    assert "s3cret-token" not in shown

@@ -9,7 +9,10 @@ placer on each candidate.
 
 Each extension line leaves its feature with a 1 mm gap, square to the dimension line, runs across the painted
 dimension line, ends 2 mm past it, and doesn't lie on the part outline. The lines checked are the painted ones that
-the dimension owns; the placed record says only where its features are. A frame on a surface ends its own leader on
+the dimension owns; the placed record says only where its features are. An extension line from the centre of an
+arc, which the view draws as an arc and not a full circle, continues the arc's painted centre line, in a view that
+draws the arc's own rim: the circle the arc lies on is no evidence, as a ray from the centre may miss the arc, and
+nor is a full circle of another feature on it. A frame on a surface ends its own leader on
 the surface's edge, never inside a hole. A diameter's or a radius's leader ends on the feature's circle where the
 view draws that circle: on a drawn edge that runs along the circle, both its ends and its middle on it, not on
 another edge that only crosses or touches it there. Each gap and overshoot is held to ±0.1 mm."""
@@ -19,7 +22,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from benchhand_kernel.drawing.findings import Finding
-from benchhand_kernel.drawing.geometry import Point, Segment, collinear_overlap, distance_to_segment
+from benchhand_kernel.drawing.geometry import (
+    Point,
+    Segment,
+    collinear_overlap,
+    distance_to_line,
+    distance_to_segment,
+    leader_direction,
+)
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import FeaturePoint, Line, PlacedDimension, PlacedFrame, Primitive
 
@@ -37,7 +47,9 @@ def _dot(a: Point, b: Point) -> float:
 
 
 def on_view(point: Point, radius: float, view: View) -> bool:
-    """Whether ``point`` lies on an edge of ``view``, or, with a radius, is the centre of one of its circles."""
+    """Whether ``point`` lies on an edge of ``view``, or, with a radius, is the centre of one of its full circles.
+    An arc is not established here: a drawn piece that runs along a circle doesn't say whose arc it is
+    (``from_arc_centre``)."""
     if radius == 0:
         return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in (*view.visible, *view.hidden))
     return any(
@@ -46,11 +58,71 @@ def on_view(point: Point, radius: float, view: View) -> bool:
     )
 
 
+def centre_owner(feature: str) -> str:
+    """The owner of the centre lines the sheet paints through an axis feature's centre."""
+    return f"centre_{feature}"
+
+
+def drawn_rim(centre: Point, radius: float, feature: str, view: View) -> bool:
+    """Whether the view draws ``feature``'s own rim on the circle of ``radius`` about ``centre``: at the tip of a
+    leader angle where a ray on the part found the feature's own face and rim exposed (``View.rims``), a visible
+    edge runs along the circle. A tag with no drawn edge under it is no rim the view draws."""
+    return any(
+        name == feature
+        and on_drawn_circle(centre + leader_direction(angle).scaled(radius), centre, radius, view)
+        for name, angle in view.rims
+    )
+
+
+def from_arc_centre(extension: Segment, fp: FeaturePoint, view: View, painted: Sequence[Primitive]) -> bool:
+    """Whether ``extension`` leaves the centre of ``fp``'s arc: the view draws the arc's own rim (``drawn_rim``),
+    and the line runs through the centre and starts on the arc's painted centre line through it, so it continues
+    the centre mark. The circle the arc lies on is no evidence, as a ray from the centre may miss the arc, and nor
+    is another feature's full circle on it."""
+    start, centre = extension.a, fp.point
+    if (start - centre).length() <= ON_GEOMETRY_MM or extension.length() <= 0:
+        return False
+    if distance_to_line(centre, extension) > ON_GEOMETRY_MM:
+        return False
+    if not drawn_rim(centre, fp.radius, fp.feature, view):
+        return False
+    return any(
+        distance_to_segment(centre, line.segment) <= ON_GEOMETRY_MM
+        and distance_to_segment(start, line.segment) <= ON_GEOMETRY_MM
+        for line in owned(painted, centre_owner(fp.feature), "centre")
+    )
+
+
+def _attached(fp: FeaturePoint, extension: Segment, view: View, painted: Sequence[Primitive]) -> bool:
+    """Whether the extension line leaves its feature: a plane's edge or an axis's full circle the view draws, or a
+    located arc's centre mark (``from_arc_centre``). The centre of an arc that a radius locates is attached only by
+    its own rim and its centre mark, even where a full circle of another feature lies on its circle."""
+    if fp.arc:
+        return from_arc_centre(extension, fp, view, painted)
+    if on_view(fp.point, fp.radius, view):
+        return True
+    return fp.radius > 0 and from_arc_centre(extension, fp, view, painted)
+
+
 def _meets(extension: Segment, dimension_line: Segment) -> bool:
-    """Whether the extension line's run crosses the painted dimension line, not only the line that it lies on."""
+    """Whether the painted extension line and the painted dimension line cross: the point where the dimension line
+    meets the extension's line lies on the painted dimension line and not before the extension's start, where the
+    two marks would leave a gap. A crossing past the extension's end is the overshoot's to refuse."""
     u = unit(extension)
-    crossing = extension.a + u.scaled(_dot(dimension_line.a - extension.a, u))
-    return distance_to_segment(crossing, dimension_line) <= ON_GEOMETRY_MM
+    reach = _dot(dimension_line.a - extension.a, u)
+    crossing = extension.a + u.scaled(reach)
+    return reach >= -ON_GEOMETRY_MM and distance_to_segment(crossing, dimension_line) <= ON_GEOMETRY_MM
+
+
+def _detached(
+    name: str, fp: FeaturePoint, extension: Segment, view: View, painted: Sequence[Primitive]
+) -> list[Finding]:
+    """An extension line that doesn't start at its feature, or starts beside the feature's ray."""
+    u, offset = unit(extension), extension.a - fp.point
+    sideways = abs(offset.x * u.y - offset.y * u.x)
+    if _attached(fp, extension, view, painted) and sideways <= ON_GEOMETRY_MM:
+        return []
+    return [Finding("extension.detached", f"{name}: an extension line does not start at its feature")]
 
 
 def _one_line(name: str, fp: FeaturePoint, extension: Segment, level: Segment, view: View) -> list[Finding]:
@@ -62,16 +134,11 @@ def _one_line(name: str, fp: FeaturePoint, extension: Segment, level: Segment, v
         )
     u, along = unit(extension), unit(level)
     offset = extension.a - fp_point
-    sideways = abs(offset.x * u.y - offset.y * u.x)
     gap = _dot(offset, u) - fp_radius
     overshoot = _dot(extension.b - level.a, u)
     if abs(_dot(u, along)) > 1e-6:
         findings.append(
             Finding("extension.angle", f"{name}: an extension line is not square to the dimension line")
-        )
-    if not on_view(fp_point, fp_radius, view) or sideways > ON_GEOMETRY_MM:
-        findings.append(
-            Finding("extension.detached", f"{name}: an extension line does not start at its feature")
         )
     if abs(gap - EXTENSION_GAP_MM) > EXTENSION_TOLERANCE_MM:
         findings.append(
@@ -117,7 +184,10 @@ def extension_findings(dimension: PlacedDimension, view: View, painted: Sequence
     return [
         f
         for fp, extension in _paired(dimension.feature_points, lines)
-        for f in _one_line(name, fp, extension.segment, level, view)
+        for f in [
+            *_one_line(name, fp, extension.segment, level, view),
+            *_detached(name, fp, extension.segment, view, painted),
+        ]
     ]
 
 

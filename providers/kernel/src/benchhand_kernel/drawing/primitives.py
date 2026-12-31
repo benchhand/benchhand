@@ -104,10 +104,13 @@ def line(a: Point, b: Point, width: float, tag: Tag, dash: str | None = None) ->
 
 @dataclass(frozen=True)
 class FeaturePoint:
-    """Where an extension line leaves the feature: a point on a plane's edge, or an axis centre and radius."""
+    """Where an extension line leaves the feature: a point on a plane's edge, or an axis centre and radius, and the
+    feature's id, and whether the point is the centre of an arc that a radius locates by coordinates."""
 
     point: Point
     radius: float  # 0 for a plane; the sheet radius for an axis
+    feature: str = ""  # the feature's id: an arc's own rim and centre mark are found by it
+    arc: bool = False  # an arc's centre: its own drawn rim and centre mark attach it, never a full circle
 
 
 @dataclass(frozen=True)

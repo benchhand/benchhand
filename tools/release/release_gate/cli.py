@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
-from . import dist, gate, provenance, pypi
+from . import dist, gate, provenance, published, pypi
 from .tags import parse_tag
 
 
@@ -36,6 +36,20 @@ def _gate(args: argparse.Namespace) -> int:
     )
     print(json.dumps([asdict(r) for r in results], indent=2) if args.json else gate.render_markdown(results))
     return gate.exit_code(results)
+
+
+def _check_config(args: argparse.Namespace) -> int:
+    """Run the gate's two items that run no command: the trusted commands are configured, and the tag names a
+    configured candidate with its metadata. Any result but a pass exits 1."""
+    try:
+        config = tomllib.loads(args.config.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        print(f"release-gate: {args.config}: {err}", file=sys.stderr)
+        return 1
+    results = [gate.check_commands_configured(config), gate.check_candidate(config, args.tag)]
+    for result in results:
+        print(f"{result.id} {result.status} {result.evidence}")
+    return 0 if all(result.status == gate.PASS for result in results) else 1
 
 
 def _tag(args: argparse.Namespace) -> int:
@@ -100,7 +114,7 @@ def _check_dist(args: argparse.Namespace) -> int:
     )
     if (freecad or providers or kernel) and importlib.util.find_spec("benchhand_core") is None:
         return _in_workspace(args)
-    problems = dist.check_dist(args.dist, args.version, packages, own)
+    problems = dist.check_dist(args.dist, args.version, packages, own, pypi.WHEEL_PLATFORMS)
     if freecad:
         problems += dist.check_freecad_dist(args.dist, args.version)
     if kernel:
@@ -172,6 +186,14 @@ def _pypi_inventory(args: argparse.Namespace) -> int:
     return 0
 
 
+def _wheel_platforms(args: argparse.Namespace) -> int:
+    """Print each platform `project` ships a wheel for, one per line (pypi.WHEEL_PLATFORMS); nothing for a project
+    that builds one wheel on the building host."""
+    for platform in pypi.WHEEL_PLATFORMS.get(args.project, {}):
+        print(platform)
+    return 0
+
+
 def _pypi_plan(args: argparse.Namespace) -> int:
     """Copy into `out` the built files PyPI lacks; write nothing when any file conflicts or PyPI can't be asked."""
     try:
@@ -190,6 +212,21 @@ def _pypi_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _check_published(args: argparse.Namespace) -> int:
+    """Exit 1 when a project of its own would build other bytes than PyPI holds for its version, or when a build or
+    PyPI can't be asked: a check that couldn't run never passes."""
+    try:
+        checked, problems = published.check(args.root, pypi.json_api(), published.build_project)
+    except (RuntimeError, ValueError) as err:
+        print(f"release-gate: {err}", file=sys.stderr)
+        return 1
+    return _report(
+        problems,
+        f"published: the {checked} project(s) of their own build here no other bytes than PyPI holds for their version; "
+        "an early warning, not proof: the release build's pypi-plan stays the check of record",
+    )
+
+
 def _pypi_confirm(args: argparse.Namespace) -> int:
     try:
         problems = pypi.confirm(args.dist, pypi.json_api(args.index))
@@ -205,7 +242,8 @@ def _check_stable(args: argparse.Namespace) -> int:
         print(f"release-gate: {err}", file=sys.stderr)
         return 1
     print(
-        f"{args.tag} is proved by {candidate}: same tree, and its {provenance.CANDIDATE_WORKFLOW} push run passed"
+        f"{args.tag} is proved by {candidate}: same tree, and its push run of "
+        f"{provenance.candidate_workflow_names()} passed"
     )
     return 0
 
@@ -239,11 +277,22 @@ def _pypi_commands(commands: argparse._SubParsersAction) -> None:
     listed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
     listed.set_defaults(handler=_pypi_inventory)
 
+    platforms = commands.add_parser("wheel-platforms", help="each platform a PyPI project ships a wheel for")
+    platforms.add_argument("project", choices=sorted(pypi.PROJECTS))
+    platforms.set_defaults(handler=_wheel_platforms)
+
     planned = commands.add_parser("pypi-plan", help="copy the built files PyPI lacks; stop on any conflict")
     planned.add_argument("dist", type=Path)
     planned.add_argument("out", type=Path, help="a new directory for the files to upload")
     planned.add_argument("--index", default=pypi.JSON_API, help="PyPI's JSON API")
     planned.set_defaults(handler=_pypi_plan)
+
+    changed = commands.add_parser(
+        "check-published",
+        help="each project of its own builds the bytes PyPI holds for its version, or has a new version",
+    )
+    changed.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    changed.set_defaults(handler=_check_published)
 
     confirmed = commands.add_parser("pypi-confirm", help="PyPI holds exactly the built files")
     confirmed.add_argument("dist", type=Path)
@@ -262,6 +311,13 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--commands-only", action="store_true", help="skip the tracker and sign-off items (CI)")
     run.add_argument("--tag", help="the tag the run is for: rc/vX.Y.Z-rc.N or vX.Y.Z")
     run.set_defaults(handler=_gate)
+
+    configured = commands.add_parser(
+        "check-config", help="the trusted commands and the tag's candidate are configured; runs no command"
+    )
+    configured.add_argument("tag", help="rc/vX.Y.Z-rc.N or vX.Y.Z")
+    configured.add_argument("--config", type=Path, default=gate.CONFIG)
+    configured.set_defaults(handler=_check_config)
 
     tag = commands.add_parser("tag", help="print a release tag's kind and versions")
     tag.add_argument("name")

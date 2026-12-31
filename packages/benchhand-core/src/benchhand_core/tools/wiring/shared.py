@@ -8,9 +8,8 @@ built body to the run's record limit.
 ``ToolRegistry.load`` refuses a descriptor with no body (011 FR-070), so each shipped tool not yet built binds a
 stub that ends the call in an error with ``tool.not_built`` until its owner replaces it with the real body.
 
-Each built body runs with the record limits the call's project resolved in force (``run_limits.in_force``:
-``assembly.max_depth``, ``record.quote_max_chars`` and ``record.yaml_max_bytes``), so a record read inside it applies
-them, not the registry defaults."""
+Each built body runs with the record limit the call's project resolved in force (``run_limits.in_force``:
+``assembly.max_depth``), so an assembly read inside it applies it, not the registry default."""
 
 from __future__ import annotations
 
@@ -61,23 +60,16 @@ def placeholder(tool: str) -> BodyFactory:
 
 
 def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
-    """A factory of the body ``make`` builds, run with the record YAML bound the run resolved in force."""
+    """A factory of the body ``make`` builds, run with the assembly depth of the call's project in force."""
 
-    def factory(inputs: RunInputs) -> ToolBody:
+    def factory(_inputs: RunInputs) -> ToolBody:
         body = make()
-        yaml_bytes = inputs.yaml_max_bytes
 
         def bounded(call: CallState) -> Envelope:
             held = in_force.current()  # the limits of the call's project, as bound (spec 009, FR-072)
             if held is None:
-                with run_limits.in_force(yaml_bytes=yaml_bytes):
-                    return body(call)
-            values = held.values
-            with run_limits.in_force(
-                depth=values["assembly.max_depth"].value,
-                quote=values["record.quote_max_chars"].value,
-                yaml_bytes=values["record.yaml_max_bytes"].value,
-            ):
+                return body(call)
+            with run_limits.in_force(depth=held.values["assembly.max_depth"].value):
                 return body(call)
 
         return bounded

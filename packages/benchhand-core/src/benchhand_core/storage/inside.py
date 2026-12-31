@@ -48,18 +48,6 @@ _WRITE_FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _NOT_A_FOLDER = frozenset({errno.ELOOP, errno.EMLINK, errno.ENOTDIR})
 
 
-def resolve_refusing_loops(path: Path) -> Path:
-    """`path` resolved, with a symbolic-link loop an OSError. Python 3.12 raised RuntimeError for a loop; 3.13
-    returns the path unresolved, so a stat finds the loop."""
-    path = path.resolve()
-    try:
-        path.stat()
-    except OSError as error:
-        if error.errno == errno.ELOOP:
-            raise
-    return path
-
-
 class PathOutsideRootError(ValueError):
     """A path that resolves outside its allowed root."""
 
@@ -203,16 +191,17 @@ def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
 
 
 def open_folder_below(
-    root: Path, parts: Sequence[str], *, create: bool = False, sync_above: bool = False
+    root: Path | int, parts: Sequence[str], *, create: bool = False, sync_above: bool = False
 ) -> int | None:
-    """A descriptor of the folder `root/parts`, which the caller closes: `root` is opened as it is, and each folder
-    of `parts` from the one before it with no link followed. `LinkedFolderError` when one is a link or not a folder,
+    """A descriptor of the folder `root/parts`, which the caller closes: `root` is opened as it is, or when it is a
+    descriptor of an open folder, duplicated (a caller that must refuse a root that is a link opens it so), and each
+    folder of `parts` from the one before it with no link followed. `LinkedFolderError` when one is a link or not a folder,
     perhaps swapped in since the caller looked, and nothing below it is opened; a name of `parts` that is empty,
     `.` or `..` is refused the same way. None when one is missing; with `create` each missing one is made, and the
     folder above it synced, so it is on disk before anything goes into it. With `sync_above` each folder that holds
     the next one is synced too, `root` first, though that one was there already: an earlier write may have made it
     and failed that sync, so a write that then puts a file in it puts it on disk. The walk opens each folder once."""
-    fd = os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
+    fd = os.dup(root) if isinstance(root, int) else os.open(root, _WRITE_FOLDER & ~os.O_NOFOLLOW)
     try:
         for name in parts:
             if name in ("", ".", "..") or "/" in name:

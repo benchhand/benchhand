@@ -127,6 +127,14 @@ export type KernelModelName = string;
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
+ * A joint's kind: revolute, prismatic or fixed
+ */
+export type KernelSweepJointType = "revolute" | "prismatic" | "fixed";
+/**
+ * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+ */
+export type KernelInstancePath = string;
+/**
  * A file's path below a part's staged source folder, with / separators: not absolute, and no . or .. segment
  */
 export type KernelSourcePath = string;
@@ -134,10 +142,6 @@ export type KernelSourcePath = string;
  * A parameter name as a model reads it: a Python identifier
  */
 export type KernelParameterName = string;
-/**
- * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
- */
-export type KernelInstancePath = string;
 /**
  * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
  */
@@ -158,6 +162,34 @@ export type KernelExportFormat = "stl" | "3mf";
  */
 export type ProjectVec3 = [number, number, number];
 /**
+ * A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+ */
+export type KernelPlateName = string;
+/**
+ * A length on the bed, in millimetres: finite, 0 or more
+ */
+export type KernelBedMm = number;
+/**
+ * A file of a print plate: the 3MF of its items' meshes, or the STEP of their shapes
+ */
+export type KernelPlateFormat = "3mf" | "step";
+/**
+ * A field of a print plate that its readback found wrong
+ */
+export type KernelPlateField =
+  | "plate.read"
+  | "plate.items"
+  | "plate.transform"
+  | "plate.triangles"
+  | "plate.bed"
+  | "plate.placement"
+  | "plate.overlap"
+  | "plate.step";
+/**
+ * What a print-file readback found
+ */
+export type KernelReadbackStatus = "pass" | "fail" | "unknown";
+/**
  * A field of a print file that `fdm.print_readback` found wrong
  */
 export type KernelReadbackField =
@@ -175,10 +207,6 @@ export type KernelReadbackField =
   | "stl.triangles"
   | "stl.volume"
   | "stl.bodies";
-/**
- * What a print-file readback found
- */
-export type KernelReadbackStatus = "pass" | "fail" | "unknown";
 /**
  * What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
  */
@@ -200,10 +228,6 @@ export type KernelInspectInput =
  * What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
  */
 export type KernelMeasureRef = KernelPartRef | KernelFaceRef | KernelPointRef;
-/**
- * A joint's kind: revolute, prismatic or fixed
- */
-export type KernelSweepJointType = "revolute" | "prismatic" | "fixed";
 /**
  * An interface's kind that can touch by design: fit or contact
  */
@@ -305,6 +329,33 @@ export type View = {
  * @maxItems 2
  */
 export type EdgeLimits = [number, number];
+/**
+ * One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed
+ */
+export type KernelSheetFit = {
+  feature: string;
+  /**
+   * The fit interface, IF and three digits
+   */
+  interface: string;
+  /**
+   * The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11
+   */
+  class?: string;
+  /**
+   * The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws
+   */
+  size_mm?: number;
+  lower_mm?: number;
+  upper_mm?: number;
+  /**
+   * True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+   */
+  unconfirmed?: boolean;
+} & KernelSheetFit1;
+export type KernelSheetFit1 = {
+  [k: string]: unknown;
+};
 /**
  * The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
  */
@@ -466,7 +517,7 @@ export type KernelSupportFeature1 = {
 export type KernelSupportUnclassifiedReason = "curved" | "boundary" | "shadowed" | "ambiguous";
 export type CadAppUnfoldDfmCode = string;
 /**
- * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+ * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
 export type CadAppProjectName = string;
 /**
@@ -1055,12 +1106,18 @@ export interface KernelBuildAssembleInput {
   ];
 }
 /**
- * One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021)
+ * One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, and `joints` the scene's joints, which the assemble stage writes into the scene GLB as joint frames under a hidden `[Joints]` group (spec 006 FR-041; design-v8.8 M6.3b). Nothing else is carried: no pose, envelope, finding, other construction item or saved view, so the assemble stage writes none of them, and no file but the scene GLB holds a joint (FR-021)
  */
 export interface ExportTree {
   model: KernelModelName;
   product: ExportTreeNode;
   scene: ExportTreeNode;
+  /**
+   * The scene's joints, in joint id order, each as the record has it: every joint whose `parent` and `child` are both leaves of the scene tree, a fixed one included, because a fixed joint's child rides on its parent. The assemble stage refuses a joint whose `parent` or `child` isn't one, or a joint id given twice, with kernel.tree_refused. Omitted, the scene has none (protocol 2.26.0)
+   *
+   * @maxItems 5000
+   */
+  joints?: KernelSweepJoint[];
 }
 /**
  * A tree node: a subassembly or a reserved group, with its key, label, hidden flag and children in order, each another node or a leaf (data-model.md, TreeNode). A tree has two bounds, counted from its root, which is at depth 0: its children nest at most 288 deep, spec 006's nesting ceiling of 256 plus the reserved groups (x-max-depth), and it holds at most 20,000 nodes and leaves, the root included (x-max-nodes). JSON Schema can't count either across a recursive tree, so the schema holds only each node's children to 20,000 and the receiver enforces both bounds, before it validates the tree against this schema, with benchhand_contracts.kernel_tree_bounds: the host refuses a tree past either bound before dispatch, and the provider refuses a request that holds one with invalid-params
@@ -1112,6 +1169,35 @@ export interface ExportTreeLeaf {
     number,
     number
   ];
+  /**
+   * What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it
+   */
+  role?: "make" | "buy" | "existing" | "context" | "tooling" | "construction";
+}
+/**
+ * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
+ */
+export interface KernelSweepJoint {
+  joint: KernelSlug;
+  type: KernelSweepJointType;
+  parent: KernelInstancePath;
+  child: KernelInstancePath;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  axis: [number, number, number];
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  origin: [number, number, number];
+  nominal: number;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
 }
 /**
  * A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
@@ -1247,7 +1333,7 @@ export interface KernelPartDiagnostics {
   warnings: KernelText[];
 }
 /**
- * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+ * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format. A request of `plates` alone asks no format and no output; any other asks at least one of each
  */
 export interface KernelExportInput {
   /**
@@ -1280,28 +1366,27 @@ export interface KernelExportInput {
     }[]
   ];
   /**
-   * @minItems 1
+   * @minItems 0
    * @maxItems 2
    */
-  formats: [KernelExportFormat] | [KernelExportFormat, KernelExportFormat];
+  formats: [] | [KernelExportFormat] | [KernelExportFormat, KernelExportFormat];
   /**
    * Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
    *
-   * @minItems 1
+   * @minItems 0
    * @maxItems 10000
    */
-  outputs: [
-    {
-      pn: KernelPartNumber;
-      format: KernelExportFormat;
-      path: KernelAbsPath;
-    },
-    ...{
-      pn: KernelPartNumber;
-      format: KernelExportFormat;
-      path: KernelAbsPath;
-    }[]
-  ];
+  outputs: {
+    pn: KernelPartNumber;
+    format: KernelExportFormat;
+    path: KernelAbsPath;
+  }[];
+  /**
+   * The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation`
+   *
+   * @maxItems 1000
+   */
+  plates?: KernelExportPlate[];
 }
 /**
  * The part's print orientation, its `[hints.fdm]` orientation (design-v8.7 §6 FDM, M3.20a): the STL's corners are turned by it about the origin, and the 3MF keeps the part's mesh as modelled with the rotation as its one build item's transform. Absent, the part is exported as modelled. A rotation about an axis of no length is refused with `kernel.export_failed`
@@ -1309,6 +1394,93 @@ export interface KernelExportInput {
 export interface ProjectRotation {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * A print plate of a `kernel/export` request (design-v8.8 §14 M6.6a): its `name`, the bed's X and Y in millimetres, the material its parts are printed in, written as its 3MF's material, its items in their order, at most the 64 build items a readback reads, and one destination of each format, under `outDir/exports/`. The 3MF holds one object per item, named for its part, and one build item each, in the items' order; the STEP holds one product named for the plate, a compound of each part's shape turned by its rotation and moved by its item's shift
+ */
+export interface KernelExportPlate {
+  name: KernelPlateName;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  bed_mm: [KernelBedMm, KernelBedMm];
+  material?: string;
+  /**
+   * @minItems 1
+   * @maxItems 64
+   */
+  items: [KernelPlateItem, ...KernelPlateItem[]];
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  outputs: [
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+    },
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+    }
+  ];
+}
+/**
+ * One part on a print plate: `print`, the part's own 3MF as the host published it, whose one object, as modelled, is the item's object and whose build item's rotation is the item's, and `at_mm`, the X and Y on the bed where the low corner of the part's bounding box, turned by that rotation, goes. The provider rests the turned part's lowest point on the bed, the plane Z 0, and writes the item's transform as the rotation followed by that shift, at six decimals
+ */
+export interface KernelPlateItem {
+  pn: KernelPartNumber;
+  print: KernelFileRef;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  at_mm: [KernelBedMm, KernelBedMm];
+}
+/**
+ * One field of a print plate found wrong, the part whose item it is when it is one item's, and what was found
+ */
+export interface KernelPlateFailure {
+  field: KernelPlateField;
+  pn?: KernelPartNumber;
+  message: string;
+}
+/**
+ * A print plate read back (design-v8.8 §14 M6.6a): lib3mf reads the plate's 3MF and each item's own 3MF, and the kernel reads the STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when lib3mf isn't installed, as on Linux arm64, with no failure, or `readback.not_compared` when an item's coordinates are too large for lib3mf's 32-bit floats to hold it to 0.001 mm, with a `plate.read` entry naming its part, which is a finding and no failure. A `pass` with a `reason` is no pass
+ */
+export interface KernelPlateReadback {
+  status: KernelReadbackStatus;
+  /**
+   * @maxItems 256
+   */
+  failures: KernelPlateFailure[];
+  reason?: KernelCode;
+}
+/**
+ * A print plate as written: each file at its destination, also listed as an artifact, and its readback
+ */
+export interface KernelPlateResult {
+  name: KernelPlateName;
+  /**
+   * @minItems 2
+   * @maxItems 2
+   */
+  files: [
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+      sha256: Sha256;
+      bytes: number;
+    },
+    {
+      format: KernelPlateFormat;
+      path: KernelAbsPath;
+      sha256: Sha256;
+      bytes: number;
+    }
+  ];
+  readback: KernelPlateReadback;
 }
 /**
  * One field of a print file found wrong, and what was found
@@ -1483,6 +1655,12 @@ export interface KernelExportOutput {
    * @maxItems 5000
    */
   readback?: KernelPrintReadback[];
+  /**
+   * One per plate of the request, in its order, once both of its files are written; a provider before 2.29.0 sends none
+   *
+   * @maxItems 1000
+   */
+  plates?: KernelPlateResult[];
 }
 export interface KernelMeasureInput {
   operation: "measure";
@@ -1590,7 +1768,14 @@ export interface KernelInterferenceInput {
   pairs?: {
     a: KernelInstancePath;
     b: KernelInstancePath;
+    /**
+     * The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none
+     *
+     * @maxItems 64
+     */
+    fits?: KernelInterferenceFit[];
   }[];
+  features?: KernelFileRef2;
 }
 /**
  * One placed occurrence to check for interference: an ExportTreeLeaf, whose occurrence is an instance path, as the pairs of the request and of its result name it. A subassembly placed twice gives each of its occurrences its own path, so no two occurrences of a request share a name (design-v8 §2, instance paths)
@@ -1622,6 +1807,31 @@ export interface KernelInterferenceOccurrence {
     number,
     number
   ];
+}
+/**
+ * A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name
+ */
+export interface KernelInterferenceFit {
+  /**
+   * A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+   */
+  id: string;
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef2 {
+  path: KernelAbsPath;
+  sha256: Sha256;
 }
 export interface KernelInspectPartsInput {
   operation: "inspect";
@@ -1692,31 +1902,7 @@ export interface KernelJointSweepInput {
    * @maxItems 10000
    */
   fits?: KernelSweepFit[];
-}
-/**
- * One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm
- */
-export interface KernelSweepJoint {
-  joint: KernelSlug;
-  type: KernelSweepJointType;
-  parent: KernelInstancePath;
-  child: KernelInstancePath;
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  axis: [number, number, number];
-  /**
-   * @minItems 3
-   * @maxItems 3
-   */
-  origin: [number, number, number];
-  nominal: number;
-  /**
-   * @minItems 2
-   * @maxItems 2
-   */
-  range: [number, number];
+  features?: KernelFileRef3;
 }
 /**
  * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
@@ -1759,6 +1945,29 @@ export interface KernelSweepFit {
      */
     max: [number, number, number];
   };
+  surfaces?: KernelSweepSurfaces;
+}
+/**
+ * A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples
+ */
+export interface KernelSweepSurfaces {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+  max_depth_mm: number;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef3 {
+  path: KernelAbsPath;
+  sha256: Sha256;
 }
 /**
  * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -1800,23 +2009,29 @@ export interface KernelDiffInput {
 export interface KernelDrawSheetInput {
   operation: "draw_sheet";
   pn: KernelPartNumber;
-  step: KernelFileRef2;
-  features: KernelFileRef3;
+  step: KernelFileRef4;
+  features: KernelFileRef5;
   drawing: ProjectPartDrawing;
   defaults: ProjectProductDrawing;
   title_block: KernelSheetTitle;
+  /**
+   * The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one. A feature whose intent is size general or size interface, that no size dimension of the table gives, gets its diameter `<feature>_diameter` followed by its fit when it is a whole bore or shaft and the host negotiated the protocol feature `fit-diameter`, and refuses the sheet otherwise (provider/protocol 2.30.0; bead `bhn-hdcaj.36`)
+   *
+   * @maxItems 1000
+   */
+  fits?: KernelSheetFit[];
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef2 {
+export interface KernelFileRef4 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef3 {
+export interface KernelFileRef5 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2013,6 +2228,21 @@ export interface DimensionRequest {
       };
   presentation?: "auto" | "visible" | "section" | "detail";
   reference?: boolean;
+  /**
+   * radius: true states the equal radii of the two or more features listed once, with their number, as 2x R3; each feature must measure that radius
+   */
+  count?: boolean;
+  /**
+   * radius: the two plane datums the arc's centre is located from, one coordinate from each, drawn as dimensions to its centre; for an arc whose centre no tangent face fixes
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  centre?: [string, string];
+  /**
+   * length of one bore or shaft: what it measures. full_diameter: the axial interval over which the wall keeps its full diameter, from the first complete circumference past one end to the last before the other, for a wall whose ends a curved surface or a breakthrough trims. Without it, a length runs between the wall's two square ends
+   */
+  basis?: "full_diameter";
 }
 /**
  * A geometrical tolerance of ISO 1101 or ASME Y14.5 on resolved features; the zone is design intent, never a measured value
@@ -2215,7 +2445,7 @@ export interface KernelMountPoint {
   point: [number, number, number];
 }
 /**
- * The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
+ * The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state, the operated part and what moves with it among them past the engagement tolerance: within 1/64 mm of the engaged pose, or the whole reach when it is shorter, the envelope may meet the occurrences of its `unit`, but no deeper than that band, so the pose at its far end must overlap none of them. A provider lists the feature `reach-engagement` to be sent this request (schema 2.26.0). It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
  */
 export interface KernelToolReachInput {
   operation: "tool_reach";
@@ -2244,7 +2474,7 @@ export interface KernelToolReachInput {
   budget?: number;
 }
 /**
- * One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle
+ * One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` and of `unit` is an obstacle, except that over the first 1/64 mm of travel from the engaged pose, the engagement tolerance, or over the whole reach when it is shorter, an occurrence of `unit` is one only where the envelope holds it deeper than that band: the envelope engages the operated part there, the pose at the band's far end, the reach's non-engaged start for a short reach, that overlaps the part or its unit is a `reach.collision` with it, and so is any pose past it that meets them
  */
 export interface KernelReach {
   /**
@@ -2253,7 +2483,7 @@ export interface KernelReach {
   id: string;
   base: KernelInstancePath;
   /**
-   * The occurrences that move with `base`, `base` among them
+   * The occurrences that move with `base`, `base` among them: obstacles past the engagement tolerance
    *
    * @minItems 1
    * @maxItems 5000
@@ -2304,7 +2534,7 @@ export interface KernelSupportMapInput {
    * @maxItems 5000
    */
   parts?: KernelPartNumber[];
-  features: KernelFileRef4;
+  features: KernelFileRef6;
   /**
    * The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect
    *
@@ -2483,7 +2713,7 @@ export interface KernelSupportMapInput {
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef4 {
+export interface KernelFileRef6 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2493,6 +2723,51 @@ export interface KernelFileRef4 {
 export interface ProjectRotation2 {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed
+ */
+export interface KernelFitFeatures {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+}
+/**
+ * Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it
+ */
+export interface KernelSurfaceFit {
+  id: KernelLabel;
+  resolved: boolean;
+  reason?: KernelText;
+}
+/**
+ * How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+ */
+export interface KernelSurfaceReading {
+  id: KernelLabel;
+  located: boolean;
+  depth_mm?: number;
+}
+/**
+ * A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm
+ */
+export interface KernelSweepSurfaces1 {
+  hole: KernelInstancePath;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  hole_feature: string;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  shaft_feature: string;
+  max_depth_mm: number;
 }
 export interface KernelMeasureOutput {
   operation: "measure";
@@ -2581,7 +2856,19 @@ export interface KernelInterferenceOutput {
            */
           max: [number, number, number];
         };
+        /**
+         * The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)
+         *
+         * @maxItems 64
+         */
+        surfaces?: KernelSurfaceReading[];
       }[];
+      /**
+       * Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)
+       *
+       * @maxItems 64
+       */
+      fits?: KernelSurfaceFit[];
     }[];
   };
 }
@@ -3497,7 +3784,10 @@ export interface SheetView {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section";
+  /**
+   * Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>`
+   */
+  beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section" | "rear";
   direction: SheetVec3;
   up: SheetVec31;
   origin_mm: SheetPoint;
@@ -3996,17 +4286,28 @@ export interface AnnotationDimension {
    * via the `definition` "SheetSlug".
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
+  operation:
+    | "plane_separation"
+    | "thickness"
+    | "width"
+    | "length"
+    | "axis_distance"
+    | "diameter"
+    | "radius"
+    | "depth"
+    | "location";
   /**
+   * The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor
+   *
    * @minItems 1
-   * @maxItems 2
+   * @maxItems 1024
    *
    * Items: An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    *
    * This interface was referenced by `DrawingSheet`'s JSON-Schema
    * via the `definition` "SheetSlug".
    */
-  features: [string] | [string, string];
+  features: [string, ...string[]];
   /**
    * The value measured on the part's STEP, in mm
    */
@@ -4024,12 +4325,9 @@ export interface AnnotationDimension {
 export interface AnnotationFrame {
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
-   *
-   * This interface was referenced by `DrawingSheet`'s JSON-Schema
-   * via the `definition` "SheetSlug".
    */
   id: string;
-  characteristic: "position" | "flatness";
+  characteristic: "position" | "flatness" | "circular_runout" | "perpendicularity" | "coaxiality" | "profile_surface";
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    *
@@ -5416,7 +5714,7 @@ export interface CadAppDocumentObject {
  */
 export interface CadAppDocumentExportOutput {
   /**
-   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
    */
   label: string;
   meta?: CadAppDocumentMeta1;

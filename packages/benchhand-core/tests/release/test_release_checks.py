@@ -182,3 +182,54 @@ def test_a_version_with_no_save_result_never_reads_save_checks_as_a_pass() -> No
 
     assert _by_check(results)["save_checks"] == (CheckResultStatus.unknown, "check.not_run")
     assert ("save_checks", "project") in {(pair.check, pair.subject) for pair in sort_pairs(results).waivable}
+
+
+def test_each_unknown_tool_reach_needs_a_waiver_and_a_collision_never_gets_one() -> None:
+    """``release.prepare`` lists every ``unknown`` pair of the kept build for a waiver, the ``assembly.tool_reach`` of a
+    step with a tool the kernel couldn't bound, one known by name only, or one nothing placed among them (bead
+    bhn-bn3w.9.21). A step whose reach collides is failed, and no waiver names it."""
+    build = [
+        _result(
+            "assembly.tool_reach", CheckResultStatus.unknown, "reach.clearance_unbounded", subject="fasten"
+        ),
+        _result("assembly.tool_reach", CheckResultStatus.unknown, "reach.envelope_missing", subject="seat"),
+        _result("assembly.tool_reach", CheckResultStatus.unknown, "reach.unplaced", subject="mount"),
+        _result("assembly.tool_reach", CheckResultStatus.fail, "reach.collision", subject="close"),
+        _result("assembly.tool_reach", CheckResultStatus.pass_, subject="pass"),
+    ]
+    pairs = sort_pairs(release_checks(_facts(_FULL_FLOW, build)))
+
+    waivable = {(pair.check, pair.subject): pair.reasons for pair in pairs.waivable}
+    assert {key: reasons for key, reasons in waivable.items() if key[0] == "assembly.tool_reach"} == {
+        ("assembly.tool_reach", "fasten"): ["reach.clearance_unbounded"],
+        ("assembly.tool_reach", "seat"): ["reach.envelope_missing"],
+        ("assembly.tool_reach", "mount"): ["reach.unplaced"],
+    }
+    assert {(pair.check, pair.subject) for pair in pairs.failed} >= {("assembly.tool_reach", "close")}
+
+
+def test_drift_accepted_is_the_build_s_own_drift_result_and_unknown_only_for_a_build_that_holds_none() -> (
+    None
+):
+    """The build computes ``drift_accepted`` (M4.4), so the release reads it as it reads ``outputs_present``: a first
+    build's ``not_applicable`` needs no waiver, a measured drift's ``warn`` needs one, and a build that holds no drift
+    result, made before drift was built, is ``unknown`` with ``check.not_built`` (M4.R, on the gate-test record)."""
+
+    def drift(status: CheckResultStatus, reason: str | None) -> CheckResult:
+        return _result(
+            "drift_accepted", status, reason, subject="project", milestone=CheckResultMilestone.release
+        )
+
+    readback = _result("readback", CheckResultStatus.pass_)
+    first = release_checks(
+        _facts(_FULL_FLOW, [readback, drift(CheckResultStatus.not_applicable, "drift.first_build")])
+    )
+    measured = release_checks(_facts(_FULL_FLOW, [readback, drift(CheckResultStatus.warn, "drift.measured")]))
+    old = release_checks(_facts(_FULL_FLOW, [readback]))
+
+    assert _by_check(first)["drift_accepted"] == (CheckResultStatus.not_applicable, "drift.first_build")
+    assert ("drift_accepted", "project") not in {(p.check, p.subject) for p in sort_pairs(first).waivable}
+    assert _by_check(measured)["drift_accepted"] == (CheckResultStatus.warn, "drift.measured")
+    assert ("drift_accepted", "project") in {(p.check, p.subject) for p in sort_pairs(measured).waivable}
+    assert _by_check(old)["drift_accepted"] == (CheckResultStatus.unknown, "check.not_built")
+    assert ("drift_accepted", "project") in {(p.check, p.subject) for p in sort_pairs(old).waivable}

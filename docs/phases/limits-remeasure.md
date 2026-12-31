@@ -7,7 +7,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 - **No default changes.** No measurement shows a real workload hitting a bound. A default changes only on such a measurement.
 - **This is a partial re-measure, and the bead stays open.** The ceiling runs (ADR-0024 decision 7: defaults and ceilings together) were not run, there is no spec 006 verdict, and the real-record run is deferred. T054 stays open. See "What was measured, built but not measured, and not available".
 - **The record copy is the committed replay fixture.** It stands in for a real record. The host that ran this (w1) holds no copy of the test project, and `BENCHHAND_TEST_PROJECT` is unset. The numbers for "a real record" come from `tests/fixtures/replay/hw` (58 files). The owner reruns the one command below on a copy of the test project and replaces the "Record copy" table. Until then, the record-size rows only show headroom over a small record.
-- **A value set in a file or by `--limit` is applied, for every entry but three (bead `bhn-04j49`).** Each entry's consumer reads the value in force for the call, resolved from the user's file, the project's file and `--limit`. A server that starts with no `--project` reads a project's settings when `project.open` or the root discovery binds it, and keeps them as that binding's one snapshot, so `chain.*`, `audit.*`, `envelope.*`, `record.*`, `assembly.max_depth`, `evidence.*`, `flow.*`, `jobs.*`, `kernel.*`, `providers.*`, `freecad.version_read_timeout_s`, `freecad.addon_fetch_timeout_s`, `server.max_request_bytes` and `server.shutdown_grace_s` take effect there as at a start on a project. `server.max_in_flight_calls` and `server.max_waiting_calls` are two that nothing enforces yet: calls run one at a time and none waits in a bounded queue (bead `bhn-l4na2`). `freecad.probe_timeout_s` is the third: it bounds the provider's module-import probe, which isn't built, so nothing reads it yet. Four keys nothing could read are retired, not applied: `flow.escalate_after_attempts`, `flow.max_view_packets`, `kernel.diff_time_budget_s` and `kernel.diff_reply_headroom_s`; they return with the code that reads them.
+- **A value set in a file or by `--limit` is applied, for every entry but three (bead `bhn-04j49`).** Each entry's consumer reads the value in force for the call, resolved from the user's file, the project's file and `--limit`. A server that starts with no `--project` reads a project's settings when `project.open` or the root discovery binds it, and keeps them as that binding's one snapshot, so `chain.*`, `audit.*`, `envelope.*`, `record.*`, `assembly.max_depth`, `evidence.*`, `flow.*`, `jobs.*`, `kernel.*`, `providers.*`, `freecad.version_read_timeout_s`, `freecad.addon_fetch_timeout_s`, `server.max_request_bytes` and `server.shutdown_grace_s` take effect there as at a start on a project. `server.max_in_flight_calls` and `server.max_waiting_calls` are two that nothing enforces yet: calls run one at a time and none waits in a bounded queue (bead `bhn-l4na2`). `freecad.probe_timeout_s` is the third: it bounds the provider's module-import probe, which isn't built, so nothing reads it yet. Two keys nothing could read are retired, not applied: `flow.escalate_after_attempts` and `flow.max_view_packets`; they return with the code that reads them. `kernel.diff_time_budget_s` and `kernel.diff_reply_headroom_s` were retired the same way and are entries again, read by `model.diff` (M4.4, bead `bhn-hdcaj.4`).
 - **Most of the specs' estimates are no longer settings.** ADR-0026 turned them into fixed constants or retired them. The table by spec below lists each under the spec that set it.
 
 ## Command
@@ -49,6 +49,8 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | jobs.writer_wait_ms | 004 | 5,000 | 1 | 80,000 | milliseconds |
 | kernel.build_workers | 016 | 4 | 1 | 64 | entries |
+| kernel.diff_reply_headroom_s | 016 | 5 | 1 | 80 | seconds |
+| kernel.diff_time_budget_s | 016 | 30 | 1 | 480 | seconds |
 | kernel.source_max_bytes | 016 | 268,435,456 | 1 | 4,294,967,296 | bytes |
 | kernel.source_max_files | 016 | 4,096 | 1 | 10,000 | entries |
 | providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
@@ -64,8 +66,6 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
 | providers.stderr_tail_bytes | 010 | 4,096 | 1 | 65,536 | bytes |
 | providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
-| record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
-| record.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
 | server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |
 | server.max_request_bytes | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
 | server.max_waiting_calls | 014 | 64 | 0 | 1,024 | entries |
@@ -90,7 +90,7 @@ The re-measure's section 4 named these. Each is settled here, with what was done
 | `flow.max_issues`, `flow.excerpt_max_chars` | Wired: the flow loader and the policy service read them in force; an excerpt is cut to the bound. |
 | `flow.escalate_after_attempts`, `flow.max_view_packets` | Retired (`settings.retired_key`): no attempts are counted and no issue view exists. |
 | `jobs.writer_hold_ms`, `writer_wait_ms`, `journal_max_rows`, `journal_retention_days` | Wired: the job service of the bound project builds its journal with them. |
-| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` is. |
+| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` was. Both `record` keys were retired later, once nothing read them (`config/benchhand` 0.27.0, bead `bhn-isx4j`). |
 | `envelope.store_max_result_bytes`, `store_max_session_bytes`, `store_max_session_results`, `handle_max_rows`, `handle_retention_days` | Wired: the result store and the handle rows read them in force. A session limit under one marker's size (256 bytes) keeps no marker either: the handle is expired, and the session never holds more than the limit. |
 | `providers.hook_timeout_s`, `long_hook_timeout_s`, `initialize_timeout_s` | Already read from the files; the host now also takes the run's `--limit` values. |
 | `providers.shutdown_timeout_s`, `request_queue_length` | Wired: the connection reads them from the host's deadline policy. |
@@ -98,7 +98,7 @@ The re-measure's section 4 named these. Each is settled here, with what was done
 | `freecad.version_read_timeout_s` | Wired: the lookup's version read and the install's check, which is the same `--version` read, take it in force. |
 | `freecad.probe_timeout_s` | Not read: it bounds the provider's module-import probe, which isn't built (`benchhand freecad probe` reports `unknown`). It is wired when that probe is. |
 | `kernel.build_workers`, `kernel.source_max_files`, `kernel.source_max_bytes` | Wired through the limits in force, which a build job keeps from the call that started it: `part_stages` takes the workers and the budget from them when it is given none. |
-| `kernel.diff_time_budget_s`, `kernel.diff_reply_headroom_s` | Retired (`settings.retired_key`): `model.diff` isn't built. |
+| `kernel.diff_time_budget_s`, `kernel.diff_reply_headroom_s` | Retired by this bead (`model.diff` wasn't built), and wired again by M4.4 (bead `bhn-hdcaj.4`): `model.diff` takes both from the limits in force for the call. |
 
 ## Fixed constants
 
@@ -114,20 +114,10 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | assembly.MAX_SUBASSEMBLIES | 006 | 1,000 | entries |
 | assembly.MAX_STEPS | 006 | 2,000 | entries |
 | assembly.MAX_RETAINED_BY_IDS | 006 | 10,000 | entries |
-| impact.IMPACT_MAX_ENTRIES | 013 | 1,000 | entries |
-| recheck.MAX_CHANGED_INPUTS | 013 | 100 | paths |
-| recheck.MAX_MANIFEST_ENTRIES | 013 | 20,000 | entries |
-| recheck.MAX_FILE_BYTES | 013 | 67,108,864 | bytes |
-| recheck.MAX_READ_BYTES | 013 | 1,073,741,824 | bytes |
-| recheck.DEADLINE_S | 013 | 30 | seconds |
 | envelope.QUOTE_MAX_CHARS | 008 | 200 | chars |
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
 | storage.LOCK_WAIT_SECONDS | 003 | 10 | seconds |
-| storage.busy_timeout_s | 003 | 5 | seconds |
-| storage.quick_check_s | 003 | 10 | seconds |
-| storage.quick_check_max_pages | 003 | 65,536 | pages |
-| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |
 | cel.COMPILE_TIMEOUT_SECONDS | 002 | 10 | seconds |
 | cel.MAX_ARTIFACT_BYTES | 002 | 4,194,304 | bytes |
 | cel.MAX_JSON_DEPTH | 002 | 64 | levels |
@@ -161,7 +151,7 @@ Measured on `tests/fixtures/replay` (a stand-in; see the verdict), read from `de
 | Most entries in one folder | 11 | |
 | Recheck's file set (`design/` in HEAD's tree) | none measured | 20,000 manifest entries, 64 MiB per file, 1 GiB per snapshot, 30 s of Git |
 
-The recheck bounds apply to the files tracked under `design/` in a pinned Git tree (`recheck/stamp.py`, `recheck/git.py`), not to the whole project, so the stand-in's 58 files and 15,503 bytes are not set against them. The stand-in has no `design/` folder and is not a Git repository, so this run lists no recheck file set and makes **no recheck headroom claim**. On a project copy that is a Git repository, the tool lists `design/` through `RecheckGit.capture_committed` (HEAD's tree; the staged capture runs `git write-tree` and would write into the copy) and prints the file count, bytes, largest file and the time the Git listing took. A copy with only `design/` is accepted.
+The recheck bounds apply to the files tracked under `design/` in a pinned Git tree (`recheck/stamp.py`, `recheck/git.py`, which M5.7c deleted with their table rows), not to the whole project, so the stand-in's 58 files and 15,503 bytes are not set against them. The stand-in has no `design/` folder and is not a Git repository, so this run lists no recheck file set and makes **no recheck headroom claim**. On a project copy that is a Git repository, the tool lists `design/` through `RecheckGit.capture_committed` (HEAD's tree; the staged capture runs `git write-tree` and would write into the copy) and prints the file count, bytes, largest file and the time the Git listing took. A copy with only `design/` is accepted.
 
 ## Bounds met on synthetic input
 
@@ -224,14 +214,13 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 - The 29 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
 - `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
 - Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
-- The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).
-- The storage state checks (`busy_timeout_s`, `quick_check_s`, `quick_check_max_pages`) and the project lock wait.
+- The assembly caps (5,000, 1,000, 2,000, 10,000).
+- The project lock wait. The state database's checks and its marker cap went with the old storage in M5.7 slice (f).
 - The doctor probe caps (`env/probe.py`: 5 s, 64 KiB).
 - Real-record parsing against the YAML and CSV bounds: only the stand-in was scanned.
 
 **Not available** (the code or input to measure doesn't exist yet)
 
-- The impact payload cap (`IMPACT_MAX_ENTRIES`, 1,000): the payload isn't built.
 - CEL compile and evaluation (`bhn-fl87`), full `load_flow`, spec 008's `bound` (`bhn-ozek`), the provider runtime (`bhn-348m`), setup download and extraction (spec 015), the pending threshold.
 - A copy of the real test project (`BENCHHAND_TEST_PROJECT` is unset on w1).
 

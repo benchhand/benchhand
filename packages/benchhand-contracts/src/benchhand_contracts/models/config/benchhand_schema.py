@@ -105,25 +105,6 @@ class AssemblySettings(ContractModel):
     """
 
 
-class RecordSettings(ContractModel):
-    """
-    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    quote_max_chars: Annotated[int, Field(ge=1)] = 120
-    """
-    The most characters of a quote a finding shows (spec 007, FR-040)
-    """
-    yaml_max_bytes: Annotated[int, Field(ge=1024)] = 1048576
-    """
-    The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-    """
-
-
 class EvidenceSettings(ContractModel):
     """
     The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
@@ -177,11 +158,11 @@ class ServerSettings(ContractModel):
     """
     max_in_flight_calls: Annotated[int, Field(ge=1)] = 8
     """
-    The most calls that run at once (spec 014, FR-039)
+    The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
     """
     max_waiting_calls: Annotated[int, Field(ge=0)] = 64
     """
-    The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+    The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
     """
     shutdown_grace_s: Annotated[int, Field(ge=1)] = 10
     """
@@ -306,10 +287,6 @@ class BenchhandConfig(ContractModel):
     """
     The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21)
     """
-    record: RecordSettings | None = None
-    """
-    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
-    """
     evidence: EvidenceSettings | None = None
     """
     The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
@@ -328,7 +305,7 @@ class BenchhandConfig(ContractModel):
     """
     server: ServerSettings | None = None
     """
-    The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+    The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit
     """
     freecad: FreecadSettings | None = None
     """

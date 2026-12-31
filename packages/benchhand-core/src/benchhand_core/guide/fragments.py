@@ -5,7 +5,7 @@
 """Guide fragments: a ``FlowGuideFragment`` resolved to a file and a heading, read by name from the shipped guide
 resources (spec 008, B5; FR-021, FR-050, FR-052; ADR-0026).
 
-A fragment such as ``guides/parts.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
+A fragment such as ``guides/parts-units.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
 heading anchor. ``resolve`` splits the two after checking the fragment against the contract's
 ``FlowGuideFragment`` pattern, so ``..``, an absolute path or a stray character is refused before any file is
 read. ``GuideReader`` then reads the file, or the tool notes ``tools.md``, by name from the package resources
@@ -34,7 +34,6 @@ from pathlib import Path
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
-from benchhand_core.gateflow.definition import FLOW_SCHEMA
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import ReportedInput
 from benchhand_core.record.finding import Finding, Severity
@@ -63,7 +62,8 @@ TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""
 
 _GUIDES = "guides"
-_FRAGMENT_DEF = f"{FLOW_SCHEMA}#/$defs/FlowGuideFragment"
+_FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
+_FRAGMENT_DEF = f"{_FLOW_SCHEMA}#/$defs/FlowGuideFragment"
 _FRAGMENT_SUBJECT = "guide fragment"
 _NOTES_SUBJECT = "tool notes"
 _NOT_A_FRAGMENT = "A guide fragment is not a Markdown file under guides/ with an optional heading anchor."

@@ -12,7 +12,6 @@ import shutil
 import signal
 import stat
 import subprocess
-import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -27,6 +26,7 @@ from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from git_support import LAMP_FDM, git, snapshot
+from pause_support import wait_until_ready
 
 H2D_TOML = b"""[h2d]
 process = "fdm"
@@ -49,8 +49,6 @@ BRACKET = {
     "parts/P-0001/model.py": "# the bracket's model\n",
 }
 """A one-part project, small enough that a save writes few objects."""
-_WAIT_SECONDS = 60.0
-_POLL_SECONDS = 0.005
 
 
 @dataclass(frozen=True)
@@ -254,16 +252,16 @@ class HeldGit:
         self.script = script
 
     def wait_held(self) -> None:
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not (self.signals / "ready").exists():
-            assert self.process.poll() is None, self.process.communicate()
-            assert time.monotonic() < deadline, "the hook never ran"
-            time.sleep(_POLL_SECONDS)
+        wait_until_ready(
+            self.signals / "ready",
+            lambda: self.process.poll() is not None,
+            lambda: str(self.process.communicate()),
+        )
 
     def release(self) -> tuple[int, str]:
         """Let the hook end; the command's exit status and stderr."""
         (self.signals / "go").write_bytes(b"")
-        _, err = self.process.communicate(timeout=_WAIT_SECONDS)
+        _, err = self.process.communicate()
         self.script.unlink()
         shutil.rmtree(self.signals)
         return self.process.returncode, err
@@ -291,13 +289,11 @@ class Child:
         self.pid = pid
 
     def wait_for(self, point: str) -> None:
-        ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            done, _ = os.waitpid(self.pid, os.WNOHANG)
-            assert not done, f"the child left before {point}: {self._read()}"
-            assert time.monotonic() < deadline, f"the child never reached {point}"
-            time.sleep(_POLL_SECONDS)
+        wait_until_ready(
+            signal_file(self.pauses, point, "ready"),
+            lambda: bool(os.waitpid(self.pid, os.WNOHANG)[0]),
+            lambda: f"the child left before {point}: {self._read()}",
+        )
 
     def release(self, point: str) -> None:
         signal_file(self.pauses, point, "go").write_bytes(b"")

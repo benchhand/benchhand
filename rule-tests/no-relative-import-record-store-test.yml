@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-relative-import-record-store
+valid:
+  - from . import documents, model
+  - from .formats import render_yaml
+  - from .. import project
+  - from ..project import store
+  - from .storage import atomic
+invalid:
+  - from . import store
+  - from . import store as record_store
+  - from .store import save_decision
+  - from .store.bounds import byte_limit
+  - from . import documents, store

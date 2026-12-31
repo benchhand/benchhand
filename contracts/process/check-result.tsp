@@ -18,6 +18,18 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `process/check-result.schema.json` moves from 0.2.0 to 0.3.0 (design-v8.8 M6.1; bead `bhn-5p7ka`). `CheckResult` gains the optional `limit`, a closed `CheckResultLimit`: the limit the check compared its `measured` value with, as `quantity`, `comparison` (`at_least`, `at_most` or `within`) and `unit`, with `value` for `at_least` and `at_most` and the closed `lower` and `upper` for `within`, which an `if`, `then` and `else` on `comparison` enforce. `dependentRequired` asks a result with `limit` for `measured`. Only a check that judges a measured value against a limit sets it, from the limit it judged by, never from its message, and the status stays the check's: no reader takes a second verdict from it. `mass_target` gives `within` its target plus or minus its tolerance, `fdm.min_feature` gives the wall limit it judged its sampled minimum by, and now sets `measured` to that minimum as `wall_thickness` in mm, `fea.strength`'s fail gives a safety factor of `at_least` 1, and `motion.hold` gives the limit of the one drift requirement that bounds its subject, none when several or none do. The generated Python model and the TypeScript types leave out the `if`, `then`, `else` and `dependentRequired`; the published schema and the Ajv validator check them. Migration note: none for a reader that ignores it; a writer may leave it out, and a result without it reads as before.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `process/check-result.schema.json` moves from 0.1.0 to 0.2.0 (PR #1440 delta review, P0; bead `bhn-isgpj`). `CheckResultMeasured` gains the optional `exact`, the measured value as an exact fraction string, `<numerator>/<denominator>` in lowest terms or an integer, at most 2,048 characters. `value` stays the float the report shows; a reader that compares the value with a limit, such as the release gate's requirement criterion, compares `exact` when it is present, so a value rounded onto a limit is never taken for one on it. `mass_target` gives it. A result whose `exact` doesn't round to its `value` can't be judged against a limit. Migration note: none for a reader that ignores it; a writer may leave it out, and a result without it is judged by `value` as before.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `process/check-result.schema.json` (version `0.1.0`) is provisional and new. Its root, `CheckResult`, is one check's result on one subject, the shape every check returns, a process plugin's included (design-v8.3 §§2 Check results and 6; bead `bhn-yxm1r.3`): `milestone` (`save`, `build` or `release`), `check`, `subject`, `status` (`pass`, `fail`, `warn`, `unknown` or `not_applicable`) and `message` are required, and `basis` (`machine`, `calibrated` or `generic`), `reason` (a finding code), `measured` (`{quantity, value, unit}`) and `report` are optional. `not_applicable` needs a `reason`. Matching results against the expected pairs is the build's (M3.2). Migration note: none, because the contract is new.
@@ -27,13 +39,14 @@ using TypeSpec.JsonSchema;
 )
 namespace Process.CheckResult;
 
-/** Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results) */
+/** Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results) */
 @summary("CheckResult")
 @id("https://benchhand.dev/contracts/process/check-result.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ status: #{ `const`: "not_applicable" } } })
 @extension("then", #{ required: #["reason"] })
+@extension("dependentRequired", #{ limit: #["measured"] })
 model CheckResult {
   milestone: CheckResultMilestone;
 
@@ -52,6 +65,7 @@ model CheckResult {
   reason?: Common.Finding.FindingCode;
 
   measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
 
   /** What the report shows for this result */
   @minLength(1)
@@ -90,8 +104,54 @@ model CheckResultMeasured {
   @pattern("^[a-z][a-z0-9_]*$")
   quantity: string;
 
+  /** The value as a float, as the report shows it */
   value: float64;
+
+  /** The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value */
+  @pattern("^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$")
+  @maxLength(2048)
+  exact?: string;
+
   unit: Common.Quantity.units;
+}
+
+/** The limit the check compared its measured value with, in the quantity measured names: at least or at most value, or within lower to upper, both included. Only a check that judges measured against a limit sets it, and the status is the check's: the limit is what the report shows beside measured, never a second verdict. It names one unit of the closed list, and a value and a limit are compared in their dimension's canonical unit (design-v8.8 §M6.1) */
+@extension("if", #{ properties: #{ comparison: #{ `const`: "within" } } })
+@extension(
+  "then",
+  #{ required: #["lower", "upper"], not: #{ required: #["value"] } }
+)
+@extension(
+  "else",
+  #{
+    required: #["value"],
+    not: #{ anyOf: #[#{ required: #["lower"] }, #{ required: #["upper"] }] },
+  }
+)
+model CheckResultLimit {
+  /** The quantity the limit bounds, the one measured names, such as mass or wall_thickness */
+  @pattern("^[a-z][a-z0-9_]*$")
+  quantity: string;
+
+  comparison: CheckResultComparison;
+
+  /** The bound of at_least or at_most */
+  value?: float64;
+
+  /** The low end of within, included */
+  lower?: float64;
+
+  /** The high end of within, included */
+  upper?: float64;
+
+  unit: Common.Quantity.units;
+}
+
+/** How measured stands to the limit for the check to clear it: at_least value, at_most value, or within lower to upper */
+union CheckResultComparison {
+  "at_least",
+  "at_most",
+  "within",
 }
 
 @@example(
@@ -102,6 +162,33 @@ model CheckResultMeasured {
     subject: "LMP-0004",
     status: "pass",
     measured: #{ quantity: "mass", value: 58.2, unit: "g" },
+    limit: #{
+      quantity: "mass",
+      comparison: "within",
+      lower: 54,
+      upper: 66,
+      unit: "g",
+    },
     message: "58.2 g, within 10 % of the 60 g target",
+  }
+);
+
+@@example(
+  CheckResult,
+  #{
+    milestone: "build",
+    check: "fdm.min_feature",
+    subject: "LMP-0004",
+    status: "unknown",
+    basis: "machine",
+    reason: "wall.sampled",
+    measured: #{ quantity: "wall_thickness", value: 1.2, unit: "mm" },
+    limit: #{
+      quantity: "wall_thickness",
+      comparison: "at_least",
+      value: 0.8,
+      unit: "mm",
+    },
+    message: "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples",
   }
 );

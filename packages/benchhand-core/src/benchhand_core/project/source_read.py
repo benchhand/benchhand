@@ -29,10 +29,12 @@ __all__ = [
     "Entry",
     "LinkedFolder",
     "Moved",
+    "NotAFile",
     "Stamp",
     "TooLarge",
     "Unreadable",
     "entries",
+    "kind_of",
     "load",
     "probe",
     "project_root",
@@ -78,6 +80,27 @@ class Moved(Exception):
     def __init__(self, path: str) -> None:
         super().__init__(path)
         self.path = path
+
+
+class NotAFile(Exception):
+    """``path``, which the record keeps as a regular file, holds ``what`` instead: a folder, a FIFO or another entry
+    that isn't a file or a link, so it is neither read nor taken as absent."""
+
+    def __init__(self, path: str, what: str) -> None:
+        super().__init__(path)
+        self.path = path
+        self.what = what
+
+
+def kind_of(mode: int) -> str:
+    """What an ``st_mode`` that isn't a regular file or a link is, in words: a folder, a FIFO, a socket or a device."""
+    if stat.S_ISDIR(mode):
+        return "a folder"
+    if stat.S_ISFIFO(mode):
+        return "a FIFO"
+    if stat.S_ISSOCK(mode):
+        return "a socket"
+    return "a device"
 
 
 @dataclass(frozen=True)

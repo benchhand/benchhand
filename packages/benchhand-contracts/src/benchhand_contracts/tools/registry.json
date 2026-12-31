@@ -140,7 +140,7 @@
       "descriptor": {
         "name": "env.doctor",
         "title": "Check the machine",
-        "description": "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, Chromium and the viewer cache, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
+        "description": "Reports each prerequisite on this machine with its status, and the fix for each that isn't met: uv, `benchhand.toml`, the provider manifests and environments, the viewer bundle, FreeCAD against the supported list, and the registered hosts. In a project whose profile enables FEA, it also checks the solver. Installs, downloads and starts nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -220,60 +220,6 @@
     },
     {
       "descriptor": {
-        "name": "evidence.assess",
-        "title": "Assess the evidence",
-        "description": "Assesses the evidence of one sealed version: each obligation's status, the per-level facets and staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync-or-job",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/record/evidence-assessment.schema.json",
-        "version": "3.0.0"
-      },
-      "input_schema": "evidence.assess.input.schema.json",
-      "output_schema": "evidence.assess.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "evidence.digest",
-        "title": "Compute the acceptance digest",
-        "description": "Returns the acceptance digest of one sealed version and the inventory of hashed files. Needs a sealed version; without `version`, reads the latest.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceDigestInput",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/validation/tools.schema.json",
-        "version": "0.2.0"
-      },
-      "input_schema": "evidence.digest.input.schema.json",
-      "output_schema": "evidence.digest.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "flow.advance",
         "title": "Move to the next stage",
         "description": "Moves the project's stage, [flow] stage in benchhand.toml, along a transition out of the current stage to the stage to names, whatever the transition's conditions say: every condition only warns. The reply lists each condition of the transition as flow.guide evaluates it, and each one that fails or is unknown also comes as a flow.condition_unmet warning with its message and next action. A to that no transition from the current stage names is refused with flow.no_transition, and nothing is written. The write is a one-path write: a benchhand.toml an editor saved between the read and the install is write.conflict, and its bytes stay. Saves, builds and releases run at any stage; to go back to an earlier stage, use flow.loop_back.",
@@ -319,11 +265,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/flow/guide.schema.json",
-        "version": "0.5.0"
+        "version": "0.6.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.5.0"
+        "version": "0.6.0"
       },
       "input_schema": "flow.guide.input.schema.json",
       "output_schema": "flow.guide.output.schema.json"
@@ -332,7 +278,7 @@
       "descriptor": {
         "name": "flow.impact",
         "title": "Assess a change's impact",
-        "description": "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
+        "description": "Unavailable: no tool body exists yet, so benchhand lists and runs no tool of this name on any surface. The tool will compare the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -346,7 +292,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/flow/impact.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/change-impact.schema.json",
@@ -385,34 +331,6 @@
     },
     {
       "descriptor": {
-        "name": "flow.migrate",
-        "title": "Move to the hybrid profile",
-        "description": "Shows what moving the project to the hybrid flow profile would do, and changes nothing. With apply and the digest of the preview the user saw, it makes the move, and refuses when the preview changed or doesn't show every section.",
-        "access": "write",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "flag": "flow-migration",
-        "annotations": {
-          "read_only": false,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/flow/migration.schema.json",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-        "version": "0.2.0"
-      },
-      "input_schema": "flow.migrate.input.schema.json",
-      "output_schema": "flow.migrate.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "harness.install",
         "title": "Register benchhand with an agent host",
         "description": "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for one project. Merges into the existing file: it keeps every other server and key, makes a remote benchhand entry a command, writes through a temporary file and a rename, and refuses a file that is a link or that it can't parse or keep exactly. A second run changes nothing. With dry_run it reports the change and writes nothing.",
@@ -430,11 +348,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/harness/install.schema.json",
-        "version": "0.2.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/harness/install.schema.json#/$defs/InstallResult",
-        "version": "0.2.0"
+        "version": "0.5.0"
       },
       "input_schema": "harness.install.input.schema.json",
       "output_schema": "harness.install.output.schema.json"
@@ -462,7 +380,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "5.0.0"
+        "version": "5.0.1"
       },
       "input_schema": "jobs.cancel.input.schema.json",
       "output_schema": "jobs.cancel.output.schema.json"
@@ -520,7 +438,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "input_schema": "jobs.start.input.schema.json",
       "output_schema": "jobs.start.output.schema.json"
@@ -548,7 +466,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "5.0.0"
+        "version": "5.0.1"
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"
@@ -699,12 +617,13 @@
       "descriptor": {
         "name": "model.diff",
         "title": "Compare two versions",
-        "description": "Compares two versions part by part, each a sealed version or a staged build by its job id, and returns one row per part in either version. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
+        "description": "Compares two versions part by part, each a saved version, a sealed version or a staged build by its job id, and returns one row per part in either version. On a v8 project a saved version is read from its attached build, builds/<V>, and a version with no whole attached build is refused. A part whose STEP data sections hash equal is unchanged without a geometry comparison; a changed part gives its shared, A-only and B-only volumes by an exact partition under the time budget. A part the budget doesn't reach is approximate, with its voxel pitch, or unknown, never unchanged; a part whose comparison fails is an error row, and the diff goes on. Measures only and gives no verdict.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync-or-job",
         "phase": 4,
         "flag": "kernel-tools",
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -714,11 +633,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/diff.schema.json#/$defs/DiffInput",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/diff.schema.json",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "model.diff.input.schema.json",
       "output_schema": "model.diff.output.schema.json"
@@ -1028,7 +947,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.24.0"
+        "version": "2.31.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -1056,64 +975,10 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.24.0"
+        "version": "2.31.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "recheck.stamp",
-        "title": "Stamp the recheck",
-        "description": "Writes the recheck stamp, .benchhand/recheck.json, which binds the evidence packet of the staged record to the gate decision that approved its stage, and replaces any earlier stamp. Refuses, and writes nothing, when the packet has a due unknown check, a partial changed-only check or a blocking result, or belongs to another record or stage.",
-        "access": "write",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": false,
-          "destructive": true,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/recheck/stamp.schema.json",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/record/recheck-stamp.schema.json",
-        "version": "0.3.0"
-      },
-      "input_schema": "recheck.stamp.input.schema.json",
-      "output_schema": "recheck.stamp.output.schema.json"
-    },
-    {
-      "descriptor": {
-        "name": "recheck.verify",
-        "title": "Verify the recheck stamp",
-        "description": "Checks the recheck stamp against the staged record, or with committed against the HEAD commit. It reads the decision and the flow profile from that same tree and compares the stamp manifest's blob ids with the tree's. A recheck is required from the flow's recheck threshold on. A missing, stale or out-of-stage stamp fails, and a stale stamp's finding lists the record files changed since it. Changes nothing.",
-        "access": "read",
-        "stage_gate_class": "none",
-        "execution_mode": "sync",
-        "phase": 3,
-        "annotations": {
-          "read_only": true,
-          "destructive": false,
-          "idempotent": true,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
-        "version": "0.2.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json",
-        "version": "0.2.0"
-      },
-      "input_schema": "recheck.verify.input.schema.json",
-      "output_schema": "recheck.verify.output.schema.json"
     },
     {
       "descriptor": {
@@ -1173,9 +1038,37 @@
     },
     {
       "descriptor": {
+        "name": "record.list",
+        "title": "List the record files",
+        "description": "Lists every file of the open project's record, in path order, each with its path relative to the project folder and the sha256 of its bytes, which record.edit takes as start. The record is the project's source files, such as benchhand.toml, requirements.toml, assembly files, parts/LMP-0001/part.toml, decisions and explorations, the files a save keeps; it leaves out .git/, .benchhand/, exports/ and editor or system junk. A binary asset is listed with its digest, though record.read gives text only. The files are the ones version.save would capture now, by the save's own rules: those of the live benchhand.toml, of the last draft and of the commit HEAD names, with git's ignore rules applied to the files only a glob makes source. A link, a file that isn't a regular file, a file past its size limit (4 MiB for a project file, 100 MiB for other source), and a file or folder the system won't read is left out, with a warning that names it. A project with more than 2,000 such files lists the first 2,000 in path order, with the warning record.list_capped. complete is true only when no file was left out, no bound was reached and no write is unfinished in the worktree: a named save, a record.edit or a write plan that a kill left, or that still runs, may hold a file aside, and the warning record.write_pending or write.interrupted names it, which the next open finishes. While complete is false, files is partial. Call it first, then read each relevant file with record.read, benchhand.toml first. Changes nothing and takes no lock.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/record/list.schema.json",
+        "version": "0.2.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/record/list.schema.json#/$defs/RecordListPayload",
+        "version": "0.2.0"
+      },
+      "input_schema": "record.list.input.schema.json",
+      "output_schema": "record.list.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "record.read",
         "title": "Read a record file",
-        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1190,11 +1083,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json",
-        "version": "0.5.0"
+        "version": "0.5.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.5.0"
+        "version": "0.5.1"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"
@@ -1217,11 +1110,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "input_schema": "record.validate.input.schema.json",
       "output_schema": "record.validate.output.schema.json"
@@ -1342,7 +1235,7 @@
       "descriptor": {
         "name": "release.approve",
         "title": "Record the user's approval of a release",
-        "description": "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+        "description": "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1357,20 +1250,48 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/release/approve.schema.json",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/release/approve.schema.json#/$defs/ReleaseApprovePayload",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "input_schema": "release.approve.input.schema.json",
       "output_schema": "release.approve.output.schema.json"
     },
     {
       "descriptor": {
+        "name": "release.compose",
+        "title": "Compose and tag an approved release",
+        "description": "Composes the handover zip of a release that release.approve stored, writes it to exports/<project>-<pfx><semver>-<sha8>.zip and creates the release tag refs/tags/release/<pfx><semver>, whose message holds the approval and the zip's sha256. Every entry is read from the kept build and the version's tree and checked against the approved plan; a missing or different one gives release.missing_output naming it, and nothing is tagged. A version with no stored approval gives release.not_approved. The tag is signed with git tag -s when git and user.signingkey are there, else it is unsigned with the warning release.unsigned; a signing that fails gives release.sign_failed and leaves the approval for a rerun. A rerun after a crash composes the same zip and finishes. Runs under the project lock, at any flow stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/compose.schema.json",
+        "version": "0.3.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposeResult",
+        "version": "0.3.0"
+      },
+      "input_schema": "release.compose.input.schema.json",
+      "output_schema": "release.compose.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "release.prepare",
         "title": "Prepare a release: the gate view",
-        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes. Show the view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
+        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes, which binds the whole view. A view over the result bound comes in parts: call result.retrieve with the handle in the next actions until no part is left, and join each list's slices in order. Show the whole view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1385,14 +1306,42 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
-        "version": "0.1.0"
+        "version": "0.1.1"
       },
       "input_schema": "release.prepare.input.schema.json",
       "output_schema": "release.prepare.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "release.withdraw",
+        "title": "Withdraw a pending release",
+        "description": "Clears a release that release.approve stored and release.compose hasn't issued: it deletes the pending ref refs/benchhand/<project-id>/release-pending/<semver>, so the stored approval no longer composes. A zip already composed from it stays untagged in exports/. The version can then be approved again, or deleted with version.delete. pending_commit binds the call to one approval, the commit release.approve gave: a pending ref that names another commit, such as an approval stored since, gives release.pending_moved and stays pending, so a retry never withdraws a newer approval. A version with no pending release gives release.not_pending, which is also what a retry finds after the first call withdrew it, and a released one gives release.released; each changes nothing. Runs under the project lock, at any flow stage.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/release/withdraw.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/release/withdraw.schema.json#/$defs/ReleaseWithdrawPayload",
+        "version": "0.1.0"
+      },
+      "input_schema": "release.withdraw.input.schema.json",
+      "output_schema": "release.withdraw.output.schema.json"
     },
     {
       "descriptor": {
@@ -1413,11 +1362,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "input_schema": "result.retrieve.input.schema.json",
       "output_schema": "result.retrieve.output.schema.json"
@@ -1481,7 +1430,7 @@
       "descriptor": {
         "name": "selection.assess",
         "title": "Assess the selection",
-        "description": "Assesses the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
+        "description": "Unavailable: no tool body exists yet, so benchhand lists and runs no tool of this name on any surface. The tool will assess the record's use case and compares each part's material, process and architecture candidates against its hard constraints and requirements. Gives each candidate's result, the use-case facts still missing with their questions, the recommendation, and whether the assessment recorded in design/manufacturing/selection.yaml is current. Reads the record and changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1495,7 +1444,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/selection/assess.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/selection-assessment.schema.json",
@@ -1503,6 +1452,118 @@
       },
       "input_schema": "selection.assess.input.schema.json",
       "output_schema": "selection.assess.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "serve.start",
+        "title": "Start serve",
+        "description": "Starts benchhand serve for the project the session is bound to, inside this server, on 127.0.0.1 and a free port, and returns its URL: the index of the kept builds and the read API. One serve runs per project: a second call returns the URL of the one running and starts nothing. It reads the record and writes nothing of it, and it stops when this server ends or with serve.stop.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStarted",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.start.input.schema.json",
+      "output_schema": "serve.start.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "serve.status",
+        "title": "Serve status",
+        "description": "Returns whether benchhand serve runs for the project the session is bound to, and its URL when it does.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStatusInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStatus",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.status.input.schema.json",
+      "output_schema": "serve.status.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "serve.stop",
+        "title": "Stop serve",
+        "description": "Stops the benchhand serve running for the project the session is bound to, so its URL no longer answers, and says whether one was running.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStopInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/serve/tools.schema.json#/$defs/ServeStopped",
+        "version": "0.1.0"
+      },
+      "input_schema": "serve.stop.input.schema.json",
+      "output_schema": "serve.stop.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "version.delete",
+        "title": "Delete a saved version",
+        "description": "Deletes a saved version of the open project: it writes the version's tombstone, refs/benchhand/<project-id>/deleted/<tag-object-oid>, then deletes the version's tag and its kept build ref. The tombstone keeps the version's name taken, so no later save takes it, and keeps its previous and merged line edges. Every reader hides the tag from then on, even when a fetch brings it back, and the next open deletes it again. A released version gives delete.released. A version with a pending release gives delete.pending until release.withdraw clears it or release.compose issues it; so does one that a worktree's head, running write plan or unfinished save names, such as the version the last save made. A worktree state that can't be read gives delete.worktree_unreadable, and a version this project has no live tag of gives delete.version_unknown; each changes nothing. tag_object binds the call to one tag object, as version.list or version.save gave it: a live tag of that version that holds another object, such as one another clone made and a fetch brought, gives delete.tag_moved and stays. A rerun after a lost reply or a crash finds the tombstone of that object, finishes the delete and gives the same reply. Runs under the project lock, at any flow stage, on the project the session bound; a folder that holds another project now gives project.stale_open.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "v8_layout": true,
+        "annotations": {
+          "read_only": false,
+          "destructive": true,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.dev/contracts/version/delete.schema.json",
+        "version": "0.3.0"
+      },
+      "payload": {
+        "id": "https://benchhand.dev/contracts/version/delete.schema.json#/$defs/VersionDeleteResult",
+        "version": "0.3.0"
+      },
+      "input_schema": "version.delete.input.schema.json",
+      "output_schema": "version.delete.output.schema.json"
     },
     {
       "descriptor": {
@@ -1551,11 +1612,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "input_schema": "version.list.input.schema.json",
       "output_schema": "version.list.output.schema.json"
@@ -1647,41 +1708,14 @@
     },
     {
       "descriptor": {
-        "name": "version.seal",
-        "title": "Seal a version",
-        "description": "Seals the latest completed staged build and the authored record as the next version `vN` under `.benchhand/sealed/versions/`, with its binaries in the object store, and carries forward that build's staged check results. Needs a completed staged build whose recorded record inputs match the record, the project's main line, and no unresolved version-label collision.",
-        "access": "write",
-        "stage_gate_class": "seal",
-        "execution_mode": "sync-or-job",
-        "idempotency_key": "idempotency_key",
-        "phase": 3,
-        "annotations": {
-          "read_only": false,
-          "destructive": false,
-          "idempotent": false,
-          "open_world": false
-        }
-      },
-      "input": {
-        "id": "https://benchhand.dev/contracts/version/seal.schema.json",
-        "version": "0.5.0"
-      },
-      "payload": {
-        "id": "https://benchhand.dev/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
-        "version": "0.5.0"
-      },
-      "input_schema": "version.seal.input.schema.json",
-      "output_schema": "version.seal.output.schema.json"
-    },
-    {
-      "descriptor": {
         "name": "version.verify",
-        "title": "Verify sealed versions",
-        "description": "Re-hashes every file of a sealed version's bundles, its check bundles among them, against each bundle's manifest.json, and returns each bundle's verdict and the findings. Without `version`, verifies the latest sealed version only, so the call stays synchronous; name each older version to verify it. A version whose label claim is missing fails. Needs a sealed version. Changes nothing.",
+        "title": "Verify a version",
+        "description": "Verifies a saved version. On a project that benchhand.toml marks: its manifest against its tree, its machine snapshots, its kept build's identity and outputs, the key of each reused part, and its release: the release tag's build, the issued zip against the tag's zip_sha256 and each entry against the manifest; recompose composes the zip again. Lists every zip of exports/ that no release tag names. On the old layout, re-hashes a sealed version's bundles against their manifest.json. Without version, verifies the latest version only. Changes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -1691,11 +1725,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
-        "version": "0.2.0"
+        "version": "0.3.1"
       },
       "input_schema": "version.verify.input.schema.json",
       "output_schema": "version.verify.output.schema.json"

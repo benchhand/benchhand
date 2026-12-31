@@ -14,9 +14,8 @@ from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.tools.build_facts import build_reader, open_jobs
 from benchhand_core.tools.flow_guide import flow_guide_body
-from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.flow_moves import flow_advance_body, flow_loop_back_body
-from benchhand_core.tools.wiring.shared import built_factory, not_built
+from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
 
 def _flow_guide(inputs: RunInputs) -> ToolBody:
@@ -26,18 +25,15 @@ def _flow_guide(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: flow_guide_body(inputs.session, build_reader(inputs.jobs)))(inputs)
 
 
-_flow_migrate = built_factory(flow_migrate_body)
-"""Spec 001's ``flow.migrate`` body. It fails closed with ``flow.migration.profile_unavailable`` until bhn-fl87
-loads the hybrid profile, and the flow-migration flag gates the tool."""
-
-
 def _flow_advance(inputs: RunInputs) -> ToolBody:
     """``flow.advance``: the stage moves along a transition whatever its conditions say (design-v8.7 §5 Flow graph),
     on the project the run's session bound. The run's job service starts before the move takes the store lock, which
-    its start may take too, so the reply's build facts never wait for it."""
+    its start may take too, so the reply's build facts never wait for it. A move tells the edge's
+    ``settings_written``, when it has one, of its write of ``benchhand.toml`` (bead bhn-l33a3)."""
 
     def made() -> ToolBody:
-        advance = flow_advance_body(inputs.session, build_reader(inputs.jobs))
+        written = getattr(inputs, "settings_written", None)
+        advance = flow_advance_body(inputs.session, build_reader(inputs.jobs), written)
 
         def body(call: CallState) -> Envelope:
             open_jobs(inputs.jobs)
@@ -50,8 +46,10 @@ def _flow_advance(inputs: RunInputs) -> ToolBody:
 
 def _flow_loop_back(inputs: RunInputs) -> ToolBody:
     """``flow.loop_back``: back to an earlier stage, with a proposed decision, in one write plan (§5 Loop back), on
-    the project the run's session bound."""
-    return built_factory(lambda: flow_loop_back_body(inputs.session))(inputs)
+    the project the run's session bound, telling the edge's ``settings_written``, when it has one, of its write of
+    ``benchhand.toml`` (bead bhn-l33a3)."""
+    written = getattr(inputs, "settings_written", None)
+    return built_factory(lambda: flow_loop_back_body(inputs.session, written=written))(inputs)
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
@@ -59,7 +57,6 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "flow.advance": _flow_advance,
         "flow.guide": _flow_guide,
         "flow.loop_back": _flow_loop_back,
-        "flow.impact": not_built("flow.impact"),  # STUB(bhn-wn9bm)
-        "flow.migrate": _flow_migrate,
+        "flow.impact": placeholder("flow.impact"),  # STUB(bhn-wn9bm)
     }
 )

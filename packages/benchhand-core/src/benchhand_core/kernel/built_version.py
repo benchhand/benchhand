@@ -69,7 +69,7 @@ from benchhand_core.project.load import MATERIALS, MATERIALS_FILE, PART, part_fi
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.record.finding import error, warning
 
-__all__ = ["ASSEMBLY_MODEL", "built_reader"]
+__all__ = ["ASSEMBLY_MODEL", "built_reader", "needed_parts"]
 
 ASSEMBLY_MODEL = "assembly"
 """The model name of the scene tree an interference reads its leaves from: the exported model of the build."""
@@ -145,7 +145,7 @@ def _saved(
     if version is None:
         message = f"the version {selector} can't be read: git holds no manifest of this project at its commit"
         return error(VERSION_UNKNOWN, selector, message, subject=selector)
-    needed = _needed(version, parts)
+    needed = needed_parts(version, parts)
     refused: Finding | None = None
     for job_id, rows in receipts_of(root, commit):
         missing = [pn for pn in needed if pn not in rows]
@@ -168,7 +168,7 @@ def _covering(found: BuiltVersion, selector: str, needed: Sequence[str]) -> Buil
     return _not_covered(selector, found.job_id, missing) if missing else found
 
 
-def _needed(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]:
+def needed_parts(version: CommittedVersion, parts: Sequence[str] | None) -> list[str]:
     """The parts a call needs geometry of: each part of the version whose ``part.toml`` declares a model or a STEP
     file, or that doesn't read, so no build could have left it out, of ``parts`` when the call names them."""
     wanted: Collection[str] | None = None if parts is None else frozenset(parts)

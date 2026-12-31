@@ -6,8 +6,9 @@
 
 :func:`render_guide` sets out the report's steps (:mod:`benchhand_core.report.steps`) in the assembly sequence, one
 section each: its kind, its part and the part that receives it, each with its title where the report names one,
-the interface, the direction, the sub-build it belongs to, the hold fields, the written instructions, and the part
-occurrences it puts in place and takes out. The viewer shows the scene at each step; the guide names what changes.
+the interface, the direction, the sub-build it belongs to, the hold fields, the build's tool reach result (M6.7b), the
+written instructions, and the part occurrences it puts in place and takes out. The viewer shows the scene at each
+step; the guide names what changes.
 
 The page is static HTML with no script, its styles inline and a content security policy that allows no request, so
 it opens from a ``file://`` path, whatever the path holds, with no network. Every string from the report is escaped.
@@ -74,6 +75,7 @@ def _section(number: int, step: Mapping[str, Any], titles: Mapping[str, str]) ->
         ("Fixture", step.get("fixture")),
         ("Orientation", _vector(step.get("orientation"))),
         ("Cure (as authored)", _cure(step.get("cure"))),
+        ("Tool reach", _reach(step.get("tool_reach"))),
         ("Puts in place", _paths(step["installs"])),
         ("Takes out", _paths(step["removes"])),
     ]
@@ -87,6 +89,15 @@ def _section(number: int, step: Mapping[str, Any], titles: Mapping[str, str]) ->
         told = "<p>The record gives no instructions for this step.</p>\n"
     ident = escape(step["id"])
     return f'<section id="step-{ident}">\n<h2>Step {number}: {ident}</h2>\n<dl>\n{listed}</dl>\n{told}</section>\n'
+
+
+def _reach(result: Mapping[str, Any] | None) -> str | None:
+    """The build's ``assembly.tool_reach`` result of the step: its status and reason, then the line the check gave."""
+    if result is None:
+        return None
+    reason = result.get("reason")
+    named = result["status"] if reason is None else f"{result['status']} ({reason})"
+    return f"{named}: {result['message']}"
 
 
 def _part(ref: str | None, titles: Mapping[str, str]) -> str | None:

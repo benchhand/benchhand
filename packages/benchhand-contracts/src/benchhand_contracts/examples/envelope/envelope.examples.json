@@ -16,10 +16,10 @@
           "findings": [],
           "next_actions": [
             {
-              "tool": "flow.transition",
+              "tool": "flow.advance",
               "arguments": {
-                "to": "parts",
-                "version": "v3"
+                "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                "to": "parts"
               },
               "reason": "v3 passed every fast check",
               "needs_user": false
@@ -86,7 +86,7 @@
             {
               "tool": "jobs.status",
               "arguments": {
-                "jobId": "3f9c1a7b02de"
+                "job_id": "3f9c1a7b02de"
               },
               "reason": "the full check of v3 is still running",
               "needs_user": false
@@ -103,7 +103,7 @@
             {
               "tool": "jobs.result",
               "arguments": {
-                "jobId": "3f9c1a7b02de"
+                "job_id": "3f9c1a7b02de"
               },
               "reason": "the sweep runs longer than one tool call",
               "needs_user": false
@@ -134,21 +134,23 @@
           "warm_reason": "no provider ran",
           "findings": [
             {
-              "code": "record.version_unsupported",
+              "code": "record.schema",
               "severity": "error",
-              "path": "design/product.yaml",
-              "pointer": "/record_version",
-              "message": "record_version 2 is not supported; this release reads record_version 3",
-              "action": "Use the benchhand release that wrote this record; nothing was changed."
+              "path": "parts/LMP-0004/part.toml",
+              "pointer": "",
+              "message": "/: the value doesn't match the field's rule (project/part.schema.json#/else/not)"
+            },
+            {
+              "code": "record.schema",
+              "severity": "error",
+              "path": "parts/LMP-0004/part.toml",
+              "pointer": "/supply",
+              "line": 3,
+              "column": 1,
+              "message": "/supply: the value doesn't match the field's rule: \"borrow\" (project/part.schema.json#/$defs/PartSupply/enum)"
             }
           ],
-          "next_actions": [
-            {
-              "tool": "project.open",
-              "reason": "open a project whose record is at version 3",
-              "needs_user": true
-            }
-          ]
+          "next_actions": []
         }
       ],
       "invalid": [
@@ -167,10 +169,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
@@ -203,10 +205,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
@@ -240,10 +242,10 @@
             "findings": [],
             "next_actions": [
               {
-                "tool": "flow.transition",
+                "tool": "flow.advance",
                 "arguments": {
-                  "to": "parts",
-                  "version": "v3"
+                  "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+                  "to": "parts"
                 },
                 "reason": "v3 passed every fast check",
                 "needs_user": false
@@ -411,7 +413,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -434,7 +436,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -458,7 +460,7 @@
               {
                 "tool": "jobs.status",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the full check of v3 is still running",
                 "needs_user": false
@@ -479,7 +481,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false
@@ -518,7 +520,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false
@@ -558,7 +560,7 @@
               {
                 "tool": "jobs.result",
                 "arguments": {
-                  "jobId": "3f9c1a7b02de"
+                  "job_id": "3f9c1a7b02de"
                 },
                 "reason": "the sweep runs longer than one tool call",
                 "needs_user": false
@@ -593,21 +595,23 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
-                "path": "design/product.yaml",
-                "pointer": "/record_version",
-                "message": "record_version 2 is not supported; this release reads record_version 3",
-                "action": "Use the benchhand release that wrote this record; nothing was changed."
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "",
+                "message": "/: the value doesn't match the field's rule (project/part.schema.json#/else/not)"
+              },
+              {
+                "code": "record.schema",
+                "severity": "error",
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "/supply",
+                "line": 3,
+                "column": 1,
+                "message": "/supply: the value doesn't match the field's rule: \"borrow\" (project/part.schema.json#/$defs/PartSupply/enum)"
               }
             ],
-            "next_actions": [
-              {
-                "tool": "project.open",
-                "reason": "open a project whose record is at version 3",
-                "needs_user": true
-              }
-            ]
+            "next_actions": []
           }
         },
         {
@@ -620,21 +624,23 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
-                "path": "design/product.yaml",
-                "pointer": "/record_version",
-                "message": "record_version 2 is not supported; this release reads record_version 3",
-                "action": "Use the benchhand release that wrote this record; nothing was changed."
-              }
-            ],
-            "next_actions": [
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "",
+                "message": "/: the value doesn't match the field's rule (project/part.schema.json#/else/not)"
+              },
               {
-                "tool": "project.open",
-                "reason": "open a project whose record is at version 3",
-                "needs_user": true
+                "code": "record.schema",
+                "severity": "error",
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "/supply",
+                "line": 3,
+                "column": 1,
+                "message": "/supply: the value doesn't match the field's rule: \"borrow\" (project/part.schema.json#/$defs/PartSupply/enum)"
               }
             ],
+            "next_actions": [],
             "x-conformance-unknown": true
           }
         },
@@ -648,21 +654,23 @@
             "warm_reason": "no provider ran",
             "findings": [
               {
-                "code": "record.version_unsupported",
+                "code": "record.schema",
                 "severity": "error",
-                "path": "design/product.yaml",
-                "pointer": "/record_version",
-                "message": "record_version 2 is not supported; this release reads record_version 3",
-                "action": "Use the benchhand release that wrote this record; nothing was changed."
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "",
+                "message": "/: the value doesn't match the field's rule (project/part.schema.json#/else/not)"
+              },
+              {
+                "code": "record.schema",
+                "severity": "error",
+                "path": "parts/LMP-0004/part.toml",
+                "pointer": "/supply",
+                "line": 3,
+                "column": 1,
+                "message": "/supply: the value doesn't match the field's rule: \"borrow\" (project/part.schema.json#/$defs/PartSupply/enum)"
               }
             ],
-            "next_actions": [
-              {
-                "tool": "project.open",
-                "reason": "open a project whose record is at version 3",
-                "needs_user": true
-              }
-            ]
+            "next_actions": []
           }
         }
       ]

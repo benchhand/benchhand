@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-# providers/freecad by name, not providers/*: providers/sheet-flatmat is its own uv project (spec 015, FR-060).
+# providers/freecad by name, not providers/*: providers/flatmat is its own uv project (spec 015, FR-060).
 members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
@@ -55,6 +55,8 @@ extend-exclude = [
   "tests/fixtures/sheet-*/parts/*/model.py",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
   ".specify",
+  # pi-user-journeys' index and lint helper, copied byte for byte by journey-init (REUSE.toml).
+  "journeys/journeys.py",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
   "packages/benchhand-contracts/src/benchhand_contracts/schemas",
   "packages/benchhand-contracts/src/benchhand_contracts/examples",
@@ -128,9 +130,7 @@ pythonpath = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
-  "tools/storage_run",
   "tools/jobs_smoke",
-  "tools/cel_smoke",
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
@@ -149,34 +149,38 @@ pythonpath = [
 tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `task test-fuzz`. So do the benchmarks: `task bench`. The freecad_compat
-# checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
-# through a gate tool) run only on their own: `pytest -m gate_run`. So do the M1 and M2 gates' owner scenarios, which
-# need the owner's private record: `pytest -m m1_gate` and `-m m2_gate`, from the full release gate. The verapdf
-# checks need a downloaded veraPDF and run only in the release-candidate workflow: `task verapdf`.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf'"
+# checks run only in spec 015's compatibility workflow; the pypi_resolve check, which asks PyPI what installs, runs on demand. The M1 and M2 gates' owner scenarios run only on their own too,
+# as they need the owner's private record: `pytest -m m1_gate`, `-m m2_gate` and `-m m3_gate`, from the full release
+# gate, and so does rc.9's acceptance, which builds every provider environment: `pytest -m rc9`. The verapdf
+# checks need a downloaded veraPDF and run only in the veraPDF step of ci.yml's `lint (contracts)`: `task verapdf`. The user journeys run only
+# on demand, never in CI: `task journeys -- <id>` (docs/journeys.md).
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not pypi_resolve and not m1_gate and not m2_gate and not m3_gate and not m4_gate and not rc9 and not rc10 and not verapdf and not journey'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`, or `task test-wheel`, which runs it with `-n 4 --dist loadgroup`",
   "hold_cost: the M2.8 measurement (design-v8.7 §14): 20 saves of lamp-fdm from installed wheels, each HEAD.lock hold logged, its median and maximum printed; also marked `wheel`; the macos workflow runs `pytest -s -m hold_cost`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
-  "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
-  "rc4: the acceptance of release candidate 4 (docs/release/candidates.md); the release gate runs `pytest -m rc4`",
   "rc5: the acceptance of release candidate 5 (docs/release/candidates.md); the release gate runs `pytest -m rc5`",
   "rc6: the acceptance of release candidate 6 (docs/release/candidates.md); the release gate runs `pytest -m rc6`",
+  "rc9: the acceptance of release candidate 9 (docs/release/candidates.md); the release gate and the macos workflow run `pytest -m rc9`; not a `wheel` test, as it outlasts the wheels job",
+  "rc10: the acceptance of release candidate 10 (docs/release/candidates.md): both lamp reference sheets from installed wheels, but for the KNOWN_UNSUPPORTED items of tests/_rc_sheets.py; the release gate runs `pytest -m rc10`; not a `wheel` test, as it outlasts the wheels job",
   "m2_gate: the M2 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m2_gate`",
+  "m3_gate: the M3 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m3_gate`",
+  "m4_gate: the M4 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m4_gate`",
   "m1_gate: the M1 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m1_gate`",
   "doctor_sandbox: the packaged CLI's doctor in a sandbox that writes nothing and has no network (spec 009, R13); the release gate runs `pytest -m doctor_sandbox -n 0 -rA`. Linux needs unshare with unprivileged user namespaces and strace 5.15+, else it exits 77, which the gate reports incomplete",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `task test-fuzz-matrix` leaves it out",
-  "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
+  "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out; a `wheel` test listed there runs in the `wheels` job on a heavy-tier run only",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `task bench`, never in the suite",
   "not_on_pr: a CodSpeed benchmark that a pull request run leaves out (`-m \"not not_on_pr\"` in codspeed.yml); a push to main, nightly and release candidates run it",
-  "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
-  "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from release-candidate.yml",
+  "verapdf: the release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1; needs the install that VERAPDF_HOME names, fails without it; `task verapdf`, from the veraPDF step of ci.yml's lint (contracts)",
   "agent: an agent-driven eval task (spec 017); never in CI",
+  "journey: a scripted user journey of journeys/ through the relay and the checkout's `benchhand mcp` (spec 017, US3); on demand with `task journeys -- <id>`, never in CI",
   "eval_smoke: the candidate's eval smoke (spec 017): the simple suite and the corpus replay; the release gate runs `pytest -m eval_smoke`, and `task eval-smoke` runs it on the wheels about to be published",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
+  "pypi_resolve: re-resolves benchhand's locked runtime closure against PyPI for each platform of the install page (tools/release/install_platforms.py) and compares it with tests/fixtures/install_platforms/resolved.json; uses the network; run with `pytest -m pypi_resolve`, never in the PR job",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (api/provider_environments/test_warmer.py)",
 ]
 
@@ -204,9 +208,13 @@ exclude = [
   "tests/fixtures/bracket-sheet/parts/*/model.py",
   "tests/fixtures/sheet-*/parts/*/model.py",
   "tests/fixtures/bracket-sheet-detail/parts/*/model.py",
+  "tests/fixtures/bracket-sheet-fit/parts/*/model.py",
+  "tests/fixtures/bracket-sheet-fillets/parts/*/model.py",
+  "tests/fixtures/bracket-sheet-incline/parts/*/model.py",
+  "tests/fixtures/turned-spindle/parts/*/model.py",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "packages/benchhand/tests/api",
   "tools/gen",
@@ -220,9 +228,7 @@ extraPaths = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
-  "tools/storage_run",
   "tools/jobs_smoke",
-  "tools/cel_smoke",
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
@@ -292,8 +298,9 @@ DEP003 = [
 ]
 
 [tool.vulture]
-# tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017).
-paths = ["packages", "tools", "tests/fuzz"]
+# tests/fuzz holds the only callers of the fuzz harness in tools/eval/release_eval (spec 017), and
+# tests/test_journeys.py the only caller of the journeys' runner.
+paths = ["packages", "tools", "tests/fuzz", "tests/test_journeys.py"]
 # 60 is vulture's lowest: it reports every function, class, variable and attribute that nothing names. What
 # the framework or the language calls for you is listed below, each with its reason; anything else is dead.
 min_confidence = 60
@@ -338,6 +345,8 @@ ignore_names = [
   "pytest_terminal_summary",       # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
   "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
+  "create_system",                 # read by zipfile when it writes an entry's header (benchhand_core/release/archive.py)
+  "handle_starttag",               # called by html.parser for each start tag (tests/release/test_release_compose.py)
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "__signature__",                 # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)
   "__annotations__",               # read by typing.get_type_hints: the same
@@ -346,7 +355,6 @@ ignore_names = [
   "tb",
   "exc_val",                       # the arguments of __aexit__ as the MCP SDK's WriteStream protocol names them (server/stdio.py)
   "exc_tb",
-  "__getattr__",                   # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
   "missing_ok",                    # a test's stand-in for Path.unlink keeps its signature
   "wanted_version",                # tools/ci/freecad_real.py: the real-FreeCAD tests (providers/freecad/tests, tests/) call both, and vulture reads neither folder
   "real_freecadcmd",
@@ -404,18 +412,12 @@ ignore_names = [
   "DOWNLOAD_MAX_BYTES",
   "EXTRACT_MAX_BYTES",
   "EXTRACT_MAX_ENTRIES",
-  # Spec 013's impact and recheck bounds (benchhand_core/record/impact/limits.py and benchhand_core/recheck/limits.py,
-  # FR-061); the impact payload and the recheck stamp and verify read them once they are built (B4, B6), and ADR-0024
-  # records their fixed values.
+  # Spec 013's impact bound (benchhand_core/record/impact/limits.py, FR-061); the impact payload reads it once it is
+  # built (B4), and ADR-0024 records its fixed value. The recheck bounds went with recheck/ (M5.7c).
   "IMPACT_MAX_ENTRIES",
-  "RECHECK_MAX_CHANGED_INPUTS",
-  "RECHECK_MAX_MANIFEST_ENTRIES",
-  "RECHECK_MAX_FILE_BYTES",
-  "RECHECK_MAX_READ_BYTES",
-  "RECHECK_DEADLINE_S",
-  "bench_arch",                   # parametrized by tests/benchmarks/conftest.py to label each benchmark
-  "socket_enabled",               # pytest-socket's fixture, requested so a local stub server may listen
-  "private_state",                # a fixture the FreeCAD provider tests import so pytest finds it
+  "bench_arch",         # parametrized by tests/benchmarks/conftest.py to label each benchmark
+  "socket_enabled",     # pytest-socket's fixture, requested so a local stub server may listen
+  "private_state",      # a fixture the FreeCAD provider tests import so pytest finds it
 ]
 
 [tool.coverage.run]
@@ -451,15 +453,6 @@ type = "forbidden"
 source_modules = ["benchhand_core"]
 forbidden_modules = ["OCP", "build123d", "cadquery", "FreeCAD", "FreeCADGui", "Part", "gmsh"]
 
-# design-v8.7 §13 `jobs/`, INV-11 (M3.7): the jobs journal keeps its own `.benchhand/jobs.sqlite`, so `jobs/` reads
-# neither spec 003's layout nor its state database, which M5.7f deletes. It keeps `storage.lock` for the project lock.
-[[tool.importlinter.contracts]]
-name = "The jobs service imports neither storage.layout nor storage.state"
-type = "forbidden"
-source_modules = ["benchhand_core.jobs"]
-forbidden_modules = ["benchhand_core.storage.layout", "benchhand_core.storage.state"]
-allow_indirect_imports = true
-
 # M6.8a: PyVista and VTK are the solver-calculix provider's alone (its dependencies); `rg -n 'import pyvista' packages/` finds
 # nothing.
 [[tool.importlinter.contracts]]
@@ -476,7 +469,7 @@ forbidden_modules = [
   "benchhand_kernel",
   "benchhand_cad_app_freecad",
   "benchhand_dynamics_mujoco",
-  "benchhand_sheet_flatmat",
+  "benchhand_flatmat",
   "benchhand_solver_calculix",
   "benchhand_topopt_scikit",
 ]
@@ -517,42 +510,16 @@ name = "The packages keep their layers"
 type = "layers"
 layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
 
-# The record store's modules (bhn-7fnsg) keep one order: each imports only the modules below it, so no two import each
-# other. `record.store` itself, which re-exports their names, is not a layer.
+# M5.7 slice (d) deleted record/migrate/ (design-v8.7 §14, M5.7): nothing imports it again, directly or through
+# another module. The YAML text editor its rules shared, which record/profile/ uses, moved to record.yaml_edit.
+# import-linter refuses a plain module name that isn't in the graph, so the ban is the wildcard
+# `benchhand_core.*.migrate`, which matches nothing while the package stays deleted and the package and its modules
+# if it comes back. It also bans a `migrate` module in any other core package; none exists.
 [[tool.importlinter.contracts]]
-name = "The record store's modules keep their layers"
-type = "layers"
-layers = [
-  "benchhand_core.record.store.writing",
-  "benchhand_core.record.store.transaction",
-  "benchhand_core.record.store.commit",
-  "benchhand_core.record.store.reading",
-  "benchhand_core.record.store.view",
-  "benchhand_core.record.store.containment",
-  "benchhand_core.record.store.effects",
-  "benchhand_core.record.store.validation",
-  "benchhand_core.record.store.bounds",
-  "benchhand_core.record.store.vocabulary",
-]
-
-# The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): a direct-import ban. No user
-# surface and no read path names a record.migrate module in an import. It is not a ban on reaching the package at run
-# time: `allow_indirect_imports` lets `project.record_profile` import record.profile.recorder, which imports
-# record.migrate.yaml_edit, a YAML text editor the migrate rules share, and Python then initializes the record.migrate
-# package. That import runs no migration and no upgrade-on-read.
-[[tool.importlinter.contracts]]
-name = "No surface or read path imports the record migrate code directly"
+name = "Nothing imports the deleted record migrate code"
 type = "forbidden"
-source_modules = [
-  "benchhand",
-  "benchhand_core.tools",
-  "benchhand_core.middleware",
-  "benchhand_core.flow",
-  "benchhand_core.record.evidence",
-  "benchhand_core.record.impact",
-]
-forbidden_modules = ["benchhand_core.record.migrate"]
-allow_indirect_imports = true
+source_modules = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
+forbidden_modules = ["benchhand_core.*.migrate"]
 
 [[tool.importlinter.contracts]]
 name = "The edge reaches a tool body only through the gate"

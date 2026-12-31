@@ -478,6 +478,31 @@ def test_a_request_to_a_child_that_stops_reading_meets_its_deadline(placement: P
     assert not alive(child.process.pid)
 
 
+ECHO = [sys.executable, "-c", "import sys\nfor line in sys.stdin:\n    print(line.strip(), flush=True)\n"]
+
+
+def test_a_reply_taken_after_a_sample_that_ran_past_the_deadline_is_a_deadline_breach_with_no_reply(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A census is checked against the deadline only before it starts: a reply that arrives while one runs past the
+    deadline came too late, and no caller may take it as an answer within the deadline."""
+    clock, real = FakeClock(), runner.process_table
+    end = clock.now + 1.0
+
+    def held_past_the_deadline(timeout: float = 5.0) -> list[runner.Process]:
+        if clock.now < end:
+            time.sleep(1.0)  # real time, in which the child replies
+            clock.now = end + 0.1
+        return real(timeout)
+
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(runner, "process_table", held_past_the_deadline)
+    with Lane().start(ECHO, placement, ChildLimits(CAP), session=True) as child:
+        run = child.request(b"ping", deadline_seconds=1.0)
+
+    assert (run.breach, run.stdout) == (Breach.deadline, b"")
+
+
 def test_a_session_child_s_many_short_lines_keep_bounded_output(placement: Placement) -> None:
     chatty = "import sys\nsys.stdout.write('x\\n' * 100000)\n"
     limits = ChildLimits(CAP, output_bound_bytes=1024)

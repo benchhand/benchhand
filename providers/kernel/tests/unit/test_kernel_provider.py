@@ -164,7 +164,7 @@ def test_a_served_inspect_operation_names_a_missing_input_file_without_a_kernel(
     would have used, and never reads OCCT to say so."""
     missing = {
         "operation": "step_query",
-        "step": {"path": "/work/study/bracket.step", "sha256": "7" * 64},
+        "step": {"path": "${projectRoot}/study/bracket.step", "sha256": "7" * 64},
         "select": {"kind": "bounds"},
     }
     kit = _kit(tmp_path, "kernel-cadquery", {"kernel/inspect": {"call": missing}})

@@ -47,6 +47,13 @@
   boundary of a fit's region, and outside none of them, is ambiguous: neither intended nor a collision. A component is
   read by its world box, and where that isn't inside, again by its own bounds in the region's frame, and the better
   reading stands: both boxes hold the component.
+- **Press fits.** A ``fit`` that states no region and carries ``surfaces``, the mating surfaces of a press fit that
+  states its limits, is resolved once (``benchhand_kernel.fit_surface``); one that doesn't resolve explains nothing.
+  At each sample, for every pair it names, a component that lies on its surfaces no deeper than its ``max_depth_mm``
+  is intended, as ``interference`` reads it: the same test at every pose, so a part that slips off its seat collides
+  and the fit is no exemption for the pair. It bounds no interval between samples, which only a distance or a fit
+  region certifies, so a pair that stays engaged leaves its intervals unbounded. A resolved one that names a swept
+  pair is listed in ``left_out``.
 - **Result of a side.** ``fail`` at the earliest sample the search reaches with an unintended overlap, naming the
   pair, with ``measured`` the travel from ``nominal`` up to which every interval, halved ones included, is certified
   clear, and no further than the first ambiguous sample. ``pass`` when every interval is certified and no sample is ambiguous. Otherwise ``unknown``: with
@@ -67,7 +74,7 @@ from typing import Any, Final
 
 from benchhand_contracts import fit_region
 
-from benchhand_kernel import collision, measure, placement
+from benchhand_kernel import collision, fit_surface, measure, placement
 
 AVAILABLE: Final = collision.AVAILABLE and importlib.util.find_spec("pinocchio") is not None
 """Whether this environment holds both libraries the sweep needs."""
@@ -140,6 +147,8 @@ class Fit:
 
     raw: Any
     regions: tuple[tuple[str, Region], ...]
+    surfaces: fit_surface.Surfaces | None = None
+    """A press fit's resolved mating surfaces, for a fit that states its limits and no region."""
 
     def names(self, one: str, other: str) -> bool:
         return {self.raw.a, self.raw.b} == {one, other}
@@ -200,6 +209,8 @@ class Pair:
     fits: tuple[Fit, ...] = ()
     bounds: tuple[tuple[Piece, ...], ...] = (WHOLE,)
     applied: tuple[Fit, ...] = ()
+    surfaced: tuple[Fit, ...] = ()
+    """The press fits whose surfaces resolved, which explain a component at a sample and bound no interval."""
 
 
 def _local(point: Sequence[float], matrix: Sequence[float], who: str) -> Point:
@@ -225,11 +236,11 @@ def _contains(region: Region, point: Sequence[float], matrix: Sequence[float], w
     return all(low <= value <= high for value, low, high in zip(local, region.low, region.high, strict=True))
 
 
-def _fits(request: Any, known: Mapping[str, Any]) -> list[Fit]:
+def _fits(request: Any, scene: Scene, features_of: Callable[[str], Mapping[str, Any]] | None) -> list[Fit]:
     found = []
     for each in request.fits or []:
         for end in (each.a, each.b):
-            if end not in known:
+            if end not in scene.nominal:
                 raise SweepError(
                     f"the interface {each.id} names the occurrence {end}, which the request doesn't hold"
                 )
@@ -238,8 +249,36 @@ def _fits(request: Any, known: Mapping[str, Any]) -> list[Fit]:
             for end, box in ((each.a, each.a_region), (each.b, each.b_region))
             if box is not None
         )
-        found.append(Fit(each, regions))
+        surfaces = None if regions else _surfaces(each, scene, features_of)
+        found.append(Fit(each, regions, surfaces))
     return found
+
+
+def _surfaces(
+    fit: Any, scene: Scene, features_of: Callable[[str], Mapping[str, Any]] | None
+) -> fit_surface.Surfaces | None:
+    """The resolved surfaces of a regionless press fit, or None when it states none or they don't resolve, so it
+    explains nothing."""
+    stated = fit.surfaces
+    if stated is None or fit.kind.value != "fit":
+        return None
+    if stated.hole not in (fit.a, fit.b):
+        raise SweepError(
+            f"the interface {fit.id} holds its hole in {stated.hole}, which is neither of its ends"
+        )
+    if features_of is None:
+        return None
+    shaft = fit.b if stated.hole == fit.a else fit.a
+    hole_pn, shaft_pn = scene.pn[stated.hole], scene.pn[shaft]
+    try:
+        return fit_surface.resolve(
+            scene.shape_of(hole_pn),
+            features_of(hole_pn).get(stated.hole_feature),
+            scene.shape_of(shaft_pn),
+            features_of(shaft_pn).get(stated.shaft_feature),
+        )
+    except (fit_surface.Unresolved, measure.MeasureError):
+        return None
 
 
 class Scene:
@@ -362,9 +401,12 @@ def _holds(component: measure.Component, pose: Pose, path: str, region: Region) 
     return max(world, own, key=_READINGS.index)
 
 
-def _located(component: measure.Component, pair: Pair, pose: Pose) -> tuple[str, str | None]:
-    """How one component reads against the pair's qualified fits: inside every region of one, with its id; on the
-    boundary of one and outside none of its regions, with the first such fit's id; or outside them all."""
+def _located(
+    component: measure.Component, pair: Pair, pose: Pose, found: measure.Overlap
+) -> tuple[str, str | None]:
+    """How one component reads against the pair's qualified fits: inside every region of one, or lying on a press
+    fit's surfaces within its depth, with its id; on the boundary of one and outside none of its regions, with the
+    first such fit's id; or outside them all."""
     edge = None
     for fit in pair.fits:
         where = fit_region.worst(_holds(component, pose, path, region) for path, region in fit.regions)
@@ -372,7 +414,29 @@ def _located(component: measure.Component, pair: Pair, pose: Pose) -> tuple[str,
             return where, fit.raw.id
         if where == fit_region.BOUNDARY and edge is None:
             edge = fit.raw.id
+    for fit in pair.surfaced:
+        if _explains(fit, component, pose, found):
+            return fit_region.INSIDE, fit.raw.id
     return (fit_region.OUTSIDE, None) if edge is None else (fit_region.BOUNDARY, edge)
+
+
+def _explains(fit: Fit, component: measure.Component, pose: Pose, found: measure.Overlap) -> bool:
+    """Whether the press fit explains ``component`` at ``pose``: it lies on the fit's surfaces, no deeper than the
+    request's most (``fit_surface.read``). A reading that fails explains nothing."""
+    stated = fit.raw.surfaces
+    assert fit.surfaces is not None and stated is not None  # only a resolved fit is surfaced
+    shaft = fit.raw.b if stated.hole == fit.raw.a else fit.raw.a
+    try:
+        read = fit_surface.read(
+            component,
+            found,
+            (pose.shape(stated.hole), pose.shape(shaft)),
+            fit.surfaces,
+            pose.matrix(stated.hole),
+        )
+    except measure.MeasureError:
+        return False
+    return read.located and read.depth_mm is not None and read.depth_mm <= stated.max_depth_mm
 
 
 @dataclass(frozen=True)
@@ -535,8 +599,8 @@ class Side:
         meeting = [each for each in pairs if pose.meet(each)]
         edge = None
         for pair in collision.nearest_first(meeting, lambda each: self._mesh(each, pose)):
-            components = measure.overlap_components(pose.shape(pair.moving), pose.shape(pair.other))
-            read = [(each, *_located(each, pair, pose)) for each in components]
+            found_overlap = measure.overlap(pose.shape(pair.moving), pose.shape(pair.other))
+            read = [(each, *_located(each, pair, pose, found_overlap)) for each in found_overlap.components]
             loose = [each.volume_mm3 for each, where, _ in read if where == fit_region.OUTSIDE]
             if loose:
                 return Hit(travel, pair.moving, pair.other, sum(loose))
@@ -666,9 +730,10 @@ def _remainder(scene: Scene, path: str, region: Region) -> Piece:
     return Piece(path, left)
 
 
-def _pair(scene: Scene, moving: str, other: str, named: tuple[Fit, ...]) -> Pair:
+def _pair(scene: Scene, moving: str, other: str, named: tuple[Fit, ...], surfaced: tuple[Fit, ...]) -> Pair:
     """The pair with a bound for each fit whose regions cut: each region's remainder against the whole of the other
-    occurrence. A fit whose cut fails gives no bound and stays out of ``applied``."""
+    occurrence. A fit whose cut fails gives no bound and stays out of ``applied``. ``surfaced`` are the press fits
+    that name the pair, which bound nothing."""
     bounds, applied = [], []
     for fit in named:
         try:
@@ -676,16 +741,19 @@ def _pair(scene: Scene, moving: str, other: str, named: tuple[Fit, ...]) -> Pair
         except measure.MeasureError:
             continue
         applied.append(fit)
-    return Pair(moving, other, named, tuple(bounds) or (WHOLE,), tuple(applied))
+    return Pair(moving, other, named, tuple(bounds) or (WHOLE,), tuple(applied), surfaced)
 
 
-def _pairs(scene: Scene, moving: frozenset[str], fits: Sequence[Fit]) -> list[Pair]:
+def _pairs(
+    scene: Scene, moving: frozenset[str], fits: Sequence[Fit], surfaced: Sequence[Fit] = ()
+) -> list[Pair]:
     """Each moving occurrence against each occurrence that stays, in order of their paths."""
     pairs = []
     for path in sorted(moving):
         for other in sorted(set(scene.nominal) - moving):
             named = tuple(each for each in fits if each.names(path, other))
-            pairs.append(_pair(scene, path, other, named))
+            pressed = tuple(each for each in surfaced if each.names(path, other))
+            pairs.append(_pair(scene, path, other, named, pressed))
     return pairs
 
 
@@ -786,8 +854,9 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
     joint = _world_joint(each, scene)
     moving = model.moving(joint.ident)
     qualified = _qualified(fits, joint, scene)
-    pairs = _pairs(scene, moving, qualified)
-    used = [each for each in qualified if any(each in pair.applied for pair in pairs)]
+    surfaced = [each for each in fits if each.surfaces is not None]
+    pairs = _pairs(scene, moving, qualified, surfaced)
+    used = [each for each in fits if any(each in pair.applied or each in pair.surfaced for pair in pairs)]
     left_out = [fit.raw.model_dump(mode="json", exclude_none=True) for fit in used]
     subjects = []
     for name in ("low", "high"):
@@ -796,13 +865,18 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
     return subjects
 
 
-def joint_sweep(request: Any, shape_of: Callable[[str], Any]) -> dict[str, Any]:
+def joint_sweep(
+    request: Any,
+    shape_of: Callable[[str], Any],
+    features_of: Callable[[str], Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
     """The ``values`` of a ``joint_sweep`` result for ``request``, whose parts' shapes ``shape_of`` gives by part
-    number in their own frame. ``SweepError`` for a request that can't be answered."""
+    number in their own frame, and their features by id ``features_of``, None when the request names no features
+    file. ``SweepError`` for a request that can't be answered."""
     _admit(request)
     scene = Scene(request, shape_of)
     model = _kinematics(request, scene)
-    fits = _fits(request, scene.nominal)
+    fits = _fits(request, scene, features_of)
     subjects: list[dict[str, Any]] = []
     for each in request.joints:
         subjects.extend(_joint_subjects(each, scene, model, fits))

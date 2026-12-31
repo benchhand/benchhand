@@ -28,27 +28,27 @@ then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
 - **Warm-up.** At start, a server whose project is bound (``--project``) starts spec 010's warm-up of the host's
   runnable provider selection on a thread of its own and never waits for it: ``initialize`` and every call that needs
   no provider answer while it runs. With no project, or no runnable provider selected, nothing warms (FR-003,
-  FR-054).
+  FR-054). A project bound after start, by ``project.open`` or the root discovery, has its host made as it binds
+  and starts the same warm-up on the limits of its own binding snapshot (bead bhn-qmn20).
 - **Project.** Without ``--project`` the session starts unbound, and the root discovery of
   ``benchhand.server.session`` binds a client root or the working directory: after ``initialized`` it asks a
   client that advertised ``roots`` for them, again on ``notifications/roots/list_changed`` while unbound, and a
   tool call waits for it, never past its deadline (FR-026). Each call runs as a call of its client's profile, so
   ``project.open`` reports that client's sandbox state (FR-008, FR-029).
 
-Not built here, each with its bead: the warm-up of a project bound after start, whose host is made on first use
-(``bhn-8c6eo`` with the binding snapshot); the binding snapshot, so a project bound after start keeps the configuration
-and limits of the start (``bhn-8c6eo``); the call budgets,
+Not built here, each with its bead: the call budgets,
 so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
 
 No module here imports a tool body (FR-014): the server reaches a body only through the edge's registry and chain."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -56,10 +56,18 @@ from typing import Any, BinaryIO
 import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
+from benchhand_core.config.in_force import SettingsInForce
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import InputOutsideRoots, LimitsRefused, ServerSession, Surface, ToolReport
-from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.startup_warm import warm_runnable
+from benchhand_core.middleware import (
+    Chain,
+    LimitsRefused,
+    ProjectBinding,
+    ServerSession,
+    Surface,
+    ToolRegistry,
+    ToolReport,
+)
+from benchhand_core.preview import running
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -75,12 +83,15 @@ from mcp_types import (
     ToolAnnotations,
 )
 
+from benchhand.cli.binding import Bound
 from benchhand.cli.edge import APP_NAME, Edge, bound_project
 from benchhand.cli.output import envelope_wire
+from benchhand.server.alongside import alongside
 from benchhand.server.caller import CallingClient
 from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
 from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
+from benchhand.server.warm import warm_host
 
 __all__ = ["listed_tools", "serve"]
 
@@ -138,8 +149,11 @@ class _Handlers:
     """The server's request handlers over one edge and its root discovery. Calls run one at a time on a worker
     thread, each as a call of its client's profile."""
 
-    def __init__(self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle) -> None:
+    def __init__(
+        self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle, bound: Callable[[], None]
+    ) -> None:
         self._edge = edge
+        self._bound = bound
         self._discovery = discovery
         self._lifecycle = lifecycle
         self._client = CallingClient()
@@ -148,21 +162,28 @@ class _Handlers:
 
     async def initialized(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Fix the discovery deadline at the client's ``initialized``, and ask a client that advertised ``roots``
-        for them, outside any tool call (FR-009, FR-026)."""
+        for them, outside any tool call (FR-009, FR-026). Either way the project bound then has its provider host
+        made, so its warm-up starts at the bind and not at the first tool call (bead bhn-qmn20): a client that can't be
+        asked binds the working directory at once."""
         profile = ClientProfile.of(ctx.session)
         self._discovery.start(profile)
         if profile.advertises_roots:
             await self._discovery.ask(ctx.session)
+        await anyio.to_thread.run_sync(self._bound)
 
     async def roots_changed(self, ctx: ServerRequestContext[Any, Any], _params: NotificationParams) -> None:
         """Ask again for the roots of a client whose roots changed, while nothing is bound (FR-026)."""
         if ClientProfile.of(ctx.session).advertises_roots:
             await self._discovery.ask(ctx.session)
+            await anyio.to_thread.run_sync(self._bound)
 
     async def list_tools(
         self, ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
     ) -> ListToolsResult:
-        self._discovery.start(ClientProfile.of(ctx.session))
+        profile = ClientProfile.of(ctx.session)
+        self._discovery.start(profile)
+        if not profile.advertises_roots:  # its first request bound the working directory: start its warm-up
+            await anyio.to_thread.run_sync(self._bound)
         return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
 
     async def call_tool(
@@ -190,17 +211,55 @@ class _Handlers:
         return _result(envelope)
 
     def _call(self, name: str, raw: bytes, profile: ClientProfile) -> Envelope:
-        """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root, as a
-        call of the client of ``profile``."""
-        binding = self._edge.session.binding()
+        """``name`` through the chain on surface ``mcp`` as a call of the client of ``profile``, on the one snapshot
+        it was admitted under (``admitted``): a binding that a root discovery makes meanwhile reaches the next call,
+        never this one."""
+        with admitted(self._edge) as snapshot:
+            context = replace(
+                self._edge.context(Surface.mcp),
+                project_root=snapshot.root,
+                provider_roots=self._edge.provider_roots_of(snapshot.root),
+            )
+            with self._client.calling(profile):
+                envelope = snapshot.chain.call(name, raw, context)
+        if snapshot.root is None:
+            self._bound()  # a call that bound the session, ``project.open``, starts its warm-up
+        return envelope
+
+
+@dataclass(frozen=True)
+class CallSnapshot:
+    """What one MCP call runs on, taken once as it is admitted to run (spec 014, FR-040): the session's binding, the
+    settings in force for that binding's project, or their refusal, and the registry and chain. The edge builds the
+    registry and chain once at start and never replaces them, so each call's snapshot shares them."""
+
+    binding: ProjectBinding | None
+    settings: SettingsInForce | LimitsRefused | None
+    """The settings of the binding's project, the refusal of settings that can't be known, or None for an edge that
+    holds no binding snapshots."""
+    registry: ToolRegistry
+    chain: Chain
+
+    @property
+    def root(self) -> Path | None:
+        return None if self.binding is None else self.binding.root
+
+
+@contextlib.contextmanager
+def admitted(edge: Edge) -> Iterator[CallSnapshot]:
+    """Take the snapshot of one call of ``edge``'s server and hold it for the block: every read of the session's
+    binding and of the settings of its project in the call gives the snapshot's, the chain's limits, ``env.doctor``
+    and ``flow.guide`` included, while the root discovery binds the session in force (``ServerSession.admitted``,
+    ``ProjectLimits.admitted``). The call's own ``project.open`` bind changes its binding, not its settings."""
+    session = edge.session
+    if not isinstance(session, ServerSession):
+        raise TypeError("a server's call runs only on a server's session")
+    limits = edge.bound_limits
+    with session.admitted() as binding:
         root = None if binding is None else binding.root
-        context = replace(
-            self._edge.context(Surface.mcp),
-            project_root=root,
-            provider_roots=self._edge.provider_roots_of(root),
-        )
-        with self._client.calling(profile):
-            return self._edge.chain.call(name, raw, context)
+        with contextlib.nullcontext(None) if limits is None else limits.admitted(root) as found:
+            settings = found.settings if isinstance(found, Bound) else found
+            yield CallSnapshot(binding, settings, edge.registry, edge.chain)
 
 
 def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
@@ -216,7 +275,10 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
             if edge.providers is not None:
                 edge.providers.close()
 
-    cleanup: list[tuple[str, Callable[[], None]]] = [("provider", close_providers)]
+    cleanup: list[tuple[str, Callable[[], None]]] = [
+        ("serve", running.stop_all),
+        ("provider", close_providers),
+    ]
     if runtime is not None:
         cleanup.insert(0, ("job service", runtime.jobs.close))
     return Lifecycle(
@@ -258,20 +320,11 @@ def _request_bound(edge: Edge) -> Callable[[], int]:
 
 
 def _warm(edge: Edge) -> None:
-    """Start the warm-up of the start host's runnable provider selection, as ``env.warm`` does; with no host,
-    nothing warms. A warm-up that can't start, because a file it builds from changed or lies outside the allowed roots,
-    is logged and leaves the server as it is: no call depends on it (FR-003). The log names the finding's code and
-    its fixed message, never a resolved path."""
+    """Start the warm-up of the start host's runnable provider selection (``warm_host``); with no host, nothing
+    warms."""
     if edge.providers is None:
         return
-    try:
-        warm_runnable(edge.providers, ToolReport(edge.context(Surface.mcp)))
-    except ProviderFailure as failure:
-        log.warning("the provider warm-up didn't start: %s (%s)", failure.code, failure.message)
-    except InputOutsideRoots as refused:
-        log.warning(
-            "the provider warm-up didn't start: %s (%s)", refused.finding.code, refused.finding.message
-        )
+    warm_host(edge.providers, ToolReport(edge.context(Surface.mcp)))
 
 
 def _new_server(handlers: _Handlers) -> Server[Any]:
@@ -291,32 +344,39 @@ def _new_server(handlers: _Handlers) -> Server[Any]:
     return server
 
 
-def serve(
+def serve(  # noqa: PLR0913 - the transport, the process exit and the two switches of benchhand mcp
     edge: Edge,
     *,
     stdin: BinaryIO | None = None,
     stdout: anyio.AsyncFile[str] | None = None,
     exit: Callable[[int], None] | None = None,  # noqa: A002 - the name the process exit goes by
     signals: bool = False,
+    serve_alongside: bool = False,
 ) -> int:
     """Serve MCP over ``edge`` until the first end signal, shut down as ``benchhand.server.lifecycle`` says, and give
     the exit status, 0 (FR-001, FR-006): on descriptors 0 and 1, which the transport claims, or on ``stdin`` and
     ``stdout`` when given. With ``signals``, SIGTERM, SIGINT and SIGHUP are end signals too (main thread only). With
     ``exit``, ``os._exit`` for ``benchhand mcp``, shutdown ends the process through it and this never returns.
-    Diagnostics go to stderr, never stdout (FR-005)."""
+    Diagnostics go to stderr, never stdout (FR-005). With ``serve_alongside``, ``benchhand mcp --serve``, the bound
+    project's serve runs beside the server (:mod:`benchhand.server.alongside`); every serve ends at shutdown."""
     bound = _request_bound(edge)
+    on_bound = alongside(edge, serve=serve_alongside)
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
     lifecycle = _lifecycle(edge, exit)
     lifecycle.start()
     if signals:
         lifecycle.install_signal_handlers()  # before the warm-up starts, so no end signal finds the default disposition
     threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
+    if (
+        serve_alongside
+    ):  # a session bound at start serves before the first request; one bound later, when it binds
+        on_bound()
 
     async def run() -> None:
         if not isinstance(edge.session, ServerSession):
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        server = _new_server(_Handlers(edge, discovery, lifecycle))
+        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound))
         async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
             read,
             write,

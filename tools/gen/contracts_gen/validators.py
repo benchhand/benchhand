@@ -66,6 +66,14 @@ def _stamp(out_dir: Path) -> str | None:
         return None
 
 
+def validators_are_current(
+    out_dir: Path = REPO_ROOT / VALIDATORS_OUT, schemas_dir: Path = REPO_ROOT / SCHEMAS_OUT
+) -> bool:
+    """Whether ``out_dir`` holds the validators of the inputs as they are now, by its stamp. Writes nothing: the
+    page's build asks this before it bundles them, so a stale set fails the build instead of shipping."""
+    return _stamp(out_dir) == inputs_digest(schemas_dir)
+
+
 def ensure_validators(
     out_dir: Path = REPO_ROOT / VALIDATORS_OUT, schemas_dir: Path = REPO_ROOT / SCHEMAS_OUT
 ) -> Path:

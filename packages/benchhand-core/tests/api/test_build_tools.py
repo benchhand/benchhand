@@ -36,13 +36,16 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
 from benchhand_core.config.load import ConfigPaths, load_config
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS
 from benchhand_core.kernel import assemble_stage, build_documents, build_job, build_stage
+from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Surface
 from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, residency
 from benchhand_core.providers import deadlines as deadlines_module
@@ -65,7 +68,7 @@ from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 from wait_support import poll
 
-from api.provider_discovery.support import listed, write_manifest
+from api.provider_discovery.support import AbsentFreeCAD, listed, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
 TESTS = Path(__file__).resolve().parents[1]
@@ -147,6 +150,10 @@ def _host(
         roots=[tmp_path / "site"],
         input_roots=roots,
         builder=None if shipped is None else shipped.builder,
+        # The shipped freecad provider serves the document hook wherever a supported FreeCAD is installed, and the
+        # fixture kernel's records carry no solids a document's tree is read from: these builds have no document,
+        # on any host (bead bhn-mwgjv).
+        freecad=AbsentFreeCAD(),
     )
 
 
@@ -170,6 +177,10 @@ class Server:
     sweep: str | None = None
     """How the sweeper's ``joint_sweep`` reply is wrong, as ``wrong`` says the kernel's."""
     shipped: Shipped | None = None
+    result_bound: int = RESULT_BOUND_BYTES
+    """The chain's ``envelope.result_bound_bytes``: the contract's default unless a case asks for another."""
+    session_id: str = "session"
+    """The MCP session every call names: one of its own keeps a case apart from what another was served."""
     service: JobService | None = None
     host: ProviderHost | None = None
     _call: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
@@ -189,7 +200,7 @@ class Server:
             inputs,
             defined_flags=SHIPPED_FLAGS,
             enabled_flags=("kernel-tools", "jobs-start"),
-            slots=ChainSlots(providers=self.host),
+            slots=ChainSlots(providers=self.host, result_bound=self.result_bound),
         )
         found = discover(
             load_config(_paths(self.tmp_path)),
@@ -201,7 +212,7 @@ class Server:
         def call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
             context = CallContext(
                 project_root=self.folder,
-                session_id="session",
+                session_id=self.session_id,
                 call_id=f"call-{tool}-{new_ulid()}",
                 benchhand_version="0.0.0",
                 surface=Surface.mcp,
@@ -299,7 +310,7 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
     # and nor has build123d's, which exports every FDM part's print files whatever kernel built it.
     codes = [(f["code"], f.get("subject")) for f in kept["findings"]]
     assert codes == [
-        ("build.document_refused", "project"),  # a project at the root has no name for its document
+        ("fcstd.freecad_missing", "project"),  # no supported FreeCAD serves the document hook
         ("kernel.reuse_unkeyed", "kernel-cadquery"),
         ("kernel.reuse_unkeyed", "kernel-build123d"),
     ], codes
@@ -323,8 +334,11 @@ def test_a_saved_version_builds_through_a_job_into_its_receipt_through_the_real_
         ("env/lock.txt", "benchhand"),
         ("print/hints.json", "benchhand"),
         *((role, SWEEPER) for role in PRINTS),  # lib3mf and trimesh, which read them back, are build123d's
+        ("print/plates/h2d-1.3mf", SWEEPER),  # the lamp's two PETG parts lie on one plate of the H2D (M6.6a)
+        ("print/plates/h2d-1.step", SWEEPER),
         *((f"kernel/cadquery/parts/{pn}/part.step", PROVIDER) for pn in SCENE),
         *((f"kernel/cadquery/parts/{pn}/features.json", PROVIDER) for pn in sorted((*MADE, *SCENE))),
+        *((f"kernel/cadquery/parts/{pn}/part.glb", PROVIDER) for pn in sorted((*MADE, *SCENE))),
         (f"{SCENE_FILES}/scene.step", PROVIDER),
         (f"{SCENE_FILES}/scene.glb", PROVIDER),
     ]
@@ -675,6 +689,7 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
         ("env/lock.txt", "project"),
         ("kernel/cadquery/parts/LMP-0003/part.step", "LMP-0003"),
         ("kernel/cadquery/parts/LMP-0003/features.json", "LMP-0003"),
+        ("kernel/cadquery/parts/LMP-0003/part.glb", "LMP-0003"),
     ]
     assert _credited(server, job_id)
 
@@ -1389,9 +1404,16 @@ def _exporting(moved_mm: float) -> Callable[..., HookOutcome]:
     return export
 
 
+def served(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host answers that a supported FreeCAD serves ``cad-app/document-export``, so the build plans the document
+    (the server's host has no ``freecad`` provider)."""
+    monkeypatch.setattr(assemble_stage.HostKernel, "unserved", lambda _kernel: None)
+
+
 def export_documents(monkeypatch: pytest.MonkeyPatch) -> None:
     """A named project's FreeCAD document exported as :func:`_exporting` gives it, with no offset, by a ``freecad``
     launched in ``FREECAD``, so its build is whole. The server's kernel must reply ``measured``."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(0.0))
     launched = assemble_stage.HostKernel.launched
     monkeypatch.setattr(
@@ -1429,6 +1451,17 @@ def test_a_named_projects_build_publishes_its_credited_document_and_jobs_result_
         len(FCSTD),
         "freecad",
     )
+    # M4.21: the attached build holds the document, and its cad.document passes.
+    project = named[0]
+    store = find_store(project.folder)
+    assert isinstance(store, Store), store
+    commit = pygit2.Oid(hex=receipt["recipe"]["version_commit"])
+    attached = attached_build(store, project.open().project_id, commit)
+    assert isinstance(attached, AttachedBuild), attached
+    assert attached.outputs[DOCUMENT_ROLE] == hashlib.sha256(FCSTD).hexdigest()
+    checks = json.loads((server.job_dir(job_id) / "checks.json").read_bytes())["checks"]
+    (document,) = [each for each in checks if each["check"] == "cad.document"]
+    assert (document["subject"], document["status"]) == ("project", "pass")
 
 
 def test_a_dispatched_document_whose_tree_differs_fails_the_build_and_a_same_key_replay_never_credits_it(
@@ -1438,6 +1471,7 @@ def test_a_dispatched_document_whose_tree_differs_fails_the_build_and_a_same_key
     on a named project, the hook passes with the ``head`` link 1 mm off: the job fails with
     ``build.document_mismatch``, no FCStd or receipt, its parts and assembly built, and the same key never answers a
     succeeded handle. Over 1 s: a provider process."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _exporting(1.0))
     server = make_server(tmp_path, *named, wrong="measured")
     try:
@@ -1472,6 +1506,7 @@ def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_docume
     hook, is a request that wasn't sent: the warning ``build.document_failed``, the role ``output.missing``, and the
     build has its receipt, which lists no FCStd. Its ``outputs_present`` fails, so attach records it under
     ``build-failed/`` and the job fails with that payload (design-v8.7 §5 Attach). Over 1 s: a provider process."""
+    served(monkeypatch)
     monkeypatch.setattr(assemble_stage.HostKernel, "export_document", _undeclared)
     server = make_server(tmp_path, *named, wrong="measured")
     try:

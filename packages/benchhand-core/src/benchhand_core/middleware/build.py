@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from benchhand_core.middleware.chain import Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.registry import REGISTRY_FOLDER, ToolRegistry
-from benchhand_core.tools.ports import JobServicePort, ProjectSession
+from benchhand_core.tools.ports import JobServicePort, OneShotSession, ProjectSession
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
@@ -46,13 +46,6 @@ class RunInputs(Protocol):
     @property
     def config_files(self) -> tuple[ConfigRead, ...]:
         """Each configuration file the loader read, user file first, with the digest of the bytes it parsed."""
-        ...
-
-    @property
-    def yaml_max_bytes(self) -> int | None:
-        """The record YAML file bound the run resolved, ``record.yaml_max_bytes`` from the user's file, the
-        project's file or ``--limit``; None for its registry default. The wiring puts it in force around each
-        built body."""
         ...
 
     @property
@@ -111,9 +104,12 @@ def build_chain(
 ) -> tuple[ToolRegistry, Chain]:
     """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain over ``slots``
     (the run's argument bounds and audit settings, spec 009 FR-072), which hands each call ``enabled_flags``
-    (``CallFacts.enabled_flags``). When the run's session binds only a v8 project (``ProjectSession.v8_layout``),
-    the registry holds only the tools that work on the v8 layout (``ToolRegistry.load``'s ``v8_only``). Raises what
-    ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
+    (``CallFacts.enabled_flags``). When the run's session is ``benchhand mcp``'s, which binds only a v8 project
+    (``ProjectSession.v8_layout``), the registry holds only the tools that work on the v8 layout
+    (``ToolRegistry.load``'s ``v8_only``), so an agent is offered no other. A command's session (``OneShotSession``)
+    keeps the CLI's own tools, such as ``provider.cli``, which the ``<provider> <name>`` commands run; a placeholder
+    is still neither listed nor dispatched (M5.7 slice (f2)). Raises what ``ToolRegistry.load`` raises, such as
+    ``RegistryRefused``."""
     # Imported here, not at the top: the wiring imports tool bodies, which import this package.
     from benchhand_core.tools import wiring  # noqa: PLC0415
 
@@ -123,7 +119,7 @@ def build_chain(
         defined_flags=defined_flags,
         enabled_flags=enabled_flags,
         folder=folder,
-        v8_only=inputs.session.v8_layout,
+        v8_only=inputs.session.v8_layout and not isinstance(inputs.session, OneShotSession),
     )
     flagged = dataclasses.replace(slots or ChainSlots(), enabled_flags=frozenset(enabled_flags))
     return registry, registry.chain(flagged)

@@ -51,7 +51,7 @@ from benchhand_core.kernel.build_evidence import (
 from benchhand_core.project.open import Opened
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.suggest import semver_core
-from benchhand_core.project.versions import VersionTag, saved_versions
+from benchhand_core.project.versions import SavedVersions, VersionTag, saved_versions
 from benchhand_core.record.finding import error
 
 __all__ = ["ATTACHED", "JOB_DIRECTORY", "READ_MAX_BYTES", "KeptBuild", "KeptBuilds", "SavedVersion"]
@@ -125,6 +125,18 @@ class KeptBuilds:
         assert build.held is not None  # a kept build is attached or held
         return read_held_output(self.opened.folder, build.held, role, READ_MAX_BYTES)
 
+    def store(self) -> Store | Finding:
+        """The repository of the project's folder, opened again; the finding when it is in none any more."""
+        return self._store()
+
+    def tags(self, store: Store) -> list[VersionTag]:
+        """The project's saved versions, newest first by semantic version, as the index lists them."""
+        return self._tags(store)
+
+    def tags_of(self, saved: SavedVersions) -> list[VersionTag]:
+        """The saved versions of ``saved``, a read the caller already made, as :meth:`tags` lists them."""
+        return _newest_first(saved)
+
     def _store(self) -> Store | Finding:
         found = find_store(self.opened.folder)
         if found is None:
@@ -133,11 +145,7 @@ class KeptBuilds:
         return found
 
     def _tags(self, store: Store) -> list[VersionTag]:
-        saved = saved_versions(store.repo, self.opened.project_id, self.opened.project_path)
-        tags = [tag for tag in saved.tags if tag.owned and tag.commit is not None]
-        return sorted(
-            tags, key=lambda tag: (semver_core(tag.version) or (-1, -1, -1), tag.version), reverse=True
-        )
+        return _newest_first(saved_versions(store.repo, self.opened.project_id, self.opened.project_path))
 
     def _scan(self, store: Store, tags: Sequence[VersionTag]) -> ReceiptScan:
         """One look at the newest job directories' receipts for every version of ``tags`` with no build ref."""
@@ -179,3 +187,9 @@ class KeptBuilds:
         if not scan.complete:
             refused = error(EVIDENCE_MISSING, JOB_DIRS, SCAN_INCOMPLETE, subject="job directories")
         return SavedVersion(version, commit, None, refused)
+
+
+def _newest_first(saved: SavedVersions) -> list[VersionTag]:
+    """The versions of ``saved`` this project owns that peel to a commit, newest first by semantic version."""
+    tags = [tag for tag in saved.tags if tag.owned and tag.commit is not None]
+    return sorted(tags, key=lambda tag: (semver_core(tag.version) or (-1, -1, -1), tag.version), reverse=True)

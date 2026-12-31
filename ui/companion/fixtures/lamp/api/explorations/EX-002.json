@@ -1,0 +1,179 @@
+{
+  "version": "0.3.0",
+  "exploration": {
+    "id": "EX-002",
+    "path": "explorations/EX-002-round-base",
+    "file": {
+      "id": "EX-002",
+      "title": "Round base",
+      "scale": 10
+    },
+    "rounds": 2,
+    "first_version": "0.1.0"
+  },
+  "rounds": [
+    {
+      "path": "explorations/EX-002-round-base/round-01.toml",
+      "round": {
+        "round": 1,
+        "title": "Weight and shape",
+        "date": "2026-12-19",
+        "decision": "DR-002",
+        "criteria": [
+          {
+            "id": "tip",
+            "label": "Tip resistance",
+            "weight": 4
+          },
+          {
+            "id": "print",
+            "label": "Printability",
+            "weight": 1
+          }
+        ],
+        "concepts": [
+          {
+            "id": "weighted",
+            "label": "Weighted round base",
+            "sketch": "sketches/weighted.png",
+            "scores": {
+              "tip": 9,
+              "print": 6
+            },
+            "status": "chosen",
+            "reason": "Steel washers in the base resist tipping"
+          },
+          {
+            "id": "flat",
+            "label": "Flat plate",
+            "sketch": "sketches/flat.png",
+            "scores": {
+              "tip": 3,
+              "print": 9
+            },
+            "status": "dropped",
+            "reason": "Tips when the arm is out"
+          },
+          {
+            "id": "ring",
+            "label": "Ring base",
+            "scores": {
+              "tip": 7,
+              "print": 7
+            },
+            "status": "merged",
+            "into": "weighted",
+            "reason": "Its ring became the weighted base's rim"
+          }
+        ]
+      },
+      "decision_status": "accepted",
+      "fate_shown": true,
+      "concepts": [
+        {
+          "id": "weighted",
+          "fate": "chosen",
+          "total": {
+            "percent": 84,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": {
+            "path": "explorations/EX-002-round-base/sketches/weighted.png",
+            "url": "/api/files/0.3.0/explorations/EX-002-round-base/sketches/weighted.png"
+          }
+        },
+        {
+          "id": "flat",
+          "fate": "dropped",
+          "total": {
+            "percent": 42,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": {
+            "path": "explorations/EX-002-round-base/sketches/flat.png",
+            "url": "/api/files/0.3.0/explorations/EX-002-round-base/sketches/flat.png"
+          }
+        },
+        {
+          "id": "ring",
+          "fate": "merged",
+          "total": {
+            "percent": 70,
+            "scored": 2,
+            "of": 2
+          },
+          "incomplete": false,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    },
+    {
+      "path": "explorations/EX-002-round-base/round-02.toml",
+      "round": {
+        "round": 2,
+        "title": "Cable",
+        "date": "2026-12-21",
+        "decision": "DR-003",
+        "criteria": [
+          {
+            "id": "feel",
+            "label": "Feel",
+            "weight": 1
+          }
+        ],
+        "concepts": [
+          {
+            "id": "cloth",
+            "label": "Cloth-covered cable",
+            "scores": {
+              "feel": 8
+            },
+            "status": "chosen",
+            "reason": "Soft and quiet"
+          },
+          {
+            "id": "pvc",
+            "label": "Plain PVC cable",
+            "scores": {
+              "feel": 4
+            },
+            "status": "dropped",
+            "reason": "Stiff and shiny"
+          }
+        ]
+      },
+      "decision_status": "proposed",
+      "fate_shown": false,
+      "concepts": [
+        {
+          "id": "cloth",
+          "fate": null,
+          "total": {
+            "percent": 80,
+            "scored": 1,
+            "of": 1
+          },
+          "incomplete": false,
+          "sketch": null
+        },
+        {
+          "id": "pvc",
+          "fate": null,
+          "total": {
+            "percent": 40,
+            "scored": 1,
+            "of": 1
+          },
+          "incomplete": false,
+          "sketch": null
+        }
+      ],
+      "first_version": "0.1.0"
+    }
+  ]
+}

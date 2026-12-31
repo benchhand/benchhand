@@ -15,10 +15,9 @@ import json
 import weakref
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 import pytest
-from benchhand.cli.edge import Host, build_edge
+from benchhand.cli.edge import Host
 from benchhand_core.providers import discovery
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -57,7 +56,21 @@ def test_the_worker_keeps_the_edges_of_the_last_eight_projects_only(
     edges: dict = {}
     serve(worker, edges, projects, tmp_path / "user-config")
     assert worker.EDGES_KEPT == 8
-    assert list(edges) == projects[3:]
+    assert list(edges) == [(project, False) for project in projects[3:]]
+
+
+def test_a_v8_request_gets_benchhand_mcp_s_edge_of_its_own_beside_the_debug_entry_s(
+    worker: ModuleType, projects: list[Path], tmp_path: Path
+) -> None:
+    edges: dict = {}
+    host = worker._cel_host()
+    (projects[0] / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
+    for v8 in (False, True):
+        request = {"op": "list", "project": str(projects[0]), "v8": v8}
+        worker._reply(request, edges, tmp_path / "user-config", host)
+
+    assert list(edges) == [(projects[0], False), (projects[0], True)]
+    assert edges[projects[0], False] is not edges[projects[0], True]
 
 
 def test_a_dropped_projects_edge_and_registry_are_freed(
@@ -65,7 +78,7 @@ def test_a_dropped_projects_edge_and_registry_are_freed(
 ) -> None:
     edges: dict = {}
     serve(worker, edges, projects[:1], tmp_path / "user-config")
-    first = weakref.ref(edges[projects[0]].registry)
+    first = weakref.ref(edges[projects[0], False].registry)
     serve(worker, edges, projects[1:], tmp_path / "user-config")
     gc.collect()
     assert first() is None
@@ -77,58 +90,12 @@ def test_a_project_served_again_keeps_its_edge_and_is_dropped_last(
     edges: dict = {}
     user_config = tmp_path / "user-config"
     serve(worker, edges, projects[:8], user_config)
-    edge = edges[projects[0]]
+    edge = edges[projects[0], False]
     serve(worker, edges, projects[:1], user_config)
-    assert edges[projects[0]] is edge
+    assert edges[projects[0], False] is edge
     serve(worker, edges, projects[8:10], user_config)
-    assert list(edges) == [*projects[3:8], projects[0], *projects[8:10]]
-    assert projects[0] in edges and projects[1] not in edges
-
-
-def lamp_arm_sealed(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The reference lamp-arm record converted to ``root``, with v1 sealed, by the fixtures of the core tests."""
-    monkeypatch.syspath_prepend(str(CORE_TESTS))
-    convert = importlib.import_module("record_support").convert  # on the path only now
-    spec = importlib.util.spec_from_file_location(
-        "evidence_fixtures", CORE_TESTS / "record/evidence/conftest.py"
-    )
-    assert spec is not None and spec.loader is not None
-    fixtures = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(fixtures)
-    convert(LAMP_ARM_HW, root)
-    fixtures.build(root)
-
-
-def stamped_packaged(envelope: dict[str, Any]) -> list[tuple[str, str]]:
-    return [
-        (item["root"], item["path"])
-        for item in envelope["provenance"]["inputs"]
-        if item.get("root") is not None
-    ]
-
-
-@pytest.mark.parametrize(
-    ("tool", "packaged"),
-    [
-        ("record.validate", ("package", "flow/data/flow.yaml")),
-        ("evidence.assess", ("package", "record/evidence/data/service-scope.yaml")),
-        ("evidence.digest", ("package", "record/evidence/data/service-scope.yaml")),
-    ],
-)
-def test_the_workers_edge_stamps_the_packaged_inputs_of_each_tool_under_the_package_root_with_no_finding(
-    worker: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, packaged: tuple[str, str]
-) -> None:
-    """bhn-dc2ql: the worker's host named the ``benchhand`` folder as the package root, which holds none of the
-    packaged flow and the scope table, so each call gave ``chain.provenance.input_outside_roots`` and no stamp."""
-    project = tmp_path / "lamp-arm"
-    lamp_arm_sealed(project, monkeypatch)
-    edge = build_edge(project, worker._host(project, tmp_path / "user-config"))
-
-    envelope = edge.call(tool, b"{}").model_dump(mode="json", by_alias=True, exclude_none=True)
-
-    assert envelope["status"] == "ok"
-    assert [finding["code"] for finding in envelope["findings"]] == []
-    assert stamped_packaged(envelope) == [packaged]
+    assert [project for project, _ in edges] == [*projects[3:8], projects[0], *projects[8:10]]
+    assert (projects[0], False) in edges and (projects[1], False) not in edges
 
 
 def test_the_workers_package_roots_are_the_command_line_edges(worker: ModuleType, tmp_path: Path) -> None:

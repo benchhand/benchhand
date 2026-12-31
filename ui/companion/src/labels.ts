@@ -13,10 +13,9 @@
 // while the camera moves.
 
 import * as THREE from "three";
-import type { Change } from "./adapter/types";
 import { copy } from "./copy";
-import { fmt, h } from "./dom";
-import type { PartChange } from "./record";
+import { h } from "./dom";
+import { type Change, type PartChange, parameterLabel, valueText } from "./record";
 import { isHidden, isSelected, state } from "./state";
 import { type PartMesh, partOf, type View } from "./stage";
 
@@ -91,15 +90,32 @@ let listPad = 4; // px of padding the line list adds when it shows any line
 const expanded = new Set<string>(); // `${pane}:${pn}` opened with +N more
 let lastKey = "";
 
-/** The lines a label shows for one part, in one pane. Side by side shows that version's value alone. */
-function linesFor(p: PartChange, paneIndex: number, side: boolean): Line[] {
-  if (!p.params.length) {
+/** The lines a label shows for one part, in one pane: each changed parameter, then what the compare measured. A
+ * single pane shows `before → after`. Side by side shows that pane's own value alone: the compared version's in
+ * the first pane, the shown version's in the second. */
+function linesFor(p: PartChange, pane: number, side: boolean): Line[] {
+  const params: Line[] = p.parameters.map((x) => {
+    const before = valueText(x.before);
+    const after = valueText(x.after);
+    const name = parameterLabel(x);
+    if (side) return { name, value: pane === 0 ? before : after };
+    return {
+      name,
+      value: x.op === "added" ? after : x.op === "removed" ? before : `${before} ${copy.changes.arrow} ${after}`,
+    };
+  });
+  if (!p.lines.length) {
     const name: Record<string, string> = { ...copy.viewer.change, ...copy.changes.change };
     const word = name[p.change];
-    return word ? [{ name: word }] : [];
+    return params.length ? params : word ? [{ name: word }] : [];
   }
-  if (!side) return p.params.map((x) => ({ name: x.name, value: copy.viewer.paramChange(fmt(x.from), fmt(x.to)) }));
-  return p.params.map((x) => ({ name: x.name, value: fmt(paneIndex === 0 ? x.from : x.to) }));
+  return [
+    ...params,
+    ...p.lines.map((x) => ({
+      name: copy.changes.change[x.kind === "added" ? "added" : "removed"],
+      value: copy.changes.mm3(x.mm3),
+    })),
+  ];
 }
 /** One label line: the parameter name, then its values in tabular figures. */
 const lineEl = (l: Line) =>

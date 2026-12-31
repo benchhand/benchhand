@@ -356,16 +356,14 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
             moved[name]
             for name in (
                 "flow.excerpt_max_chars",
-                "record.quote_max_chars",
+                "evidence.job_threshold_packets",
                 "assembly.max_depth",
                 "audit.rotate_bytes",
             )
         )
     )
     user = "[audit]\nrotate_bytes = 2000\n"
-    project = (
-        "[flow]\nexcerpt_max_chars = 400\n\n[record]\nquote_max_chars = 10\n\n[assembly]\nmax_depth = 257\n"
-    )
+    project = "[flow]\nexcerpt_max_chars = 400\n\n[evidence]\njob_threshold_packets = 10\n\n[assembly]\nmax_depth = 257\n"
     loaded = load_config(_paths(tmp_path, user, project), limit_paths=registry.key_paths())
     resolved = resolve_limits(loaded.layers, registry=registry)
 
@@ -377,36 +375,36 @@ def test_moved_limits_resolve_from_their_tables_in_benchhand_toml(tmp_path: Path
     assert values["flow.excerpt_max_chars"] == LimitValue(
         "flow.excerpt_max_chars", 400, LimitSource.project, "benchhand.toml"
     )
-    assert values["record.quote_max_chars"].value == 10
+    assert values["evidence.job_threshold_packets"].value == 10
     assert values["assembly.max_depth"] == LimitValue("assembly.max_depth", 32, LimitSource.default)
     assert values["audit.rotate_bytes"] == LimitValue(
         "audit.rotate_bytes", 2000, LimitSource.user, USER_DISPLAY
     )
 
 
-@pytest.mark.parametrize("name", ["record.quote_max_chars"])
+@pytest.mark.parametrize("name", ["evidence.job_threshold_packets"])
 def test_a_project_may_lower_or_raise_a_record_limit_within_its_range(tmp_path: Path, name: str) -> None:
-    """Spec 007 FR-040's quote length under spec 009 FR-073 and plain precedence (ADR-0026): a project's value
+    """Spec 007 FR-044's job threshold under spec 009 FR-073 and plain precedence (ADR-0026): a project's value
     below or above the default takes effect, and one below the minimum of 1 is refused with
     settings.limit_out_of_range, which refuses a reader of the bound (``limit_refusals``). The default is what a
     reporter shows in the last case."""
     entry = next(entry for entry in limits_module.REGISTRY.entries() if entry.name == name)
     registry = _registry(entry)
-    key = name.removeprefix("record.")
-    default = 120
+    table, key = name.split(".")
+    default = 200
     cases = {
         "lower": (default - 1, [], LimitValue(name, default - 1, LimitSource.project, "benchhand.toml")),
         "raise": (default + 1, [], LimitValue(name, default + 1, LimitSource.project, "benchhand.toml")),
         "under": (0, [SETTINGS_LIMIT_OUT_OF_RANGE], LimitValue(name, default, LimitSource.default)),
     }
     for case, (value, codes, in_force) in cases.items():
-        project = f"[record]\n{key} = {value}\n"
+        project = f"[{table}]\n{key} = {value}\n"
         loaded = load_config(_paths(tmp_path / case, None, project), limit_paths=registry.key_paths())
         resolved = resolve_limits(loaded.layers, registry=registry)
 
         assert loaded.findings == (), case
         assert [(f.code, f.pointer) for f in resolved.findings] == [
-            (code, f"/record/{key}") for code in codes
+            (code, f"/{table}/{key}") for code in codes
         ], case
         assert resolved.values[name] == in_force, case
         refused = limit_refusals(loaded.layers, resolved, [name], registry=registry)

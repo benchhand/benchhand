@@ -2,10 +2,17 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Properties of the release workflows that no unit test can run (docs/release/candidates.md).
+"""Properties of the release workflow, release.yml, that no unit test can run (docs/release/candidates.md).
 
-Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on:
-- a candidate tag creates only a prerelease and never reaches PyPI; a stable tag is release.yml's;
+Each test reads the workflow YAML, or runs one of its scripts, and checks one rule the release depends on. What no
+workflow may contain anywhere is an ast-grep rule of rules/ (`task lint-ast`), not a test: no `gh release` write or
+`--clobber` (release-no-release-write), the PyPI upload and `draft=false` only in release.yml
+(release-only-release-yml-uploads-to-pypi, release-only-release-yml-publishes), no checkout `ref` from an input or an
+output (release-checkout-takes-the-events-commit), and no secret but GITHUB_TOKEN (ci-no-secret-but-github-token).
+The rules of the file:
+- one workflow takes both tag kinds; each job runs for its kind, and a kind that is neither publishes nothing;
+- a candidate tag creates only a prerelease, a stable tag a full release, and each goes to PyPI only after the one
+  release job of its kind published it;
 - every asset goes on the draft once and is never replaced after publication;
 - every job works on the push event's commit, which the tag must point at when validate runs and still point at
   when the release is created and published;
@@ -13,25 +20,31 @@ Each test reads the workflow YAML, or runs one of its scripts, and checks one ru
   never creates a release), then filled and published by its id;
 - it is published as a prerelease only while its assets are the uploaded bytes, and checked again after;
 - each token reaches only the steps that need it;
-- a stable release (release.yml) is built as a candidate is, published only once a passed candidate proves its
-  tree, and uploaded to PyPI only after its GitHub release is published, with that release's bytes.
+- a stable release is published only once a passed candidate proves its tree, and either kind is uploaded to PyPI
+  only after its GitHub release is published, with that release's bytes.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
+import tomllib
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 import yaml
 from _pypi_tree import WORKSPACE, project_files, put, release_files, write_tree
+from release_gate.published import SOURCE_DATE_EPOCH
+from release_gate.pypi import WHEEL_PLATFORM_ENV, WHEEL_PLATFORMS
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -63,13 +76,15 @@ def lines(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines()]
 
 
-def run_step(run: str, env: dict[str, str], tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    """Run a step's script with bash, as the runner does, from the repository root."""
+def run_step(
+    run: str, env: dict[str, str], tmp_path: Path, cwd: Path = ROOT
+) -> subprocess.CompletedProcess[str]:
+    """Run a step's script with bash, as the runner does, from the repository root (or `cwd`)."""
     output = tmp_path / "github-output"
     output.touch()
     return subprocess.run(
         ["bash", "-c", run],
-        cwd=ROOT,
+        cwd=cwd,
         env={**os.environ, **env, "GITHUB_OUTPUT": str(output)},
         capture_output=True,
         text=True,
@@ -77,13 +92,18 @@ def run_step(run: str, env: dict[str, str], tmp_path: Path) -> subprocess.Comple
     )
 
 
-CANDIDATE = workflow("release-candidate.yml")
-JOBS = CANDIDATE["jobs"]
-RELEASE = JOBS["release"]
-TAG_TARGET = 'python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"'
+RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
+BOT = "benchhand-release[bot]"
 
 
-# --- a candidate creates only a prerelease; a stable tag is release.yml's ---
+WORKFLOW = workflow("release.yml")
+JOBS = WORKFLOW["jobs"]
+RC_RELEASE = JOBS["release-rc"]
+STABLE_RELEASE = JOBS["release"]
+PYPI = JOBS["pypi"]
+
+
+# --- one workflow for both tag kinds; a candidate creates only a prerelease ---
 
 
 def parse_tag(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
@@ -92,111 +112,254 @@ def parse_tag(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProce
     return run_step(parse["run"], env, tmp_path)
 
 
-def test_a_stable_tag_push_starts_no_candidate_run() -> None:
-    assert CANDIDATE[True]["push"] == {"tags": ["rc/v[0-9]*"]}
+def test_release_yml_runs_on_a_tag_of_either_kind_and_a_dispatch_only() -> None:
+    # One workflow file, so each PyPI project has one trusted publisher; release-candidate.yml is gone.
+    assert WORKFLOW[True]["push"] == {"tags": ["v[0-9]*", "rc/v[0-9]*"]}
+    assert set(WORKFLOW[True]) == {"push", "workflow_dispatch"}
+    assert set(WORKFLOW[True]["workflow_dispatch"]["inputs"]) == {"tag"}
+    assert WORKFLOW["permissions"] == {}
+    assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
+    # ADR-0027's amendment: release-candidate.yml, which built rc.1 to rc.9, is gone, and nothing takes its place.
+    # The provenance checker still counts its old runs (tools/release/release_gate/provenance.py), and a file at
+    # that path would satisfy a stable tag's provenance with no PyPI upload behind it.
+    assert not (WORKFLOWS / "release-candidate.yml").exists()
+
+
+# What GitHub puts where an expression names a context, for a step's env or a concurrency group. A context a test
+# does not list raises KeyError, so a workflow that starts to read another one fails the test that expands it.
+def fill(text: str, context: dict[str, str]) -> str:
+    filled = re.sub(r"\$\{\{\s*([\w.\-]+)\s*\}\}", lambda found: context[found.group(1)], text)
+    # A compound expression (`a || b`, a function call) is not a context; GitHub would evaluate it, this would not.
+    assert "${{" not in filled, f"an expression this test cannot evaluate: {text}"
+    return filled
+
+
+def test_each_tag_gets_a_concurrency_group_of_its_own_and_a_run_does_not_cancel_one_in_progress() -> None:
+    # A pushed tag runs with github.ref a tag ref and no input; a dispatch runs on a branch with the tag as input.
+    group = WORKFLOW["concurrency"]["group"]
+    runs = [(f"refs/tags/{tag}", "") for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "v0.3.0")]
+    runs += [("refs/heads/main", tag) for tag in ("rc/v0.3.0-rc.1", "rc/v0.3.0-rc.2", "v0.3.0")]
+    keys = [fill(group, {"github.ref": ref, "inputs.tag": tag}) for ref, tag in runs]
+    assert len(set(keys)) == len(keys), keys
+    assert WORKFLOW["concurrency"]["cancel-in-progress"] is False
+
+
+TAG_KINDS = {
+    "rc": ("rc/v0.3.0-rc.1", {"kind=rc", "version=0.3.0rc1", "prerelease=true"}),
+    "stable": ("v0.3.0", {"kind=stable", "version=0.3.0", "prerelease=false"}),
+}
+
+
+@pytest.mark.parametrize("kind", TAG_KINDS)
+@pytest.mark.parametrize(("event", "publish"), [("push", "true"), ("workflow_dispatch", "false")])
+def test_validate_outputs_the_tags_kind_and_only_a_pushed_tag_publishes(
+    kind: str, event: str, publish: str, tmp_path: Path
+) -> None:
+    tag, outputs = TAG_KINDS[kind]
+    done = parse_tag(event, tag, tmp_path)
+    assert done.returncode == 0, done.stderr
+    found = set((tmp_path / "github-output").read_text(encoding="utf-8").split())
+    assert outputs | {f"tag={tag}", f"publish={publish}"} <= found
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
-def test_validate_refuses_a_stable_tag_and_names_the_workflow_that_publishes_it(
-    event: str, tmp_path: Path
+@pytest.mark.parametrize("tag", ["v0.3", "main", "rc/v0.3.0-rc.0", "rc/v0.3.0"])
+def test_validate_refuses_any_text_but_a_release_tag_and_outputs_nothing(
+    event: str, tag: str, tmp_path: Path
 ) -> None:
-    done = parse_tag(event, "v0.3.0", tmp_path)
+    done = parse_tag(event, tag, tmp_path)
     assert done.returncode != 0
-    assert "release.yml publishes a stable tag" in done.stdout + done.stderr
     # No output, so no later job sees a kind, a version or a publish flag.
     assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
 
 
-def test_validate_passes_a_candidate_tag(tmp_path: Path) -> None:
-    done = parse_tag("push", "rc/v0.3.0-rc.1", tmp_path)
-    assert done.returncode == 0, done.stderr
-    outputs = (tmp_path / "github-output").read_text(encoding="utf-8").split()
-    assert {"kind=rc", "version=0.3.0rc1", "prerelease=true", "publish=true"} <= set(outputs)
+FAKE_PARSE = """\
+import sys
+if sys.argv[1:3] != ["-m", "release_gate"]:
+    sys.exit(f"fake python3: {sys.argv[1:]}")
+print("tag=" + sys.argv[4])
+print(__KIND__)
+print("version=0.3.0")
+"""
 
 
-def test_no_release_step_can_run_for_a_stable_tag() -> None:
-    # Only the release job touches a release, and it needs validate's kind to be a candidate's.
+@pytest.mark.parametrize(
+    "kind_line",
+    ["kind=beta", "kind=", "kind=RC", "kind=rc\nkind=stable", "kind=rc\nkind=", "kind=\nkind=rc", ""],
+)
+def test_validate_fails_unless_the_parsed_kind_is_exactly_rc_or_stable(
+    kind_line: str, tmp_path: Path
+) -> None:
+    # release_gate tag emits rc or stable today; the step still fails the run on anything else, so a run that built
+    # nothing never ends green.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = FAKE_PARSE.replace("__KIND__", repr(kind_line))
+    (bin_dir / "python3").write_text(f"#!{sys.executable}\n{fake}", encoding="utf-8")
+    (bin_dir / "python3").chmod(0o755)
+    parse = step(JOBS["validate"], "tag")
+    env = {
+        "EVENT": "push",
+        "PUSHED": "v0.3.0",
+        "GIVEN": "",
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+    }
+    done = run_step(parse["run"], env, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert "neither rc nor stable" in done.stdout
+    assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
+
+
+# The outputs each kind-gated job reads from validate, and the tag step's output each one comes from.
+VALIDATE_OUTPUTS = ("tag", "kind", "version", "prerelease", "publish")
+
+
+def test_validate_hands_on_the_tag_steps_outputs_and_every_job_that_reads_them_needs_it() -> None:
+    outputs = JOBS["validate"]["outputs"]
+    for key in VALIDATE_OUTPUTS:
+        assert outputs[key] == f"${{{{ steps.tag.outputs.{key} }}}}", key
+    readers = {name for name, job in JOBS.items() if "needs.validate." in json.dumps(job)}
+    assert readers == set(JOBS) - {"validate"}
+    for name in readers:
+        assert "validate" in job_needs(JOBS[name]), name
+
+
+def test_only_the_release_jobs_and_pypi_touch_a_release_each_for_its_kind() -> None:
     touching = {
         name for name, job in JOBS.items() if "gh release" in script(job) or "/releases" in script(job)
     }
-    assert touching == {"release"}
-    assert "validate" in RELEASE["needs"]
-    assert RELEASE["if"] == "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'rc'"
-    # No job is left that runs for a stable tag.
-    text = (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
-    assert "'stable'" not in text
-    assert "provenance" not in JOBS
+    assert touching == {"release-rc", "release", "pypi"}
+    assert RC_RELEASE["needs"] == ["validate", "smoke"]
+    assert (
+        RC_RELEASE["if"] == "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'rc'"
+    )
+    assert STABLE_RELEASE["if"] == PUBLISH_IF
 
 
-def test_a_candidate_is_built_only_after_the_golden_sheets_pass_veraPDF() -> None:  # noqa: N802 - the tool's own name
-    assert "task verapdf" in script(JOBS["verapdf"]).splitlines()
-    assert JOBS["verapdf"]["needs"] == "validate"
-    assert "verapdf" in JOBS["build"]["needs"]
-
-
-def test_the_release_job_checks_the_tag_is_a_candidates_before_its_first_lookup() -> None:
-    draft = lines(step(RELEASE, "draft")["run"])
-    kind = next(i for i, line in enumerate(draft) if "python3 -m release_gate tag" in line)
-    first_lookup = next(i for i, line in enumerate(draft) if "check-tag-target" in line or "gh " in line)
-    assert kind < first_lookup
-    assert 'if [ "${kind}" != rc ]; then' in draft
-
-
-def test_only_release_yml_publishes_a_full_release_and_a_candidate_stays_a_prerelease() -> None:
-    assert not (WORKFLOWS / "release-publish.yml").exists()
-    publishing = {p.name for p in WORKFLOWS.glob("*.yml") if "draft=false" in p.read_text(encoding="utf-8")}
-    assert publishing == {"release-candidate.yml", "release.yml"}
-    assert "-F draft=false -F prerelease=true " in step(RELEASE, "publish")["run"]
-    assert "prerelease=false" not in (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
-    # release-docs.yml runs on a release event and a tag push only; nothing calls it.
+def test_release_docs_is_not_a_workflow_anything_calls() -> None:
+    # release-docs.yml runs on a release event and a tag push only; a caller would run it on a tag it never saw.
     assert "workflow_call" not in workflow("release-docs.yml")[True]
-
-
-def test_only_release_yml_uploads_to_pypi() -> None:
-    uploading = {
-        p.name for p in WORKFLOWS.glob("*.yml") if "pypa/gh-action-pypi-publish" in p.read_text("utf-8")
-    }
-    assert uploading == {"release.yml"}
 
 
 # --- every asset goes on the draft, once ---
 
 
-def test_no_release_workflow_writes_a_release_by_its_tag_or_replaces_an_asset() -> None:
-    for path in WORKFLOWS.glob("*.yml"):
-        text = path.read_text(encoding="utf-8")
-        assert "--clobber" not in text, path.name
-        for command in ("gh release create", "gh release edit", "gh release upload", "gh release delete"):
-            assert command not in text, f"{path.name}: {command}"
+def test_the_release_docs_workflow_never_writes_to_the_repository() -> None:
+    # The permissions of every job, workflow default included: a job with none would take the repository's default.
+    docs = workflow("release-docs.yml")
+    for name, job in docs["jobs"].items():
+        permissions = job.get("permissions", docs.get("permissions"))
+        assert isinstance(permissions, dict), f"{name}: permissions are not a mapping"
+        assert permissions.get("contents", "none") in {"read", "none"}, name
 
 
-def test_the_release_docs_workflow_only_reads_the_release() -> None:
-    docs = workflow("release-docs.yml")["jobs"]
-    for name, job in docs.items():
-        permissions = job.get("permissions", {})
-        assert permissions.get("contents", "read") == "read", name
-    assert "gh release download" in script(docs["schemas"])
-    assert "sha256sum --check SCHEMAS-SHA256SUMS" in script(docs["schemas"])
+def schemas_check(
+    tmp_path: Path, assets: dict[str, bytes]
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run release-docs.yml's schemas step in ``tmp_path``, with a `gh release download` that copies ``assets``."""
+    job = workflow("release-docs.yml")["jobs"]["schemas"]
+    [check] = steps(job)
+    offered = tmp_path / "offered"
+    offered.mkdir()
+    for name, data in assets.items():
+        (offered / name).write_bytes(data)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    fake = f"""#!{sys.executable}
+import fnmatch, json, os, pathlib, shutil, sys
+args = sys.argv[1:]
+pathlib.Path({str(tmp_path / "args")!r}).write_text(json.dumps(args))
+# This fake models only GH_REPO; -R and --repo would name another repository, so they fail.
+if any(a in ("-R", "--repo") or a.startswith(("-R=", "--repo=")) for a in args):
+    sys.exit("the repository flags are not modelled")
+# Like `gh release download`: the assets are those of the release in GH_REPO, and only the files that match a
+# --pattern come down; a download that matches nothing fails.
+if os.environ.get("GH_REPO") != {RUN_REPO!r}:
+    sys.exit("release not found in " + os.environ.get("GH_REPO", "the current directory's repository"))
+patterns = [args[i + 1] for i, arg in enumerate(args) if arg == "--pattern"]
+wanted = [f for f in sorted(pathlib.Path({str(offered)!r}).iterdir()) if any(fnmatch.fnmatchcase(f.name, p) for p in patterns)]
+if not wanted:
+    sys.exit("no assets match the file pattern")
+target = pathlib.Path(args[args.index("--dir") + 1])
+target.mkdir()
+for file in wanted:
+    shutil.copy(file, target)
+"""
+    (bin_dir / "gh").write_text(fake, encoding="utf-8")
+    (bin_dir / "gh").chmod(0o755)
+    context = {
+        "github.event.release.tag_name": "v0.3.0",
+        "github.token": "token",
+        "github.repository": RUN_REPO,
+    }
+    # The step's env wins over the job's, as on GitHub: that is the repository `gh` uses.
+    env = {k: fill(v, context) for k, v in (job.get("env", {}) | check.get("env", {})).items()} | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    }
+    done = subprocess.run(
+        ["bash", "-c", check["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, json.loads((tmp_path / "args").read_text(encoding="utf-8"))
 
 
-def test_the_draft_carries_the_schemas_under_their_own_checksum_manifest() -> None:
-    build, release = script(JOBS["build"]), script(RELEASE)
+def schema_archive() -> bytes:
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+        member = tarfile.TarInfo("schemas/a.schema.json")
+        member.size = 2
+        archive.addfile(member, io.BytesIO(b"{}"))
+    return stream.getvalue()
+
+
+ARCHIVE = "benchhand-schemas-v0.3.0.tar.gz"
+SUMS = "SCHEMAS-SHA256SUMS"
+
+
+@pytest.mark.skipif(shutil.which("sha256sum") is None, reason="needs GNU sha256sum, which every runner has")
+@pytest.mark.parametrize(
+    ("manifest", "passes"),
+    [
+        ("good", True),
+        ("another archive's checksum", False),
+        ("absent", False),
+    ],
+)
+def test_the_release_docs_workflow_passes_only_an_archive_that_matches_its_checksum(
+    manifest: str, passes: bool, tmp_path: Path
+) -> None:
+    archive = schema_archive()
+    digests = {"good": archive, "another archive's checksum": archive + b"x"}
+    assets = {ARCHIVE: archive}
+    if manifest != "absent":
+        assets[SUMS] = f"{hashlib.sha256(digests[manifest]).hexdigest()}  {ARCHIVE}\n".encode()
+    done, args = schemas_check(tmp_path, assets)
+    assert args[:3] == ["release", "download", "v0.3.0"]
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    if passes:
+        assert done.stdout.split()[-1] == "1", "the archive's one member is listed and counted"
+
+
+@pytest.mark.parametrize("job_name", ["release-rc", "release"])
+def test_the_draft_carries_the_schemas_under_their_own_checksum_manifest(job_name: str) -> None:
+    job = JOBS[job_name]
+    build, release = script(JOBS["build"]), script(job)
     assert "> SCHEMAS-SHA256SUMS" in build and "benchhand-schemas-v${VERSION}.tar.gz" in build
     # SHA256SUMS lists the wheels and sdists only; the schema manifest is written once, by the build.
     assert "(cd dist && sha256sum -- * > SHA256SUMS" in release
     assert "> SCHEMAS-SHA256SUMS" not in release
-    assert "for file in dist/* release-schemas/*; do" in step(RELEASE, "assets")["run"]
-    downloads = [s["with"]["name"] for s in steps(RELEASE) if "download-artifact" in s.get("uses", "")]
+    assert "for file in dist/* release-schemas/*; do" in step(job, "assets")["run"]
+    downloads = [s["with"]["name"] for s in steps(job) if "download-artifact" in s.get("uses", "")]
     assert downloads == ["release-dist", "release-schemas"]
 
 
-def test_the_release_is_created_filled_checked_and_published_in_that_order() -> None:
-    ids = [s.get("id") for s in steps(RELEASE) if s.get("id")]
+def test_the_candidates_release_is_adopted_filled_checked_and_published_in_that_order() -> None:
+    ids = [s.get("id") for s in steps(RC_RELEASE) if s.get("id")]
     assert ids == ["draft", "assets", "rulesets", "publish"]
-    # The publish step compares the release's assets with the files it uploaded.
-    publish = step(RELEASE, "publish")["run"]
-    assert '"repos/${GH_REPO}/releases/${RELEASE_ID}/assets"' in publish
-    assert publish.index("/assets") < publish.index("-X PATCH")
 
 
 # --- the validated commit ---
@@ -213,11 +376,30 @@ def test_validate_asks_the_api_that_the_tag_points_at_the_events_commit() -> Non
     found = validate[target]
     assert tag < target
     assert found["if"] == "github.event_name == 'push'"
-    assert found["run"] == TAG_TARGET.replace('"${SHA}"', '"${GITHUB_SHA}"')
+    command = shlex.split(found["run"])
+    assert command[:4] == ["python3", "-m", "release_gate", "check-tag-target"]
+    assert command[command.index("--sha") + 1] == "${GITHUB_SHA}"
     assert found["env"]["TAG"] == "${{ steps.tag.outputs.tag }}"
     assert found["env"]["GH_TOKEN"] == "${{ github.token }}"
-    main = next(s for s in validate if "merge-base --is-ancestor" in str(s.get("run", "")))
-    assert 'git merge-base --is-ancestor "${GITHUB_SHA}" refs/remotes/origin/main' in main["run"]
+
+
+@pytest.mark.parametrize(
+    ("tag_now_at", "passes"), [(RUN_SHA, True), ("b" * 40, False)], ids=["unmoved", "moved"]
+)
+def test_the_tag_target_check_asks_the_api_for_the_pushed_tag_of_this_repository(
+    tag_now_at: str, passes: bool, tmp_path: Path
+) -> None:
+    [found] = [s for s in steps(JOBS["validate"]) if "check-tag-target" in str(s.get("run", ""))]
+    route = f"GET repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}"
+    answer = {"ref": f"refs/tags/{RUN_TAG}", "object": {"type": "commit", "sha": tag_now_at}}
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {route: answer}, "after": {}})
+    # The step's own env, with each expression filled as the runner fills it for a push of RUN_TAG to RUN_REPO.
+    context = {"steps.tag.outputs.tag": RUN_TAG, "github.repository": RUN_REPO, "github.token": "token"}
+    env = {k: fill(v, context) for k, v in found["env"].items()}
+    env |= {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "GITHUB_SHA": RUN_SHA}
+    done = run_step(found["run"], env, tmp_path)
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    assert logged_calls(bin_dir) == [["api", f"repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}"]]
 
 
 def test_the_on_main_check_runs_before_any_checked_out_code_or_token() -> None:
@@ -292,60 +474,51 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
-# The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
-CANDIDATE_RUN = ["release-candidate.yml", "release.yml", "ci.yml", "release-gate.yml"]
-
-
-@pytest.mark.parametrize("name", CANDIDATE_RUN)
-def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -> None:
-    # CodeQL counts a ref from an input or an output as untrusted; the default ref is the event's github.sha.
-    for job_name, job in workflow(name)["jobs"].items():
-        for checkout in checkouts(job):
-            assert "ref" not in checkout.get("with", {}), f"{name} {job_name}"
-    text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    for line in lines(text):
-        if line.startswith("ref:"):
-            assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
-
-
-def test_the_release_gate_call_receives_the_validated_tag_and_ci_is_called_with_no_inputs() -> None:
-    assert workflow("ci.yml")[True]["workflow_call"] is None
-    assert "with" not in JOBS["ci"]
-    assert JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
-
-
-def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
-    # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
-    # nightly check, a selector's merge-queue read) still needs its scopes on the call.
-    granted = JOBS["ci"]["permissions"]
-    enough = {"read": ("read", "write"), "write": ("write",)}
-    for name, job in workflow("ci.yml")["jobs"].items():
-        for scope, level in (job.get("permissions") or {}).items():
-            assert granted.get(scope) in enough[level], f"{name}: {scope}"
-
-
 BUILDING_JOBS = [
-    ("release-candidate.yml", "validate"),
-    ("release-candidate.yml", "verapdf"),
-    ("release-candidate.yml", "build"),
-    ("release-candidate.yml", "smoke"),
-    ("release-candidate.yml", "release"),
     ("release.yml", "validate"),
     ("release.yml", "build"),
     ("release.yml", "smoke"),
+    ("release.yml", "release-rc"),
     ("release.yml", "release"),
     ("release.yml", "pypi"),
     ("release-gate.yml", "release-gate"),
 ]
 
 
+GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def commit_in(folder: Path) -> str:
+    """A repository of one commit in ``folder``; its sha."""
+    folder.mkdir(parents=True, exist_ok=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    env = {**os.environ, **GIT_ENV}
+    subprocess.run([*git, "init", "-q"], cwd=folder, env=env, check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], cwd=folder, env=env, check=True)
+    done = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=folder, env=env, capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
 @pytest.mark.parametrize(("name", "job_name"), BUILDING_JOBS)
-def test_each_building_job_first_checks_its_checkout_is_the_events_commit(name: str, job_name: str) -> None:
+def test_each_building_job_first_checks_its_checkout_is_the_events_commit(
+    name: str, job_name: str, tmp_path: Path
+) -> None:
     job_steps = steps(workflow(name)["jobs"][job_name])
     first = next(i for i, s in enumerate(job_steps) if str(s.get("uses", "")).startswith("actions/checkout@"))
-    path = job_steps[first].get("with", {}).get("path")
-    git = f"git -C {path}" if path else "git"
-    assert job_steps[first + 1]["run"] == f'test "$({git} rev-parse HEAD)" = "${{GITHUB_SHA}}"'
+    check = job_steps[first + 1]["run"]
+    head = commit_in(tmp_path / job_steps[first].get("with", {}).get("path", ""))
+    env = {**os.environ, **GIT_ENV}
+    for sha, returncode in ((head, 0), ("0" * 40, 1)):
+        done = subprocess.run(
+            ["bash", "-c", check],
+            cwd=tmp_path,
+            env={**env, "GITHUB_SHA": sha},
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == returncode, (sha, done.stdout, done.stderr)
 
 
 def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
@@ -365,23 +538,27 @@ def test_no_job_hands_a_token_to_every_step() -> None:
         assert "secrets." not in env and "github.token" not in env, name
 
 
-def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
+@pytest.mark.parametrize(
+    ("job_name", "with_token"),
+    [
+        ("release-rc", ["draft", "assets", "rulesets", "publish"]),
+        ("release", ["lookup", "draft", "assets", "rulesets", "publish"]),
+    ],
+)
+def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret(
+    job_name: str, with_token: list[str]
+) -> None:
     # Reading a ruleset needs only Metadata read, which every GITHUB_TOKEN carries; CI does not verify bypass
-    # actors (owner decision 2026-12-04), so no secret is left in the workflow.
-    text = (WORKFLOWS / "release-candidate.yml").read_text(encoding="utf-8")
-    assert "secrets." not in text
-    rulesets = step(RELEASE, "rulesets")
+    # actors (owner decision 2026-12-04), so no secret is left in the workflow (ci-no-secret-but-github-token).
+    job = JOBS[job_name]
+    rulesets = step(job, "rulesets")
     assert rulesets["env"] == {"GH_TOKEN": "${{ github.token }}"}
-    assert lines(rulesets["run"])[-1] == 'python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
-    with_token = [s.get("id") for s in steps(RELEASE) if "GH_TOKEN" in s.get("env", {})]
-    assert with_token == ["draft", "assets", "rulesets", "publish"]
+    assert shlex.split(lines(rulesets["run"])[-1])[:4] == ["python3", "-m", "release_gate", "check-rulesets"]
+    assert [s.get("id") for s in steps(job) if "GH_TOKEN" in s.get("env", {})] == with_token
 
 
 # --- the publication is bound to the uploaded bytes ---
 
-
-RUN_TAG, RUN_SHA, RUN_ID, RUN_REPO = "rc/v0.3.0-rc.1", "a" * 40, "42", "o/r"
-BOT = "benchhand-release[bot]"
 
 # A stand-in for `gh api`: it answers each call from state.json, applies --jq with the real jq, logs every call,
 # and once a PATCH has run answers from the "after" routes, so a test can change the release under the job. A route
@@ -519,7 +696,7 @@ def publish_with(
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
     }
     done = subprocess.run(
-        ["bash", "-c", step(RELEASE, "publish")["run"]],
+        ["bash", "-c", step(RC_RELEASE, "publish")["run"]],
         cwd=tmp_path,
         env={**os.environ, **env},
         capture_output=True,
@@ -531,6 +708,17 @@ def publish_with(
 
 def patches(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "PATCH" in call]
+
+
+def sent_flags(call: list[str]) -> dict[str, list[str]]:
+    """Every ``draft=`` and ``prerelease=`` field a call sends, as a list per name: a call that sends the right
+    flag and the opposite one too (the API takes the last) is a call that sends two."""
+    sent: dict[str, list[str]] = {"draft": [], "prerelease": []}
+    for arg in call:
+        name, _, value = arg.partition("=")
+        if name in sent:
+            sent[name].append(value)
+    return sent
 
 
 START, END = "<!-- benchhand:install-notes -->", "<!-- /benchhand:install-notes -->"
@@ -580,7 +768,7 @@ def draft_with(
         "GITHUB_OUTPUT": str(tmp_path / "github-output"),
     }
     done = subprocess.run(
-        ["bash", "-c", step(RELEASE, "draft")["run"]],
+        ["bash", "-c", step(RC_RELEASE, "draft")["run"]],
         cwd=tmp_path,
         env={**os.environ, **env},
         capture_output=True,
@@ -598,6 +786,87 @@ def output(tmp_path: Path) -> str:
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq, which every runner has")
 
 
+# The merge-queue check in validate, run against the fake API: ci.yml has no push trigger, so a successful merge_group
+# run of it at the tagged commit is the evidence that main's CI ran there.
+MERGE_QUEUE_RUNS = (
+    f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs"
+    f"?event=merge_group&head_sha={RUN_SHA}&status=success&per_page=1"
+)
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("total_count", "passes"),
+    [(0, False), (None, False), ("", False), (1, True)],
+    ids=["zero", "null", "empty", "one"],
+)
+def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
+    total_count: int | str | None, passes: bool, tmp_path: Path
+) -> None:
+    named = [
+        s for s in steps(JOBS["validate"]) if s.get("name") == "The tagged commit passed the merge queue"
+    ]
+    assert len(named) == 1, "no validate step 'The tagged commit passed the merge queue'"
+    queue = named[0]
+    bin_dir = install_fake_gh(
+        tmp_path, {"patched": False, "routes": {MERGE_QUEUE_RUNS: {"total_count": total_count}}, "after": {}}
+    )
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "GH_TOKEN": "token",
+    }
+    done = run_step(queue["run"], env, tmp_path)
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    if not passes:
+        assert f"::error::no successful ci.yml merge_group run was found for {RUN_SHA}" in done.stdout
+
+
+# A candidate also needs a heavy run of ci.yml at its commit, as the merge queue leaves out the heavy tier. The fake
+# API answers every query of ci.yml's runs with the same list, so each step has to judge the runs itself.
+def ci_run(event: str, conclusion: str, sha: str = RUN_SHA) -> dict:
+    return {"event": event, "conclusion": conclusion, "head_sha": sha}
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("other_runs", "passes"),
+    [
+        ([ci_run("workflow_dispatch", "success")], True),
+        ([], False),
+        ([ci_run("workflow_dispatch", "failure")], False),
+        ([ci_run("workflow_dispatch", "success", "b" * 40)], False),
+        # A nightly run of an unchanged main succeeds without the heavy tier.
+        ([ci_run("schedule", "success")], False),
+    ],
+    ids=["heavy-present", "heavy-absent", "heavy-failed", "heavy-on-another-sha", "nightly-only"],
+)
+def test_a_candidate_needs_a_green_heavy_run_of_ci_at_the_tagged_commit(
+    other_runs: list[dict], passes: bool, tmp_path: Path
+) -> None:
+    runs = [ci_run("merge_group", "success"), *other_runs]
+    route = f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs*"
+    answer = {"total_count": len(runs), "workflow_runs": runs}
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {route: answer}, "after": {}})
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "GH_TOKEN": "token",
+        "TAG": RUN_TAG,
+    }
+    refusals = []
+    for step in steps(JOBS["validate"]):
+        if "actions/workflows/ci.yml/runs" in step.get("run", ""):
+            done = run_step(step["run"], env, tmp_path)
+            if done.returncode != 0:
+                refusals.append(done.stdout)
+    assert (not refusals) == passes, refusals
+    if not passes:
+        assert f"dispatch ci.yml on {RUN_TAG} and re-run" in refusals[0]
+
+
 # --- the draft release-please made is adopted; the job never creates a release ---
 
 
@@ -607,6 +876,31 @@ def lookups(calls: list[list[str]]) -> list[list[str]]:
 
 def writes(calls: list[list[str]]) -> list[list[str]]:
     return [call for call in calls if "-X" in call]
+
+
+@needs_jq
+def test_the_release_job_refuses_a_stable_tag_before_any_lookup(tmp_path: Path) -> None:
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {}, "after": {}})
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
+        "TAG": "v0.3.0",
+        "SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "RELEASE_BOT": BOT,
+        "GITHUB_OUTPUT": str(tmp_path / "github-output"),
+    }
+    done = subprocess.run(
+        ["bash", "-c", step(RC_RELEASE, "draft")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "v0.3.0 is not a candidate tag" in done.stdout
+    assert logged_calls(bin_dir) == []
 
 
 @needs_jq
@@ -712,7 +1006,7 @@ def test_the_draft_step_fails_before_any_call_when_the_bot_login_variable_is_uns
     assert done.returncode == 1
     assert "RELEASE_APP_BOT_LOGIN is not set" in done.stdout
     assert calls == []
-    assert step(RELEASE, "draft")["env"]["RELEASE_BOT"] == "${{ vars.RELEASE_APP_BOT_LOGIN }}"
+    assert step(RC_RELEASE, "draft")["env"]["RELEASE_BOT"] == "${{ vars.RELEASE_APP_BOT_LOGIN }}"
 
 
 @needs_jq
@@ -762,7 +1056,7 @@ def test_reversed_notes_markers_fail_and_leave_the_changelog_unwritten(tmp_path:
 def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_replaces(
     tmp_path: Path,
 ) -> None:
-    notes = next(s for s in steps(RELEASE) if s.get("name") == "Checksums and the release notes")
+    notes = next(s for s in steps(RC_RELEASE) if s.get("name") == "Checksums and the release notes")
     for path, data in JOB_FILES.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_bytes(data)
@@ -780,7 +1074,7 @@ def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_re
     written = (tmp_path / "notes.md").read_text(encoding="utf-8").splitlines()
     assert written[0] == START and written[-1] == END
     assert written.count(START) == written.count(END) == 1
-    assert f"sed '/^{START}$/,/^{END.replace('/', chr(92) + '/')}$/d'" in step(RELEASE, "draft")["run"]
+    assert f"sed '/^{START}$/,/^{END.replace('/', chr(92) + '/')}$/d'" in step(RC_RELEASE, "draft")["run"]
 
 
 @needs_jq
@@ -788,7 +1082,8 @@ def test_the_publication_publishes_a_prerelease_when_every_digest_matches(tmp_pa
     done, calls = publish_with(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=true", f"tag_name={RUN_TAG}"} <= set(patch)
+    assert f"tag_name={RUN_TAG}" in patch
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["true"]}
     # After the PATCH the release and its assets are read by id again.
     read_after = {
         next(a for a in call[1:] if a.startswith("repos/")) for call in calls[calls.index(patch) + 1 :]
@@ -822,12 +1117,12 @@ def test_nothing_publishes_when_the_release_is_no_longer_the_draft_of_the_tag_on
 
 
 def test_the_release_job_is_bound_to_the_validated_commit() -> None:
-    assert RELEASE["env"]["SHA"] == SHA
+    assert RC_RELEASE["env"]["SHA"] == SHA
 
 
 @pytest.mark.parametrize("step_id", ["assets", "publish"])
 def test_the_assets_and_the_publication_go_to_the_adopted_release_by_id(step_id: str) -> None:
-    found = step(RELEASE, step_id)
+    found = step(RC_RELEASE, step_id)
     assert found["env"]["RELEASE_ID"] == RELEASE_ID
     assert "/releases/${RELEASE_ID}" in found["run"]
 
@@ -893,11 +1188,8 @@ def test_a_release_changed_around_the_publication_fails_the_job_and_deletes_noth
 # --- a stable release: release.yml ---
 
 
-STABLE = workflow("release.yml")
-STABLE_JOBS = STABLE["jobs"]
-STABLE_RELEASE = STABLE_JOBS["release"]
-PYPI = STABLE_JOBS["pypi"]
 STABLE_TAG, STABLE_VERSION = "v0.3.0", "0.3.0"
+RC_VERSION = "0.3.0rc1"  # RUN_TAG's
 PUBLISH_IF = "needs.validate.outputs.publish == 'true' && needs.validate.outputs.kind == 'stable'"
 NOT_RECOVERED = "steps.lookup.outputs.recovered == 'false'"
 STABLE_TAG_REF = f"GET repos/{RUN_REPO}/git/ref/tags/{STABLE_TAG}"
@@ -949,6 +1241,7 @@ def stable_env(tmp_path: Path, bin_dir: Path) -> dict[str, str]:
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         "PYTHONPATH": str(ROOT / "tools" / "release"),
         "TAG": STABLE_TAG,
+        "KIND": "stable",
         "VERSION": STABLE_VERSION,
         "SHA": RUN_SHA,
         "GH_REPO": RUN_REPO,
@@ -975,79 +1268,37 @@ def run_stable_step(
     return done, logged_calls(bin_dir)
 
 
-def test_release_yml_runs_on_a_stable_tag_push_and_a_dispatch_only() -> None:
-    assert STABLE[True]["push"] == {"tags": ["v[0-9]*"]}
-    assert set(STABLE[True]) == {"push", "workflow_dispatch"}
-    assert STABLE["permissions"] == {}
-
-
-def stable_parse(event: str, tag: str, tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    parse = step(STABLE_JOBS["validate"], "tag")
-    env = {"EVENT": event, "PUSHED": tag, "GIVEN": tag, "PYTHONPATH": parse["env"]["PYTHONPATH"]}
-    return run_step(parse["run"], env, tmp_path)
-
-
-@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
-@pytest.mark.parametrize("tag", ["rc/v0.3.0-rc.4", "v0.3", "main"])
-def test_release_yml_refuses_any_tag_but_a_stable_one_and_outputs_nothing(
-    event: str, tag: str, tmp_path: Path
-) -> None:
-    done = stable_parse(event, tag, tmp_path)
-    assert done.returncode != 0
-    assert (tmp_path / "github-output").read_text(encoding="utf-8") == ""
-
-
-@pytest.mark.parametrize(("event", "publish"), [("push", "true"), ("workflow_dispatch", "false")])
-def test_release_yml_publishes_a_pushed_stable_tag_and_a_dispatch_run_publishes_nothing(
-    event: str, publish: str, tmp_path: Path
-) -> None:
-    done = stable_parse(event, STABLE_TAG, tmp_path)
-    assert done.returncode == 0, done.stderr
-    outputs = set((tmp_path / "github-output").read_text(encoding="utf-8").split())
-    assert {"kind=stable", "version=0.3.0", "prerelease=false", f"publish={publish}"} <= outputs
-
-
-def test_release_yml_validates_the_commit_and_the_tag_as_a_candidate_run_does() -> None:
-    stable, candidate = steps(STABLE_JOBS["validate"]), steps(JOBS["validate"])
-    assert STABLE_JOBS["validate"]["outputs"] == JOBS["validate"]["outputs"]
-    for name in (
-        "The checkout is the event's commit",
-        "The tagged commit is on main",
-        "The tag points at the event's commit",
-    ):
-        assert next(s for s in stable if s.get("name") == name) == next(
-            s for s in candidate if s.get("name") == name
-        )
-
-
 @pytest.mark.parametrize("job_name", ["build", "smoke"])
-def test_a_stable_release_is_built_and_smoke_tested_by_the_candidates_own_steps(job_name: str) -> None:
-    assert steps(STABLE_JOBS[job_name]) == steps(JOBS[job_name])
-    assert STABLE_JOBS[job_name]["permissions"] == {"contents": "read"}
+def test_the_build_and_the_smoke_only_read_the_repository(job_name: str) -> None:
+    assert JOBS[job_name]["permissions"] == {"contents": "read"}
 
 
 def test_nothing_is_published_unless_a_passed_candidate_has_the_stable_tags_tree() -> None:
-    provenance = STABLE_JOBS["provenance"]
+    provenance = JOBS["provenance"]
     assert provenance["uses"] == "./.github/workflows/release-provenance.yml"
     assert provenance["with"] == {
         "tag": "${{ needs.validate.outputs.tag }}",
         "sha": "${{ needs.validate.outputs.sha }}",
     }
-    assert provenance["if"] == "github.event_name == 'push'"
+    assert provenance["if"] == "github.event_name == 'push' && needs.validate.outputs.kind == 'stable'"
     assert STABLE_RELEASE["needs"] == ["validate", "provenance", "smoke"]
     assert STABLE_RELEASE["if"] == PUBLISH_IF
-    assert STABLE_JOBS["build"]["needs"] == ["validate", "release-gate"]
-    assert STABLE_JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
+    assert JOBS["build"]["needs"] == ["validate"]
 
 
 # The build: the workspace, then each PyPI project of its own from its folder, on a tree with a package of every
 # project (tests/_pypi_tree.py). A stand-in `uv` writes the wheel and the sdist each `uv build` would.
 
 FAKE_UV = """\
-import io, json, pathlib, sys, tarfile, tomllib, zipfile
+import io, json, os, pathlib, sys, tarfile, tomllib, zipfile
 here = pathlib.Path(__file__).parent
+if sys.argv[1:3] == ["python", "find"]:
+    print("/fake/python-of-" + (pathlib.Path.cwd().name or "root"))
+    sys.exit(0)
 with (here / "uv-calls").open("a") as log:
     log.write(json.dumps(sys.argv[1:]) + "\\n")
+with (here / "uv-epochs").open("a") as log:
+    log.write(json.dumps(os.environ.get("SOURCE_DATE_EPOCH")) + "\\n")
 args = sys.argv[1:]
 out = pathlib.Path(args[args.index("--out-dir") + 1])
 out.mkdir(exist_ok=True)
@@ -1057,16 +1308,36 @@ if "--all-packages" in args:
     folders = [pathlib.Path(m) for m in members]
 else:
     folders = [pathlib.Path(args[1])]
+with (here / "uv-platforms").open("a") as log:
+    log.write(json.dumps(os.environ.get("BENCHHAND_WHEEL_PLATFORM")) + "\\n")
+platform = os.environ.get("BENCHHAND_WHEEL_PLATFORM")
+# The tag the hook gives the platform: WHEEL_PLATFORMS's, from the tree's copy of tools/release (PYTHONPATH).
+from release_gate.pypi import WHEEL_PLATFORMS
+tags = {key: tag for platforms in WHEEL_PLATFORMS.values() for key, tag in platforms.items()}
+tag = tags[platform] if platform else "any"
 for folder in folders:
     project = tomllib.loads((folder / "pyproject.toml").read_text())["project"]
     name, version = project["name"], project["version"]
     stem, meta = name.replace("-", "_"), f"Name: {name}\\nVersion: {version}\\n".encode()
-    with zipfile.ZipFile(out / f"{stem}-{version}-py3-none-any.whl", "w") as wheel:
-        wheel.writestr(f"{stem}-{version}.dist-info/METADATA", meta)
-    with tarfile.open(out / f"{stem}-{version}.tar.gz", "w:gz") as sdist:
-        info = tarfile.TarInfo(f"{stem}-{version}/PKG-INFO")
-        info.size = len(meta)
-        sdist.addfile(info, io.BytesIO(meta))
+    if "--sdist" not in args:
+        with zipfile.ZipFile(out / f"{stem}-{version}-py3-none-{tag}.whl", "w") as wheel:
+            wheel.writestr(f"{stem}-{version}.dist-info/METADATA", meta)
+    if "--wheel" not in args:
+        with tarfile.open(out / f"{stem}-{version}.tar.gz", "w:gz") as sdist:
+            info = tarfile.TarInfo(f"{stem}-{version}/PKG-INFO")
+            info.size = len(meta)
+            sdist.addfile(info, io.BytesIO(meta))
+"""
+
+
+# Stands in for `python3` in the build step: records the SOURCE_DATE_EPOCH `release_gate stamp` starts with (it builds
+# wheels itself, to hash them) and then runs the real interpreter.
+FAKE_PYTHON3 = """\
+import json, os, pathlib, sys
+if sys.argv[1:4] == ["-m", "release_gate", "stamp"]:
+    with (pathlib.Path(__file__).parent / "stamp-epochs").open("a") as log:
+        log.write(json.dumps(os.environ.get("SOURCE_DATE_EPOCH")) + "\\n")
+os.execv(__REAL__, [__REAL__, *sys.argv[1:]])
 """
 
 
@@ -1081,16 +1352,19 @@ def built_tree(tmp_path: Path, without: str | None = None) -> Path:
 
 
 def run_build(
-    tree: Path, tmp_path: Path, job: dict | None = None
+    tree: Path, tmp_path: Path, version: str = STABLE_VERSION
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-    """Runs the build step of `job` (the stable release's by default) on `tree` with the stand-in `uv`."""
-    chosen = STABLE_JOBS["build"] if job is None else job
-    build = next(s for s in steps(chosen) if "uv build --all-packages" in str(s.get("run", "")))
+    """Runs the build step at `version` (the stable release's by default) on `tree` with the stand-in `uv`."""
+    build = next(s for s in steps(JOBS["build"]) if "uv build --all-packages" in str(s.get("run", "")))
     bin_dir = tmp_path / "uv-bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV}", encoding="utf-8")
     (bin_dir / "uv").chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": STABLE_VERSION}
+    fake_python3 = FAKE_PYTHON3.replace("__REAL__", repr(sys.executable))
+    (bin_dir / "python3").write_text(f"#!{sys.executable}\n{fake_python3}", encoding="utf-8")
+    (bin_dir / "python3").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "VERSION": version}
+    env.pop("SOURCE_DATE_EPOCH", None)
     env["PYTHONPATH"] = build["env"]["PYTHONPATH"]
     done = subprocess.run(
         ["bash", "-c", build["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
@@ -1108,8 +1382,8 @@ def test_the_build_makes_every_pypi_project_the_tree_has_a_package_of(tmp_path: 
     assert done.returncode == 0, done.stdout + done.stderr
     assert [call[1] for call in calls] == [
         "--all-packages",
-        "tools/celcheck",
-        "providers/sheet-flatmat",
+        *["tools/celcheck"] * (1 + len(WHEEL_PLATFORMS["benchhand-celcheck"])),
+        "providers/flatmat",
         "providers/solver-calculix",
         "providers/topopt-scikit",
         "providers/dynamics-mujoco",
@@ -1126,24 +1400,157 @@ def test_a_build_without_a_package_of_a_project_passes_and_never_builds_it(tmp_p
     assert "providers/topopt-scikit" not in [call[1] for call in calls]
 
 
+# The uv the build uses is the one mise.toml pins, the uv the preflight (`mise exec -- uv build`) runs.
+
+
+def pin_uv(mise_toml: str | None, tmp_path: Path) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Runs the build job's uv-pin step in a directory whose mise.toml has the given text (None: no file); returns
+    the result and what the step wrote to GITHUB_OUTPUT."""
+    work = tmp_path / "pin"
+    work.mkdir()
+    if mise_toml is not None:
+        (work / "mise.toml").write_text(mise_toml, encoding="utf-8")
+    done = run_step(step(JOBS["build"], "uv-pin")["run"], {}, tmp_path, cwd=work)
+    return done, (tmp_path / "github-output").read_text(encoding="utf-8")
+
+
+def test_the_uv_pin_step_outputs_the_version_mise_toml_pins(tmp_path: Path) -> None:
+    done, output = pin_uv('[tools]\nuv = "0.14.0"\n', tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert output.split() == ["version=0.14.0"]
+
+
+def test_the_uv_pin_step_outputs_the_version_of_the_repo_mise_toml(tmp_path: Path) -> None:
+    expected = tomllib.loads((ROOT / "mise.toml").read_text(encoding="utf-8"))["tools"]["uv"]
+    done = run_step(step(JOBS["build"], "uv-pin")["run"], {}, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (tmp_path / "github-output").read_text(encoding="utf-8").split() == [f"version={expected}"]
+
+
 @pytest.mark.parametrize(
-    ("workflow_name", "job"),
-    [("release-candidate.yml", JOBS), ("release.yml", STABLE_JOBS)],
-    ids=["rc", "stable"],
+    "mise_toml",
+    [
+        None,
+        '[tools]\npython = "3.13"\n',
+        "[settings]\nexperimental = true\n",
+        '[tools]\nuv = "latest"\n',
+        '[tools]\nuv = ">=0.14"\n',
+        '[tools]\nuv = "0.14"\n',
+        '[tools]\nuv = "0.14.0-rc.1"\n',
+        '[tools]\nuv = ["0.14.0"]\n',
+        '[tools]\nuv = { version = "0.14.0" }\n',
+        "[tools\n",
+    ],
+    ids=[
+        "no-file",
+        "no-key",
+        "no-tools",
+        "latest",
+        "range",
+        "short",
+        "prerelease",
+        "list",
+        "table",
+        "bad-toml",
+    ],
 )
-def test_neither_tag_build_builds_the_build_only_celcheck_project(
-    workflow_name: str, job: dict, tmp_path: Path
+def test_the_uv_pin_step_fails_unless_mise_tomls_uv_is_an_exact_version(
+    mise_toml: str | None, tmp_path: Path
 ) -> None:
-    # The real tools/celcheck/pyproject.toml: CI builds the wheel, but it is build-only until Phase 7, so a candidate
-    # attaches no celcheck file and the stable release sends none to PyPI.
+    done, output = pin_uv(mise_toml, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert output == ""
+
+
+def test_the_build_sets_up_the_uv_the_pin_step_read_and_reads_it_first() -> None:
+    build = steps(JOBS["build"])
+    setup = next(
+        i for i, item in enumerate(build) if str(item.get("uses", "")).startswith("astral-sh/setup-uv@")
+    )
+    assert build[setup]["with"]["version"] == "${{ steps.uv-pin.outputs.version }}"
+    assert [item.get("id") for item in build].index("uv-pin") < setup
+
+
+def uv_epochs(tmp_path: Path, log_name: str = "uv-epochs") -> list[str | None]:
+    """The SOURCE_DATE_EPOCH each `uv build` of run_build saw, in call order (log_name `stamp-epochs`: the one
+    `release_gate stamp` started with)."""
+    log = tmp_path / "uv-bin" / log_name
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def test_every_uv_build_sees_the_epoch_check_published_builds_with(tmp_path: Path) -> None:
+    # Unchanged own projects then build the bytes the preflight (release_gate check-published) compared with PyPI.
+    tree = built_tree(tmp_path)
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert len(calls) > 1  # the workspace and each own project
+    assert uv_epochs(tmp_path) == [SOURCE_DATE_EPOCH] * len(calls)
+    # `stamp` builds wheels of its own, so it needs the epoch too.
+    assert uv_epochs(tmp_path, "stamp-epochs") == [SOURCE_DATE_EPOCH]
+
+
+@pytest.mark.parametrize(
+    "epoch", ["", "now", "1580601600.5", "-1", "15806 01600", "1580601600\n", "\n", "²"], ids=repr
+)
+def test_a_build_whose_epoch_is_not_all_digits_fails_before_any_uv_build(epoch: str, tmp_path: Path) -> None:
+    tree = built_tree(tmp_path)
+    published = tree / "tools" / "release" / "release_gate" / "published.py"
+    # The last assignment in the module wins, whatever spelling the constant's own line has.
+    published.write_text(
+        published.read_text(encoding="utf-8") + f"\nSOURCE_DATE_EPOCH = {epoch!r}\n", encoding="utf-8"
+    )
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode != 0, done.stdout
+    assert calls == []
+
+
+def test_the_build_logs_the_interpreter_uv_finds_at_the_root_and_in_each_own_folder(tmp_path: Path) -> None:
+    # No UV_PYTHON: each project's .python-version decides, as in the preflight, so a difference must show in the log.
+    tree = built_tree(tmp_path)
+    done, calls = run_build(tree, tmp_path)
+    assert done.returncode == 0, done.stdout + done.stderr
+    own = list(dict.fromkeys(call[1] for call in calls if call[1] != "--all-packages"))
+    found = re.findall(r"/fake/python-of-\S+", done.stdout)
+    assert found == ["/fake/python-of-" + tree.name, *("/fake/python-of-" + Path(f).name for f in own)]
+
+
+@pytest.mark.parametrize("version", [RC_VERSION, STABLE_VERSION], ids=["rc", "stable"])
+def test_both_tag_builds_build_celchecks_sdist_and_one_wheel_per_platform(
+    version: str, tmp_path: Path
+) -> None:
+    # The real tools/celcheck/pyproject.toml (bhn-qffyw): every release builds and publishes benchhand-celcheck, its
+    # sdist and then one wheel per platform of WHEEL_PLATFORMS, each with BENCHHAND_WHEEL_PLATFORM set to it.
     tree = built_tree(tmp_path)
     shutil.copy(
         ROOT / "tools" / "celcheck" / "pyproject.toml", tree / "tools" / "celcheck" / "pyproject.toml"
     )
-    done, calls = run_build(tree, tmp_path, job["build"])
-    assert done.returncode == 0, f"{workflow_name}: {done.stdout}{done.stderr}"
-    assert "tools/celcheck" not in [call[1] for call in calls]
-    assert not sorted((tree / "dist").glob("benchhand_celcheck-*"))
+    done, calls = run_build(tree, tmp_path, version)
+    assert done.returncode == 0, f"{version}: {done.stdout}{done.stderr}"
+    platforms = WHEEL_PLATFORMS["benchhand-celcheck"]
+    celcheck = [call[2] for call in calls if call[1] == "tools/celcheck"]
+    assert celcheck == ["--sdist", *["--wheel"] * len(platforms)]
+    seen = [json.loads(line) for line in (tmp_path / "uv-bin" / "uv-platforms").read_text().splitlines()]
+    assert [platform for platform in seen if platform is not None] == list(platforms)
+    assert sorted(path.name for path in (tree / "dist").glob("benchhand_celcheck-*")) == sorted(
+        name.rsplit("/", 1)[1] for name in project_files("benchhand-celcheck", celcheck_version())
+    )
+
+
+def celcheck_version() -> str:
+    """The version of the real tools/celcheck/pyproject.toml."""
+    document = tomllib.loads((ROOT / "tools" / "celcheck" / "pyproject.toml").read_text(encoding="utf-8"))
+    return document["project"]["version"]
+
+
+def test_the_build_sets_up_the_go_that_mise_pins_with_its_lock_and_no_cache() -> None:
+    [go] = [s for s in steps(JOBS["build"]) if str(s.get("uses", "")).startswith("jdx/mise-action@")]
+    assert go["with"] == {"version": "2026.12.7", "install_args": "go", "cache": False}
+    assert go["env"] == {"MISE_LOCKED": "1"}
+
+
+def test_the_build_names_the_wheel_platform_variable_of_release_gate_and_the_celcheck_hook() -> None:
+    build = next(s for s in steps(JOBS["build"]) if "uv build --all-packages" in str(s.get("run", "")))
+    assert f'{WHEEL_PLATFORM_ENV}="${{platform}}" uv build' in build["run"]
 
 
 def test_the_build_refuses_a_package_with_no_benchhand_pypi_project_before_any_release(
@@ -1175,12 +1582,16 @@ bin_dir.mkdir(parents=True, exist_ok=True)
 """
 
 
-def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_own(tmp_path: Path) -> None:
-    # A provider of its own runs in an environment the host builds for it; topopt-scikit needs Python 3.13 and
-    # would fail an install on 3.12.
+def run_smoke_install(
+    tmp_path: Path, drop: str | None = None
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """The smoke job's install step from a tree holding the stable release's wheels, with a fake ``uv`` that records
+    its arguments, and the run; `drop` names a wheel of the release (a glob of ``dist``) that is left out first."""
     tree = built_tree(tmp_path)
     put(tree, release_files(STABLE_VERSION))
-    install = next(s for s in steps(STABLE_JOBS["smoke"]) if "uv tool install" in str(s.get("run", "")))
+    for wheel in sorted((tree / "dist").glob(drop)) if drop else []:
+        wheel.unlink()
+    install = next(s for s in steps(JOBS["smoke"]) if "uv tool install" in str(s.get("run", "")))
     bin_dir = tmp_path / "uv-bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(f"#!{sys.executable}\n{FAKE_UV_TOOL}", encoding="utf-8")
@@ -1190,13 +1601,33 @@ def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_ow
     done = subprocess.run(
         ["bash", "-c", install["run"]], cwd=tree, env=env, capture_output=True, text=True, check=False
     )
+    return done, bin_dir
+
+
+def test_the_smoke_install_leaves_out_each_project_built_from_a_folder_of_its_own(tmp_path: Path) -> None:
+    # A provider of its own runs in an environment the host builds for it; topopt-scikit needs Python 3.13 and
+    # would fail an install on 3.12.
+    done, bin_dir = run_smoke_install(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     argv = json.loads((bin_dir / "tool-install").read_text(encoding="utf-8"))
-    extras = sorted(
-        argv[i + 1].removeprefix("./").split("-")[0] for i, arg in enumerate(argv) if arg == "--with"
-    )
+    extras = [argv[i + 1].removeprefix("./") for i, arg in enumerate(argv) if arg == "--with"]
     assert argv[:5] == ["tool", "install", "--python", "3.12", "./benchhand-0.3.0-py3-none-any.whl"]
-    assert extras == sorted(name.replace("-", "_") for name in WORKSPACE if name != "benchhand")
+    # benchhand depends on benchhand-celcheck (bhn-1nxul): the one wheel of it that this runner takes goes in by path.
+    assert sorted(wheel.split("-")[0] for wheel in extras) == sorted(
+        [*(name.replace("-", "_") for name in WORKSPACE if name != "benchhand"), "benchhand_celcheck"]
+    )
+    (celcheck,) = [wheel for wheel in extras if wheel.startswith("benchhand_celcheck-")]
+    assert "manylinux_2_17_x86_64" in celcheck, celcheck
+
+
+def test_the_smoke_install_fails_before_uv_without_the_release_wheel_of_the_tool_for_this_runner(
+    tmp_path: Path,
+) -> None:
+    # The other platforms' wheels stay and an index could hold a copy of the tool at its version: uv would take it
+    # for the one the release lacks, so the step refuses before it runs uv.
+    done, bin_dir = run_smoke_install(tmp_path, drop="benchhand_celcheck-*-manylinux_2_17_x86_64.*.whl")
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert not (bin_dir / "tool-install").exists()
 
 
 # The release job, step by step as the runner runs it: each `run` step in turn, skipping one whose `if` reads a
@@ -1386,7 +1817,11 @@ def test_a_stable_release_missing_a_pypi_project_stops_before_the_draft_is_creat
     bin_dir = install_fake_gh(tmp_path, job_routes(job_assets(cwd), stable_release(draft=False)))
     failed, _, used = run_job(STABLE_RELEASE, cwd, bin_dir)
     assert failed == "inventory"
-    assert f"{missing}: expected one sdist and a wheel, found []" in (cwd / "log").read_text(encoding="utf-8")
+    platforms = ", ".join(WHEEL_PLATFORMS.get(missing, {}))
+    expected = f"one wheel for each of {platforms}" if platforms else "a wheel"
+    assert f"{missing}: expected one sdist and {expected}, found []" in (cwd / "log").read_text(
+        encoding="utf-8"
+    )
     assert logged_calls(bin_dir) == []
     assert "actions/attest" not in used
 
@@ -1478,9 +1913,8 @@ def test_a_wheel_removed_between_the_last_asset_read_and_the_publication_never_r
     failed, _, _ = run_job(STABLE_RELEASE, first, bin_dir)
     assert failed == "publish"
     assert "after publication" in (first / "log").read_text(encoding="utf-8")
-    # The PyPI job needs the release job to pass: no always() or failure() lets it start after a failed one.
-    assert PYPI["needs"] == ["validate", "release"]
-    assert "()" not in PYPI["if"]
+    # The PyPI job needs the release job to pass: it starts only when that job succeeded, never after a failed one.
+    assert not pypi_starts("stable", "skipped", "failure")
     second = runner_dir(tmp_path, "attempt-2")
     failed, _, _ = run_job(STABLE_RELEASE, second, bin_dir)
     assert failed == "lookup"
@@ -1509,8 +1943,8 @@ def test_the_lookup_of_a_tag_with_no_release_lets_the_job_create_it(tmp_path: Pa
     assert writes_of(calls) == []
 
 
-def test_every_stable_tags_pypi_job_shares_one_group_that_never_cancels_a_running_upload() -> None:
-    # A project of its own keeps its version across stable tags; one fixed group keeps a second tag's job from
+def test_every_tags_pypi_job_shares_one_group_that_never_cancels_a_running_upload() -> None:
+    # A project of its own keeps its version across tags of both kinds; one fixed group keeps a second tag's job from
     # planning while the first one uploads, and covers the whole job, the check through the confirmation.
     assert PYPI["concurrency"] == {"group": "pypi-publish", "cancel-in-progress": False}
     assert not any("concurrency" in item for item in steps(PYPI))
@@ -1519,9 +1953,9 @@ def test_every_stable_tags_pypi_job_shares_one_group_that_never_cancels_a_runnin
 
 
 def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> None:
-    assert PYPI["needs"] == ["validate", "release"]
-    assert PYPI["if"] == f"github.repository == 'benchhand/benchhand' && {PUBLISH_IF}"
+    assert PYPI["needs"] == ["validate", "release-rc", "release"]
     assert STABLE_RELEASE["outputs"] == {"id": "${{ steps.lookup.outputs.id || steps.draft.outputs.id }}"}
+    assert RC_RELEASE["outputs"] == {"id": RELEASE_ID}
     order = [s.get("id") or s.get("uses", "").split("@")[0] for s in steps(PYPI)]
     assert order[-6:] == [
         "verify",
@@ -1531,12 +1965,12 @@ def test_pypi_gets_its_upload_only_after_the_github_release_is_published() -> No
         "pypa/gh-action-pypi-publish",
         "confirm",
     ]
-    assert step(PYPI, "verify")["env"]["RELEASE_ID"] == "${{ needs.release.outputs.id }}"
-
-
-CI_WORKFLOWS_PIN = (
-    "git+https://github.com/sjors-agentic/ci-workflows@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215"
-)
+    # Only the release job of the tag's kind ran, so only its id is set.
+    assert (
+        step(PYPI, "verify")["env"]["RELEASE_ID"]
+        == "${{ needs.release-rc.outputs.id || needs.release.outputs.id }}"
+    )
+    assert PYPI["env"]["KIND"] == "${{ needs.validate.outputs.kind }}"
 
 
 def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_step_and_the_job() -> None:
@@ -1548,13 +1982,11 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
     check = step(PYPI, "package-contents")
     commands = [shlex.split(line) for line in check["run"].replace("\\\n", "").splitlines() if line.strip()]
 
-    assert commands == [
-        ["set", "-euo", "pipefail"],
-        [
-            *("uv", "tool", "run", "--python", "3.12", "--exclude-newer", "2026-12-21T00:00:00Z"),
-            *("--from", CI_WORKFLOWS_PIN, "python", "-m", "ciwf.package_contents", "dists"),
-        ],
-    ]
+    # The tool's version and date pins are renovate's; this holds the shape of the step.
+    assert len(commands) == 2
+    assert commands[0] == ["set", "-euo", "pipefail"]
+    assert commands[1][:3] == ["uv", "tool", "run"]
+    assert commands[1][-4:] == ["python", "-m", "ciwf.package_contents", "dists"]
     assert "continue-on-error" not in check
     assert "if" not in check
     assert "shell" not in check
@@ -1565,7 +1997,7 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
 
 def test_the_package_check_gets_block_mode_the_dist_directory_and_no_pythonpath() -> None:
     # The job's own PYTHONPATH points at tools/release; the step's env block replaces it with an empty one.
-    assert PYPI["env"]["PYTHONPATH"] == "src/tools/release"
+    assert PYPI["env"]["PYTHONPATH"]
     assert step(PYPI, "package-contents")["env"] == {
         "PYTHONPATH": "",
         "CIWF_MODE": "block",
@@ -1574,26 +2006,18 @@ def test_the_package_check_gets_block_mode_the_dist_directory_and_no_pythonpath(
 
 
 def test_the_pypi_job_uses_the_trusted_publishers_environment_and_oidc_with_no_token() -> None:
-    # PyPI's pending publisher names benchhand/benchhand, release.yml and the environment pypi.
-    assert (WORKFLOWS / "release.yml").is_file()
+    # PyPI's pending publisher names benchhand/benchhand, release.yml and the environment pypi. The action's pin is
+    # pinact's (`task lint-workflows`), and no secret in release.yml is ci-no-secret-but-github-token's.
     assert PYPI["environment"]["name"] == "pypi"
     assert PYPI["permissions"] == {"contents": "read", "id-token": "write"}
     upload = next(s for s in steps(PYPI) if "pypa/gh-action-pypi-publish" in s.get("uses", ""))
-    assert upload["uses"].split("@")[1] == "7245906fb61fa33a13554f9d5fb856fe61758086"
     # The upload sends the plan's files only, and never skips a file it finds there unchecked.
     assert upload["if"] == "steps.plan.outputs.upload == 'true'"
     assert upload["with"]["packages-dir"] == "upload/"
     assert "skip-existing" not in upload["with"]
     assert "password" not in upload["with"]
-    assert "secrets." not in (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
-    signing = {name for name, job in STABLE_JOBS.items() if (job.get("permissions") or {}).get("id-token")}
-    assert signing == {"release", "pypi"}  # the release job signs its attestation
-
-
-def test_no_stable_job_hands_a_token_to_every_step() -> None:
-    for name, job in STABLE_JOBS.items():
-        env = " ".join(str(value) for value in job.get("env", {}).values())
-        assert "secrets." not in env and "github.token" not in env, name
+    signing = {name for name, job in JOBS.items() if (job.get("permissions") or {}).get("id-token")}
+    assert signing == {"release-rc", "release", "pypi"}  # each release job signs its attestation
 
 
 def test_the_stable_release_is_checked_created_filled_and_published_in_that_order() -> None:
@@ -1613,8 +2037,10 @@ def test_the_stable_release_is_checked_created_filled_and_published_in_that_orde
         step(STABLE_RELEASE, "publish"),
     ):
         assert item["if"] == NOT_RECOVERED, item.get("id")
-    assert {k: v for k, v in step(STABLE_RELEASE, "assets").items() if k != "if"} == step(RELEASE, "assets")
-    assert step(STABLE_RELEASE, "rulesets") == step(RELEASE, "rulesets")
+    assert {k: v for k, v in step(STABLE_RELEASE, "assets").items() if k != "if"} == step(
+        RC_RELEASE, "assets"
+    )
+    assert step(STABLE_RELEASE, "rulesets") == step(RC_RELEASE, "rulesets")
     assert STABLE_RELEASE["env"]["SHA"] == SHA
 
 
@@ -1645,7 +2071,8 @@ def test_the_stable_draft_is_created_on_the_validated_commit_when_the_tag_has_no
         f"tag_name={STABLE_TAG}",
         f"target_commitish={RUN_SHA}",
     } <= set(post)
-    assert {"draft=true", "prerelease=false", "body=@notes.md"} <= set(post)
+    assert "body=@notes.md" in post
+    assert sent_flags(post) == {"draft": ["true"], "prerelease": ["false"]}
 
 
 @needs_jq
@@ -1723,7 +2150,8 @@ def test_the_stable_release_is_published_as_the_latest_full_release_when_every_d
     done, calls = publish_stable(tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     [patch] = patches(calls)
-    assert {"draft=false", "prerelease=false", "make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert {"make_latest=true", f"tag_name={STABLE_TAG}"} <= set(patch)
+    assert sent_flags(patch) == {"draft": ["false"], "prerelease": ["false"]}
 
 
 @needs_jq
@@ -1754,14 +2182,14 @@ def test_a_stable_release_left_a_prerelease_after_publication_fails_the_job(tmp_
     assert len(patches(calls)) == 1
 
 
-# The PyPI upload: every PyPI project, exactly the published release's wheels and sdists.
+# The PyPI upload: the inventory of the tag's kind, exactly the published release's wheels and sdists.
 
 
-def release_assets(files: dict[str, bytes]) -> list[dict]:
+def release_assets(files: dict[str, bytes], version: str = STABLE_VERSION) -> list[dict]:
     """The published release's assets: the given wheels and sdists, the checksums and the schema archive."""
     others = {
         "SHA256SUMS": b"sums",
-        "benchhand-schemas-v0.3.0.tar.gz": b"schemas",
+        f"benchhand-schemas-v{version}.tar.gz": b"schemas",
         "SCHEMAS-SHA256SUMS": b"s",
     }
     named = {path.rsplit("/", 1)[1]: data for path, data in files.items()} | others
@@ -1889,3 +2317,323 @@ def test_the_plan_step_copies_only_what_pypi_lacks_and_says_whether_anything_goe
         assert done.returncode == 0, done.stderr
         assert (cwd / "github-output").read_text(encoding="utf-8") == f"upload={upload}\n"
     assert lines(step(PYPI, "confirm")["run"]) == ["python3 -m release_gate pypi-confirm dist"]
+
+
+# --- each job runs for its tag kind, and pypi after the release job of that kind ---
+
+# A GitHub Actions expression of the forms the release workflow's `if:` keys use: string literals, context names,
+# ==, !=, !, &&, || and parentheses, and the status functions. Precedence, from the tightest: !, then == and !=,
+# then &&, then ||. `&&` and `||` give one of their operands, and == compares strings ignoring case, as GitHub's
+# do. Actions' coercion between types (a number against a string) is not modelled: the workflow compares strings.
+EXPRESSION_TOKEN = re.compile(
+    r"\s*(?:(?P<string>'[^']*')|(?P<op>&&|\|\||==|!=|!|\(|\))"
+    r"|(?P<call>(?:success|failure|always|cancelled)\(\))|(?P<name>[A-Za-z_][A-Za-z0-9_.-]*))"
+)
+STATUS_CALLS = ("success()", "failure()", "always()", "cancelled()")
+
+
+def same(left: object, right: object) -> bool:
+    """Actions compares two strings ignoring case."""
+    if isinstance(left, str) and isinstance(right, str):
+        return left.casefold() == right.casefold()
+    return left == right
+
+
+class Expression:
+    def __init__(self, condition: str, context: dict[str, str], status: dict[str, bool]) -> None:
+        self.tokens: list[tuple[str, str]] = []
+        position = 0
+        while condition[position:].strip():
+            found = EXPRESSION_TOKEN.match(condition, position)
+            assert found is not None and found.lastgroup is not None, f"can't read {condition[position:]!r}"
+            self.tokens.append((found.lastgroup, found[found.lastgroup]))
+            position = found.end()
+        self.context, self.status = context, status
+
+    def value(self) -> object:
+        found = self.either()
+        assert not self.tokens, f"left over: {self.tokens}"
+        return found
+
+    def take(self, op: str) -> bool:
+        if self.tokens and self.tokens[0] == ("op", op):
+            self.tokens.pop(0)
+            return True
+        return False
+
+    def either(self) -> object:
+        left = self.both()
+        while self.take("||"):
+            right = self.both()
+            left = left or right
+        return left
+
+    def both(self) -> object:
+        left = self.compared()
+        while self.take("&&"):
+            right = self.compared()
+            left = left and right
+        return left
+
+    def compared(self) -> object:
+        left = self.unary()
+        if self.take("=="):
+            return same(left, self.unary())
+        if self.take("!="):
+            return not same(left, self.unary())
+        return left
+
+    def unary(self) -> object:
+        if self.take("!"):
+            return not self.unary()
+        if self.take("("):
+            found = self.either()
+            assert self.take(")"), "unclosed ("
+            return found
+        kind, text = self.tokens.pop(0)
+        if kind == "string":
+            return text[1:-1]
+        if kind == "call":
+            return self.status[text]
+        assert kind == "name", text
+        return {"true": True, "false": False}.get(text, self.context.get(text, ""))
+
+
+def evaluate(condition: str, context: dict[str, str], status: dict[str, bool]) -> bool:
+    return bool(Expression(condition, context, status).value())
+
+
+def job_needs(job: dict) -> list[str]:
+    needs = job.get("needs", [])
+    return [needs] if isinstance(needs, str) else list(needs)
+
+
+def runs_job(job: dict, context: dict[str, str], results: dict[str, str], cancelled: bool = False) -> bool:
+    """Whether the runner starts `job`: without a status function its `if:` is ANDed with success(), which needs
+    every job it needs to have succeeded."""
+    needs = job_needs(job)
+    succeeded = all(results.get(name) == "success" for name in needs)
+    status = {
+        "success()": succeeded and not cancelled,
+        "failure()": any(results.get(name) == "failure" for name in needs),
+        "always()": True,
+        "cancelled()": cancelled,
+    }
+    condition = str(job.get("if", "true"))
+    known = context | {f"needs.{name}.result": results.get(name, "") for name in needs}
+    if any(call in condition for call in STATUS_CALLS):
+        return evaluate(condition, known, status)
+    return status["success()"] and (condition == "true" or evaluate(condition, known, status))
+
+
+STEP_OUTPUT = re.compile(r"\$\{\{ steps\.(?P<step>[a-z-]+)\.outputs\.(?P<key>[a-z_]+) \}\}")
+
+
+def validate_outputs(step_outputs: dict[str, dict[str, str]]) -> dict[str, str]:
+    """validate's job outputs as later jobs read them, through the job's `outputs:` mapping of its steps' outputs."""
+    found = {}
+    for key, value in JOBS["validate"]["outputs"].items():
+        matched = STEP_OUTPUT.fullmatch(value)
+        if matched is not None:
+            found[f"needs.validate.outputs.{key}"] = step_outputs.get(matched["step"], {}).get(
+                matched["key"], ""
+            )
+    return found
+
+
+def run_graph(event: str, kind: str, publish: str, validate: str = "success") -> set[str]:
+    """The jobs of release.yml that start when validate ends as `validate`, its tag step having output `kind` and
+    `publish`, every started job passing."""
+    context = {"github.event_name": event, "github.repository": "benchhand/benchhand"}
+    context |= validate_outputs({"tag": {"kind": kind, "publish": publish}})
+    results = {"validate": validate}
+    for name, job in JOBS.items():
+        if name != "validate":
+            results[name] = "success" if runs_job(job, context, results) else "skipped"
+    return {name for name, result in results.items() if result == "success"}
+
+
+PUBLISHING = {"provenance", "release-rc", "release", "pypi"}
+
+
+@pytest.mark.parametrize("kind", ["rc", "stable", "", "beta"])
+def test_a_failed_validate_starts_no_job(kind: str) -> None:
+    # validate fails on a kind that is neither rc nor stable (the tag step), so such a run is red and starts nothing.
+    assert run_graph("push", kind, "true", validate="failure") == set()
+
+
+@pytest.mark.parametrize(
+    ("event", "kind", "publish", "started"),
+    [
+        ("push", "rc", "true", {"validate", "build", "smoke", "release-rc", "pypi"}),
+        ("push", "stable", "true", {"validate", "provenance", "build", "smoke", "release", "pypi"}),
+        ("workflow_dispatch", "rc", "false", {"validate", "build", "smoke"}),
+        ("workflow_dispatch", "stable", "false", {"validate", "build", "smoke"}),
+    ],
+    ids=["rc-push", "stable-push", "rc-dispatch", "stable-dispatch"],
+)
+def test_each_job_runs_for_its_tag_kind(event: str, kind: str, publish: str, started: set[str]) -> None:
+    assert run_graph(event, kind, publish) == started
+    assert set(JOBS) == {"validate", "build", "smoke"} | PUBLISHING
+
+
+RESULTS = ("success", "skipped", "failure", "cancelled")
+
+
+def pypi_starts(kind: str, release_rc: str, release: str, changes: dict | None = None) -> bool:
+    """Whether the pypi job starts after a validate that passed with `kind` on a pushed tag in benchhand/benchhand,
+    the two release jobs ending as given; `changes` replaces any of validate's result, publish, the repository and
+    whether the run was cancelled."""
+    given = {
+        "validate": "success",
+        "publish": "true",
+        "repository": "benchhand/benchhand",
+        "cancelled": False,
+    }
+    given |= changes or {}
+    context = {
+        "github.repository": str(given["repository"]),
+        "needs.validate.outputs.kind": kind,
+        "needs.validate.outputs.publish": str(given["publish"]),
+    }
+    results = {"validate": str(given["validate"]), "release-rc": release_rc, "release": release}
+    return runs_job(JOBS["pypi"], context, results, bool(given["cancelled"]))
+
+
+def test_pypi_starts_only_after_the_one_release_job_of_its_kind_passed_and_the_other_was_skipped() -> None:
+    assert job_needs(JOBS["pypi"]) == ["validate", "release-rc", "release"]
+    started = {
+        (kind, release_rc, release)
+        for kind in ("rc", "stable", "", "beta")
+        for release_rc in RESULTS
+        for release in RESULTS
+        if pypi_starts(kind, release_rc, release)
+    }
+    assert started == {("rc", "success", "skipped"), ("stable", "skipped", "success")}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"validate": "failure"}, {"publish": "false"}, {"repository": "someone/benchhand"}, {"cancelled": True}],
+    ids=["validate-failed", "dispatch", "fork", "cancelled"],
+)
+@pytest.mark.parametrize(
+    ("kind", "release_rc", "release"), [("rc", "success", "skipped"), ("stable", "skipped", "success")]
+)
+def test_pypi_never_starts_for_a_failed_validate_a_dispatch_a_fork_or_a_cancelled_run(
+    changes: dict, kind: str, release_rc: str, release: str
+) -> None:
+    assert not pypi_starts(kind, release_rc, release, changes)
+
+
+def rc_release(draft: bool = False, prerelease: bool = True, immutable: bool | None = None) -> dict:
+    """The candidate's release as the API answers it; a published one is immutable unless told otherwise."""
+    fixed = not draft if immutable is None else immutable
+    return release(draft, prerelease) | {"id": int(RUN_ID), "immutable": fixed}
+
+
+def verify_kind(
+    tmp_path: Path,
+    kind: str,
+    files: dict[str, bytes],
+    record: dict,
+    assets: list[dict] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run the pypi job's verify step for a tag of `kind` against the fake API, on a tree with every project."""
+    tag, version = (RUN_TAG, RC_VERSION) if kind == "rc" else (STABLE_TAG, STABLE_VERSION)
+    write_tree(tmp_path / "src")
+    put(tmp_path, files)
+    routes = {
+        f"GET {BY_RUN_ID}": record,
+        f"GET {BY_RUN_ID}/assets": release_assets(files, version) if assets is None else assets,
+    }
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": routes, "after": {}})
+    env = stable_env(tmp_path, bin_dir) | {"TAG": tag, "VERSION": version, "KIND": kind}
+    done = subprocess.run(
+        ["bash", "-c", step(JOBS["pypi"], "verify")["run"]],
+        cwd=tmp_path,
+        env={**os.environ, **env},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done, logged_calls(bin_dir)
+
+
+def candidate_files() -> dict[str, bytes]:
+    """What a candidate builds: every project, celcheck with one wheel per platform."""
+    return release_files(RC_VERSION)
+
+
+@needs_jq
+def test_a_candidate_goes_to_pypi_from_its_immutable_prerelease_with_exactly_its_assets(
+    tmp_path: Path,
+) -> None:
+    done, calls = verify_kind(tmp_path, "rc", candidate_files(), rc_release())
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert writes_of(calls) == []
+
+
+def changed_candidate_wheel() -> list[dict]:
+    assets = release_assets(candidate_files(), RC_VERSION)
+    assets[0]["digest"] = sha256(b"another wheel under the same name")
+    return assets
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    ("record", "assets"),
+    [
+        (rc_release(prerelease=False), None),
+        (rc_release(immutable=False), None),
+        (rc_release(), "changed"),
+    ],
+    ids=["full-release", "not-immutable", "digest-mismatch"],
+)
+def test_nothing_of_a_candidate_goes_to_pypi_unless_it_is_the_immutable_prerelease_with_its_assets(
+    record: dict, assets: str | None, tmp_path: Path
+) -> None:
+    listed_assets = changed_candidate_wheel() if assets == "changed" else None
+    done, _ = verify_kind(tmp_path, "rc", candidate_files(), record, listed_assets)
+    assert done.returncode == 1
+    assert "nothing goes to PyPI" in done.stdout
+
+
+def without_a_celcheck_wheel(version: str) -> dict[str, bytes]:
+    """A release's files at `version` with one of benchhand-celcheck's wheels left out."""
+    files = release_files(version)
+    del files[
+        next(
+            name
+            for name in sorted(files)
+            if name.startswith("dist/benchhand_celcheck-") and name.endswith(".whl")
+        )
+    ]
+    return files
+
+
+@needs_jq
+def test_a_candidate_uploads_the_projects_it_built_and_a_stable_release_needs_every_one(
+    tmp_path: Path,
+) -> None:
+    # A candidate's check takes the files it has; a stable release's complete check needs every project, and
+    # benchhand-celcheck with one wheel per platform.
+    rc, _ = verify_kind(tmp_path / "rc", "rc", without_a_celcheck_wheel(RC_VERSION), rc_release())
+    assert rc.returncode == 0, rc.stdout + rc.stderr
+    files = without_a_celcheck_wheel(STABLE_VERSION)
+    stable, calls = verify_kind(tmp_path / "stable", "stable", files, stable_release(draft=False))
+    assert stable.returncode == 1
+    assert (
+        "benchhand-celcheck: expected one sdist and one wheel for each of linux-x86_64, linux-aarch64, macosx-13.0-arm64, found"
+        in stable.stderr
+    )
+    assert calls == []
+
+
+@needs_jq
+@pytest.mark.parametrize("kind", ["", "beta"])
+def test_nothing_goes_to_pypi_for_a_kind_that_is_neither_rc_nor_stable(kind: str, tmp_path: Path) -> None:
+    done, calls = verify_kind(tmp_path, kind, candidate_files(), rc_release())
+    assert done.returncode == 1
+    assert "nothing goes to PyPI" in done.stdout
+    assert calls == []

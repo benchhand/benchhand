@@ -420,3 +420,11 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     assert report["unregistered"] == ["migrate.undo_skipped"]
     assert report["computed"] == ["emitter.py:4"]
     assert report["codes"] == codes.CODES
+
+
+def test_decision_approval_missing_covers_a_stated_and_a_requested_status() -> None:
+    """bhn-ygz0f: the old gate flow, which also raised it for a gate decision, is gone. bhn-1frvd: a write that
+    requests accepted or rejected is refused with it too, before any file is read."""
+    assert codes.CODES["decision.approval_missing"] == (
+        "a decision states, or a write requests, accepted or rejected without the required user approval"
+    )

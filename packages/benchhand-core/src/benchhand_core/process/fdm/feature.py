@@ -14,13 +14,17 @@ from __future__ import annotations
 import math
 from fractions import Fraction
 
+from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
     CheckResultBasis,
+    CheckResultLimit,
+    CheckResultMeasured,
     CheckResultStatus,
 )
 from benchhand_contracts.models.process.fdm_schema import FdmMachine
 
+from benchhand_core.checks.limits import at_least
 from benchhand_core.checks.mass import LIMIT_MISSING, MEASUREMENT_MISSING
 from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.inputs import Inputs
@@ -43,6 +47,8 @@ NOZZLE_LAYER = "fdm.nozzle_layer"
 WALL_SAMPLED = "wall.sampled"
 WALL_INDETERMINATE = "wall.indeterminate"
 HINT_MISSING = "hint.missing"
+# The quantity fdm.min_feature measures: the thinnest sampled wall.
+WALL_THICKNESS = "wall_thickness"
 
 _MACHINE = CheckResultBasis.machine
 _GENERIC = CheckResultBasis.generic
@@ -86,19 +92,22 @@ def _below(figure_mm: float, limit: Limit | None) -> bool | Unknown:
     return found if isinstance(found, Unknown) else found is Ordering.less
 
 
-def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> Step | None:
-    """The fail or warn a sampled wall of ``wall_mm`` earns, else None."""
+def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> tuple[Step | None, Limit | None]:
+    """The fail or warn a sampled wall of ``wall_mm`` earns, else None, with the limit the wall was judged by: the
+    one it is under, else the last it was compared with and cleared, None when it was compared with none."""
+    cleared: Limit | None = None
     for limit, status, word in (
         (fail, CheckResultStatus.fail, "under"),
         (warn, CheckResultStatus.warn, "under"),
     ):
         under = _below(wall_mm, limit)
         if isinstance(under, Unknown):
-            return unknown_of(under, "the wall can't be judged")
+            return unknown_of(under, "the wall can't be judged"), cleared
         if under and limit is not None:
             message = f"a sampled wall of {wall_mm:g} mm is {word} the {limit.quantity.value:g} mm limit"
-            return Step(status, message, limit.basis)
-    return None
+            return Step(status, message, limit.basis), limit
+        cleared = limit
+    return None, cleared
 
 
 def _lowest(wall: measured.Wall) -> str:
@@ -154,16 +163,34 @@ def _skin_step(i: Inputs, skins: tuple[measured.Skin, ...]) -> Step | None:
     return Step(CheckResultStatus.fail, f"{message}, against the {required} layers a skin needs", basis)
 
 
-def _wall_step(i: Inputs, wall: measured.Wall) -> Step:
+def _wall_step(i: Inputs, wall: measured.Wall) -> tuple[Step, Limit | None]:
     """The step of the sampled walls over every ray, a skin's own too: the limit missing; a fail or warn for the
-    shortest ray; otherwise unknown, never pass."""
+    shortest ray; otherwise unknown, never pass. With it, the limit the shortest ray was judged by, if any."""
     fail, warn = _wall_limits(i)
     if fail is None:
-        return unknown(f"no machine nozzle or calibration gives {i.part.pn} a wall limit", LIMIT_MISSING)
-    step = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else None
+        return unknown(
+            f"no machine nozzle or calibration gives {i.part.pn} a wall limit", LIMIT_MISSING
+        ), None
+    step, limit = _thin(wall.min_mm, fail, warn) if wall.min_mm is not None else (None, None)
     if step is None:
         step = unknown(f"no sampled wall is thin, but sampling bounds nothing: {_lowest(wall)}", WALL_SAMPLED)
-    return step
+    return step, limit
+
+
+def _judged(
+    wall: measured.Wall, limit: Limit | None
+) -> tuple[CheckResultMeasured, CheckResultLimit | None] | None:
+    """The sampled minimum as ``measured``, with the wall limit it was judged by, typed; None with no ray hit."""
+    if wall.min_mm is None:
+        return None
+    figure = CheckResultMeasured(quantity=WALL_THICKNESS, value=wall.min_mm, unit=Units.mm)
+    bound = limit.quantity.value if limit is not None else None
+    typed = (
+        at_least(WALL_THICKNESS, bound, Units(limit.quantity.units.value))
+        if limit and bound is not None
+        else None
+    )
+    return figure, typed
 
 
 def min_feature(i: Inputs) -> CheckResult:
@@ -191,7 +218,9 @@ def min_feature(i: Inputs) -> CheckResult:
     if wall.skins:
         report["skins"] = {"count": len(wall.skins), "thinnest_mm": wall.skins[0].thickness_mm}
     skin = _skin_step(i, wall.skins)
-    return finish(pn, MIN_FEATURE, ([skin] if skin is not None else []) + [_wall_step(i, wall)], report)
+    step, limit = _wall_step(i, wall)
+    steps = ([skin] if skin is not None else []) + [step]
+    return finish(pn, MIN_FEATURE, steps, report, _judged(wall, limit))
 
 
 def _layer_end(machine: FdmMachine, name: str, nozzle: float | None) -> Limit | None:

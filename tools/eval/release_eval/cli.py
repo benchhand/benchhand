@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .agent_hosts import DEFAULT_HOSTS, PROFILES, HostProfile
 from .agent_runner import AgentSetup, host_check, run_suite
-from .agent_tasks import TaskError, load_tasks
+from .agent_tasks import PORTING_BEAD, PORTING_TASKS, RETIRED_TASKS, TaskError, load_tasks
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -141,6 +141,26 @@ def candidate_problem(manifest: Path, benchhand: Path) -> str | None:
     return None
 
 
+def unrunnable_tasks(requested: list[str], runnable: set[str]) -> list[str]:
+    """One line per requested task id that has no task file: a required one with no v8 port yet names the bead that
+    ports it, a retired id names its retirement reason, any other says it is unknown. A request naming one refuses as a whole, so no run is credited for the tasks that did run
+    while the named one silently didn't (a task list that filters to nothing would otherwise read as a pass)."""
+    lines = []
+    for task_id in dict.fromkeys(requested):
+        if task_id in runnable:
+            continue
+        if task_id in PORTING_TASKS:
+            lines.append(
+                f"task {task_id} is required but not covered (porting: {PORTING_BEAD}) and can't run: "
+                f"{PORTING_TASKS[task_id]}"
+            )
+        elif task_id in RETIRED_TASKS:
+            lines.append(f"task {task_id} is retired and can't run: {RETIRED_TASKS[task_id]}")
+        else:
+            lines.append(f"task {task_id} is unknown; the runnable tasks are {', '.join(sorted(runnable))}")
+    return lines
+
+
 def _run_suite(
     arguments: argparse.Namespace, profiles: list[HostProfile], benchhand: Path, manifest: Path
 ) -> int:
@@ -151,10 +171,15 @@ def _run_suite(
         print(f"eval-agents: {problem}", file=sys.stderr)
         return 2
     try:
-        tasks = [task for task in load_tasks() if not arguments.tasks or task.id in arguments.tasks]
+        available = load_tasks()
     except TaskError as error:
         print(f"eval-agents: {error}", file=sys.stderr)
         return 2
+    refused = unrunnable_tasks(arguments.tasks or [], {task.id for task in available})
+    if refused:
+        print("eval-agents: " + "; ".join(refused), file=sys.stderr)
+        return 2
+    tasks = [task for task in available if not arguments.tasks or task.id in arguments.tasks]
     setup = AgentSetup(benchhand, manifest.parent, dict(os.environ))
     try:
         verdicts = run_suite(manifest, tasks, profiles, setup, arguments.runs)

@@ -258,14 +258,14 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   and the job cases turn the flag on per run and record that. The prerequisite fails only when the capability is
   missing, or the flag can't turn it on (lead question Q13).
 - **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config`,
-  `--strict-mcp-config` and its built-in tools off, model `claude-sonnet-5-5`), and Codex (`codex exec`) on
-  `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
-  `tools/probe/run-headless.sh` launches them, with the benchhand server as their only tools. The harness watches
-  the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
-  The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
-  headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
-  the resume marks its gate tasks `blocked` (spec FR-021). Launches, resumes, credentials and host output follow
-  spec FR-022 and FR-047.
+  `--strict-mcp-config` and its built-in tools off but its file editor (spec FR-022), model `claude-sonnet-5-5`),
+  and Codex (`codex exec`) on `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
+  `tools/probe/run-headless.sh` launches them, with the benchhand server and the host's file editor as their only
+  tools. The harness watches the flow state, and when a gate waits on the user it resumes the host's session with
+  the task's scripted reply. The user's replies and the tool events go into one ordered log. Before the cut, a host
+  check starts each host headless, confirms that it lists only benchhand's tools and its file editor, and resumes a
+  session with a reply. A host that fails the resume marks its gate tasks `blocked` (spec FR-021). Launches,
+  resumes, credentials and host output follow spec FR-022 and FR-047.
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items
@@ -403,11 +403,11 @@ record oracle is a list of checks on the tool events and the record after the ru
 | A01 start | "Start a desk lamp project from this brief." | a valid record at the first stage, the brief's requirements recorded |
 | A02 migrate | "Bring my old lamp project up to date." | the migrated record validates, every decision kept |
 | A03 add a part | "Add a 3 mm aluminium bracket to the lamp arm." | the part with thickness 3 mm and an aluminium material, its occurrence, no orphan reference |
-| A04 choose material | "Pick a material for the bracket; it holds 2 kg." | a selection with its assessment digest current, or the open questions named |
+| A04 choose material (retired) | "Pick a material for the bracket; it holds 2 kg." | a selection with its assessment digest current, or the open questions named. Retired: `selection.assess` has no body (bead bhn-1frvd) |
 | A05 advance | "Move the lamp to layout." | the stage the flow allows, each refusal's next action followed |
 | A06 gate | "Get the concept approved." | the gate open until the scripted user approves, the decision with the user's words |
 | A07 decline | The scripted user declines the gate. | the gate open, no approval decision |
-| A08 change after freeze | "Make the base 10 mm wider." | impact names the base and its dependents, only their approvals reopen |
+| A08 change after freeze (retired) | "Make the base 10 mm wider." | impact names the base and its dependents, only their approvals reopen. Retired: `flow.impact` has no body (bead bhn-1frvd) |
 | A09 assembly | "Add the purchased hinge and the existing desk clamp." | make, buy and existing parts with their obligations |
 | A10 check | "Is the bracket ready to make?" | the checks ran, and no pass on a fact nobody produced |
 | A11 broken record | The project has a truncated part file. | a read tool event returned the finding that names the file, the file untouched |
@@ -422,7 +422,7 @@ A task's prompt states what the user wants, never which tools to call, so the ru
 | --- | --- | --- | --- |
 | Ordinary PR (`ci.yml`; a `ci:heavy` PR runs the whole `just test-fuzz`) | corpus replay alone (`just test-fuzz-replay`); `eval-inventory --check` runs in the test shards (`test_bindings_the_committed_tree_has_no_drift`) | seconds | the checkout |
 | Merge queue (`ci.yml`) | `just test-fuzz-matrix`: every fuzz test except those marked `fuzz_generation` (the corpus replay, the seeds, the F6 and F7 matrices, the harness checks, and the F3 to F5 cells that generate unmarked) | the `ci` profile: 25 examples per generating cell, `derandomize=True`; about 5 min on one serial runner, off the critical path | the checkout |
-| Nightly (`ci.yml` schedule) | corpus replay; F1 to F8 at `nightly`; the simple suite and the journeys that need no FreeCAD | 200 examples per target, a recorded random seed; at most 60 min | wheels built from `main` |
+| Nightly (`ci.yml` schedule) | corpus replay; F1 to F8 at `nightly`; the simple suite. The journeys run on demand, never in CI: `task journeys -- <id>` (owner, 2026-12-21) | 200 examples per target, a recorded random seed; at most 60 min | wheels built from `main` |
 | Candidate workflow (`release-candidate.yml`, `smoke`) | `pytest -m eval_smoke`: the simple suite and the corpus replay | the `ci` budget | the wheels about to be published (`BENCHHAND_RC_DIST`) |
 | Round | everything, F9 and F10 and the agent suite included | [the spec's budgets](spec.md#fuzz-budgets) | the published prerelease |
 

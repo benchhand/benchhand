@@ -130,6 +130,16 @@ def _project_of(case: str, tmp_path: Path) -> Path:
     return copy.resolve()
 
 
+def _until_exists(path: Path) -> None:
+    """Wait for ``path``, which the browser a ``serve --open`` launches makes on its own thread, for at most
+    :data:`WAIT_S`. ``serve`` stops waiting for the launcher it started after a wait of its own, so a test that stops
+    ``serve`` before the browser has run can't tell a slow launch from none; the caller's assertion then names what is
+    missing."""
+    deadline = time.monotonic() + WAIT_S
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def _free_port() -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -137,18 +147,20 @@ def _free_port() -> int:
     return port
 
 
-def test_serve_prints_its_url_serves_the_index_and_exits_0_on_ctrl_c(
+def test_serve_prints_its_url_serves_the_companion_and_the_builds_index_and_exits_0_on_ctrl_c(
     tmp_path: Path, runs: list[subprocess.Popen[str]]
 ) -> None:
-    """On a project an open recorded, with no saved version: the URL on stdout, the index lists none, any other path
-    is 404, and Ctrl-C ends it with exit 0 and no traceback."""
+    """On a project an open recorded, with no saved version: the URL on stdout, ``/`` is the companion page, the
+    builds index at ``/builds`` lists none, any other path is 404, and Ctrl-C ends it with exit 0 and no traceback."""
     lamp = _lamp(tmp_path)
     run = _serving(["--project", str(lamp)], _environ(tmp_path), runs)
 
-    index = run.get("/")
+    front = run.get("/")
+    index = run.get("/builds")
     other = run.get("/v/0.1.0/viewer/index.html")
     code, out, err = run.interrupt()
 
+    assert front[0] == 200 and b"benchhand \xc2\xb7 companion" in front[1]
     assert index[0] == 200 and b"No saved version yet." in index[1]
     assert other[0] == 404
     assert (code, out) == (0, "")
@@ -158,7 +170,11 @@ def test_serve_prints_its_url_serves_the_index_and_exits_0_on_ctrl_c(
 def test_serve_listens_on_the_port_given_and_opens_the_browser_with_open(
     tmp_path: Path, runs: list[subprocess.Popen[str]]
 ) -> None:
-    """``--port N`` binds that port on 127.0.0.1; ``--open`` opens the URL in the browser that ``BROWSER`` names."""
+    """``--port N`` binds that port on 127.0.0.1; ``--open`` opens the URL in the browser that ``BROWSER`` names.
+
+    ``serve`` launches the browser on a thread of its own and, once stopped, waits only a bounded time for it, so the
+    test stops ``serve`` after the browser has written the URL it was given: a host that was slow to run the launcher
+    is no failure of ``--open`` (bead bhn-8jsyl)."""
     lamp = _lamp(tmp_path)
     opened = tmp_path / "opened.txt"
     browser = tmp_path / "browser.sh"
@@ -169,9 +185,11 @@ def test_serve_listens_on_the_port_given_and_opens_the_browser_with_open(
 
     run = _serving(["--project", str(lamp), "--port", str(port), "--open"], environ, runs)
     status = run.get("/")[0]
-    code, _, _ = run.interrupt()
+    _until_exists(opened)
+    code, _, err = run.interrupt()
 
     assert (run.url, status, code) == (f"http://127.0.0.1:{port}/", 200, 0)
+    assert opened.exists(), err
     assert opened.read_text() == run.url
 
 
@@ -207,11 +225,11 @@ def test_serve_refuses_with_the_finding_and_exits_1(
     assert "http://" not in out
 
 
-def test_serve_opens_the_browser_only_while_it_serves_so_a_browser_that_waits_loads_the_index(
+def test_serve_opens_the_browser_only_while_it_serves_so_a_browser_that_waits_loads_the_page(
     tmp_path: Path, runs: list[subprocess.Popen[str]]
 ) -> None:
     """``--open`` with a browser that fetches the URL before it exits, as a launcher that waits for its browser
-    does: the browser gets the index, and Ctrl-C then ends the host with exit 0 (PR #1407 review r1, P1)."""
+    does: the browser gets the companion page, and Ctrl-C then ends the host with exit 0 (PR #1407 review r1, P1)."""
     lamp = _lamp(tmp_path)
     fetched = tmp_path / "fetched.html"
     browser = tmp_path / "browser.py"
@@ -224,14 +242,12 @@ def test_serve_opens_the_browser_only_while_it_serves_so_a_browser_that_waits_lo
     environ = {**_environ(tmp_path), "BROWSER": str(browser)}
 
     run = _serving(["--project", str(lamp), "--open"], environ, runs)
-    deadline = time.monotonic() + WAIT_S
-    while not fetched.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
+    _until_exists(fetched)
     status = run.get("/")[0]
     code, _, err = run.interrupt()
 
     assert fetched.exists(), err
-    assert b"No saved version yet." in fetched.read_bytes()
+    assert b"benchhand \xc2\xb7 companion" in fetched.read_bytes()
     assert (status, code) == (200, 0)
 
 
@@ -261,3 +277,25 @@ def test_serve_refuses_a_project_benchhand_toml_that_isn_t_toml_with_the_open_s_
     assert "takes its default" not in err and "http://" not in out
     assert by_user.returncode == 2, (user_out, user_err)
     assert "settings.parse_error" in user_err
+
+
+def test_ctrl_c_ends_every_event_stream_and_serve_exits_0(
+    tmp_path: Path, runs: list[subprocess.Popen[str]]
+) -> None:
+    """Two open ``/api/events`` streams: SIGINT ends both, each reaching its end, and the process exits 0 (bead
+    bhn-bn3w.9.3)."""
+    run = _serving(["--project", str(_lamp(tmp_path))], _environ(tmp_path), runs)
+    streams = []
+    for _ in range(2):
+        connection = http.client.HTTPConnection("127.0.0.1", run.port, timeout=WAIT_S)
+        connection.request("GET", "/api/events")
+        response = connection.getresponse()
+        assert (response.status, response.getheader("content-type")) == (200, "text/event-stream")
+        assert response.readline() == b": benchhand serve events\n"
+        streams.append(response)
+
+    code, out, err = run.interrupt()
+
+    assert [response.read() for response in streams] == [b"\n", b"\n"]
+    assert (code, out) == (0, "")
+    assert "Traceback" not in err

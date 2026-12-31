@@ -33,6 +33,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.env.setup_schema import SetupInput, StepState
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 
+from benchhand_core.env.providers import ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import (
     CONSENT_MISSING,
     PLAN_CHANGED,
@@ -41,19 +42,20 @@ from benchhand_core.env.setup import (
     Reported,
     SetupOutcome,
     SetupPlanner,
+    StepSource,
     installed_sources,
+    setup_command,
 )
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, ToolReport
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import Severity
 
 __all__ = ["env_setup_body"]
 
 _TOOL = "env.setup"
-RETRY = "benchhand setup --yes"
-"""The CLI command a refusal for missing consent names: the edge's retry that agrees to the plan (FR-033)."""
 _NO_PROJECT = (
     "Setup needs a project folder, one with a benchhand.toml, so there is no plan to make or to run."
 )
@@ -70,8 +72,10 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _no_project()
+        if (refusal := _cache_refusal(inputs)) is not None:
+            return refusal
         planner = SetupPlanner(
-            installed_sources(),
+            (*installed_sources(), *_provider_sources(inputs, call.report)),
             inputs.home,
             call.report.open_input,
             _reporter(call.report),
@@ -80,6 +84,40 @@ def env_setup_body(inputs: RunInputs) -> ToolBody:
         return _envelope(planner.call(root, arguments))
 
     return body
+
+
+def _provider_sources(inputs: RunInputs, report: ToolReport) -> tuple[StepSource, ...]:
+    """The provider-environment source over the run's provider host, last in plan order, so a ``freecad`` step can
+    follow the download (bhn-vlrmb). Each step's warm-up opens the provider's inputs, its settings, manifest and
+    lock, through the call's ``report`` (FR-058), and warms that one provider. A run with no host, or a host with no
+    environment builder (no ``uv``, which ``UvSource`` plans), has none."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost) or (cache := host.environment_cache) is None:
+        return ()
+
+    def warm(name: str, wait_s: float) -> bool:
+        opened = host.open_inputs(report, [name])
+        return warm_provider(host.discover, lambda only: host.warm(opened, only), host.check_inputs)(
+            name, wait_s
+        )
+
+    return (ProviderEnvironmentSource(host, warm, cache),)
+
+
+def _cache_refusal(inputs: RunInputs) -> Envelope | None:
+    """The refusal of a run whose host has ``uv`` but no environment builder, as ``BENCHHAND_CACHE_DIR`` names no
+    cache: setup can't build the selected providers' environments, so it refuses with the cache's own finding
+    rather than plan without them and report nothing to set up (PR #1572 review)."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost) or (finding := host.cache_refusal) is None:
+        return None
+    again = EnvelopeNextAction(
+        tool=_TOOL,
+        arguments={},
+        reason="Set BENCHHAND_CACHE_DIR to an absolute path, or unset it, then run benchhand setup again.",
+        needs_user=True,
+    )
+    return _refused(finding, None, again)
 
 
 _GONE = "a managed file setup compared was removed after it was read"
@@ -166,7 +204,8 @@ def _next_action(outcome: SetupOutcome) -> EnvelopeNextAction:
     """What follows a refusal. A refusal for consent keeps the user in the loop and names the CLI command that
     agrees to this plan; the others name how to see the plan again."""
     if outcome.refusal == CONSENT_MISSING:
-        reason = f"Ask the user to review the plan, then run `{RETRY}` to agree to it and apply it."
+        retry = setup_command(outcome.result.project_root, "--yes")
+        reason = f"Ask the user to review the plan, then run `{retry}` to agree to it and apply it."
         arguments = {"apply": True, "consent": True, "plan_sha256": outcome.result.plan_sha256}
         return EnvelopeNextAction(tool=_TOOL, arguments=arguments, reason=reason, needs_user=True)
     if outcome.refusal == PLAN_CHANGED:

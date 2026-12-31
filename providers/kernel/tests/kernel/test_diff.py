@@ -110,7 +110,7 @@ class Snapshot:
         """The rows of one diff request, checked as the host's ``VersionDiffResult``, and the seconds the reply took
         from the request."""
         self.runs += 1
-        with provider(self.base / "project", self.base / "tmp") as host:
+        with provider(self.base, self.base / "tmp") as host:
             started = time.monotonic()
             result = host.inspect(
                 self.base / f"out-{self.runs}", {"operation": "diff", "budget_s": budget_s, "pairs": pairs}
@@ -193,6 +193,49 @@ def test_diff_splits_overlapping_and_nested_parts(snapshot: Snapshot) -> None:
         ("changed", "exact", [8.0, 992.0, 0.0]),
         ("changed", "exact", [8.0, 0.0, 992.0]),
     ]
+
+
+def test_diff_refuses_a_version_file_that_is_a_link_out_of_the_project_and_reads_the_rest(
+    snapshot: Snapshot, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    good = snapshot.pair("LNK-0002", box(A, B), box((5, 0, 0), (15, 10, 10)))
+    linked = snapshot.pair("LNK-0001", box(A, B), box(A, B))
+    inside = Path(linked["b"]["step"]["path"])
+    outside = tmp_path_factory.mktemp("outside") / inside.name
+    outside.write_bytes(inside.read_bytes())
+    inside.unlink()
+    inside.symlink_to(outside)
+    rows, _ = snapshot.diff([linked, good])
+    assert [(row["pn"], row["state"], row.get("message")) for row in rows] == [
+        (
+            "LNK-0001",
+            "error",
+            "kernel.input_unreadable: the STEP of LNK-0001 in version b (LNK-0001-b.step) is, or lies behind, "
+            "a symbolic link, which isn't followed",
+        ),
+        ("LNK-0002", "changed", None),
+    ]
+
+
+def test_diff_refuses_a_scratch_link_and_leaves_the_folder_it_points_at_alone(snapshot: Snapshot) -> None:
+    """``outDir/scratch`` links to a sibling folder that holds a folder named like a part, with a file in it: the pool
+    would have reused that folder and removed it."""
+    sibling = snapshot.base / "precious"
+    sentinel = sibling / "LNK-0001" / "keep.txt"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_text("mine", encoding="utf-8")
+    out = snapshot.base / "out-link"
+    out.mkdir()
+    (out / "scratch").symlink_to(sibling, target_is_directory=True)
+    pairs = [snapshot.pair("LNK-0001", box(A, B), box((5, 0, 0), (15, 10, 10)))]
+    with provider(snapshot.base, snapshot.base / "tmp") as host:
+        result = host.inspect(out, {"operation": "diff", "budget_s": 60.0, "pairs": pairs})
+    assert result.result["output"]["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir/scratch is a symbolic link, which isn't followed",
+    }
+    assert sentinel.read_text(encoding="utf-8") == "mine"
+    assert sorted(path.name for path in sibling.iterdir()) == ["LNK-0001"]
 
 
 def test_diff_reports_any_failure_as_an_error_row_and_keeps_going(snapshot: Snapshot) -> None:

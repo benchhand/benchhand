@@ -139,7 +139,7 @@ class ReleaseResult(ContractModel):
     status: check_result_schema.CheckResultStatus
     reason: Annotated[str | None, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
     """
-    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
     """
     message: Annotated[str, Field(max_length=4000, min_length=1)]
     measured: check_result_schema.CheckResultMeasured | None = None
@@ -155,7 +155,7 @@ class ReleaseResult(ContractModel):
 
 class ReleaseView(ContractModel):
     """
-    Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed
+    Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. Each list is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed
     """
 
     model_config = ConfigDict(

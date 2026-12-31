@@ -8,25 +8,30 @@ Each tool's argument sets come from its published input schema in ``benchhand_co
 through ``hypothesis-jsonschema``, valid and invalid; no shape is written here (FR-029), but for the tools of
 ``EXPLICIT_STRATEGIES``, whose conditional unions that library filters too much on. 90% of a cell's budget
 goes through the in-process debug entry and 10% over a long-lived stdio session. Each tool's seed is its schema's
-first example, on the seeded lamp-arm project in process and on the v8 project ``tests/fixtures/lamp-fdm`` over stdio,
-because ``benchhand mcp`` serves only a v8 project (spec 014, FR-026); the stdio seeds have their own expected results.
+first example, on the v8 project ``tests/fixtures/lamp-fdm`` on both halves, because ``benchhand mcp`` serves only a
+v8 project (spec 014, FR-026): in process on the session's v8 seed, opened once and committed (``v8_seed_project``),
+through ``benchhand mcp``'s edge (``v8_worker``), and over stdio on a fresh copy opened with ``init`` for each server.
+Each half has its own expected results, which differ only where the halves' hosts differ.
 
 What a tool gives depends on how far it is built, read from the shipped registry and the chain's ``debug`` view:
 an admin tool is refused at dispatch on ``debug``; a tool behind a release flag that is off by default isn't
 offered, and neither is a tool of the stub list whose descriptor alone ships; a stub-list tool's body ends in
-``tool.not_built``. Over stdio a non-admin tool whose descriptor sets no ``v8_layout`` isn't offered either. Those
-are the only skips; any other missing tool, seed or strategy fails. The debug entry is the chain ``build_chain``
-builds, with surface ``debug`` (lead ruling on bhn-ma9cz).
+``tool.not_built``. A non-admin tool whose descriptor sets no ``v8_layout`` isn't offered on either half: its seed
+is ``chain.dispatch.unknown_tool``, and it has no cells. Those are the only skips; any other missing tool, seed or
+strategy fails. The in-process entry is the chain ``build_edge(..., server=True)`` builds, with surface ``debug``
+(lead ruling on bhn-ma9cz).
 
 Every cell of the session is one ``FuzzRun``: the committed corpus replays for every cell, then the open findings'
 reproducers, before any cell generates. Each tool's cells share its 30-minute cap (FR-028)."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -35,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand.flags import FLAGS
+from benchhand.flags import FLAGS, decide, file_provider
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
@@ -49,7 +54,7 @@ from release_eval.boundary import (
     schema_refusal,
 )
 from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSource, target_budget
-from release_eval.crash_class import CrashClasses, Failure
+from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
     MEMORY_CAP_BYTES,
@@ -61,12 +66,16 @@ from release_eval.fuzz import (
     FuzzRun,
     StdioCaller,
     argument_strategies,
+    draft_name,
     gap_report,
     invalid_variants,
     replay_roots,
+    replay_targets,
+    write_finding_draft,
     write_gap_report,
 )
 from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
+from release_eval.round_plugin import assert_finished
 from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, child_environment
 
 pytestmark = pytest.mark.fuzz
@@ -92,102 +101,28 @@ NOT_BUILT = "tool.not_built"
 STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
     "flow.impact": "bhn-wn9bm",
-    "model.diff": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
-OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
-"""The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
-BUILT_SEED_RESULTS = {
-    # The seeded project is the prototype's layout (C-33), so the topology run stops at the inspection, before it
-    # starts a job. Its own cases run on a built v8 project in packages/benchhand-core/tests/topopt/test_tool.py.
-    "analysis.topopt": ("error", ["project.old_layout"]),
-    "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
-    # The debug entry runs no job service, so each jobs tool says so; their own cases are tests/api/test_build_tools.py
-    # and test_jobs_tools_restart.py.
-    "jobs.cancel": ("error", ["jobs.journal_unavailable"]),
-    "jobs.result": ("error", ["jobs.journal_unavailable"]),
-    "jobs.status": ("error", ["jobs.journal_unavailable"]),
-    # The seeded project doesn't open (C-33), so flow.guide gives the open-project guide, which finds nothing.
-    "flow.guide": ("ok", []),
-    # the seeded project is the prototype's layout, and the flow moves write a v8 project's benchhand.toml
-    "flow.advance": ("error", ["flow.migration.no_project"]),
-    "flow.loop_back": ("error", ["flow.migration.no_project"]),
-    "project.open": ("error", ["project.old_layout"]),  # the seeded project is the prototype's layout (C-33)
-    # The debug worker's host has no home folder, so the machine library has no place: each machine tool says so
-    # before it reads or writes anything (design-v8.7 §7). The tools' own cases are in tests/machines.
-    "machine.edit": ("error", ["machine.library_unavailable"]),
-    "machine.list": ("error", ["machine.library_unavailable"]),
-    "machine.new": ("error", ["machine.library_unavailable"]),
-    "machine.show": ("error", ["machine.library_unavailable"]),
-    "evidence.assess": ("error", ["evidence.version_unknown"]),
-    "evidence.digest": ("error", ["evidence.version_unknown"]),
-    "project.check_profile": (
-        "ok",
-        ["profile.not_asked", "profile.storage_superseded"],
-    ),  # the check's findings, now in the envelope (spec 011 FR-043)
-    "project.questions": ("ok", []),
-    "project.record_profile": ("error", ["profile.answer_missing"] * 9),
-    "provider.cli": ("error", ["infra.provider.environment_failed"]),
-    "recheck.verify": ("ok", ["recheck.stamp_missing"]),
-    # The debug entry opens no project, so the release tools say so before they read anything. Their own cases run on
-    # a v8 project in packages/benchhand-core/tests/release.
-    "release.approve": ("error", ["release.no_project"]),
-    "release.prepare": ("error", ["release.no_project"]),
-    "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
-    "record.approve_decision": ("error", ["decision.no_project"]),
-    # The seeded project is the prototype's layout, which no open records (C-33), so the edit writes nothing. Its own
-    # cases run on a v8 project in packages/benchhand-core/tests/record/test_record_edit_tool.py.
-    "record.edit": ("error", ["project.old_layout"]),
-    "record.read": ("ok", []),
-    "record.validate": ("ok", []),
-    # the seeded project holds design/, the prototype's layout, and the decision tools write a v8 project's decisions/
-    "record.write_decision": ("error", ["decision.no_project"]),
-    "record.write_exploration": ("error", ["decision.no_project"]),
-    "result.retrieve": ("refused", ["envelope.handle_unknown"]),
-    "sdk.describe": ("ok", []),
-    # The v8 version tools stop at the inspection of the seeded project, the prototype's layout (C-33), before they
-    # read or write. Their own cases run on a v8 project in packages/benchhand-core/tests/api/test_version_store_tools.py.
-    "version.diff": ("error", ["project.old_layout"]),
-    "version.list": ("error", ["project.old_layout"]),
-    "version.parts": ("error", ["version.not_sealed"]),
-    "version.restore": ("error", ["project.old_layout"]),
-    "version.save": ("error", ["project.old_layout"]),
-    "version.seal": ("refused", ["chain.policy.stage_unknown"]),  # the seeded project records no stage
-    "version.verify": ("error", ["version.not_sealed"]),
-    # With no folder, write.replay works on the call's project, the seeded one, and stops at the same inspection as
-    # the version tools. Its own cases run over MCP in packages/benchhand/tests/api/test_server_replay.py.
-    "write.replay": ("error", ["project.old_layout"]),
-}
-"""The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,
-no staged decision, no saved result and no sealed version, and on its edge's provider host, which finds the packaged
-``solver-calculix`` as a built-in but has no ``uv``, so no environment
-builder: ``provider.cli``'s seed is ``infra.provider.environment_failed``, and nothing starts. The run's edge has the
-production package root, so ``record.validate``'s stamp names the packaged flow it reads. The built tool
-``flow.migrate`` is behind the release flag ``flow-migration``."""
+OFF_FLAGS = frozenset(flag.key for flag in FLAGS) - decide(file_provider()).enabled
+"""The release flags the shipped flags.yaml leaves off: a tool behind one isn't offered (lead ruling)."""
 ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
 """The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
 doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has
-no FreeCAD, Chromium or viewer cache, gives it ``doctor.freecad.unknown``, ``doctor.chromium.unknown`` and
-``doctor.viewer.threejs.unknown``, and ``doctor.uv.fail`` (an error) where its PATH holds no ``uv``. Which ones
+no FreeCAD, gives it ``doctor.freecad.warn`` or ``doctor.freecad.unknown``, and ``doctor.uv.fail`` (an error) where
+its PATH holds no ``uv``. Which ones
 depend on the machine, so the seed reaches its intended result when its status is the one in ``BUILT_SEED_RESULTS``
 and every finding but the intended ones has the prefix, whatever its severity: the tool's status is ``ok`` for a
 failed check too (FR-006 maps it to the exit code, not the status)."""
 SURFACES = ("debug", "stdio")
 V8_PROJECT = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm"
-"""The project the stdio cells serve: ``benchhand mcp`` starts only on a folder that holds ``benchhand.toml`` (spec 014,
-FR-026), which the prototype-layout seed of the debug cells doesn't."""
-
-
-SEED_OVERRIDES: dict[str, Any] = {"record.read": {"path": "design/product.yaml"}}
-"""The seed of a tool whose first schema example names a file the seeded project doesn't hold. ``record.read`` reads
-any file of the project folder (``record/read`` 0.3.0, bead bhn-yxm1r.7), and its examples name v8 files such as
-``benchhand.toml``, while the seeded project is still the prototype's lamp-arm under ``design/``."""
+"""The project the stdio cells serve, a fresh copy opened with ``init``: ``benchhand mcp`` starts only on a folder that
+holds ``benchhand.toml`` (spec 014, FR-026)."""
 
 
 def seed_arguments(tool: str) -> Any:
-    """The tool's valid seed: its override, else its schema's first example."""
-    return SEED_OVERRIDES.get(tool, SCHEMAS[tool]["examples"][0])
+    """The tool's valid seed: its schema's first example."""
+    return SCHEMAS[tool]["examples"][0]
 
 
 def invalid_seed(tool: str) -> Any:
@@ -208,16 +143,16 @@ CASE_IDS = frozenset(case_id(tool, kind, surface) for tool in TOOLS for kind in 
 
 
 def require_offered(tool: str, debug_view: list[str]) -> None:
-    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag or a
-    stub-list tool whose descriptor alone ships; fail any other missing tool."""
-    if is_admin(tool) or tool in debug_view:
+    """Pass when ``debug`` offers the tool or refuses it as admin; skip a tool behind an off release flag, a
+    stub-list tool whose descriptor alone ships, or a tool the v8 edge doesn't dispatch; fail any other missing tool,
+    and a tool the v8 edge offers although ``on_mcp`` says ``benchhand mcp`` doesn't dispatch it."""
+    if is_admin(tool):
         return
-    flag = ENTRIES[tool]["descriptor"].get("flag")
-    if flag in OFF_FLAGS:
-        pytest.skip(f"{tool} is behind the release flag {flag}, off by default")
-    if tool in STUB_BEADS:
-        pytest.skip(f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}")
-    pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
+    if tool in debug_view:
+        assert on_mcp(tool), f"{tool} is offered on the v8 edge, but its descriptor says it isn't dispatched"
+        return
+    require_offered_on_mcp(tool)
+    pytest.fail(f"{tool} isn't offered on surface debug, and no flag, stub bead or v8_layout says why")
 
 
 def on_mcp(tool: str) -> bool:
@@ -240,9 +175,30 @@ def require_offered_on_mcp(tool: str) -> None:
         pytest.skip(f"{tool} has no v8_layout, so benchhand mcp doesn't dispatch it")
 
 
+def require_available(case: str, debug_view: list[str]) -> None:
+    """The rule a cell is generated by: its tool is offered on the surface the cell calls through (``require_offered``
+    in process, ``require_offered_on_mcp`` over stdio), else the cell skips or fails."""
+    tool = case.split("/")[1]
+    if case.endswith("/stdio"):
+        require_offered_on_mcp(tool)
+    else:
+        require_offered(tool, debug_view)
+
+
+def unavailable_reason(case: str, debug_view: list[str]) -> str | None:
+    """Why the cell can't run in this session, None when generation would run it: the replay uses the rule of
+    ``require_available``, so a saved input for a cell generation skips is reported unreplayed, not replayed as a
+    named refusal."""
+    try:
+        require_available(case, debug_view)
+    except (pytest.skip.Exception, pytest.fail.Exception) as outcome:
+        return str(outcome)
+    return None
+
+
 @pytest.fixture
-def copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, seed_project)
+def copies(tmp_path: Path, v8_seed_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, v8_seed_project)
 
 
 def envelope_of(worker: DebugWorker, copies: ProjectCopies, tool: str, arguments: Any) -> dict[str, Any]:
@@ -272,16 +228,29 @@ def test_the_run_writes_its_gap_report_to_the_round(round_dir: Path, gap_report_
 # Seeds: each tool's valid seed and invalid variant (FR-029)
 
 
+def expected_refusal(tool: str, debug_view: list[str]) -> str | None:
+    """The dispatch refusal of a tool the debug entry doesn't run, checked against the view: an admin tool's, or
+    ``chain.dispatch.unknown_tool`` for a tool the v8 edge doesn't dispatch (``on_mcp``). None for a tool the view
+    offers, after ``require_offered``."""
+    if is_admin(tool):
+        return codes.DISPATCH_ADMIN_REFUSED
+    if not on_mcp(tool):
+        assert tool not in debug_view, f"{tool} is offered on the v8 edge, but its descriptor says it isn't"
+        return codes.DISPATCH_UNKNOWN_TOOL
+    require_offered(tool, debug_view)
+    return None
+
+
 @pytest.mark.parametrize("tool", TOOLS)
 def test_each_tool_s_valid_seed_reaches_its_intended_result(
-    tool: str, debug_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
+    tool: str, v8_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
 ) -> None:
-    require_offered(tool, debug_view)
+    refusal = expected_refusal(tool, debug_view)
 
-    envelope = envelope_of(debug_worker, copies, tool, seed_arguments(tool))
+    envelope = envelope_of(v8_worker, copies, tool, seed_arguments(tool))
 
-    if is_admin(tool):
-        assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.DISPATCH_ADMIN_REFUSED])
+    if refusal is not None:
+        assert (envelope["status"], finding_codes(envelope)) == ("error", [refusal])
         return
     if finding_codes(envelope) == [NOT_BUILT]:
         if tool not in STUB_BEADS:
@@ -291,44 +260,28 @@ def test_each_tool_s_valid_seed_reaches_its_intended_result(
     status, expected = BUILT_SEED_RESULTS[tool]
     if prefix := ENVIRONMENT_FINDINGS.get(tool):
         assert envelope["status"] == status
-        others = [
-            finding["code"]
-            for finding in envelope.get("findings", [])
-            if not finding["code"].startswith(prefix)
-        ]
-        assert others == expected
+        assert [c for c in finding_codes(envelope) if not c.startswith(prefix)] == expected
         return
     assert (envelope["status"], finding_codes(envelope)) == (status, expected)
 
 
 @pytest.mark.parametrize("tool", TOOLS)
 def test_each_tool_s_invalid_variant_gets_the_documented_refusal(
-    tool: str, debug_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
+    tool: str, v8_worker: DebugWorker, debug_view: list[str], copies: ProjectCopies
 ) -> None:
-    require_offered(tool, debug_view)
+    refusal = expected_refusal(tool, debug_view) or codes.VALIDATION_ARGUMENT_INVALID
 
-    envelope = envelope_of(debug_worker, copies, tool, invalid_seed(tool))
+    envelope = envelope_of(v8_worker, copies, tool, invalid_seed(tool))
 
-    refusal = codes.DISPATCH_ADMIN_REFUSED if is_admin(tool) else codes.VALIDATION_ARGUMENT_INVALID
     assert envelope["status"] == "error"
     assert refusal in finding_codes(envelope)
 
 
-def test_recheck_verify_s_seed_gives_its_verdict_on_the_seeded_project(
-    debug_worker: DebugWorker, copies: ProjectCopies
-) -> None:
-    envelope = envelope_of(debug_worker, copies, "recheck.verify", seed_arguments("recheck.verify"))
-
-    payload = envelope["payload"]
-    assert (envelope["status"], payload["mode"], payload["status"]) == ("ok", "staged", "fail")
-    assert [finding["code"] for finding in payload["findings"]] == ["recheck.stamp_missing"]
-
-
 @pytest.mark.parametrize("arguments", ["null", "[]", '""', "0", "true", "[{}]"])
 def test_arguments_that_are_no_json_object_get_argument_not_json(
-    arguments: str, debug_worker: DebugWorker, copies: ProjectCopies
+    arguments: str, v8_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
-    _, envelope = debug_worker.call_envelope(copies.work, "recheck.verify", arguments, 60.0)
+    _, envelope = v8_worker.call_envelope(copies.work, "version.verify", arguments, 60.0)
 
     assert envelope is not None
     assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
@@ -358,17 +311,28 @@ def init_project(lane: Lane, scratch_root: Path, copies: ProjectCopies) -> None:
 
 STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     # The copy is opened with ``init`` first (``init_project``), so each tool answers with its own result.
-    # The example names a version the copy never saved, so the gate has nothing to view or approve.
+    # The example names a version the copy never saved, so the gate has nothing to view, approve, compose or
+    # withdraw.
     "release.approve": ("refused", ["release.version_unknown"]),
+    "release.compose": ("refused", ["release.version_unknown"]),
     "release.prepare": ("refused", ["release.version_unknown"]),
+    "release.withdraw": ("error", ["release.version_unknown"]),
     "analysis.topopt": (
         "error",
         ["build.version_unknown"],
     ),  # the example names a build job that was never run
     "project.open": ("ok", []),
     "record.edit": ("refused", ["write.conflict"]),  # the example's start digest isn't the file's
+    "version.delete": (
+        "error",
+        ["delete.version_unknown"],
+    ),  # the copy saved no version of the example's name
     "version.diff": ("error", ["version.unknown"]),  # the example's versions aren't sealed
     "version.list": ("ok", []),
+    "version.verify": (
+        "error",
+        ["verify.version_unknown"],
+    ),  # the example names a version the copy never saved
     "version.restore": ("error", ["op.expired"]),  # the example's operation id is a fixed one from the past
     "version.save": (
         "ok",
@@ -382,8 +346,14 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "flow.loop_back": ("refused", ["flow.not_earlier"]),
     "env.doctor": ("ok", []),  # plus the environment's own doctor findings, see ENVIRONMENT_FINDINGS
     "flow.guide": ("ok", []),
+    "record.list": ("ok", []),
     "record.read": ("ok", []),  # benchhand.toml, the first example's path, is in the project
     "sdk.describe": ("ok", []),
+    # The opened copy serves: serve.start starts its serve inside the server, which ends with it; serve.status and
+    # serve.stop answer whether it runs, and stop it.
+    "serve.start": ("ok", []),
+    "serve.status": ("ok", []),
+    "serve.stop": ("ok", []),
     # The server runs no job service, and the example's job doesn't exist.
     "jobs.cancel": ("error", ["jobs.unknown_job"]),
     "jobs.result": ("error", ["jobs.unknown_job"]),
@@ -393,27 +363,52 @@ STDIO_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "machine.list": ("ok", ["machine.not_found"]),
     "machine.new": ("ok", []),
     "machine.show": ("refused", ["machine.not_found"]),
+    # The first example's version isn't saved in the copy: model.build starts the job that fails it, and each kernel
+    # tool refuses the version, model.section on the evidence its job would hold (build.evidence_missing).
+    "model.build": ("pending", []),
+    "model.diff": ("error", ["build.version_unknown"]),
+    "model.export": ("error", ["build.version_unknown"]),
+    "model.inspect": ("error", ["build.version_unknown"]),
+    "model.interference": ("error", ["build.version_unknown"]),
+    "model.mass_props": ("error", ["build.version_unknown"]),
+    "model.measure": ("error", ["build.version_unknown"]),
+    "model.section": ("error", ["build.evidence_missing"]),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
 }
 """The intended status and findings of each tool's first schema example over ``benchhand mcp`` on
 ``tests/fixtures/lamp-fdm`` once ``project.open`` has initialised the copy (its ``benchhand.toml`` names no
 project id before)."""
+IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
+    # The debug worker's host has no home folder, so the machine library has no place: each machine tool says so
+    # before it reads or writes anything (design-v8.7 §7). The tools' own cases are in tests/machines.
+    "machine.edit": ("error", ["machine.library_unavailable"]),
+    "machine.list": ("error", ["machine.library_unavailable"]),
+    "machine.new": ("error", ["machine.library_unavailable"]),
+    "machine.show": ("error", ["machine.library_unavailable"]),
+    # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
+    # and worktree as they were, and says so.
+    "version.save": ("ok", ["machine.not_found", "git.branch_skipped"]),
+}
+"""Where the in-process seed's result differs from the stdio one: the debug worker's host, not the tool, differs."""
+BUILT_SEED_RESULTS = {**STDIO_SEED_RESULTS, **IN_PROCESS_SEED_RESULTS}
+"""The intended status and findings of each built tool's seed in process, on a copy of the session's v8 seed, which is
+opened and committed, with no staged decision, no saved result and no saved version, through ``benchhand mcp``'s edge
+(``v8_worker``): the stdio seed's result but where the hosts differ (``IN_PROCESS_SEED_RESULTS``)."""
 
 
 class StdioSeedSessions:
     """The stdio sessions of the seed tests, each on a copy opened with ``init``: one server on one copy of the v8
     project for every read tool, so a test costs a call, not a server start; and a server and copy of its own for
     each write tool, because a write changes what the next tool finds (a saved version, a written decision, the
-    machine library), and its result must not depend on which tests ran before it."""
+    machine library), and its result must not depend on which tests ran before it. A write tool's server ends with
+    its call, so the seeds never hold more than one server beside the shared one."""
 
     def __init__(self, lane: Lane, scratch_root: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
         self._lane, self._scratch_root, self._folders = lane, scratch_root, tmp_path_factory
-        self._callers: list[StdioCaller] = []
         self._shared = self._start()
 
     def _start(self) -> tuple[StdioCaller, ProjectCopies]:
         caller = stdio_caller(self._lane, self._scratch_root)
-        self._callers.append(caller)
         copies = ProjectCopies.plant(self._folders.mktemp("f01-seed"), V8_PROJECT)
         init_project(self._lane, self._scratch_root, copies)
         return caller, copies
@@ -421,15 +416,17 @@ class StdioSeedSessions:
     def envelope(self, tool: str, arguments: Any, *, refused: bool = False) -> dict[str, Any]:
         """The tool's envelope. A write tool runs on a server of its own unless ``refused``: a call the schema or
         the dispatch refuses writes nothing, so it shares the read tools' server."""
-        own = ENTRIES[tool]["descriptor"]["access"] == "write" and not refused
-        caller, copies = self._start() if own else self._shared
-        _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
+        if ENTRIES[tool]["descriptor"]["access"] == "write" and not refused:
+            caller, copies = self._start()
+            _, envelope = caller.call_envelope_once(copies.work, tool, json.dumps(arguments), 60.0)
+        else:
+            caller, copies = self._shared
+            _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
         assert envelope is not None, f"{tool} gave no envelope over stdio"
         return envelope
 
     def close(self) -> None:
-        for caller in self._callers:
-            caller.close()
+        self._shared[0].close()
 
 
 @pytest.fixture(scope="module")
@@ -477,6 +474,19 @@ def test_each_tool_s_invalid_variant_over_stdio_gets_the_documented_refusal(
     assert refusal in finding_codes(envelope)
 
 
+def test_a_stdio_server_selects_no_provider_so_its_start_warms_no_environment(
+    stdio_seeds: StdioSeedSessions,
+) -> None:
+    """FR-054: the warm-up builds the environment of each runnable provider, and a server on a cell's copy would
+    start six builds. The doctor of the shared server shows a provider check only as skipped, for each provider it
+    finds, so none is runnable."""
+    envelope = stdio_seeds.envelope("env.doctor", {})
+
+    checks = {c["id"]: c["status"] for c in envelope["payload"]["checks"] if c["id"].startswith("provider.")}
+    assert checks["provider.environment.kernel_cadquery"] == "skip"
+    assert sorted(id_ for id_, status in checks.items() if status != "skip") == ["provider.manifests"]
+
+
 # The fuzz cells
 
 
@@ -515,6 +525,8 @@ class CellContext:
     counter: BudgetCounter
     seed: int
     round_dir: Path
+    debug_view: list[str]
+    """The tools the v8 edge offers, which decides what a cell can run (``unavailable_reason``)."""
 
     def cell(self, case: str, caller: Caller, copies: ProjectCopies, deadline: Deadline | None) -> FuzzCell:
         """The cell ``case`` through ``caller`` on ``copies``, under the tool's cap ``deadline``."""
@@ -543,9 +555,13 @@ class CellContext:
 
 @pytest.fixture(scope="session")
 def cell_context(
-    o6_volatile_fields: dict[str, frozenset[str]], fuzz_budget: BudgetCounter, fuzz_seed: int, round_dir: Path
+    o6_volatile_fields: dict[str, frozenset[str]],
+    fuzz_budget: BudgetCounter,
+    fuzz_seed: int,
+    round_dir: Path,
+    debug_view: list[str],
 ) -> CellContext:
-    return CellContext(o6_volatile_fields, fuzz_budget, fuzz_seed, round_dir)
+    return CellContext(o6_volatile_fields, fuzz_budget, fuzz_seed, round_dir, debug_view)
 
 
 def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
@@ -554,6 +570,11 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     # The machine library is $XDG_CONFIG_HOME/benchhand: a folder of this session's own, so no result depends on
     # the user's library and no call writes to it.
     config = tempfile.mkdtemp(prefix="xdg-config-", dir=scratch_root)
+    # No provider is selected, so the server's start finds no environment to warm (spec 014, FR-054): a warm-up
+    # builds each runnable provider's environment, and every cell's server would do it again.
+    library = Path(config) / "benchhand"
+    library.mkdir()
+    (library / "benchhand.toml").write_text("[providers]\nselect = []\n", encoding="utf-8")
     environment = {**child_environment(), "XDG_CONFIG_HOME": config}
     placement = Placement(scratch_root, scratch_root, environment)
     return StdioCaller(lane, Path(benchhand), placement, ChildLimits(MEMORY_CAP_BYTES))
@@ -561,18 +582,29 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
 
 @dataclass
 class StdioHost:
-    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it."""
+    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it. A cell's server runs
+    until the cell is done, ``release``, so a round holds the servers of the cells that run, not of all it ran."""
 
     lane: Lane
     scratch_root: Path
     caller: StdioCaller
+    projects: dict[str, tuple[Path, ...]] = field(default_factory=dict)
+    """The copies each cell's servers serve, by case: its working copy, and its twin's, which a sampled example's
+    second call (O6) runs on a server of its own."""
 
     @classmethod
     def start(cls, lane: Lane, scratch_root: Path) -> StdioHost:
         return cls(lane, scratch_root, stdio_caller(lane, scratch_root))
 
-    def open(self, copies: ProjectCopies) -> None:
+    def open(self, case: str, copies: ProjectCopies) -> None:
         init_project(self.lane, self.scratch_root, copies)
+        self.projects[case] = (copies.work, copies.twin)
+
+    def release(self, case: str) -> None:
+        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones,
+        which the next ``release`` ends too."""
+        for project in self.projects.get(case, ()):
+            self.caller.close_project(project)
 
     def close(self) -> None:
         self.caller.close()
@@ -580,77 +612,291 @@ class StdioHost:
 
 def build_f01_run(
     context: CellContext,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed: Path,
     tmp_path_factory: pytest.TempPathFactory,
     stdio: StdioHost,
 ) -> FuzzRun:
     """Every F1 cell, each made on first use on its own project copies, the cells of one tool under its cap. A
-    stdio cell serves a copy of the v8 project, a debug cell a copy of the seeded prototype project."""
+    reproducer for a cell that generation skips (``unavailable_reason``) is left unreplayed. A stdio cell serves a fresh copy of the v8 project, opened with ``init``; a debug cell calls ``v8_worker`` on a copy
+    of the session's opened v8 seed."""
     deadlines: dict[str, Deadline] = {}
 
     def make(case: str) -> FuzzCell:
         tool = case.split("/")[1]
         deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
         over_stdio = case.endswith("/stdio")
-        caller: Caller = stdio.caller if over_stdio else debug_worker
+        caller: Caller = stdio.caller if over_stdio else v8_worker
         copies = ProjectCopies.plant(
-            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else seed_project
+            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else v8_seed
         )
         if over_stdio:
-            stdio.open(copies)
+            stdio.open(case, copies)
         return context.cell(case, caller, copies, deadline)
 
-    return FuzzRun("F1", CASE_IDS, make)
+    return FuzzRun(
+        "F1",
+        CASE_IDS,
+        make,
+        unavailable=lambda case: unavailable_reason(case, context.debug_view),
+        release=stdio.release,
+    )
+
+
+@pytest.fixture(scope="session")
+def stdio_host(lane: Lane, scratch_root: Path) -> Iterator[StdioHost]:
+    host = StdioHost.start(lane, scratch_root)
+    yield host
+    host.close()
 
 
 @pytest.fixture(scope="session")
 def f01_run(
-    request: pytest.FixtureRequest,
     cell_context: CellContext,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[FuzzRun]:
+    stdio_host: StdioHost,
+) -> FuzzRun:
     """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    lane: Lane = request.getfixturevalue("lane")
-    scratch_root: Path = request.getfixturevalue("scratch_root")
-    stdio = StdioHost.start(lane, scratch_root)
-    yield build_f01_run(cell_context, debug_worker, seed_project, tmp_path_factory, stdio)
-    stdio.close()
+    return build_f01_run(cell_context, v8_worker, v8_seed_project, tmp_path_factory, stdio_host)
 
 
-def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
+def spend(run: FuzzRun, case: str, context: CellContext, stdio: StdioHost | None = None) -> None:
     """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
-    budget left unspent."""
-    if case.endswith("/stdio"):
-        require_offered_on_mcp(tool)
-    else:
-        require_offered(tool, debug_view)
-    cell = run.cell(case)
-    cell.generate(strategy_of(STRATEGIES[tool], case.split("/")[2]))
-    written = cell.finish(round_dir)
+    budget left unspent for a reason other than the tool's cap. A cap that ends the cell is no pytest failure, but
+    the round records the case ``incomplete``, and the cell's report carries its count to the round's budget check.
+    A stdio cell's server ends with the cell, ``stdio``'s, whatever the cell gave."""
+    _, tool, kind = case.split("/")[:3]
+    require_available(case, context.debug_view)
+    try:
+        cell = run.cell(case)
+        cell.generate(strategy_of(STRATEGIES[tool], kind))
+        written = cell.finish(context.round_dir)
+    finally:
+        if stdio is not None:
+            stdio.release(case)
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
-    assert cell.budget.spent, cell.budget.report()
+    assert_finished(cell.budget)
 
 
 @pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
-def test_f01_in_process_cell(
-    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
-) -> None:
-    spend(f01_run, tool, case_id(tool, kind), debug_view, cell_context.round_dir)
+def test_f01_in_process_cell(tool: str, kind: str, f01_run: FuzzRun, cell_context: CellContext) -> None:
+    spend(f01_run, case_id(tool, kind), cell_context)
 
 
 @pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_stdio_cell(
-    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
+    tool: str, kind: str, f01_run: FuzzRun, cell_context: CellContext, stdio_host: StdioHost
 ) -> None:
-    spend(f01_run, tool, case_id(tool, kind, "stdio"), debug_view, cell_context.round_dir)
+    spend(f01_run, case_id(tool, kind, "stdio"), cell_context, stdio_host)
+
+
+def servers_under(folder: Path) -> int:
+    """How many ``benchhand mcp`` servers run on a project below ``folder``."""
+    listed = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True, check=True).stdout
+    return sum(f"mcp --project {folder}/" in line for line in listed.splitlines())
+
+
+def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twin(
+    stdio_host: StdioHost, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A sampled example's second call (O6) runs on the twin copy, on a server of its own: a round holds some 250 MB
+    for each one that outlives its cell."""
+    case = "F1/version.list/valid/stdio"
+    copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-release"), V8_PROJECT)
+    stdio_host.open(case, copies)
+    copies.twin_from_work()
+    for project in (copies.work, copies.twin):
+        _, envelope = stdio_host.caller.call_envelope(project, "version.list", "{}", 60.0)
+        assert envelope is not None
+    assert servers_under(copies.work.parent) == 2
+
+    stdio_host.release(case)
+
+    assert servers_under(copies.work.parent) == 0
+
+
+@dataclass
+class OwnStdio:
+    """An F1 run on a stdio host of its own, so the servers it starts are the only ones on its project copies, and
+    ``live``: the servers live on the session's project copies after each call, in order."""
+
+    context: CellContext
+    host: StdioHost
+    run: FuzzRun
+    live: list[int]
+
+
+@pytest.fixture
+def own_stdio(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[OwnStdio]:
+    # A folder of this test's own: what a cell finds is written there, never into the round the session runs under.
+    round_dir = request.getfixturevalue("tmp_path") / "own-round"
+    context = dataclasses.replace(
+        request.getfixturevalue("cell_context"), counter=BudgetCounter(), seed=0, round_dir=round_dir
+    )
+    host = StdioHost.start(request.getfixturevalue("lane"), request.getfixturevalue("scratch_root"))
+    run = build_f01_run(
+        context,
+        request.getfixturevalue("v8_worker"),
+        request.getfixturevalue("v8_seed_project"),
+        request.getfixturevalue("tmp_path_factory"),
+        host,
+    )
+    live: list[int] = []
+    call = host.caller.call_envelope
+    base = request.getfixturevalue("tmp_path_factory").getbasetemp()
+    others = servers_under(base)
+
+    def counted(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        result = call(project, tool, arguments, deadline_seconds)
+        live.append(servers_under(base) - others)
+        return result
+
+    monkeypatch.setattr(host.caller, "call_envelope", counted)
+    yield OwnStdio(context, host, run, live)
+    host.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_spend_ends_the_servers_of_a_stdio_cell_whatever_the_cell_gave(
+    fails: bool, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``spend`` releases the cell's servers when ``finish`` raises as well as when it returns."""
+    case = case_id("version.list", "valid", "stdio")
+    if fails:
+
+        def broken(*_: Any) -> list[Path]:
+            raise RuntimeError("finish failed")
+
+        monkeypatch.setattr(FuzzCell, "finish", broken)
+
+    with pytest.raises(RuntimeError, match="finish failed") if fails else contextlib.nullcontext():
+        spend(own_stdio.run, case, own_stdio.context, own_stdio.host)
+
+    assert own_stdio.live, "the cell never started a server, so the test proves nothing"
+    assert servers_under(own_stdio.host.projects[case][0].parent) == 0
+
+
+def write_reproducers(root: Path, twin: bool) -> None:
+    """The reproducers of two stdio cells under ``root``, one of them twice, each with the O6 twin call or none."""
+    items = [
+        {"case_id": case_id(tool, "valid", "stdio"), "input": {}, "twin": twin}
+        for tool in ("version.list", "env.doctor", "version.list")
+    ]
+    (root / "F1").mkdir()
+    (root / "F1" / "reproducers.json").write_text(json.dumps({"reproducers": items}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(("twin", "live"), [(False, [1, 1, 1]), (True, [1, 2, 1, 2, 1, 2])])
+def test_a_replay_holds_the_servers_of_one_cell_at_a_time(
+    twin: bool, live: list[int], tmp_path: Path, own_stdio: OwnStdio
+) -> None:
+    """Replay of the reproducers of two cells, one of them twice, keeps no server of a cell once its reproducer has
+    replayed, as generation does: a round replays the whole corpus, and a server is some 250 MB. A reproducer with
+    the O6 twin call runs a second server, on the twin copy, and the next cell finds both ended."""
+    write_reproducers(tmp_path, twin)
+
+    problems = replay_targets([own_stdio.run], [tmp_path])
+
+    assert problems == {}
+    assert own_stdio.live == live
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0, 0]
+
+
+class ReplayBroke(Exception):
+    pass
+
+
+def test_a_replay_that_raises_mid_cell_ends_the_servers_it_opened(
+    tmp_path: Path, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The twin call of a reproducer raises once the work copy's server and the twin's both run: the replay ends
+    both before the error leaves, not at the session's teardown."""
+    write_reproducers(tmp_path, twin=True)
+    counted = own_stdio.host.caller.call_envelope
+
+    def raising(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        result = counted(project, tool, arguments, deadline_seconds)
+        if len(own_stdio.live) == 2:
+            raise ReplayBroke
+        return result
+
+    monkeypatch.setattr(own_stdio.host.caller, "call_envelope", raising)
+    with pytest.raises(ReplayBroke):
+        replay_targets([own_stdio.run], [tmp_path])
+
+    assert own_stdio.live == [1, 2], "the replay never held both servers, so the test proves nothing"
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0]
+
+
+STDIO_TRACEBACK = (
+    b"Traceback (most recent call last):\n"
+    b'  File "/candidate/benchhand_core/tools/version_list.py", line 7, in list_versions\n'
+    b"KeyError: 'versions'\n"
+)
+STDIO_CELL = case_id("version.list", "valid", "stdio")
+
+
+@pytest.fixture
+def named_round(tmp_path: Path, cell_context: CellContext) -> Iterator[Path]:
+    """The folder the session's round writes to, as ``BENCHHAND_EVAL_ROUND_DIR`` names one, already holding the
+    reproducer and the finding draft of one crash of ``STDIO_CELL``, found at seed 123. A test that wants its
+    ``own_stdio`` to inherit it asks for this fixture first."""
+    crash = Failure(
+        "O1",
+        STDIO_CELL,
+        "F1",
+        "P1",
+        {"original": True},
+        seed=123,
+        exception_type="KeyError",
+        frames=tuple(traceback_frames(STDIO_TRACEBACK.decode())),
+    )
+    classes = CrashClasses()
+    classes.add(crash)
+    folder = tmp_path / "named-round"
+    (reproducer,) = classes.write(folder / "corpus")
+    write_finding_draft(folder, reproducer, STDIO_CELL, "the round's own detail")
+    session_round = cell_context.round_dir
+    object.__setattr__(cell_context, "round_dir", folder)  # frozen; put back below
+    yield folder
+    object.__setattr__(cell_context, "round_dir", session_round)
+
+
+def test_a_stdio_cell_of_a_test_writes_what_it_finds_to_the_test_s_scratch_not_to_the_round(
+    named_round: Path, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same crash class at seed 0 as the round found at seed 123, through the real ``spend``: the round's
+    reproducer and draft keep their bytes, and the seed-0 ones land under the test's own folder."""
+    original = {path: path.read_bytes() for path in sorted(named_round.rglob("*")) if path.is_file()}
+    assert len(original) == 2
+    counted = own_stdio.host.caller.call_envelope
+
+    def crashing(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
+        run, envelope = counted(project, tool, arguments, deadline_seconds)
+        return dataclasses.replace(run, stderr=STDIO_TRACEBACK, returncode=1), envelope
+
+    monkeypatch.setattr(own_stdio.host.caller, "call_envelope", crashing)
+    with pytest.raises(AssertionError, match="failures, written to"):
+        spend(own_stdio.run, STDIO_CELL, own_stdio.context, own_stdio.host)
+
+    assert {path: path.read_bytes() for path in sorted(named_round.rglob("*")) if path.is_file()} == original
+    scratch = own_stdio.context.round_dir
+    assert scratch != named_round
+    names = {path.relative_to(named_round).as_posix() for path in original}
+    written = {
+        path.relative_to(scratch).as_posix(): json.loads(path.read_text()) for path in scratch.rglob("*.json")
+    }
+    assert set(written) == names
+    assert {document["reproducers"][0]["seed"] for name, document in written.items() if "corpus" in name} == {
+        0
+    }
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
@@ -659,15 +905,15 @@ def test_f01_stdio_cell(
 
 PLANTED_TRACEBACK = (
     b"Traceback (most recent call last):\n"
-    b'  File "/candidate/benchhand_core/recheck/verify.py", line 12, in verify\n'
-    b"KeyError: 'committed'\n"
+    b'  File "/candidate/benchhand_core/tools/version_verify.py", line 12, in verify\n'
+    b"KeyError: 'recompose'\n"
 )
-PLANTED_CELL = case_id("recheck.verify", "valid")
+PLANTED_CELL = case_id("version.verify", "valid")
 
 
 @dataclass
 class PlantedCrash:
-    """The debug-entry worker with one crash planted: a ``recheck.verify`` call with ``committed`` true ends with a
+    """The v8 debug-entry worker with one crash planted: a ``version.verify`` call with ``recompose`` true ends with a
     traceback and exit 1, as a crashing tool body would. It keeps each argument set it was given, in order."""
 
     worker: DebugWorker
@@ -679,7 +925,7 @@ class PlantedCrash:
         run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
         value = json.loads(arguments)
         self.calls.append(value)
-        if isinstance(value, dict) and value.get("committed") is True:
+        if isinstance(value, dict) and value.get("recompose") is True:
             return dataclasses.replace(run, stderr=PLANTED_TRACEBACK, returncode=1), envelope
         return run, envelope
 
@@ -699,34 +945,34 @@ def planted_run(
     run = FuzzRun("F1", frozenset({PLANTED_CELL}), lambda case: context.cell(case, caller, copies, None))
     run.replay(roots)
     cell = run.cell(PLANTED_CELL)
-    cell.generate(strategy_of(STRATEGIES["recheck.verify"], "valid"))
+    cell.generate(strategy_of(STRATEGIES["version.verify"], "valid"))
     return cell, cell.finish(round_dir)
 
 
 def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratch(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
+    tmp_path: Path, v8_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
     before = committed_corpus_files()
 
     _, written = planted_run(
-        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "round"
+        cell_context, PlantedCrash(v8_worker), copies, [tmp_path / "committed"], tmp_path / "round"
     )
 
     digest = written[0].stem
     assert [path.relative_to(tmp_path / "round").as_posix() for path in written] == [
         f"corpus/F1/{digest}.json",
-        f"findings/{digest}.json",
+        f"findings/{draft_name(digest, PLANTED_CELL)}",
     ]
     reproducer, draft = (json.loads(path.read_text()) for path in written)
     assert reproducer["signature"] == {
         "oracle": "O1",
         "cause": "KeyError",
-        "site": "benchhand_core/recheck/verify.py:verify",
+        "site": "benchhand_core/tools/version_verify.py:verify",
     }
     assert reproducer["reproducers"] == [
         {
-            "case_id": "F1/recheck.verify/valid",
-            "input": {"committed": True},
+            "case_id": "F1/version.verify/valid",
+            "input": {"recompose": True},
             "seed": 0,
             "twin": False,
             "reruns": {"count": 1, "reproduced": True},
@@ -740,18 +986,16 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
 
 
 def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_before_generating(
-    tmp_path: Path, debug_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
+    tmp_path: Path, v8_worker: DebugWorker, copies: ProjectCopies, cell_context: CellContext
 ) -> None:
-    planted_run(
-        cell_context, PlantedCrash(debug_worker), copies, [tmp_path / "committed"], tmp_path / "first"
-    )
+    planted_run(cell_context, PlantedCrash(v8_worker), copies, [tmp_path / "committed"], tmp_path / "first")
     committed = tmp_path / "committed"
     classes = CrashClasses()
-    classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"committed": False}, seed=0))
+    classes.add(Failure("O4", PLANTED_CELL, "F1", "P1", {"recompose": False}, seed=0))
     classes.write(committed)
     open_findings = tmp_path / "first" / "corpus"
     before = committed_corpus_files(), {path: path.read_bytes() for path in sorted(tmp_path.rglob("*.json"))}
-    caller = PlantedCrash(debug_worker)
+    caller = PlantedCrash(v8_worker)
 
     cell, _ = planted_run(
         cell_context,
@@ -761,12 +1005,30 @@ def test_the_next_run_replays_the_committed_corpus_then_the_round_s_reproducer_b
         tmp_path / "second",
     )
 
-    assert caller.calls[:2] == [{"committed": False}, {"committed": True}]
+    assert caller.calls[:2] == [{"recompose": False}, {"recompose": True}]
     assert cell.sources[:3] == [
         ExampleSource.corpus_replay,
         ExampleSource.corpus_replay,
         ExampleSource.generated,
     ]
     assert (cell.budget.replayed, cell.budget.replay_failed) == (2, 1)
-    assert [failure.input for failure, _ in cell.failures][0] == {"committed": True}
+    assert [failure.input for failure, _ in cell.failures][0] == {"recompose": True}
     assert (committed_corpus_files(), {path: path.read_bytes() for path in sorted(before[1])}) == before
+
+
+def test_a_saved_input_for_a_tool_the_v8_edge_cannot_dispatch_is_unreplayed_not_clean(
+    tmp_path: Path, f01_run: FuzzRun
+) -> None:
+    """``record.validate`` has no v8 layout, so the edge answers ``chain.dispatch.unknown_tool`` to every call; a
+    valid-input oracle takes that named refusal, so replaying ``{}`` would read as a clean pass."""
+    cell = "F1/record.validate/valid"
+    classes = CrashClasses()
+    classes.add(Failure("O1", cell, "F1", "P1", {}, seed=0, exception_type="KeyError"))
+    classes.write(tmp_path / "committed")
+
+    problems = replay_targets([f01_run], [tmp_path / "committed"])
+
+    assert set(problems) == {"F1"}
+    assert problems["F1"]["unreplayed"] == [cell]
+    assert list(problems["F1"]["unavailable"]) == [cell]
+    assert cell not in f01_run.cells

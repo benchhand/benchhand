@@ -14,14 +14,20 @@ matching in :mod:`benchhand_core.checks.matching` turns any other ``not_applicab
 
 A check whose implementation is deferred to a later bead is still expected, so it can't drop out of the aggregate in
 silence. Each one in :data:`DEFERRED` gives one pair on :data:`PROJECT` when the loaded record makes it applicable, as
-§2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids,
+§2 Expected set derives it, whatever the lists say: ``no_interference`` for two or more placed solids, expanded
+to one pair per two scene occurrences, ``<a>+<b>`` by instance path (:func:`_interference_subjects`),
 ``fea.strength`` and ``fea.stiffness`` for each load case of a made part (two pairs per case, on ``<PN>/<case>``),
-``drawing.sheet`` for one with a ``[drawing]`` table, and ``cad.document`` and the release's own checks for every
-build. ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
+and, when no made part declares a load case, each one a list names on :data:`PROJECT`, declared inapplicable with
+``fea.no_load_case``, as there is nothing to analyse, and the release's own checks for every
+build. ``cad.document`` is a core check, once per build on :data:`PROJECT` (design-v8.7 §22, M4.21). ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
-joints still expects each one. ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
+joints still expects each one. ``drawing.sheet`` is expanded per made part with a ``[drawing]`` table, on its part
+number (design-v8.7 §10), and with none, one a list names stands on :data:`PROJECT`, declared inapplicable with
+``drawing.no_sheet``; and ``drawing.limit_source`` per stated limit such a sheet draws, on ``<PN>/<IF-nnn>``
+(C-10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
-on ``<case>/<joint>`` (design-v8.8 M6.9a). A list may still add one the record doesn't make applicable, and then it
+on ``<case>/<joint>`` (design-v8.8 M6.9a). ``assembly.tool_reach`` is expanded per assembly step with ``tool_access``,
+on the step's id (design-v8.8 M6.7b). A list may still add one the record doesn't make applicable, and then it
 stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
 no result the pair is ``unknown`` with ``check.not_built``, or with ``check.excluded`` when its list leaves it
 out. A subject the record names twice, such as two load cases of one part with one id, is ambiguous: it gives one
@@ -44,12 +50,20 @@ from typing import Literal
 from benchhand_contracts.models.process.check_result_schema import CheckResultMilestone
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint, ProjectJointType
 from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
+
+from benchhand_core.checks import features, fits, interference
+from benchhand_core.kernel.scene import SceneRefusedError, build_scene
 
 __all__ = [
     "CORE",
+    "CAD_DOCUMENT",
     "DEFERRED",
+    "FEA_NO_LOAD_CASE",
     "JOINT_FIXED",
+    "NO_SHEET",
+    "NO_STATED_LIMIT",
     "OUTPUTS_PRESENT",
     "PROJECT",
     "SWEEP_SIDES",
@@ -65,6 +79,8 @@ __all__ = [
     "hold_subject",
     "load_case_subject",
     "names",
+    "part_of",
+    "reach_subjects",
     "sweep_subject",
     "made_parts",
 ]
@@ -72,8 +88,20 @@ __all__ = [
 # The subject of a check that runs once per build. A part number never looks like it, so the two can't collide.
 PROJECT = "project"
 OUTPUTS_PRESENT = "outputs_present"
+# The check of a build's FreeCAD document, once per build on PROJECT (design-v8.7 §22; M4.21).
+CAD_DOCUMENT = "cad.document"
 # The reason the registry declares ``joint_sweep`` inapplicable to a fixed joint: it has no travel to sweep (C-23).
 JOINT_FIXED = "joint.fixed"
+# The reason the registry declares ``fea.strength`` and ``fea.stiffness`` inapplicable to the project when a list
+# names them and no made part declares a ``[[load_case]]``: FEA is per load case, so there is nothing to analyse
+# (design-v8.7 §2 Expected set, §6 Static analysis).
+FEA_NO_LOAD_CASE = "fea.no_load_case"
+# The reason the registry declares ``drawing.limit_source`` inapplicable to the project when a list names it and no
+# sheet draws a fit's stated limits: there is no limit whose source to check (design-v8.7 §10, C-10).
+NO_STATED_LIMIT = "drawing.no_stated_limit"
+# The reason the registry declares ``drawing.sheet`` inapplicable to the project when a list names it and no made part
+# has a ``[drawing]`` table: a sheet is drawn per such part, so there is no sheet to draw (design-v8.7 §10, M4.12).
+NO_SHEET = "drawing.no_sheet"
 # The two sides of a swept joint's ``nominal``, in the order the kernel gives them.
 SWEEP_SIDES = ("low", "high")
 
@@ -82,11 +110,23 @@ Parts = Mapping[str, PartFile]
 
 @dataclass(frozen=True)
 class Record:
-    """The loaded record a build plans from: its ``parts`` by part number and its merged ``assembly``, None when the
-    project has no assembly file."""
+    """The loaded record a build plans from: its ``parts`` by part number, its merged ``assembly``, None when the
+    project has no assembly file, and its ``interfaces`` by id, None when the caller gives none or the record's
+    interfaces file is refused. An expected set made with none can't tell that the record names no feature, so it
+    keeps ``features_present`` applicable and expects it."""
 
     parts: Parts
     assembly: AssemblyFile | None
+    interfaces: Mapping[str, ProjectInterface] | None = None
+
+
+def part_of(record: Record, occ: str) -> str | None:
+    """The part an interface end names: its occurrence's part, or the part of that number, else None."""
+    placed = (record.assembly.occurrence or {}) if record.assembly is not None else {}
+    occurrence = placed.get(occ)
+    if occurrence is not None:
+        return getattr(occurrence, "pn", None)
+    return occ if occ in record.parts else None
 
 
 # What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
@@ -182,8 +222,19 @@ def _outputs_present(parts: Parts) -> list[ExpectedPair]:
     return [ExpectedPair(OUTPUTS_PRESENT, PROJECT, milestone=CheckResultMilestone.release)]
 
 
+def _cad_document(parts: Parts) -> list[ExpectedPair]:
+    """One pair per build on :data:`PROJECT`, whatever a list says (design-v8.7 §22, The check in the build): a build
+    with no document result, such as a build of some parts, reads ``check.not_run``."""
+    return [ExpectedPair(CAD_DOCUMENT, PROJECT)]
+
+
 # The core checks, each giving its applicable pairs for the version's parts.
-CORE: tuple[Callable[[Parts], list[ExpectedPair]], ...] = (_readback, _mass_target, _outputs_present)
+CORE: tuple[Callable[[Parts], list[ExpectedPair]], ...] = (
+    _readback,
+    _mass_target,
+    _outputs_present,
+    _cad_document,
+)
 
 
 # Whether the loaded record makes a deferred check applicable (design-v8.7 §2 Expected set).
@@ -201,15 +252,37 @@ def _placed_solids(record: Record) -> bool:
     return len(placed) >= 2
 
 
-def _made_part_with(table: str) -> Applies:
-    """Whether a made part holds ``table``. The part contract is closed and holds no ``[drawing]`` yet, so no record
-    makes ``drawing.sheet`` applicable today. When its bead adds the table to ``contracts/project/part.tsp``, the
-    generated field answers here with no change."""
+def _limit_subjects(record: Record) -> list[str]:
+    """``drawing.limit_source`` subjects: ``<PN>/<IF-nnn>`` for each stated limit a sheet of a made part draws
+    (design-v8.7 §10, C-10), in part-number and interface order."""
+    found = []
+    for pn, part in made_parts(record.parts):
+        if part.drawing is None:
+            continue
+        stated, _ = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
+        found += [
+            fits.limit_subject(pn, each.interface)
+            for each in fits.drawn_limits(stated, fits.fitted_sizes(part, stated))
+        ]
+    return found
 
-    def applies(record: Record) -> bool:
-        return any(getattr(part, table, None) for _, part in made_parts(record.parts))
 
-    return applies
+def _limit_inapplicable(record: Record, subject: str) -> str | None:
+    """The pair a list adds on PROJECT stands only when no sheet draws a stated limit, so there is no source to
+    check. A limit's ``<PN>/<IF-nnn>`` holds a slash, so it is never PROJECT."""
+    return NO_STATED_LIMIT if subject == PROJECT else None
+
+
+def _sheet_subjects(record: Record) -> list[str]:
+    """``drawing.sheet`` subjects: each made part whose ``part.toml`` has a ``[drawing]`` table, in part-number order
+    (design-v8.7 §10 Part sheets, M4.12)."""
+    return [pn for pn, part in made_parts(record.parts) if part.drawing is not None]
+
+
+def _sheet_inapplicable(record: Record, subject: str) -> str | None:
+    """The pair a list adds on PROJECT stands only when no made part has a ``[drawing]`` table, so there is no sheet
+    to draw. A part number never looks like PROJECT."""
+    return NO_SHEET if subject == PROJECT else None
 
 
 # The subjects a deferred check expands to for the loaded record, one pair each.
@@ -262,11 +335,61 @@ def _load_case_subjects(record: Record) -> list[str]:
     ]
 
 
+def _fea_inapplicable(record: Record, subject: str) -> str | None:
+    """FEA is per load case, so the pair a list adds on PROJECT, which stands only when no made part declares one,
+    has nothing to analyse. A load case's ``<PN>/<case>`` holds a slash, so it is never PROJECT."""
+    return FEA_NO_LOAD_CASE if subject == PROJECT else None
+
+
 def _hold_subjects(record: Record) -> list[str]:
     """``<case>/<joint>`` for each held joint of each motion case, in the record's order. A case id given twice gives
     its subjects twice, which the expected set marks ambiguous."""
     cases = (record.assembly.motion_case or []) if record.assembly is not None else []
     return [hold_subject(case.id, joint) for case in cases for joint in case.held]
+
+
+def _interference_subjects(record: Record) -> list[str]:
+    """``<a>+<b>`` for each pair of the record's scene, in scene order (:func:`~benchhand_core.checks.interference.scene_pairs`).
+    A record whose scene can't be made, or has more pairs than one request holds, gives none, so the check stands
+    once on :data:`PROJECT` and is never credited."""
+    if record.assembly is None:
+        return []
+    try:
+        scene = build_scene("assembly", record.assembly, record.parts)
+    except SceneRefusedError:
+        return []
+    return [f"{one}+{other}" for one, other in interference.scene_pairs(scene.instances)]
+
+
+def _features_inapplicable(record: Record, subject: str) -> str | None:
+    """``features_present`` has nothing to find in a record whose interfaces name no feature."""
+    if record.interfaces is None:
+        return None
+    return (
+        None
+        if features.named_features(record.interfaces, record.assembly, record.parts)
+        else features.NONE_NAMED
+    )
+
+
+def _names_features(record: Record) -> bool:
+    """Whether ``features_present`` is applicable whatever the lists say: an interface end names a feature, or the
+    record's interfaces can't be read (None), so no one can tell that none does."""
+    if record.interfaces is None:
+        return True
+    return bool(features.named_features(record.interfaces, record.assembly, record.parts))
+
+
+def reach_subjects(assembly: AssemblyFile | None) -> list[str]:
+    """The id of each assembly step that declares a ``tool_access``, in the order of the sequence. A step id given twice
+    gives its subject twice, which the expected set marks ambiguous. A step may be called :data:`PROJECT`: the check's
+    placeholder stands on that subject only when this list is empty."""
+    steps = (assembly.operation or []) if assembly is not None else []
+    return [step.id for step in steps if step.tool_access]
+
+
+def _reach_subjects(record: Record) -> list[str]:
+    return reach_subjects(record.assembly)
 
 
 @dataclass(frozen=True)
@@ -290,16 +413,16 @@ _RELEASE = CheckResultMilestone.release
 # The checks of design-v8.7 §§2, 5, 6, 10 and 22 that no bead has built yet. Each stands for all its subjects, on
 # PROJECT, until its bead expands it per subject and takes it out of this table.
 DEFERRED: tuple[Deferred, ...] = (
-    Deferred("features_present"),
-    Deferred("no_interference", applies=_placed_solids),
+    Deferred("features_present", applies=_names_features, inapplicable=_features_inapplicable),
+    Deferred("no_interference", applies=_placed_solids, subjects=_interference_subjects),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),
-    Deferred("drawing.sheet", applies=_made_part_with("drawing")),
-    Deferred("drawing.limit_source"),
-    Deferred("fea.strength", subjects=_load_case_subjects),
-    Deferred("fea.stiffness", subjects=_load_case_subjects),
+    Deferred("drawing.sheet", subjects=_sheet_subjects, inapplicable=_sheet_inapplicable),
+    Deferred(fits.LIMIT_CHECK, subjects=_limit_subjects, inapplicable=_limit_inapplicable),
+    Deferred("fea.strength", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
+    Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("motion.hold", subjects=_hold_subjects),
-    Deferred("cad.document", applies=_every_build),
+    Deferred("assembly.tool_reach", subjects=_reach_subjects),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
     Deferred("requirements_met", _RELEASE, _every_build),

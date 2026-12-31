@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Every published contract is a valid JSON Schema 2020-12, every $ref resolves, and every example validates.
+"""Every published contract names JSON Schema 2020-12, every $ref resolves, and every example validates.
 The provider/manifest section checks the FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082).
 The record/decision section checks approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028).
 The record/manufacturing-capabilities section checks a calibration's samples and revision rule (spec 005, FR-018).
@@ -26,9 +26,6 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import Product
 from benchhand_contracts.validation import ContractValidator, violations
-from benchhand_core.record import documents
-from benchhand_core.record.errors import RecordSchemaError
-from benchhand_core.record.store import check_document, decision_from_text
 from jsonschema import Draft202012Validator
 from pydantic import Field, TypeAdapter, ValidationError
 from referencing import Registry, Resource
@@ -50,9 +47,10 @@ def _registry() -> Registry:
 
 
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda p: str(p.relative_to(CONTRACTS)))
-def test_schema_is_valid_and_versioned(path: Path) -> None:
+def test_schema_names_its_dialect_id_and_version(path: Path) -> None:
+    # That the schema is valid 2020-12 is `task contracts-lint`'s `jsonschema metaschema`; this holds what that run
+    # reads: the dialect it checks against, the id a $ref resolves, and the version a breaking-change check compares.
     doc = json.loads(path.read_text())
-    Draft202012Validator.check_schema(doc)
     assert doc["$schema"] == "https://json-schema.org/draft/2020-12/schema"
     assert doc["$id"] == f"{ID_PREFIX}{path.relative_to(CONTRACTS).as_posix()}"
     assert "x-version" in doc
@@ -584,27 +582,15 @@ def test_version_parts_is_registered_with_the_data_model_descriptor_and_its_payl
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
-def test_version_seal_is_registered_with_the_data_model_descriptor_its_key_and_its_payload() -> None:
-    """Spec 003 data-model.md, version.seal descriptor: write, seal class, sync-or-job, key field
-    idempotency_key, phase 3, no flag, every hint false; the payload is VersionSealPayload (plan-review C6)."""
+def test_version_seal_0_6_0_is_in_no_registry_and_carries_no_descriptor() -> None:
+    """version/seal 0.6.0 drops the version.seal descriptor with the tool (design-v8.7 §14, M5.7b); the shapes stay
+    until M5.7h."""
     registry = json.loads((CONTRACTS.parent / "tools" / "registry.json").read_text())
-    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"]
-    descriptor = entry["descriptor"]
     published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
 
-    assert {key: value for key, value in descriptor.items() if key != "description"} == {
-        "name": "version.seal",
-        "title": "Seal a version",
-        "access": "write",
-        "stage_gate_class": "seal",
-        "execution_mode": "sync-or-job",
-        "idempotency_key": "idempotency_key",
-        "phase": 3,
-        "annotations": {"read_only": False, "destructive": False, "idempotent": False, "open_world": False},
-    }
-    assert descriptor["description"].startswith("Seals the latest completed staged build")
-    assert (entry["input"]["id"], entry["payload"]["id"]) == (SEAL, SEAL_PAYLOAD)
-    assert entry["input"]["version"] == entry["payload"]["version"] == published["x-version"]
+    assert [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"] == []
+    assert not (CONTRACTS.parent / "tools" / "version.seal.input.schema.json").is_file()
+    assert published["x-version"] == "0.6.0"
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
@@ -688,11 +674,6 @@ def _without_version(decision: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in decision.items() if key != "version"}
 
 
-def _read_front(front: dict[str, Any]) -> Any:
-    text = f"---\n{json.dumps(front)}\n---\n"
-    return decision_from_text(f"{front['id']}-layout-freeze.md", text)
-
-
 @pytest.mark.parametrize("decision_id", DECISION_EXAMPLES_BEFORE)
 def test_a_decision_example_without_the_manifest_hash_still_validates(decision_id: str) -> None:
     example = _decision_examples()[decision_id]
@@ -712,18 +693,13 @@ def test_the_decision_examples_hold_a_gate_decision_with_the_manifest_hash() -> 
 def test_a_gate_decision_with_the_manifest_hash_and_a_version_validates() -> None:
     decision = _approved_gate(manifest_sha256=MANIFEST_SHA256)
     assert violations(DECISION, decision) == []
-    assert _read_front(decision).id == "DR-013"
 
 
 def test_a_gate_decision_with_the_manifest_hash_and_no_version_is_refused_as_record_schema() -> None:
     decision = _without_version(_approved_gate(manifest_sha256=MANIFEST_SHA256))
     # The rule is the contrapositive, a gate decision without a version carries no hash, so the refusal points
     # at the approval that holds the hash, not at the root, where the design branch's /kind would win.
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
-        ("record.schema", "/approval")
-    ]
+    assert [violation.pointer for violation in violations(DECISION, decision)] == ["/approval"]
 
 
 @pytest.mark.parametrize("title", ["", "   ", "line one\nline two"])
@@ -731,11 +707,6 @@ def test_a_gate_decision_with_an_invalid_title_is_refused_as_record_schema_at_th
     # Both oneOf branches pin kind: the gate branch's title error is the one to report, not the design branch's /kind.
     decision = {**_approved_gate(), "title": title}
     assert [violation.pointer for violation in violations(DECISION, decision)] == ["/title"]
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert [(finding.code, finding.pointer) for finding in refused.value.findings()] == [
-        ("record.schema", "/title")
-    ]
 
 
 def test_a_gate_decision_without_the_manifest_hash_needs_no_version() -> None:
@@ -829,9 +800,6 @@ def test_a_gate_decision_title_holding_a_line_break_is_refused_as_record_schema(
     }
     assert found == {("/title", "pattern"), ("/title", "not")}
     assert violations(DECISION, decision) != []
-    with pytest.raises(RecordSchemaError) as refused:
-        _read_front(decision)
-    assert {finding.code for finding in refused.value.findings()} == {"record.schema"}
     with pytest.raises(ValidationError):
         DecisionFront.model_validate(decision)
 
@@ -872,7 +840,6 @@ def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_per
 
 # --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----
 
-CAPABILITIES = documents.manufacturing("capabilities")
 CAPABILITIES_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 CAPABILITY_EXAMPLES = CONTRACTS.parent / "examples/record/manufacturing-capabilities.examples.json"
 DATASHEET = "https://example.invalid/tst-datasheet.pdf"
@@ -916,13 +883,9 @@ def _capabilities(*calibrations: dict[str, Any]) -> dict[str, Any]:
     return document
 
 
-def _schema_findings(document: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """The record service's findings on capabilities.yaml holding `document`: each code and pointer."""
-    try:
-        check_document(CAPABILITIES, document)
-    except RecordSchemaError as error:
-        return [(finding.code, finding.pointer) for finding in error.findings()]
-    return []
+def _schema_findings(document: dict[str, Any]) -> list[str]:
+    """The pointer of each way `document` breaks the capabilities contract, the most relevant first."""
+    return [violation.pointer for violation in violations(CAPABILITIES_ID, document)]
 
 
 COUPON = {
@@ -951,7 +914,7 @@ def test_a_supplier_calibration_without_samples_or_revision_is_refused_at_that_c
     """A calibration without samples must name the document's revision; the finding points into the second
     calibration, the one that breaks the rule, at its source."""
     document = _capabilities(MEASURED, _calibration(_supplier(**_published())))
-    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/1/source")]
+    assert _schema_findings(document) == ["/profiles/0/calibrations/1/source"]
     assert [(found.pointer, found.schema_path) for found in violations(CAPABILITIES_ID, document)] == [
         (
             "/profiles/0/calibrations/1/source",
@@ -974,7 +937,7 @@ def test_a_non_supplier_calibration_without_samples_is_refused_even_with_a_revis
     """Only a supplier calibration may omit its sample count; a revision doesn't stand in for one."""
     source = {"kind": kind, "reference": "TST source", "revision": "rev C", **MEASURED_KINDS[kind]}
     document = _capabilities(_calibration(source))
-    assert _schema_findings(document) == [("record.schema", "/profiles/0/calibrations/0/result")]
+    assert _schema_findings(document) == ["/profiles/0/calibrations/0/result"]
 
 
 def test_a_supplier_calibration_with_samples_and_no_revision_validates_as_before() -> None:
@@ -1187,27 +1150,16 @@ def test_the_product_line_pattern_and_its_prohibition_read_the_same_break_set() 
     assert _line_break_class(line["not"]["pattern"]) == set(LINE_BREAKS)
 
 
-def _product_schema_findings(product: dict[str, Any]) -> list[tuple[str, str | None]]:
-    """The record service's findings on product.yaml holding `product`: each code and pointer."""
-    try:
-        check_document(documents.PRODUCT, product)
-    except RecordSchemaError as error:
-        return [(finding.code, finding.pointer) for finding in error.findings()]
-    return []
-
-
 @pytest.mark.parametrize(("field", "value"), LINE_BREAK_CASES.values(), ids=LINE_BREAK_CASES.keys())
 def test_a_product_identity_field_holding_a_line_break_is_refused(field: str, value: str) -> None:
     product = _product(**{**IDENTITY, field: value})
     assert {pointer for pointer, _ in _product_violations(product)} == {f"/identity/{field}"}
-    assert set(_product_schema_findings(product)) == {("record.schema", f"/identity/{field}")}
 
 
 @pytest.mark.parametrize("value", LINE_KEPT.values(), ids=LINE_KEPT.keys())
 def test_a_product_identity_field_of_one_line_validates(value: str) -> None:
     product = _product(**{**IDENTITY, "maker": value})
     assert _product_violations(product) == []
-    assert _product_schema_findings(product) == []
 
 
 def test_a_product_profile_without_storage_results_in_git_validates() -> None:

@@ -55,11 +55,10 @@ from benchhand_core.kernel.common import (
     geometry_of,
     no_project,
     publish_export,
-    resolved,
     selector_of,
 )
 from benchhand_core.kernel.estimate import hash_seconds, job_required, pass_seconds, step_bytes
-from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
+from benchhand_core.kernel.link import KernelLink, KernelReply, with_request_root
 from benchhand_core.kernel.replies import answer_export, finding_of
 from benchhand_core.kernel.staging import (
     ExpectedOutput,
@@ -71,7 +70,6 @@ from benchhand_core.kernel.versions import GEOMETRY_MISSING, Preflight, Resolved
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
-from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "not_kept", "role_of"]
 
@@ -382,7 +380,7 @@ def _planned(
     return version, request
 
 
-def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBody:
+def export_body(link: KernelLink, versions: VersionReader) -> ToolBody:
     """The body of ``model.export`` over ``link``, reading its version through ``versions``."""
 
     def body(call: CallState) -> Envelope:
@@ -392,12 +390,15 @@ def export_body(link: KernelLink, versions: VersionReader = resolved) -> ToolBod
         root = call.context.project_root
         if root is None:
             return no_project()
-        with request_root(ProjectLayout(root)) as out_dir:
+
+        def run(out_dir: Path) -> Envelope:
             planned = _planned(call, arguments, out_dir, versions)
             if isinstance(planned, Envelope):
                 return planned
             version, request = planned
             wire = request.model.model_dump(mode="json", by_alias=True, exclude_none=True)
             return _finish(call, version, request, out_dir, link.send(call, "export", out_dir, wire))
+
+        return with_request_root(root, TOOL, run)
 
     return body

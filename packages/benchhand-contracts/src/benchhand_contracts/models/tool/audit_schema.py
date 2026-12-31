@@ -91,27 +91,50 @@ class AuditEntry1(ContractModel):
         Field(
             examples=[
                 {
-                    "tool": "version.seal",
+                    "tool": "record.read",
                     "benchhand_version": "0.3.0",
                     "contracts": {
                         "input": {
-                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-                            "version": "0.1.0",
+                            "id": "https://benchhand.dev/contracts/record/read.schema.json",
+                            "version": "0.5.1",
                         },
                         "payload": {
-                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-                            "version": "0.1.0",
+                            "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+                            "version": "0.5.1",
                         },
                     },
-                    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                    "arguments_sha256": "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
                     "inputs": [
                         {
-                            "path": "design/parts/LMP-0001/part.yaml",
-                            "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+                            "path": "parts/LMP-0001/part.toml",
+                            "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
+                        }
+                    ],
+                    "providers": [],
+                    "cached": False,
+                },
+                {
+                    "tool": "model.build",
+                    "benchhand_version": "0.3.0",
+                    "contracts": {
+                        "input": {
+                            "id": "https://benchhand.dev/contracts/model/build.schema.json",
+                            "version": "0.4.0",
+                        },
+                        "payload": {
+                            "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+                            "version": "0.4.0",
+                        },
+                    },
+                    "arguments_sha256": "3b208d911ab59b2d8b3d6191d94df66b5bfb49ef2d3ac30523d6f14e7fb683cf",
+                    "inputs": [
+                        {
+                            "path": "benchhand.toml",
+                            "sha256": "f9522ff5df039d19cd60885a88a659d1c5e614c363f1716714b6e2444087bd03",
                         },
                         {
-                            "path": "design/product.yaml",
-                            "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+                            "path": "parts/LMP-0001/part.toml",
+                            "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
                         },
                         {
                             "root": "user-config",
@@ -225,27 +248,50 @@ class AuditEntry2(ContractModel):
         Field(
             examples=[
                 {
-                    "tool": "version.seal",
+                    "tool": "record.read",
                     "benchhand_version": "0.3.0",
                     "contracts": {
                         "input": {
-                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-                            "version": "0.1.0",
+                            "id": "https://benchhand.dev/contracts/record/read.schema.json",
+                            "version": "0.5.1",
                         },
                         "payload": {
-                            "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-                            "version": "0.1.0",
+                            "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+                            "version": "0.5.1",
                         },
                     },
-                    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                    "arguments_sha256": "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
                     "inputs": [
                         {
-                            "path": "design/parts/LMP-0001/part.yaml",
-                            "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5",
+                            "path": "parts/LMP-0001/part.toml",
+                            "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
+                        }
+                    ],
+                    "providers": [],
+                    "cached": False,
+                },
+                {
+                    "tool": "model.build",
+                    "benchhand_version": "0.3.0",
+                    "contracts": {
+                        "input": {
+                            "id": "https://benchhand.dev/contracts/model/build.schema.json",
+                            "version": "0.4.0",
+                        },
+                        "payload": {
+                            "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+                            "version": "0.4.0",
+                        },
+                    },
+                    "arguments_sha256": "3b208d911ab59b2d8b3d6191d94df66b5bfb49ef2d3ac30523d6f14e7fb683cf",
+                    "inputs": [
+                        {
+                            "path": "benchhand.toml",
+                            "sha256": "f9522ff5df039d19cd60885a88a659d1c5e614c363f1716714b6e2444087bd03",
                         },
                         {
-                            "path": "design/product.yaml",
-                            "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+                            "path": "parts/LMP-0001/part.toml",
+                            "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
                         },
                         {
                             "root": "user-config",
@@ -305,31 +351,31 @@ class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
                 {
                     "time": "2026-03-02T09:14:07.412Z",
                     "call_id": "c-7f3a91d2",
-                    "tool": "version.seal",
-                    "access": "write",
-                    "stage_gate_class": "seal",
-                    "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                    "tool": "record.read",
+                    "access": "read",
+                    "stage_gate_class": "none",
+                    "arguments_sha256": "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
                     "status": "ok",
                     "finding_codes": [],
-                    "duration_ms": 214,
+                    "duration_ms": 9,
                     "provenance": {
-                        "tool": "version.seal",
+                        "tool": "record.read",
                         "benchhand_version": "0.3.0",
                         "contracts": {
                             "input": {
-                                "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-                                "version": "0.1.0",
+                                "id": "https://benchhand.dev/contracts/record/read.schema.json",
+                                "version": "0.5.1",
                             },
                             "payload": {
-                                "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-                                "version": "0.1.0",
+                                "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+                                "version": "0.5.1",
                             },
                         },
-                        "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+                        "arguments_sha256": "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
                         "inputs": [
                             {
-                                "path": "design/product.yaml",
-                                "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+                                "path": "parts/LMP-0001/part.toml",
+                                "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
                             }
                         ],
                         "providers": [],
@@ -339,25 +385,41 @@ class AuditEntry(RootModel[AuditEntry1 | AuditEntry2]):
                 {
                     "time": "2026-03-02T09:15:30Z",
                     "call_id": "c-0b44e6a8",
-                    "tool": "version.seal",
+                    "tool": "project.open",
                     "access": "write",
-                    "stage_gate_class": "seal",
+                    "stage_gate_class": "none",
                     "arguments_sha256": "8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f",
                     "status": "refused",
-                    "reason_code": "flow.stage.gate_closed",
-                    "finding_codes": ["flow.stage.gate_closed", "record.version_unsupported"],
+                    "reason_code": "project.not_found",
+                    "finding_codes": ["project.not_found"],
                     "duration_ms": 9,
                 },
                 {
                     "time": "2026-03-02T09:16:02Z",
                     "call_id": "c-51ce2f07",
-                    "tool": "version.seal",
+                    "tool": "version.save",
                     "access": "write",
-                    "stage_gate_class": "seal",
-                    "status": "refused",
-                    "reason_code": "chain.validation.argument_invalid",
+                    "stage_gate_class": "none",
+                    "status": "error",
                     "finding_codes": ["chain.validation.argument_invalid"],
                     "duration_ms": 2,
+                    "provenance": {
+                        "tool": "version.save",
+                        "benchhand_version": "0.3.0",
+                        "contracts": {
+                            "input": {
+                                "id": "https://benchhand.dev/contracts/version/save.schema.json",
+                                "version": "0.2.0",
+                            },
+                            "payload": {
+                                "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+                                "version": "0.2.0",
+                            },
+                        },
+                        "inputs": [],
+                        "providers": [],
+                        "cached": False,
+                    },
                 },
                 {
                     "time": "2026-03-02T09:16:40Z",

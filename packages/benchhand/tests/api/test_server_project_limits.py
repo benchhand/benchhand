@@ -68,6 +68,29 @@ def test_a_project_bound_after_start_holds_the_calls_to_its_argument_bound(tmp_p
     assert TOO_LARGE in _codes(edit)
 
 
+def test_the_doctor_of_a_project_bound_after_start_reports_its_limit_and_does_not_say_no_file_was_read(
+    tmp_path: Path,
+) -> None:
+    """PR #1681 review, P0: the config check counted only the files read at start, so a server that started outside a
+    project and read the project's ``benchhand.toml`` at ``project.open`` said no file was read, beside the limit the
+    file set."""
+    lamp = _project(tmp_path, "[chain]\nmax_arguments_bytes = 4096\n\n")
+    client = _unbound(tmp_path)
+
+    before = client.call("env.doctor", {})
+    client.call("project.open", {"folder": str(lamp), "init": True})
+    after = client.call("env.doctor", {})
+    client.end_input()
+
+    def config(envelope: dict[str, Any]) -> dict[str, Any]:
+        return next(check for check in envelope["payload"]["checks"] if check["id"] == "config")
+
+    facts = {fact["name"]: fact["value"] for fact in config(after)["facts"]}
+    assert facts["chain.max_arguments_bytes"].startswith("4096 (project")
+    assert config(after).get("reason") is None  # the project's file was read
+    assert config(before).get("reason") is not None  # and before it, none was
+
+
 def test_a_server_started_with_project_holds_the_same_bound(tmp_path: Path) -> None:
     lamp = _project(tmp_path, "[chain]\nmax_arguments_bytes = 4096\n\n")
     client = Client(
@@ -161,10 +184,8 @@ def test_an_open_whose_limit_is_out_of_range_binds_nothing_writes_nothing_and_a_
 RETIRED = (
     "flow.escalate_after_attempts",
     "flow.max_view_packets",
-    "kernel.diff_time_budget_s",
-    "kernel.diff_reply_headroom_s",
 )
-"""The four keys nothing reads, retired with a warning (bead bhn-04j49)."""
+"""The two keys nothing reads, retired with a warning (bead bhn-04j49)."""
 
 
 def _retired(tmp_path: Path, key: str) -> Path:

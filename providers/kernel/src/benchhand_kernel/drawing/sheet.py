@@ -28,7 +28,8 @@ from benchhand_kernel.drawing.primitives import (
     Rect,
     Text,
 )
-from benchhand_kernel.drawing.resolved import Feature
+from benchhand_kernel.drawing.reference import Reference
+from benchhand_kernel.drawing.resolved import Feature, SurfaceFeature
 from benchhand_kernel.drawing.sectionview import SectionView
 from benchhand_kernel.drawing.titleblock import Field
 
@@ -65,6 +66,12 @@ class Sheet:
     sections: list[SectionView] = field(
         default_factory=list
     )  # the section views, each also painted as a view
+    surfaces: dict[str, SurfaceFeature] = field(
+        default_factory=dict
+    )  # the surfaces the profile frames control, which their reconciliation holds each leader to (``profile``)
+    references: tuple[
+        Reference, ...
+    ] = ()  # the views packed out of their projected place, each with its letter
 
     @property
     def drawn_views(self) -> list[View]:
@@ -72,10 +79,11 @@ class Sheet:
         return [*self.views.values(), *(s.view for s in self.sections)]
 
     def shared_letters(self) -> list[str]:
-        """The letters that more than one detail or section view of the sheet takes, in order: a letter names one
-        view of the sheet, whatever its kind."""
+        """The letters that more than one lettered view of the sheet takes, in order: a detail, a section or a view
+        out of its projected place (``reference``). A letter names one view of the sheet, whatever its kind."""
         taken = [v.letter for v in self.views.values() if isinstance(v, DetailView)]
         taken += [s.letter for s in self.sections]
+        taken += [r.letter for r in self.references]
         return sorted({letter for letter in taken if taken.count(letter) > 1})
 
 

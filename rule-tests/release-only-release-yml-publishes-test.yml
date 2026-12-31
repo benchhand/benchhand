@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# `ast-grep test` (task lint-ast): each snippet is a workflow's text. The rule's `files:` scope (both extensions)
+# is not a snippet property; tests/test_release_rule_scope.py scans real files for that.
+id: release-only-release-yml-publishes
+valid:
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with:
+              draft: true
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with: {draft: true, prerelease: false}
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: gh api -X PATCH repos/o/r/releases/1 -F draft=true
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: |
+              curl -X PATCH "$URL" -d '{"draft": true}'
+invalid:
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with:
+              draft: false
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with: {draft: false}
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with: {"draft": "false"}
+  - |
+    jobs:
+      publish:
+        steps:
+          - uses: some/release-action@v1
+            with: {draft: False}
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: gh api -X PATCH repos/o/r/releases/1 -F draft=false
+  # A JSON request body with a quoted key.
+  - |
+    jobs:
+      publish:
+        steps:
+          - run: |
+              curl -X PATCH "$URL" -d '{"draft": false}'

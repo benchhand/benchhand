@@ -2,9 +2,22 @@
 // Source: contracts/version/verify.tsp
 
 /**
- * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link
+ * A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle
  */
 export type BundleVerdict = "pass" | "not_assessed" | "fail";
+/**
+ * What a v8 check verifies. manifest: the version tree's source, inputs and entity documents against its manifest. machines: each machine snapshot against the sha256 its manifest records. build: the kept build's identity and each output against its receipt. reuse: each receipt part row's key recomputed from the version tree and the row's key document. release_tag: the release tag targets the kept build and holds an approval of this version and build. zip: the issued zip in exports/ against the tag's zip_sha256, and its manifest.json against the approval. entries: each payload entry, in the kept build and the version tree and in the issued zip, against the manifest. recompose: the zip composed again against the issued one
+ */
+export type VerifyCheckId =
+  "manifest" | "machines" | "build" | "reuse" | "release_tag" | "zip" | "entries" | "recompose";
+/**
+ * A v8 check's verdict
+ */
+export type VerifyVerdict = "pass" | "warn" | "not_assessed" | "fail";
+/**
+ * A file name of exports/: one path segment ending in .zip, with no slash, backslash or NUL
+ */
+export type ZipName = string;
 /**
  * The measured value of a finding about a measured quantity; the message still names it
  */
@@ -115,26 +128,60 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload
+ * Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: verify.version_unknown on a v8 project (the old layout's version.not_sealed is historical: no tool emits it since M5.7 slice f3)
  */
 export interface VersionVerifyInput {
   /**
-   * The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011)
+   * The version to verify: a saved version's semver on a v8 project, or a sealed label on the old layout. Absent verifies the latest version alone, which keeps the sync call bounded (spec 011, FR-011)
    */
   version?: string;
+  /**
+   * True composes the release's zip again from its kept build and compares it with the issued zip (design-v8.7 §5 Reproduce); absent or false re-deflates nothing. The old layout has no release and ignores it
+   */
+  recompose?: boolean;
 }
 /**
- * What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules
+ * What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, are tool rules, not schema rules (the old layout's version.label_collision and version.seal_incomplete are historical: no tool emits them since M5.7 slice f3). On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule
  */
 export interface VersionVerifyPayload {
   /**
-   * Each bundle verified, at least the version's own
+   * The old layout: each bundle verified, at least the version's own
    *
    * @minItems 1
    */
-  bundles: [VerifiedBundle, ...VerifiedBundle[]];
+  bundles?: [VerifiedBundle, ...VerifiedBundle[]];
   /**
-   * Every finding, in spec 008's order; empty when every bundle passes
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version?: string;
+  /**
+   * A v8 project: the commit its version tag names
+   */
+  version_commit?: string;
+  /**
+   * A v8 project: each check that applies, in this order: manifest and machines always, build and reuse when the version has a kept build ref, release_tag, zip and entries when a release tag names it, and recompose when the call asked for it and a release tag names it. That a check's verdict follows from its findings is a tool rule
+   *
+   * @maxItems 8
+   */
+  checks?:
+    | []
+    | [VerifyCheck]
+    | [VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck]
+    | [VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck, VerifyCheck];
+  zip?: VerifyZip;
+  /**
+   * A v8 project: each regular file of exports/ named as this project's zips are, <project>-<tag>-<sha8>.zip, that no release tag names, such as a zip an older approval composed (design-v8.7 §5 Release), in name order
+   *
+   * @maxItems 10000
+   */
+  untagged?: ZipName[];
+  /**
+   * Every finding, in spec 008's order; empty when every bundle or check passes
    */
   findings: Finding[];
 }
@@ -149,11 +196,27 @@ export interface VerifiedBundle {
   verdict: BundleVerdict;
 }
 /**
+ * One check of a v8 version and its verdict: pass; warn, such as zip.encoder_differs; not_assessed, when what it reads isn't in this clone, such as an issued zip that isn't in exports/; or fail, when a finding of error severity is its
+ */
+export interface VerifyCheck {
+  check: VerifyCheckId;
+  verdict: VerifyVerdict;
+}
+/**
+ * A v8 project: the release's zip, when a release tag names the version
+ */
+export interface VerifyZip {
+  name: ZipName;
+  sha256: string;
+  present: boolean;
+  recomposed?: "equal" | "encoder_differs";
+}
+/**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
 export interface Finding {
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    *
    * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
@@ -213,4 +276,13 @@ export interface FindingArgument {
    * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
    */
   schema_path: string;
+}
+/**
+ * The release's zip as its release tag names it: its name in exports/, its sha256, whether this clone's exports/ holds a regular file of that name, and, when the call asked to recompose, the outcome: equal, the same bytes, or encoder_differs, every entry equal and only the deflate bytes differ (a warning). A recomposition that can't run, or whose entries differ, has no recomposed, and its check says why
+ */
+export interface VerifyZip1 {
+  name: ZipName;
+  sha256: string;
+  present: boolean;
+  recomposed?: "equal" | "encoder_differs";
 }

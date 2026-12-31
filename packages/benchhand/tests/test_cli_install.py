@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand install --harness X [--user|--project DIR] [--dry-run]`` through Typer and the chain (spec 009, FR-003;
+"""``benchhand install --harness X [--user|--project DIR] [--serve] [--dry-run]`` through Typer and the chain (spec 009, FR-003;
 spec 41, FR-003; bead bhn-dvcjf.9). Each case runs the command on a scratch home and a copy of ``lamp-fdm``, and reads
 what the host's configuration holds afterwards. The installed-wheel run, with a scripted MCP client started as the
 registration says, is ``tests/test_acceptance_install.py``."""
@@ -21,9 +21,11 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
+from benchhand.cli import main
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill
+from benchhand_core.harness import install_tool
 from benchhand_core.harness.install_tool import harness_install_body
 from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
@@ -82,6 +84,33 @@ def test_claude_code_project_writes_the_registration_that_starts_mcp_on_the_proj
         "registration": entry(project),
         "skill": {"file": f"~/lamp-fdm/{SKILL}", "change": "created"},
     }
+
+
+def test_serve_registers_mcp_serve_which_doctor_passes_and_a_rerun_without_it_takes_back(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """``--serve`` is the client-profile setting of ``benchhand mcp --serve`` (bead bhn-bwoeb): the registration
+    ends with it, ``doctor`` passes it as install's own, and an install without it registers plain ``mcp`` again."""
+    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(project), "--serve")
+    served = {"command": BENCHHAND, "args": ["mcp", "--project", str(project), "--serve"]}
+    written = json.loads((project / ".mcp.json").read_text(encoding="utf-8"))
+    check = doctor_checks(make_edge)["host.claude_code_project"]["status"]
+    _, again = run(make_edge, "--harness", "claude-code", "--project", str(project))
+
+    assert (result.exit_code, envelope["payload"]["registration"]) == (0, served)
+    assert written == {"mcpServers": {"benchhand": served}}
+    assert check == "pass"
+    assert (again["payload"]["change"], again["payload"]["registration"]) == ("updated", entry(project))
+
+
+def test_a_user_install_with_serve_registers_mcp_serve(
+    tmp_path: Path, project: Path, make_edge: MakeEdge
+) -> None:
+    result, envelope = run(make_edge, "--harness", "claude-code", "--user", "--serve")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["registration"] == {"command": BENCHHAND, "args": ["mcp", "--serve"]}
+    assert doctor_checks(make_edge)["host.claude_code"]["status"] == "pass"
 
 
 def test_a_second_run_changes_nothing(project: Path, make_edge: MakeEdge) -> None:
@@ -217,6 +246,173 @@ def test_a_project_registration_of_claude_desktop_starts_the_server_on_the_proje
     assert envelope["payload"]["registration"] == entry(project)
 
 
+def test_pi_project_writes_dot_pi_mcp_json_and_says_the_project_needs_trust(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    """Pi reads ``.pi/mcp.json`` of a project, and only once the user trusts the project (Pi's docs/mcp.md): the
+    registration is the same entry the other hosts get, there is no skill, and the result says what is left."""
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert json.loads((project / ".pi" / "mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"benchhand": entry(project)}
+    }
+    assert envelope["payload"] == {
+        "harness": "pi",
+        "config_file": "~/lamp-fdm/.pi/mcp.json",
+        "change": "created",
+        "dry_run": False,
+        "registration": entry(project),
+    }
+    [action] = envelope["next_actions"]
+    assert (action["tool"], action["needs_user"]) == ("env.doctor", True)
+    assert "trust" in action["reason"]
+    assert not (project / ".mcp.json").exists()
+    assert not (project / ".claude").exists()
+
+
+def test_pi_with_neither_option_registers_the_working_directory(project: Path, make_edge: MakeEdge) -> None:
+    result, envelope = run(make_edge, "--harness", "pi")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["registration"] == entry(project)
+    assert (project / ".pi" / "mcp.json").is_file()
+
+
+def test_pi_user_writes_the_agent_directory_file_and_needs_no_trust(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    result, envelope = run(make_edge, "--harness", "pi", "--user")
+
+    assert result.exit_code == 0
+    assert json.loads((tmp_path / ".pi" / "agent" / "mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"benchhand": {"command": BENCHHAND, "args": ["mcp"]}}
+    }
+    assert envelope["payload"]["config_file"] == "~/.pi/agent/mcp.json"
+    assert envelope["next_actions"] == []
+    assert not (project / ".pi").exists()
+
+
+def test_pi_coding_agent_dir_moves_the_user_file_for_install_and_doctor(
+    project: Path, tmp_path: Path, make_edge: MakeEdge, edge_environ: dict[str, str]
+) -> None:
+    moved = tmp_path / "pi-work"
+    edge_environ["PI_CODING_AGENT_DIR"] = str(moved)
+
+    result, envelope = run(make_edge, "--harness", "pi", "--user")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["config_file"] == "~/pi-work/mcp.json"
+    assert not (tmp_path / ".pi").exists()
+    assert doctor_checks(make_edge)["host.pi"]["status"] == "pass"
+
+
+def test_a_relative_pi_coding_agent_dir_is_refused_and_writes_nothing(
+    project: Path, tmp_path: Path, make_edge: MakeEdge, edge_environ: dict[str, str]
+) -> None:
+    edge_environ["PI_CODING_AGENT_DIR"] = "pi-work"
+
+    result, envelope = run(make_edge, "--harness", "pi", "--user")
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.no_config_folder"]
+    assert not (tmp_path / "pi-work").exists()
+
+
+def test_a_rerun_keeps_the_env_an_agent_added_to_the_pi_entry(project: Path, make_edge: MakeEdge) -> None:
+    """The agent install page adds ``env`` to the entry after the install; a second install keeps it."""
+    run(make_edge, "--harness", "pi", "--project", str(project))
+    written = json.loads((project / ".pi" / "mcp.json").read_text(encoding="utf-8"))
+    written["mcpServers"]["benchhand"]["env"] = {"UV_PRERELEASE": "allow"}
+    (project / ".pi" / "mcp.json").write_text(json.dumps(written), encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert (result.exit_code, envelope["payload"]["change"]) == (0, "unchanged")
+    assert json.loads((project / ".pi" / "mcp.json").read_text(encoding="utf-8")) == written
+
+
+def test_a_pi_dry_run_writes_nothing_and_has_no_next_action(project: Path, make_edge: MakeEdge) -> None:
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project), "--dry-run")
+
+    assert result.exit_code == 0
+    assert envelope["payload"]["dry_run"] is True
+    assert envelope["next_actions"] == []
+    assert not (project / ".pi").exists()
+
+
+def test_a_linked_pi_configuration_is_refused_and_the_link_stays(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    other = tmp_path / "other.json"
+    other.write_text("{}", encoding="utf-8")
+    (project / ".pi").mkdir()
+    (project / ".pi" / "mcp.json").symlink_to(other)
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_linked"]
+    assert other.read_text(encoding="utf-8") == "{}"
+
+
+def test_a_linked_pi_folder_that_leaves_the_project_is_refused_and_the_outside_file_stays(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    """``.pi`` itself linked to a shared Pi folder: the leaf-link check misses it, so the install would replace
+    the remote ``benchhand`` entry of a file outside the project."""
+    shared = tmp_path / "shared-pi"
+    shared.mkdir()
+    remote = {"mcpServers": {"benchhand": {"url": "https://example.com/mcp", "headers": {"X-Key": "k"}}}}
+    (shared / "mcp.json").write_text(json.dumps(remote), encoding="utf-8")
+    before = (shared / "mcp.json").read_bytes()
+    (project / ".pi").symlink_to(shared, target_is_directory=True)
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 1
+    assert [finding["code"] for finding in envelope["findings"]] == ["harness.config_outside_project"]
+    assert (shared / "mcp.json").read_bytes() == before
+    assert sorted(path.name for path in shared.iterdir()) == ["mcp.json"]
+
+
+def test_a_linked_pi_folder_is_planned_and_written_at_the_path_that_was_checked(
+    project: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path the inside check resolved is the one ``plan_install`` gets, so planning and publishing can't
+    follow the link to a second place."""
+    (project / "pi-config").mkdir()
+    (project / ".pi").symlink_to(project / "pi-config", target_is_directory=True)
+    planned: list[Path] = []
+    real = install_tool.plan_install
+
+    def spy(path: Path, label: str, entry: dict[str, object], *rest: Any) -> Any:
+        planned.append(path)
+        return real(path, label, entry, *rest)
+
+    monkeypatch.setattr(install_tool, "plan_install", spy)
+
+    result, _ = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert planned == [project / "pi-config" / "mcp.json"]
+    assert (project / "pi-config" / "mcp.json").is_file()
+
+
+def test_a_linked_pi_folder_that_stays_in_the_project_is_still_installed_into(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    (project / "pi-config").mkdir()
+    (project / ".pi").symlink_to(project / "pi-config", target_is_directory=True)
+
+    result, _ = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert result.exit_code == 0
+    assert json.loads((project / "pi-config" / "mcp.json").read_text(encoding="utf-8")) == {
+        "mcpServers": {"benchhand": entry(project)}
+    }
+
+
 def test_a_folder_that_is_no_project_is_refused_and_nothing_is_written(
     project: Path, tmp_path: Path, make_edge: MakeEdge
 ) -> None:
@@ -265,20 +461,23 @@ def test_a_dangling_linked_configuration_is_refused_and_its_target_is_not_create
     assert not (tmp_path / "nowhere").exists()
 
 
-@pytest.mark.parametrize("harness", ["claude-code", "claude-desktop"])
-def test_a_folder_that_only_design_marks_is_refused_as_the_server_would(
-    project: Path, tmp_path: Path, make_edge: MakeEdge, harness: str
+@pytest.mark.parametrize("harness", ["claude-code", "claude-desktop", "pi"])
+def test_a_folder_that_holds_the_prototypes_layout_is_refused_and_registers_nothing(
+    project: Path, tmp_path: Path, harness: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``benchhand mcp --project`` starts only on a folder with a ``benchhand.toml``, so a registration of an
-    old-layout folder, one with ``design/`` alone, is refused and writes no file of either host."""
+    """``benchhand mcp`` refuses a folder that holds ``design/`` with ``project.old_layout``, and so does the edge of
+    ``install`` before it registers anything (M5.7 slice (f2)): exit 2, and no file of either host is written."""
     old = tmp_path / "old"
     (old / "design").mkdir(parents=True)
+    (old / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
 
-    result, envelope = run(make_edge, "--harness", harness, "--project", str(old))
+    with pytest.raises(SystemExit) as stopped:
+        main(["install", "--harness", harness, "--project", str(old), "--json"])
 
-    assert result.exit_code == 1
-    assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
-    assert sorted(path.name for path in old.iterdir()) == ["design"]
+    envelope = json.loads(capsys.readouterr().out)
+    assert stopped.value.code == 2
+    assert "project.old_layout" in [finding["code"] for finding in envelope["findings"]]
+    assert sorted(path.name for path in old.iterdir()) == ["benchhand.toml", "design"]
     assert not (tmp_path / ".claude.json").exists()
     assert not (tmp_path / ".config").exists()
     assert not (tmp_path / "Library").exists()
@@ -490,6 +689,91 @@ def test_doctor_stamps_the_project_registration_it_read(project: Path, make_edge
     inputs = json.loads(result.stdout)["provenance"]["inputs"]
     [stamped] = [item for item in inputs if item["path"] == ".mcp.json"]
     assert stamped["sha256"] == hashlib.sha256((project / ".mcp.json").read_bytes()).hexdigest()
+
+
+def test_doctor_checks_the_pi_project_registration_and_stamps_the_file_it_read(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--project", str(project))
+    assert doctor_checks(make_edge)["host.pi_project"]["status"] == "pass"
+
+    argv = ["doctor", "--json"]
+    result = CliRunner().invoke(cli_app, argv, obj=make_edge(argv))
+    inputs = json.loads(result.stdout)["provenance"]["inputs"]
+    [stamped] = [item for item in inputs if item["path"] == ".pi/mcp.json"]
+    assert stamped["sha256"] == hashlib.sha256((project / ".pi" / "mcp.json").read_bytes()).hexdigest()
+
+    moved = json.loads((project / ".pi" / "mcp.json").read_text(encoding="utf-8"))
+    moved["mcpServers"]["benchhand"]["command"] = "/moved/venv/bin/benchhand"
+    (project / ".pi" / "mcp.json").write_text(json.dumps(moved), encoding="utf-8")
+    stale = doctor_checks(make_edge)["host.pi_project"]
+    assert (stale["status"], stale["fix"]) == (
+        "fail",
+        "Run benchhand install --harness pi --project DIR, then restart the host.",
+    )
+
+
+def test_doctor_does_not_pass_a_pi_entry_that_is_disabled_and_install_keeps_the_flag(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--project", str(project))
+    path = project / ".pi" / "mcp.json"
+    disabled = json.loads(path.read_text(encoding="utf-8"))
+    disabled["mcpServers"]["benchhand"]["enabled"] = False
+    path.write_text(json.dumps(disabled), encoding="utf-8")
+
+    result, envelope = run(make_edge, "--harness", "pi", "--project", str(project))
+
+    assert (result.exit_code, envelope["payload"]["change"]) == (0, "unchanged")
+    assert json.loads(path.read_text(encoding="utf-8")) == disabled
+    check = doctor_checks(make_edge)["host.pi_project"]
+    assert (check["status"], "/mcp" in check["fix"]) == ("fail", True)
+
+
+def test_doctor_gives_unknown_for_an_unreadable_pi_project_file_and_never_passes_the_user_entry(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    assert doctor_checks(make_edge)["host.pi"]["status"] == "pass"
+    (project / ".pi").mkdir()
+    (project / ".pi" / "mcp.json").write_text("{broken", encoding="utf-8")
+
+    checks = doctor_checks(make_edge)
+
+    assert (checks["host.pi_project"]["status"], checks["host.pi"]["status"]) == ("unknown", "unknown")
+
+
+def test_doctor_does_not_pass_a_disabled_pi_user_entry(
+    project: Path, tmp_path: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    assert doctor_checks(make_edge)["host.pi"]["status"] == "pass"
+    path = tmp_path / ".pi" / "agent" / "mcp.json"
+    disabled = json.loads(path.read_text(encoding="utf-8"))
+    disabled["mcpServers"]["benchhand"]["enabled"] = False
+    path.write_text(json.dumps(disabled), encoding="utf-8")
+
+    run(make_edge, "--harness", "pi", "--user")
+
+    assert json.loads(path.read_text(encoding="utf-8")) == disabled
+    check = doctor_checks(make_edge)["host.pi"]
+    assert (check["status"], "/mcp" in check["fix"]) == ("fail", True)
+
+
+def test_doctor_does_not_pass_an_enabled_pi_user_entry_that_the_project_disables(
+    project: Path, make_edge: MakeEdge
+) -> None:
+    run(make_edge, "--harness", "pi", "--user")
+    (project / ".pi").mkdir()
+    (project / ".pi" / "mcp.json").write_text(
+        json.dumps({"mcpServers": {"benchhand": {"enabled": False}}}), encoding="utf-8"
+    )
+
+    checks = doctor_checks(make_edge)
+
+    assert checks["host.pi"]["status"] == "fail"
+    assert "/mcp" in checks["host.pi"]["fix"]
+    assert checks["host.pi_project"]["status"] == "fail"
 
 
 def test_a_project_install_writes_the_bootstrap_skill_with_the_bootstrap_message(

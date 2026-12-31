@@ -34,9 +34,10 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from benchhand_core.providers.environments.builder import DEFAULT_INDEX, EnvironmentBuildFailure
+from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.key import DirectSource, IndexSource, ResolvedDistribution
-from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+from benchhand_core.providers.environments.lock import ResolvedSetError, names_index, parse_resolved_set
+from benchhand_core.providers.environments.sources import DEFAULT_INDEX
 
 _CODELOAD = re.compile(
     r"^https://codeload\.github\.com/(?P<owner>[A-Za-z0-9_.-]+)/(?P<repo>[A-Za-z0-9_.-]+)/tar\.gz/"
@@ -111,6 +112,9 @@ class FreecadLock:
 
     packages: tuple[ResolvedDistribution, ...]
     addons: tuple[AddonArchive, ...]
+    names_index: bool = True
+    """Whether the lock names its own ``--index-url``. A lock that names none gets the configured default index as
+    the installer's option (``sources.UvSources.options``), with its credentials, and no ``--index-url`` line."""
 
     def addon(self, url: str, commit: str) -> AddonArchive:
         """The archive the lock pins for the addon at ``url`` and ``commit``. A missing entry refuses the
@@ -123,9 +127,9 @@ class FreecadLock:
         )
 
     def installer_requirements(self) -> str:
-        """The requirements the installer reads: every package with its hashes, and the index it comes from.
-        No addon archive is among them."""
-        lines = _index_lines(self.packages)
+        """The requirements the installer reads: every package with its hashes, and the index the lock names, if
+        it names one, with its extra indexes and find-links. No addon archive is among them."""
+        lines = _index_lines(self.packages, names_index=self.names_index)
         lines += [_requirement_line(distribution) for distribution in self.packages]
         return "".join(f"{line}\n" for line in lines)
 
@@ -154,7 +158,7 @@ class FreecadLock:
             by_name[package.name].entry(package) if package.name in by_name else package
             for package in self.packages
         )
-        return FreecadLock(packages, self.addons)
+        return replace(self, packages=packages)
 
 
 def read_lock(data: bytes, *, expected_sha256: str, default_index: str = DEFAULT_INDEX) -> FreecadLock:
@@ -184,7 +188,7 @@ def read_lock(data: bytes, *, expected_sha256: str, default_index: str = DEFAULT
         else:
             addons.append(archive)
     _refuse_repeated_addons(addons)
-    return FreecadLock(tuple(packages), tuple(addons))
+    return FreecadLock(tuple(packages), tuple(addons), names_index=names_index(text))
 
 
 def _addon_archive(distribution: ResolvedDistribution) -> AddonArchive | None:
@@ -211,12 +215,12 @@ def _refuse_repeated_addons(addons: list[AddonArchive]) -> None:
         seen.add((archive.url, archive.commit))
 
 
-def _index_lines(packages: tuple[ResolvedDistribution, ...]) -> list[str]:
+def _index_lines(packages: tuple[ResolvedDistribution, ...], *, names_index: bool) -> list[str]:
     sources = [package.source for package in packages if isinstance(package.source, IndexSource)]
     if not sources:
         return []
     source = sources[0]  # one lock has one index source for every pinned package
-    lines = [f"--index-url {source.default_index}"]
+    lines = [f"--index-url {source.default_index}"] if names_index else []
     lines += [f"--extra-index-url {index}" for index in source.extra_indexes]
     lines += [f"--find-links {links}" for links in source.find_links]
     return lines

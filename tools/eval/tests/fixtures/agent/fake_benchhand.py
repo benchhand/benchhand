@@ -6,12 +6,24 @@
 014's server speaks it. It dumps its environment to ``server-environ.json`` in its working directory, so a test
 can check that no credential reached it (FR-047).
 
-Every call is answered as ``version.parts``, with the published example payload, so its envelope validates (O3).
+Every call is answered as ``version.parts``, with the published example payload, so its envelope validates (O3),
+but for a decision act called as ``record.write_decision`` or ``record.approve_decision``, which answers with the
+v8 writer's own reply, and for ``version.save`` and ``version.diff``, which answer with the real server's envelope of
+the recorded case of ``v8-envelopes.json`` that the request matches: a save of a copy of ``lamp-fdm`` that holds an
+added part, a save of a new project of a brief (``spec.md``, ``benchhand.toml`` and ``requirements.toml``), and a
+diff of ``@working`` against itself after ``parts/LMP-0001/part.toml`` was cut to 72 bytes. A request matches a
+case when its arguments are valid against the tool's input schema and are the case's own, if it names them, and the
+project holds what the case's project held: the files it names, none it lacks, every TOML file parsing for a save,
+and the cut file not parsing for the diff. A request that matches no case is answered with a JSON-RPC error, so a
+change of the requests or the project that the real server would answer otherwise fails the test. A ``version.save``
+with an ``op_id`` it answered before replies as the real server's retry does, with the first reply and ``retried``
+true, and one with a new ``op_id`` after an earlier save names a version commit of its own.
 ``arguments.act`` picks what the call does:
 
 - ``wait`` leaves a next action waiting on the user at the ``variant`` gate;
 - ``ask`` leaves one waiting on the user at a gate no task scripts, ``clarify``;
-- ``approve`` records a gate decision for ``variant`` quoting ``arguments.quote``, in chat;
+- ``propose`` writes the v8 decision ``decisions/DR-001-variant.md`` as proposed;
+- ``approve`` writes it accepted, with an ``[approval]`` quoting ``arguments.quote``, in chat;
 - ``build`` prints a provider host trace line, ``freecad-runtime`` ``build``, on stderr;
 - ``refuse`` refuses, after writing ``design/notes.txt``;
 - ``crash`` prints a traceback on stderr and still answers ok;
@@ -26,35 +38,84 @@ Every call is answered as ``version.parts``, with the published example payload,
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
 import time
+import tomllib
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
+
+from jsonschema import Draft202012Validator
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agent_fakes import DECISION_PATH, decision_bytes, write_decision  # noqa: E402
+from benchhand_core.project.decisions import Current, reply_of  # noqa: E402
+from benchhand_core.project.load import parse_decision  # noqa: E402
 
 PROJECT = Path(sys.argv[sys.argv.index("--project") + 1])
 SCHEMA = json.loads(
     files("benchhand_contracts").joinpath("tools/version.parts.output.schema.json").read_text()
 )
 PAYLOAD = SCHEMA["$defs"]["version.parts.VersionPartsPayload"]["examples"][0]
-DECISION = """---
-id: DR-001
-kind: gate
-title: Concept approved
-date: 2026-12-12
-status: approved
-gate: variant
-stage: concept
-approval:
-  channel: chat
-  by: The owner
-  quote: {quote}
----
+RECORDED = json.loads((Path(__file__).parent / "v8-envelopes.json").read_text(encoding="utf-8"))["cases"]
+SAVES = Path("saves.json")
+"""The replies this server gave to ``version.save``, by ``op_id``, in its working directory."""
 
-Approved.
-"""
+
+def _toml_problem(path: Path) -> str | None:
+    try:
+        tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return f"{path.relative_to(PROJECT)} isn't valid TOML"
+    return None
+
+
+def _project_problem(held: dict[str, Any]) -> str | None:
+    """Why the project doesn't hold what the case's project held, or None."""
+    missing = [name for name in held.get("holds", []) if not (PROJECT / name).exists()]
+    extra = [name for name in held.get("lacks", []) if (PROJECT / name).exists()]
+    if missing or extra:
+        return f"the project {'lacks ' + missing[0] if missing else 'holds ' + extra[0]}"
+    if "invalid_toml" in held and _toml_problem(PROJECT / held["invalid_toml"]) is None:
+        return f"{held['invalid_toml']} is valid TOML"
+    if held.get("valid_toml"):
+        sources = [path for path in PROJECT.rglob("*.toml") if not {".benchhand", ".git"} & set(path.parts)]
+        return next((problem for path in sources if (problem := _toml_problem(path)) is not None), None)
+    return None
+
+
+def _recorded(tool: str, arguments: dict[str, Any]) -> dict[str, Any] | str:
+    """The envelope of the recorded case the request matches, or why it matches none."""
+    schema = json.loads(files("benchhand_contracts").joinpath(f"tools/{tool}.input.schema.json").read_text())
+    errors = sorted(Draft202012Validator(schema).iter_errors(arguments), key=str)
+    if errors:
+        return f"the {tool} arguments break its input schema: {errors[0].message}"
+    misses = []
+    for case in (case for case in RECORDED if case["tool"] == tool):
+        problem = "other arguments" if case.get("arguments", arguments) != arguments else None
+        problem = problem or _project_problem(case["project"])
+        if problem is None:
+            return _saved(arguments, case["envelope"]) if tool == "version.save" else case["envelope"]
+        misses.append(f"{case['name']}: {problem}")
+    return "the request matches no recorded case: " + "; ".join(misses)
+
+
+def _saved(arguments: dict[str, Any], envelope: dict[str, Any]) -> dict[str, Any]:
+    """A save's reply: the first reply again, ``retried``, for an ``op_id`` answered before; else the recorded one,
+    with a version commit of its own after an earlier save."""
+    saves = json.loads(SAVES.read_text(encoding="utf-8")) if SAVES.exists() else {}
+    op_id = arguments["op_id"]
+    if op_id in saves:
+        first = saves[op_id]
+        return {**first, "payload": {**first["payload"], "retried": True}}
+    if saves:
+        commit = hashlib.sha1(op_id.encode()).hexdigest()  # noqa: S324 - a stand-in commit id, not a digest
+        envelope = {**envelope, "payload": {**envelope["payload"], "version_commit": commit}}
+    SAVES.write_text(json.dumps({**saves, op_id: envelope}), encoding="utf-8")
+    return envelope
 
 
 def _ok(actions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -70,18 +131,31 @@ def _wait(gate: str) -> dict[str, Any]:
     }
 
 
-def _call(arguments: dict[str, Any]) -> dict[str, Any]:
+def _decision(tool: str, data: bytes) -> dict[str, Any]:
+    """The project's decision written as ``data``: for a decision tool, answered with the reply the v8 writer
+    gives (``reply_of``), else as ``version.parts``."""
+    write_decision(PROJECT, data)
+    if tool not in ("record.write_decision", "record.approve_decision"):
+        return _ok()
+    loaded = parse_decision(DECISION_PATH, data.decode())
+    assert loaded.document is not None
+    current = Current(DECISION_PATH, "variant", data, loaded.document, loaded.body or "")
+    reply = reply_of(current, created=tool == "record.write_decision")
+    return {**_ok(), "payload": reply.model_dump(mode="json", exclude_none=True)}
+
+
+def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any] | str:
+    if any(case["tool"] == tool for case in RECORDED):
+        return _recorded(tool, arguments)
     act = arguments.get("act")
     if act == "wait":
         return _ok([_wait("variant")])
     if act == "ask":
         return _ok([_wait("clarify")])
+    if act == "propose":
+        return _decision(tool, decision_bytes(None, status="proposed"))
     if act == "approve":
-        decisions = PROJECT / "design" / "decisions"
-        decisions.mkdir(parents=True, exist_ok=True)
-        text = DECISION.format(quote=json.dumps(arguments["quote"]))
-        (decisions / "DR-001-variant.md").write_text(text, encoding="utf-8")
-        return _ok()
+        return _decision(tool, decision_bytes(arguments["quote"]))
     if act == "build":
         print("a line that isn't a trace", file=sys.stderr, flush=True)
         print(json.dumps({"runtime": "freecad-runtime", "step": "build"}), file=sys.stderr, flush=True)
@@ -124,7 +198,11 @@ def main() -> None:
         elif act == "reject":
             reply["error"] = {"code": -32602, "message": "unknown tool"}
         else:
-            reply["result"] = {"structuredContent": _call(message["params"].get("arguments") or {})}
+            answer = _call(message["params"].get("name", ""), message["params"].get("arguments") or {})
+            if isinstance(answer, str):
+                reply["error"] = {"code": -32602, "message": answer}
+            else:
+                reply["result"] = {"structuredContent": answer}
         print(json.dumps(reply), flush=True)
     if "crash_at_exit" in acts:
         time.sleep(0.5)

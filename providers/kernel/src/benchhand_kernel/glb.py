@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import math
 import struct
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,6 +36,8 @@ COMPONENT_BYTES = {5120: 1, 5121: 1, 5122: 2, 5123: 2, 5125: 4, 5126: 4}
 TYPE_COUNT = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 GROUP = "group"
 """The ``extras.benchhand.kind`` of a node that only groups other nodes: an empty one is no error."""
+JOINT = "joint"
+"""The ``extras.benchhand.kind`` of a joint frame: a node with no mesh and no children, which is no error."""
 
 
 class GlbError(ValueError):
@@ -177,7 +179,7 @@ def check_nodes(document: dict[str, Any], binary_length: int) -> None:
             if not isinstance(mesh, int):
                 raise GlbError(f"{where} names mesh {mesh!r}, which isn't an index")
             _check_mesh(document, mesh, binary_length, where)
-        elif not children and node.get("extras", {}).get("benchhand", {}).get("kind") != GROUP:
+        elif not children and node.get("extras", {}).get("benchhand", {}).get("kind") not in (GROUP, JOINT):
             raise GlbError(f"{where} has no mesh")
 
 
@@ -189,6 +191,8 @@ LINEAR_CAP_MM = 0.05
 """The most a mesh deviates from the B-rep, in mm: a large assembly's deflection stops here, so the agreement's
 reach (``benchhand_kernel.readback``) stays within 0.155 mm."""
 LINEAR_FLOOR_MM = 0.001
+REFINEMENTS = 4
+"""How many times ``mesh_shape`` halves its deflection to give a sliver face a triangle, before the shape is refused."""
 ANGULAR_RAD = 0.25
 FACES, EDGES = "faces", "edges"
 """The names of a part GLB's two nodes: the face mesh, one primitive per B-rep face, and the edge layer, one LINES
@@ -226,9 +230,7 @@ def deflection_mm(shape: Any) -> float:
     return min(LINEAR_CAP_MM, max(LINEAR_FLOOR_MM, LINEAR_FACTOR * diagonal))
 
 
-def mesh_shape(shape: Any, linear_mm: float) -> None:
-    """Triangulate the faces of ``shape`` in place, serially, so the same shape gives the same mesh in every worker.
-    The surface deflection is controlled on every surface, which holds a torus fillet to its deflection."""
+def _mesh_once(shape: Any, linear_mm: float) -> None:
     from OCP.BRepMesh import BRepMesh_IncrementalMesh  # noqa: PLC0415
     from OCP.IMeshTools import IMeshTools_Parameters  # noqa: PLC0415
 
@@ -239,6 +241,44 @@ def mesh_shape(shape: Any, linear_mm: float) -> None:
     parameters.InParallel = False
     parameters.ControlSurfaceDeflection = True
     BRepMesh_IncrementalMesh(shape, parameters)
+
+
+def _every_face_has_a_triangle(shape: Any) -> bool:
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
+
+    for face in sub_shapes(shape, "Face"):
+        triangulation = BRep_Tool.Triangulation_s(face, TopLoc_Location())
+        if triangulation is None or triangulation.NbTriangles() < 1:
+            return False
+    return True
+
+
+def mesh_shape(shape: Any, linear_mm: float) -> None:
+    """Triangulate the faces of ``shape`` in place, serially, so the same shape gives the same mesh in every worker.
+    The surface deflection is controlled on every surface, which holds a torus fillet to its deflection. A sliver
+    face thinner than ``linear_mm`` can come out with no triangle: the whole shape is then meshed again at half the
+    deflection, up to ``REFINEMENTS`` times, so the faces still share their edges' points. A finer mesh is within
+    ``linear_mm`` too. A face still without a triangle after that is the caller's to refuse."""
+    from OCP.BRepTools import BRepTools  # noqa: PLC0415
+
+    finer = linear_mm
+    _mesh_once(shape, finer)
+    for _ in range(REFINEMENTS):
+        if _every_face_has_a_triangle(shape):
+            return
+        BRepTools.Clean_s(shape)
+        finer /= 2.0
+        _mesh_once(shape, finer)
+
+
+def no_triangle(number: int, linear_mm: float) -> MeshError:
+    """The refusal of a shape whose face ``number`` (its index in ``sub_shapes``) has no triangle at ``linear_mm``,
+    nor at any finer deflection ``mesh_shape`` tried: a sliver too thin to mesh."""
+    return MeshError(
+        f"face {number} has no triangle at a deflection of {linear_mm:g} mm, nor when meshed finer, down to "
+        f"{linear_mm / 2**REFINEMENTS:g} mm: it is a sliver too thin to mesh, so the part isn't exported"
+    )
 
 
 def sub_shapes(shape: Any, kind: str) -> list[Any]:
@@ -262,6 +302,17 @@ def _to_gltf(point: Any) -> tuple[float, float, float]:
 def _to_mm(point: Any) -> tuple[float, float, float]:
     """A point in mm, in the part's own frame."""
     return (point.X(), point.Y(), point.Z())
+
+
+VERTEX_DECIMALS = 6
+"""The decimals the print files hold a corner to: two corners of a face's mesh that agree to them are one vertex, as
+the 3MF's six decimals take them."""
+
+
+def rounded_mm(point: Sequence[float]) -> tuple[float, float, float]:
+    """A corner in mm as the print files write it, to ``VERTEX_DECIMALS`` decimals, with no negative zero."""
+    x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
+    return (x, y, z)
 
 
 def face_triangles(
@@ -362,8 +413,11 @@ def part_glb(shape: Any, linear_mm: float) -> tuple[bytes, Layout]:
     mesh_shape(shape, linear_mm)
     buffer = _Buffer()
     faces: list[dict[str, Any]] = []
-    for face in sub_shapes(shape, "Face"):
-        points, triangles = face_triangles(face)
+    for number, face in enumerate(sub_shapes(shape, "Face")):
+        try:
+            points, triangles = face_triangles(face)
+        except MeshError:
+            raise no_triangle(number, linear_mm) from None
         faces.append(
             {
                 "attributes": {"POSITION": buffer.positions(points)},

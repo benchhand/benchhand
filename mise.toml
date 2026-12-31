@@ -30,6 +30,12 @@ pinact = "5.0.2"
 # Structural lint rules (sgconfig.yml, rules/): the test-path guard that `task lint-ast` runs in the hooks and CI.
 # renovate: datasource=github-releases depName=ast-grep/ast-grep
 ast-grep = "0.51.4"
+# Links between the generated contract pages (`task lint-links`, offline). On Linux the default (gnu) build needs
+# glibc 2.38; the statically linked musl build runs on older hosts. macOS keeps the default build.
+lychee = { version = "0.24.2", os = ["macos"] }
+"github:lycheeverse/lychee" = { version = "0.24.2", os = [
+  "linux",
+], version_prefix = "lychee-v", platforms = { linux-x64 = { asset_pattern = "lychee-x86_64-unknown-linux-musl.tar.gz" }, linux-arm64 = { asset_pattern = "lychee-aarch64-unknown-linux-musl.tar.gz" } } }
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
 osv-scanner = "2.8.0"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.

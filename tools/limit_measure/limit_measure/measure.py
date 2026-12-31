@@ -28,8 +28,7 @@ from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH, parse_arguments
 from benchhand_core.project.toml import parse_toml
-from benchhand_core.recheck.git import GitRefusal, RecheckGit
-from benchhand_core.record import documents, formats
+from benchhand_core.record import formats
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
 
 YAML_SUFFIXES = frozenset({".yaml", ".yml"})
@@ -152,33 +151,6 @@ def _scan_text(path: Path, counts: dict[str, int]) -> None:
             counts["aliases"] = max(counts["aliases"], shape[1])
 
 
-@dataclass(frozen=True)
-class RecheckSet:
-    """The files recheck would pin from HEAD's tree under `design/`: how many, their bytes and the largest, the
-    time `RecheckGit.capture_committed` took, or the reason there are none to report."""
-
-    files: int
-    total_bytes: int
-    largest_file_bytes: int
-    capture_ms: float
-    note: str
-
-
-def recheck_set(project: Path) -> RecheckSet:
-    """The record files recheck counts against its bounds: `design/` in HEAD's tree, listed by the production
-    `RecheckGit.capture_committed` (the committed capture; the staged one runs `git write-tree`, which writes
-    objects into the copy). A project that isn't a Git repository, or has no HEAD, gives the reason."""
-    if not (project / ".git").exists():
-        return RecheckSet(0, 0, 0, 0.0, "not a Git repository, so recheck has no tree to list")
-    started = time.perf_counter()
-    snapshot = RecheckGit(project).capture_committed(documents.DESIGN)
-    elapsed = (time.perf_counter() - started) * 1000
-    if isinstance(snapshot, GitRefusal):
-        return RecheckSet(0, 0, 0, elapsed, f"refused: {snapshot.code}")
-    sizes = [file.size for file in snapshot.files]
-    return RecheckSet(len(sizes), sum(sizes), max(sizes, default=0), elapsed, "")
-
-
 def observed(action: Callable[[], object]) -> str:
     """The wall time of each of `REPEATS` runs of `action`: their smallest and largest, in milliseconds, as
     observed. Nothing here bounds what another run takes."""
@@ -199,7 +171,7 @@ def file_bound(name: str, raw: bytes) -> object:
 def flow_bounds() -> dict[str, str]:
     """The flow loader's own bound checks on synthetic input, named with the input's exact size: the times
     observed."""
-    row = '[[stages]]\nid = "s000000"\ntitle = "S"\nguides = {}\noutputs = []\n\n'
+    row = '[[stages]]\nid = "s000000"\ntitle = "S"\nphase = "develop"\nguides = {}\noutputs = []\n\n'
     at_cap = (row * (MAX_TEXT_BYTES // len(row))).encode()
     one_mib = (row * ((1 << 20) // len(row))).encode()
     nested = ("a = " + "[" * MAX_YAML_DEPTH + "]" * MAX_YAML_DEPTH).encode()

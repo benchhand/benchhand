@@ -20,6 +20,7 @@ import "../project/part.tsp";
 import "../project/shared.tsp";
 import "../process/check-result.tsp";
 import "../process/fdm.tsp";
+import "../provider/protocol.tsp";
 import "../solver/analysis.tsp";
 import "../store/manifest.tsp";
 
@@ -30,6 +31,27 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.9.0",
+      note: """
+        `report/report.schema.json` (version `0.9.0`) is provisional. It adds the required `sheet`: one `ReportSheetPart` per made part of the `sheet` process, in part-number order (design-v8.7 §§6 Sheet metal, 10; M4.16, bead `bhn-hdcaj.16`). Each holds the part's matched `sheet.*` results in the plugin's check order, each with `release`: `no waiver needed` for `pass` or `not_applicable`, `waiver required` for `warn` or `unknown`, and `no waiver clears it` for `fail`. The report shows that a pair needs a waiver, never a waiver or its reason: only `manifest.json` holds those [C-53]. A part whose `sheet.unfold` passed adds its `flat` (the thickness, the flat size and area, and the bend table of `cut/<PN>.bends.json`, one `provider/protocol` `CadAppUnfoldBend` per bend). A part whose `sheet.k_factor` judged a K adds its `k`: the K, the bend-table row it came from or why none matched, its convention and its source. A part with a bend order flatmat proposes adds its `order`: the bends in order, the steps, the bends flatmat left unchecked, the search's nodes and what flatmat's model leaves out. `report/index.html` and `report/report.pdf` show the section, the bend table among it. It is empty when no made part is sheet.
+        Migration note: none, because nothing reads a stored report back: each build writes its own.
+        """,
+    },
+    #{
+      version: "0.8.0",
+      note: """
+        `report/report.schema.json` (version `0.8.0`) is provisional. It adds the optional `document` of a `BuildReport` (M4.21, bead `bhn-hdcaj.21`): the build's `process/check-result` of `cad.document`, which says in its message that FreeCAD both writes and reads the document, so its readback checks the document's structure, not its solids against the STEP files, and that the document holds no TechDraw page. `report/index.html` and `report/report.pdf` show it. It is absent for a build that asked nothing of a document, such as one of some parts.
+        Migration note: none: a report that 0.7.0 accepted still validates.
+        """,
+    },
+    #{
+      version: "0.7.0",
+      note: """
+        `report/report.schema.json` (version `0.7.0`) is provisional. It adds the optional `tool_reach` of a `ReportStep` (design-v8.8 §14 M6.7b, bead `bhn-bn3w.9.21`): the build's matched `process/check-result` of `assembly.tool_reach` on the step. It is `pass`, `fail` with `reach.collision` or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`, or the matched `unknown` with `check.excluded` of a flow that doesn't list the check, and it holds no `measured`. `report/index.html`, `report/report.pdf` and `report/assembly.html` show it beside the step. It is absent for a step with no `tool_access`.
+        Migration note: none: a report that 0.6.0 accepted still validates.
+        """,
+    },
     #{
       version: "0.6.0",
       note: """
@@ -86,7 +108,7 @@ namespace Report.Build;
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
 @id("https://benchhand.dev/contracts/report/report.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 model BuildReport {
   format: "benchhand.report/1";
@@ -119,6 +141,96 @@ model BuildReport {
 
   /** Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations */
   steps: ReportStep[];
+
+  /** The build's `cad.document` result on the project (M4.21): `pass` for a FreeCAD document that reads back as the tree of its scene, `fail` with `fcstd.tree_mismatch` or a Label collision, else `unknown` with the code that left the build with none. Its message says that FreeCAD both writes and reads the document, so the readback checks its structure, not its solids against the STEP files, and that the document holds no TechDraw page. It measures no quantity. Absent for a build that asked nothing of a document, such as one of some parts */
+  document?: Process.CheckResult.CheckResult;
+
+  /** The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet */
+  sheet: ReportSheetPart[];
+}
+
+/** One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order */
+model ReportSheetPart {
+  part: Project.Shared.ProjectPartNumber;
+
+  /** Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules */
+  checks: ReportSheetCheck[];
+
+  /** The flat pattern of a sheet.unfold pass, as cut/<PN>.dxf and cut/<PN>.bends.json hold it; absent when the unfold isn't a pass */
+  flat?: ReportSheetFlat;
+
+  /** The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass */
+  k?: ReportSheetK;
+
+  /** The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none */
+  order?: ReportSheetOrder;
+}
+
+/** One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval */
+model ReportSheetCheck {
+  result: Process.CheckResult.CheckResult;
+  release: ReportReleaseNeed;
+}
+
+/** no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail */
+union ReportReleaseNeed {
+  "no waiver needed",
+  "waiver required",
+  "no waiver clears it",
+}
+
+/** A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/<PN>.bends.json holds it */
+model ReportSheetFlat {
+  /** The sheet thickness flatmat measured, in mm */
+  @minValueExclusive(0)
+  thickness: float64;
+
+  /** The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf */
+  flat_size: Provider.Protocol.CadAppUnfoldFlatSize;
+
+  /** The flat pattern's area with its holes taken out, in mm² */
+  @minValueExclusive(0)
+  flat_area: float64;
+
+  /** The bend table, one row per bend in flatmat's order */
+  bends: Provider.Protocol.CadAppUnfoldBend[];
+}
+
+/** The K a part's bends were developed with, as sheet.k_factor judged it */
+model ReportSheetK {
+  /** The K: one figure, a range, or DIN 6935 */
+  @minLength(1)
+  k: string;
+
+  /** The press brake's bend-table row the K came from, or why no row matched */
+  @minLength(1)
+  row: string;
+
+  /** ansi or din for a row, din6935 for DIN 6935 */
+  convention: "ansi" | "din" | "din6935";
+
+  /** Where the K came from: the row's source kind, reference and date, or DIN 6935 */
+  @minLength(1)
+  source: string;
+}
+
+/** The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence) */
+model ReportSheetOrder {
+  /** The bends by id, in the order proposed */
+  order: int32[];
+
+  steps: Provider.Protocol.CadAppUnfoldBendStep[];
+
+  /** The bends flatmat set aside, such as hems and joggles, which the order doesn't cover */
+  unchecked: int32[];
+
+  /** The nodes the search took */
+  @minValue(0)
+  nodes: int32;
+
+  /** What flatmat's model of the press brake leaves out */
+  @minItems(1)
+  leaves_out: Records.Common.nonblank_text[];
 }
 
 /** The infill suggestion of one FDM part: the lowest infill that meets the limits of its converged load cases, or none */
@@ -318,6 +430,9 @@ model ReportStep {
   /** The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once */
   @uniqueItems
   removes: ReportInstancePath[];
+
+  /** The build's matched `assembly.tool_reach` result of the step, one for each step with `tool_access` (design-v8.8 §14 M6.7b): `pass` when every tool's envelope backs out clear, `fail` with `reach.collision` naming the obstacle and the distance along the approach, or `unknown` with `reach.clearance_unbounded`, `reach.envelope_missing`, `reach.unplaced`, `reach.not_run` or `reach.reply_inconsistent`. A step the build's flow doesn't list the check for holds the matched `unknown` result with `check.excluded`, and a step whose id is given twice the matched `unknown` with `check.subject_ambiguous`. It measures no quantity. Absent for a step with no `tool_access` */
+  tool_reach?: Process.CheckResult.CheckResult;
 }
 
 /** A part occurrence's instance path in the scene: the ids of the occurrences that place it, outermost first, joined by / */
@@ -392,6 +507,7 @@ union ReportSweepSide {
       }
     ],
     infill: #[],
+    sheet: #[],
     steps: #[
       #{
         id: "heat_set_base_bushing",
@@ -463,4 +579,40 @@ union ReportSweepSide {
 @@example(
   ReportFurnishedPart,
   #{ pn: "LMP-0003", title: "Upper link", ranges: #[] }
+);
+
+@@example(
+  ReportSheetPart,
+  #{
+    part: "BRK-0001",
+    checks: #[
+      #{
+        result: #{
+          milestone: "build",
+          check: "sheet.bend_sequence",
+          subject: "BRK-0001",
+          status: "unknown",
+          reason: "bend.sequence_unproven",
+          message: "flatmat proposes the bend order 1, 2 (2 nodes); a proposal proves nothing",
+        },
+        release: "waiver required",
+      }
+    ],
+    k: #{
+      k: "K 0.42",
+      row: "the row for dc01, 2 mm, straight-88 and v12: coupon three 90° coupons, 2026-12-20",
+      convention: "din",
+      source: "coupon: three 90° coupons, 2026-12-20",
+    },
+    order: #{
+      order: #[1, 2],
+      steps: #[
+        #{ bend: 1, flip: false, turned: false },
+        #{ bend: 2, flip: false, turned: false }
+      ],
+      unchecked: #[],
+      nodes: 2,
+      leaves_out: #["springback"],
+    },
+  }
 );

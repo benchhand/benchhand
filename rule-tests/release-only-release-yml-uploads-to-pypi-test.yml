@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: release-only-release-yml-uploads-to-pypi
+valid:
+  - |
+    jobs:
+      build:
+        steps:
+          - run: uv build
+invalid:
+  - |
+    jobs:
+      upload:
+        steps:
+          - uses: pypa/gh-action-pypi-publish@abc
+  - |
+    jobs:
+      upload:
+        steps:
+          - run: twine upload dist/*
+  - |
+    jobs:
+      upload:
+        steps:
+          - run: uv publish

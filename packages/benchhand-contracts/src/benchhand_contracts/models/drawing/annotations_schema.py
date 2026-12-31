@@ -17,11 +17,17 @@ class Operation(Enum):
     axis_distance = "axis_distance"
     diameter = "diameter"
     radius = "radius"
+    depth = "depth"
+    location = "location"
 
 
 class Characteristic(Enum):
     position = "position"
     flatness = "flatness"
+    circular_runout = "circular_runout"
+    perpendicularity = "perpendicularity"
+    coaxiality = "coaxiality"
+    profile_surface = "profile_surface"
 
 
 class Parameter(Enum):
@@ -80,8 +86,11 @@ class AnnotationDimension(ContractModel):
     operation: Operation
     features: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_]*$")]],
-        Field(max_length=2, min_length=1),
+        Field(max_length=1024, min_length=1),
     ]
+    """
+    The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor
+    """
     value_mm: Annotated[float, Field(ge=0.0)]
     """
     The value measured on the part's STEP, in mm
@@ -100,7 +109,7 @@ class AnnotationFrame(ContractModel):
     )
     id: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
+    The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>`
     """
     characteristic: Characteristic
     feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]

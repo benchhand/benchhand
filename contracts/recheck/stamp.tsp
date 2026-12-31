@@ -14,6 +14,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `recheck/stamp.schema.json` 0.3.0 removes the `recheckStampTool` descriptor from its root, so the tool registry no longer holds `recheck.stamp` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shape stays until M5.7h removes the contract. Migration note: a call to `recheck.stamp` is refused as an unknown tool (`chain.dispatch.unknown_tool`); v8 has no recheck stamp.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `recheck/stamp.schema.json` moves from 0.1.0 to 0.2.0.
@@ -34,29 +40,11 @@ using TypeSpec.JsonSchema;
 )
 namespace Recheck.Stamp;
 
-const recheckStampTool: Tool.Descriptor.ToolDescriptor = #{
-  name: "recheck.stamp",
-  title: "Stamp the recheck",
-  description: "Writes the recheck stamp, .benchhand/recheck.json, which binds the evidence packet of the staged record to the gate decision that approved its stage, and replaces any earlier stamp. Refuses, and writes nothing, when the packet has a due unknown check, a partial changed-only check or a blocking result, or belongs to another record or stage.",
-  access: "write",
-  stage_gate_class: "none",
-  execution_mode: "sync",
-  phase: 3,
-  annotations: #{
-    read_only: false,
-    destructive: true,
-    idempotent: true,
-    open_world: false,
-  },
-};
-
 /** Provisional: the arguments of recheck.stamp, which takes none: it stamps the staged record (spec 013, FR-032, FR-033, FR-039, FR-064). The payload is the written record/recheck-stamp */
 @summary("benchhand recheck.stamp arguments, provisional")
 @id("https://benchhand.dev/contracts/recheck/stamp.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
-@extension("x-tool", recheckStampTool)
-@extension("x-tool-payload", Records.RecheckStamp.RecheckStamp)
 model RecheckStampArguments is Tool.Descriptor.NoArguments;
 
 @@example(RecheckStampArguments, #{});

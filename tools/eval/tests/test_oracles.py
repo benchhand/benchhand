@@ -27,6 +27,7 @@ from release_eval.oracles import (
     applicable_oracles,
     bounded,
     case_status,
+    changed_paths,
     contract,
     declared_limit,
     deterministic,
@@ -275,6 +276,17 @@ def test_o5_fails_a_refusal_that_made_a_file_unreadable(project: Path) -> None:
     )
 
 
+def test_a_fifo_a_call_left_is_recorded_as_special_without_reading_it(project: Path) -> None:
+    """Reading a FIFO waits for a writer: a snapshot that read one would stall the harness after the call."""
+    before = tree_snapshot(project)
+    os.mkfifo(project / "design" / "left.fifo")
+
+    after = tree_snapshot(project)
+
+    assert after["design/left.fifo"] == "special"
+    assert changed_paths(before, after) == {"design/left.fifo"}
+
+
 def test_o5_passes_any_change_by_a_call_that_did_what_was_asked(project: Path) -> None:
     before = tree_snapshot(project)
     (project / "design" / "project.yaml").write_text("name: changed\n")
@@ -324,6 +336,51 @@ def test_o6_ignores_a_key_only_at_its_volatile_location() -> None:
         job=job | {"jobId": "a-second-id"}, payload={"parts": [{"jobId": "kept-2"}]}
     )
     assert deterministic(first, changed_payload, names).outcome is Outcome.failed
+
+
+def a_poll(job_id: str) -> dict[str, Any]:
+    arguments = {"job_id": job_id}
+    return {"tool": "jobs.status", "arguments": arguments, "reason": "poll the job", "needs_user": False}
+
+
+def a_started_build(job_id: str, poll_id: str) -> dict[str, Any]:
+    job = published_example("schemas/jobs/job.schema.json") | {"jobId": job_id}
+    return {"status": "pending", "warm": True, "findings": [], "next_actions": [a_poll(poll_id)], "job": job}
+
+
+def test_o6_ignores_the_job_id_of_a_start_and_of_the_poll_that_names_it() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "job-2")
+
+    assert deterministic(first, second, names).outcome is Outcome.passed
+
+
+def test_o6_fails_a_start_whose_poll_names_another_job() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "job-3")
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+
+
+def test_o6_fails_a_start_whose_poll_names_the_placeholder_text() -> None:
+    names = volatile_fields()["model.build"]
+
+    first, second = a_started_build("job-1", "job-1"), a_started_build("job-2", "<own job>")
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+
+
+def test_o6_fails_a_reply_with_no_job_handle_that_polls_another_existing_job() -> None:
+    names = volatile_fields()["flow.guide"]
+    guide = an_envelope()
+
+    first = guide | {"next_actions": [a_poll("job-1")]}
+    second = guide | {"next_actions": [a_poll("job-2")]}
+
+    assert deterministic(first, second, names).outcome is Outcome.failed
+    assert deterministic(first, first, names).outcome is Outcome.passed
 
 
 def test_o6_drops_a_field_whose_published_format_is_date_time(tmp_path: Path) -> None:

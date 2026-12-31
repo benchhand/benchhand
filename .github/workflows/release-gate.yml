@@ -6,10 +6,10 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 #
-# The release gate's command items (docs/release/readiness-gate.md), run before a release workflow builds,
-# attests or publishes anything. release-candidate.yml calls it as the job `release-gate` on every candidate
-# tag and dispatch run, and every job that builds or publishes needs that job. Exit 1 (an item failed) and exit 2
-# (an item could not run) both fail the job.
+# The release gate's command items (docs/release/readiness-gate.md). It runs on a pull request that changes the
+# gate's own files or the acceptance tests (the `paths` below), and a caller may run it through `workflow_call`.
+# No release workflow calls it: release.yml runs no tests. Exit 1 (an item failed) and
+# exit 2 (an item could not run) both fail the job.
 #
 # Read-only on purpose: `contents: read`, no secrets, no environment, and no cache writes. The tracker and
 # sign-off items need the bead database and the owner's evidence file, so the maintainer runs them before a
@@ -66,7 +66,7 @@ jobs:
           repo-token: ${{ github.token }}
       # Go builds the compile tool that the fuzz corpus replay's F5 valid seed and the `rules compile` CLI tests need
       # (acceptance-eval-smoke). The runner image's own Go is not the toolchain pinned in mise.toml. Same step as the
-      # smoke job of release-candidate.yml; `cache: false` keeps the job read-only.
+      # smoke job the release workflows had before #1458; `cache: false` keeps the job read-only.
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
           MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match

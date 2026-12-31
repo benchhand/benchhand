@@ -315,10 +315,12 @@ title = "Automatic drafts, with retention"
 [[bead]]
 id = "M5.2"
 title = "GC ownership (§9)"
+ledger = "bhn-dvcjf.2"
 
 [[bead]]
 id = "M5.3"
 title = "Delete, tombstones and `release.withdraw`"
+ledger = "bhn-dvcjf.3"
 
 [[bead]]
 id = "M5.4"
@@ -394,6 +396,11 @@ id = "M6.6"
 title = "Merge of named versions"
 
 [[bead]]
+id = "M6.6b"
+title = "OKH-LOSH export of the release manifest: `okh.toml` in the handover zip (§§10, M6.6)"
+ledger = "bhn-bn3w.9.19"
+
+[[bead]]
 id = "M6.7"
 title = "`protect` rulesets"
 
@@ -440,3 +447,28 @@ ledger = "bhn-v5uvu"
 id = "bhn-jathi"
 title = "model.build builds a version whose parts are imported STEP files: staged by digest, written back and measured by the kernel, published, placed and cached"
 ledger = "bhn-jathi"
+
+[[bead]]
+id = "bhn-ni4ib.27"
+title = "M3.R: reconcile and gate, the M3 gate's release candidate rc.9 and its owner scenario"
+ledger = "bhn-ni4ib.27"
+
+[[bead]]
+id = "bhn-hdcaj.24"
+title = "M4.R: reconcile and gate, the M4 gate's release candidate rc.10 and its owner scenario"
+ledger = "bhn-hdcaj.24"
+
+[[bead]]
+id = "bhn-hdcaj.36"
+title = "M4.15b: the drawing layer draws the lamp's reference sheets (LMP-0001, LMP-0004), with the rc.10 acceptance"
+ledger = "bhn-hdcaj.36"
+
+[[bead]]
+id = "bhn-bn3w.9.18"
+title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back"
+ledger = "bhn-bn3w.9.18"
+
+[[bead]]
+id = "bhn-ph5oq"
+title = "Fresh-install findings from the owner's rc.9 test: the kernel, the doctor's fixes and the ground guide"
+ledger = "bhn-ph5oq"

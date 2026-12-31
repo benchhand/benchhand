@@ -56,8 +56,8 @@ from benchhand_core.middleware import (
     logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
-from benchhand_core.record.store import byte_limit
-from benchhand_core.storage import UserFolders
+from benchhand_core.record.rules.run_limits import max_depth
+from benchhand_core.storage.user_folders import UserFolders
 from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails
@@ -91,7 +91,8 @@ def where(
 
 
 def _project(folder: Path) -> Path:
-    (folder / "design").mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return folder
 
 
@@ -229,7 +230,8 @@ def test_help_is_what_main_printed_before_the_edge(
     the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002), and again when
     version.parts was built and gave the ``parts`` group (bhn-90es), and again when ``recovered`` was built
     (bhn-gp6tx.2), and again when ``replay`` was built (bhn-y0fx9), and again when ``install`` was built (bhn-dvcjf.9), and again when ``serve`` was built (bhn-dvcjf.10), and
-    again when the v8 read-only commands ``diff``, ``versions`` and ``machine`` were built (bhn-i04ke). The early
+    again when the v8 read-only commands ``diff``, ``versions`` and ``machine`` were built (bhn-i04ke), and again when
+    ``verify`` was built (bhn-hdcaj.7). The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
     configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
     for key, value in HELP_ENV.items():
@@ -265,7 +267,7 @@ def test_a_project_command_help_shows_project_as_its_option_defines_it() -> None
     assert result.exit_code == 0
     text = re.sub(r"[\s│]+", " ", result.output)
     assert "--project DIR" in text
-    assert "The project folder, which holds design/; default: the working directory." in text
+    assert "The project folder, which holds benchhand.toml; default: the working directory." in text
 
 
 class CountingProvider(InMemoryProvider):
@@ -490,19 +492,20 @@ def test_the_edge_gives_the_bodies_a_job_port_that_refuses_with_no_job_thread(
         jobs.run(lambda service: service.list_jobs())
 
 
-@pytest.mark.parametrize("value", [2_097_152, 65_536], ids=["raised", "lowered"])
-def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
+@pytest.mark.parametrize("value", [64, 8], ids=["raised", "lowered"])
+def test_a_built_body_runs_with_the_assembly_depth_limit_the_run_resolved(
     value: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
 ) -> None:
-    """The project's ``[record] yaml_max_bytes`` reaches the edge's inputs, and the wiring puts it in force
-    around a built body called through the edge's chain, so a record read there applies it (bhn-kbhak)."""
+    """The project's ``[assembly] max_depth`` reaches the bound limits, and the wiring puts it in force around a
+    built body called through the edge's chain, and only there (bhn-kbhak; bhn-isx4j moved it off the retired
+    ``record.yaml_max_bytes``)."""
     project = _project(tmp_path / "project")
-    (project / "benchhand.toml").write_text(f"[record]\nyaml_max_bytes = {value}\n")
+    (project / "benchhand.toml").write_text(f"[assembly]\nmax_depth = {value}\n")
     monkeypatch.chdir(tmp_path)
     in_force: list[int] = []
 
     def body(_call: CallState) -> Envelope:
-        in_force.append(byte_limit("design/product.yaml").value)
+        in_force.append(max_depth(0))
         return Envelope(
             status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
         )
@@ -517,7 +520,7 @@ def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
 
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert in_force == [value]
-    assert byte_limit("design/product.yaml").value == 1_048_576  # the default again outside the call
+    assert max_depth(0) == 0  # none in force outside the call
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(

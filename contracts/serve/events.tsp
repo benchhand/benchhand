@@ -21,6 +21,18 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `serve/events.schema.json` moves from 0.2.0 to 0.3.0 (bead `bhn-86eah`, the r1 P0 of #1563). `feed.degraded` is new, the tenth event: the feed can no longer read the project's version tags or build refs (the project holds more tags or refs than one poll reads), so it tells no `version.saved`, `build.attached`, `build.failed` of a ref or `release.composed` until it reads them again. A client that gets it must not claim live updates, nor that a build is running, until it reads the routes again; the stream ends the degradation with `resync`, and it sends `feed.degraded` again to a stream that opens, or that gets a `resync`, while the feed is degraded. Migration note: additive; a consumer that ignores a type it doesn't know goes on showing live updates the feed no longer has, so it should handle `feed.degraded`.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `serve/events.schema.json` moves from 0.1.0 to 0.2.0, with no change to any shape (bead `bhn-asfud`, the r1 P2 of #1533). `build.attached` now means what its text says: the ref `<P>/builds/<V>` names a whole attached build of the version, checked by its receipt as `attached_receipt` checks it (its commit's parent is the version commit, its receipt, `checks.json` and tree inventory agree), and not only a ref that peels to a commit. A ref that is no whole build of its version tells no event. The bytes of each output aren't read, so a consumer that needs them reads the build through `GET /api/build/<V>` and the file routes, which hold each to its receipt row. Migration note: none; a consumer that refetched on the event still does, and one that credited it as a commit now gets it only for a build whose receipt holds together.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `serve/events.schema.json` (version `0.1.0`) is provisional and new (design-v8.8-m6 §M6.1 Events; bead `bhn-bn3w.9.31`). Its root, `ServeEvent`, is the `data` of one message of `GET /api/events`, a Server-Sent Events stream whose `event` is the data's `type` and whose `id` is the event's place in the stream: exactly one of `version.saved`, `build.queued`, `build.started`, `build.finished`, `build.attached`, `build.failed`, `release.composed`, `flow.stage_changed` and `resync`, each a closed object with `type` and its own fields. `resync` tells a client that reconnected with a `Last-Event-ID` the stream no longer holds to read every route again. The prototype's `gate.opened`, `gate.decided` and `record.changed` aren't events. Migration note: none, because the contract is new.
@@ -33,7 +45,7 @@ namespace Serve.Events;
 /** Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches */
 @summary("ServeEvent")
 @id("https://benchhand.dev/contracts/serve/events.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/events (text/event-stream)")
 @oneOf
@@ -47,6 +59,7 @@ union ServeEvent {
   ReleaseComposedEvent,
   FlowStageChangedEvent,
   ResyncEvent,
+  FeedDegradedEvent,
 }
 
 /** A named save made a version: its tag points at its version commit */
@@ -78,7 +91,7 @@ model BuildFinishedEvent {
   version: Store.Manifest.ManifestSemver;
 }
 
-/** A finished build was attached as the version's kept build, <P>/builds/<V> */
+/** A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read */
 model BuildAttachedEvent {
   type: "build.attached";
   version: Store.Manifest.ManifestSemver;
@@ -114,6 +127,11 @@ model FlowStageChangedEvent {
 /** The client reconnected with a Last-Event-ID the stream no longer holds, or the stream lost events: read every route again */
 model ResyncEvent {
   type: "resync";
+}
+
+/** The feed can't read the project's version tags or build refs, so it tells no tag or ref event until it reads them again: the client shows no live updates, shows no build as running, and reads every route again; resync ends it */
+model FeedDegradedEvent {
+  type: "feed.degraded";
 }
 
 @@example(
@@ -171,3 +189,4 @@ model ResyncEvent {
   #{ type: "flow.stage_changed", from: "concept", to: "develop" }
 );
 @@example(ServeEvent, #{ type: "resync" });
+@@example(ServeEvent, #{ type: "feed.degraded" });

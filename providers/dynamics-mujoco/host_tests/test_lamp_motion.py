@@ -58,6 +58,7 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Edge, Opene
     monkeypatch.setenv("BENCHHAND_WHEELHOUSE", str(_wheelhouse(root / "wheelhouse")))
     project = root / "project"
     shutil.copytree(LAMP_MOTION, project, ignore=shutil.ignore_patterns("__pycache__"))
+    _without_joint_sweep(project / "flow.toml")
     opened = open_project(project, init=True)
     assert isinstance(opened, Opened), opened
     done = save_version(opened, SaveRequest("the lamp at full reach", new_ulid()))
@@ -69,6 +70,16 @@ def lamp(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Edge, Opene
     finally:
         edge.close()
         monkeypatch.undo()
+
+
+def _without_joint_sweep(flow: Path) -> None:
+    """Take ``joint_sweep`` out of the copy's build checks. These tests read ``motion.hold`` alone, and the sweep is
+    most of a build: one ``kernel/inspect`` run of about 30 s on the build123d kernel, where MuJoCo's whole run takes
+    about 1 s. Left in, the first test builds three times and passes 120 s under load."""
+    line = '  "joint_sweep",\n'
+    text = flow.read_text(encoding="utf-8")
+    assert text.count(line) == 1
+    flow.write_text(text.replace(line, ""), encoding="utf-8")
 
 
 def _wheelhouse(folder: Path) -> Path:

@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `version/seal.schema.json` 0.6.0 removes the `VersionSealTool` descriptor from its root, so the tool registry no longer holds `version.seal` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry that 0.3.0 added goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay, historical, until M5.7h removes the contract. Its descriptions and examples are historical: they describe the removed tool. Migration note: a call to `version.seal` is refused as an unknown tool (`chain.dispatch.unknown_tool`); a v8 project saves a version with `version.save`.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `version/seal.schema.json` (version `0.5.0`) is provisional. Its root, `VersionSealInput`, is the arguments of `version.seal`: an optional `idempotency_key` and no other key (spec 003, FR-050). The key is spec 004's `IdempotencyKey` scalar from `jobs/job`, by `$ref` alone, so its pattern and length live in the jobs contract only (spec 004, FR-026). The root carries the `VersionSealTool` descriptor, whose key field is `idempotency_key`. Its `$defs` hold the payload, `VersionSealPayload` (spec 003, FR-030, FR-050, FR-057, FR-058, FR-060 and FR-064). It requires `version`, `path`, `manifest_sha256`, `build_digest`, `carried`, `not_carried`, `managed_files_restored` and `staging_removed`, with `staging_retained_bytes` and `recovered` optional, and `recovered` requires `version` and `completed`. Its `path` is only ever `.benchhand/sealed/versions/<V>`, the `version_folder` pattern, so a payload naming `hw/versions/<V>` is refused:\n
@@ -59,30 +65,11 @@ using TypeSpec.JsonSchema;
 )
 namespace Version.Seal;
 
-const VersionSealTool: Tool.Descriptor.ToolDescriptor = #{
-  name: "version.seal",
-  title: "Seal a version",
-  description: "Seals the latest completed staged build and the authored record as the next version `vN` under `.benchhand/sealed/versions/`, with its binaries in the object store, and carries forward that build's staged check results. Needs a completed staged build whose recorded record inputs match the record, the project's main line, and no unresolved version-label collision.",
-  access: "write",
-  stage_gate_class: "seal",
-  execution_mode: "sync-or-job",
-  idempotency_key: "idempotency_key",
-  phase: 3,
-  annotations: #{
-    read_only: false,
-    destructive: false,
-    idempotent: false,
-    open_world: false,
-  },
-};
-
-/** Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
+/** Historical: the arguments of version.seal, which no surface serves since M5.7b; a v8 project saves a version with version.save. The tool sealed the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). Until 0.6.0 the root carried the VersionSealTool descriptor, whose idempotency key field was idempotency_key, and the payload was VersionSealPayload. A refusal is the envelope's refused or error, never a payload */
 @summary("version.seal arguments, provisional")
 @id("https://benchhand.dev/contracts/version/seal.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
-@extension("x-tool", VersionSealTool)
-@extension("x-tool-payload", VersionSealPayload)
 model VersionSealInput {
   /** The caller's idempotency key for this seal, by spec 004's IdempotencyKey rules (its FR-026) */
   idempotency_key?: Jobs.Job.IdempotencyKey;

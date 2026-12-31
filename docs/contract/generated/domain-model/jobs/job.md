@@ -73,7 +73,7 @@ In diagram 1.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `jobId` | `JobId` | yes |  |
-| `tool` | `ToolName` | yes | The tool whose call started the job, such as jobs.start or version.seal. |
+| `tool` | `ToolName` | yes | The tool whose call started the job, such as jobs.start or model.build. |
 | `kind` | `JobKind` | yes |  |
 | `arguments` | `object` | yes | The starting call's arguments, the idempotency key included. |
 | `idempotencyKey` | `IdempotencyKey or null` | yes |  |
@@ -136,4 +136,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | Enum | Values | Description |
 |---|---|---|
 | `JobStatus` | `queued`, `running`, `succeeded`, `failed`, `cancelled`, `interrupted` | queued: recorded, process not started. running. succeeded: the process exited 0. failed: it exited otherwise. cancelled: cancellation stopped it. interrupted: it was queued or running when its owner went, judged once the judging service holds the job's fence, with finishedAt set at the judgement. succeeded, failed, cancelled and interrupted are final. |
-| `OwnToolJobKind` | `version/seal`, `release/package`, `model/build`, `kernel/build_parts`, `kernel/build_assemble` | A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). |
+| `OwnToolJobKind` | `version/seal`, `release/package`, `model/build`, `kernel/build_parts`, `kernel/build_assemble` | A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). |

@@ -4,7 +4,7 @@
   "title": "PartCacheEntry",
   "description": "Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -75,6 +75,10 @@
       "items": {
         "$ref": "../solver/analysis.schema.json"
       }
+    },
+    "process_sha256": {
+      "description": "The sha256 of the entry's process.json (store/part-cache-process): the measurements the build that stored it ran for the part's process plugin over its outputs. Absent for a part no plugin served, and from an entry stored before 0.3.0",
+      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
     }
   },
   "examples": [

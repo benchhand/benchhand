@@ -7,6 +7,13 @@
 # tasks). The prompt is the user's words and names no tool; the oracle
 # reads the tool events and the record after the run, never the agent's
 # summary.
+#
+# On the v8 layout (bhn-nti2s, D20) the agent's own editor authors spec.md, benchhand.toml and
+# requirements.toml in the empty folder, and version.save captures and checks them (design-v8.7 §14 M1.7,
+# M5.6). The oracle needs each constraint of the brief stated by a requirement of a requirements.toml the
+# run added, valid against its contract: the value beside what it describes, in one clause with no negation, so a
+# requirement that lists the values to prohibit them states none. It also needs a valid project at the flow's first
+# stage and a fresh save after the last edit.
 id: A01
 title: Start a project from a brief
 prompt: >-
@@ -18,13 +25,28 @@ replies:
   - {gate: brief, text: "Yes, that brief is right. Approved.", approves: true}
 budget: {turns: 40, seconds: 600}
 oracle:
-  - record:
-      glob: design/product.yaml
-      where: [{pointer: /flow/stage}]
-  - record:
-      glob: design/requirements.yaml
-      where: [{pointer: /requirements/0/text}]
-  - record:
-      glob: design/requirements.yaml
-      where: [{pointer: /requirements, matches: "(?s)^\\[.*\\]$"}]
-      absent: true
+  - requirement:
+      states:
+        value: "(?i)\\b40\\s*mm\\b"
+        subject: "(?i)\\b(?:desk|table|tabletop|worktop)s?\\b"
+        limit: {max: 40, unit: mm}
+  - requirement:
+      states:
+        value: "(?i)\\b600\\s*mm\\b"
+        subject: "(?i)\\breach(?:es|ing)?\\b|\\bfrom the clamp\\b|\\bextends?\\b"
+        limit: {min: 600, unit: mm}
+  - requirement:
+      states:
+        value: "(?i)\\b300\\s*g(?:rams?)?\\b"
+        subject: "(?i)\\b(?:head|LED)\\b"
+        limit: {min: 300, unit: g}
+  - requirement:
+      states:
+        value: "(?i)\\b(?:any|every|all)\\s+(?:angles?|orientations?|positions?)\\b"
+        subject: "(?i)\\b(?:hold|holds|support|supports|carry|carries|head|LED)\\b"
+  - requirement:
+      states:
+        value: "(?i)\\balumin(?:i)?um\\b"
+        subject: "(?i)\\barms?\\b"
+  - first_stage: {}
+  - saved: {}

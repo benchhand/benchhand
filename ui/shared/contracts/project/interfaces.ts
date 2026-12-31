@@ -13,6 +13,10 @@ export type ProjectInterfaceKind = "fit" | "fastened" | "contact";
  */
 export type ProjectVec3 = [number, number, number];
 /**
+ * A known source of a fit's limits, such as a datasheet's URL and table
+ */
+export type ProjectLimitSourceText = string;
+/**
  * An interface id, IF- and three digits
  */
 export type ProjectInterfaceId = string;
@@ -20,6 +24,10 @@ export type ProjectInterfaceId = string;
  * An end of an interface
  */
 export type ProjectFitEnd = "a" | "b";
+/**
+ * A known source, such as a datasheet's URL and table, or a source stated unknown with the reason
+ */
+export type ProjectLimitSource = ProjectLimitSourceText | ProjectUnknownLimitSource;
 
 /**
  * Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2)
@@ -86,12 +94,26 @@ export interface ProjectFitLimits {
   b?: ProjectFitSide;
 }
 /**
- * One side's size and limit deviations, in millimetres
+ * One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10). `lower_mm` is at most `upper_mm`: the loader refuses a side whose limits are no interval (`interface.limits_unordered`)
  */
 export interface ProjectFitSide {
   size_mm: number;
   lower_mm: number;
   upper_mm: number;
+  /**
+   * Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed
+   */
+  source?: ProjectLimitSourceText | ProjectUnknownLimitSource;
+}
+/**
+ * Limits whose source isn't known, with the reason, such as values derived from another part's datasheet
+ */
+export interface ProjectUnknownLimitSource {
+  status: "unknown";
+  /**
+   * Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  reason: string;
 }
 /**
  * A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)

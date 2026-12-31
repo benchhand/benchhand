@@ -18,12 +18,12 @@ import base64
 import csv
 import io
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from importlib.resources import files
 from pathlib import Path
 
 import typst
-from benchhand_contracts.models.report.report_schema import BuildReport
+from benchhand_contracts.models.report.report_schema import BuildReport, ReportBomRow
 
 from benchhand_core.report.build import BuildOutcome, ReportRefusedError, build_report
 from benchhand_core.report.guide import render_guide
@@ -39,6 +39,7 @@ __all__ = [
     "PDF_PATH",
     "RenderedReport",
     "ReportRefusedError",
+    "bom_csv",
     "build_report",
     "render_report",
     "report_compiler",
@@ -75,8 +76,17 @@ def _asset(name: str) -> str:
     return files(__name__).joinpath(name).read_text(encoding="utf-8")
 
 
+_NULL_BEND = ("bendDeduction", "outsideSetback")
+"""The bend table row's required fields that are null where the figure is undefined, as for a hem
+(``cad-app/unfold``): ``exclude_none`` drops a null, so :func:`_json` puts these back."""
+
+
 def _json(report: BuildReport) -> str:
     document = report.model_dump(mode="json", by_alias=True, exclude_none=True)
+    for part in document.get("sheet", []):
+        for bend in part.get("flat", {}).get("bends", []):
+            for name in _NULL_BEND:
+                bend.setdefault(name, None)
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -120,11 +130,12 @@ def _pdf(report: BuildReport) -> bytes:
     return output
 
 
-def _bom(report: BuildReport) -> bytes:
+def bom_csv(rows: Sequence[ReportBomRow]) -> bytes:
+    """The bytes of ``report/bom.csv`` for a report's BOM ``rows``, under :data:`BOM_COLUMNS`."""
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(BOM_COLUMNS)
-    for row in report.bom:
+    for row in rows:
         writer.writerow(
             (
                 row.pn,
@@ -156,7 +167,7 @@ def render_report(
         JSON_PATH: text.encode("utf-8"),
         INDEX_PATH: _page(text, images or {}),
         PDF_PATH: _pdf(report),
-        BOM_PATH: _bom(report),
+        BOM_PATH: bom_csv(report.bom),
     }
     if report.steps:
         rendered[ASSEMBLY_PATH] = render_guide(report)

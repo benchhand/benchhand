@@ -140,7 +140,7 @@ export interface ServeVerifiedPair {
   result: CheckResult | null;
 }
 /**
- * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
+ * Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
  */
 export interface CheckResult {
   /**
@@ -177,6 +177,7 @@ export interface CheckResult {
    */
   reason?: string;
   measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
   /**
    * What the report shows for this result
    */
@@ -199,7 +200,89 @@ export interface CheckResultMeasured {
    * The quantity's name, as a requirement's quantity names it, such as mass
    */
   quantity: string;
+  /**
+   * The value as a float, as the report shows it
+   */
   value: number;
+  /**
+   * The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value
+   */
+  exact?: string;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  unit:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+}
+/**
+ * The limit the check compared its measured value with, in the quantity measured names: at least or at most value, or within lower to upper, both included. Only a check that judges measured against a limit sets it, and the status is the check's: the limit is what the report shows beside measured, never a second verdict. It names one unit of the closed list, and a value and a limit are compared in their dimension's canonical unit (design-v8.8 §M6.1)
+ *
+ * This interface was referenced by `CheckResult`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ */
+export interface CheckResultLimit {
+  /**
+   * The quantity the limit bounds, the one measured names, such as mass or wall_thickness
+   */
+  quantity: string;
+  /**
+   * How measured stands to the limit for the check to clear it: at_least value, at_most value, or within lower to upper
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   */
+  comparison: "at_least" | "at_most" | "within";
+  /**
+   * The bound of at_least or at_most
+   */
+  value?: number;
+  /**
+   * The low end of within, included
+   */
+  lower?: number;
+  /**
+   * The high end of within, included
+   */
+  upper?: number;
   /**
    * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
@@ -333,7 +416,7 @@ export interface RequirementsMetFail {
 export interface ServeRequirementUnknown {
   credit: "unknown";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason: string;
   /**
@@ -361,7 +444,7 @@ export interface RequirementsMetUnknown {
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   measured?: CheckResultMeasured;
@@ -406,7 +489,7 @@ export interface RequirementsMetUnknown1 {
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    */
   reason?: string;
   measured?: CheckResultMeasured;

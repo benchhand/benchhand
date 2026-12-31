@@ -251,12 +251,12 @@ def test_the_sheet_flatmat_built_in_is_skipped_with_the_task_that_runs_the_kit_i
     echo_run: tuple[int, str],
 ) -> None:
     """flatmat and OCP are in the provider's own uv project only, so this run can't start it; the skip names the
-    task that runs every case of the kit there (providers/sheet-flatmat/tests/test_kit_cases.py)."""
+    task that runs every case of the kit there (providers/flatmat/tests/test_kit_cases.py)."""
     status, out = echo_run
     assert status == 0, out
     assert re.search(
         r"^== sheet-flatmat \(built-in provider, .*benchhand-provider\.toml\)\n"
-        r"skipped: it runs in its own uv project: `task provider-sheet-flatmat`$",
+        r"skipped: it runs in its own uv project: `task provider-flatmat`$",
         out,
         re.MULTILINE,
     )

@@ -5,7 +5,7 @@
 """The FreeCAD provider from a release candidate's own artifacts, installed outside this checkout, under the real
 FreeCAD of ``FREECAD_VERSION`` (spec 015, FR-060; bead bhn-rz58t; docs/release/candidates.md, Install a candidate).
 
-A copy of the checkout is stamped and built as release-candidate.yml does it: ``release_gate stamp`` and ``uv build
+A copy of the checkout is stamped and built as release.yml's build job does it: ``release_gate stamp`` and ``uv build
 --all-packages``. The stamp pins benchhand-contracts, benchhand-freecad and benchhand-provider in the FreeCAD lock at
 the candidate's version and the sha256 of each wheel, and no index has them. The host wheels go into a fresh venv
 outside the checkout, with fresh uv and benchhand caches, so ``source_checkout()`` is None and no checkout wheel
@@ -145,7 +145,10 @@ def test_an_installed_candidate_builds_freecad_from_the_downloaded_wheelhouse_an
     }
     venv = install_host(tmp_path, without, dist)
     project = tmp_path / "project"
-    (project / "design").mkdir(parents=True)
+    project.mkdir(parents=True)
+    (project / "benchhand.toml").write_text(
+        '[project]\ntitle = "Lamp"\n', encoding="utf-8"
+    )  # benchhand.toml marks a project (design-v8.7 §1)
     (project / "out").mkdir()
     shutil.copyfile(BOX, project / "box.step")
 

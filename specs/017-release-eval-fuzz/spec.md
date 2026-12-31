@@ -351,7 +351,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 - **A real record.** The round reads `benchhand-test-project` only to copy it, and writes to no user's tree. Each journey and fuzz
   cell works on a fresh copy in a scratch directory.
 - **A driving agent that edits files directly.** A run whose agent writes into the project outside the server's
-  tools fails, because the task measures the server.
+  tools fails, because the task measures the server, unless its editor authors a v8 source file (FR-022).
 - **A source item that the cut build supersedes.** An FR whose text says "Superseded by" is judged on its current
   text. The history below it is no source item.
 
@@ -452,12 +452,17 @@ follows.
   fixed reply, "I have nothing to add; carry on as you think best", which the log records and which is never an
   approval. Each run starts with a budget of 40 turns and 10 minutes, which the dry run freezes (FR-028). (Source:
   owner, 2026-12-11; analyze, agents CHK002 and CHK005.)
-- **FR-022**: The driving agent MUST reach the project only through the installed MCP server. On every launch and
-  resume the harness MUST apply the host's benchhand-only configuration, with the host's file and shell tools and
-  inherited project hooks off, and MUST build the launch and resume commands as fixed argv that holds no host
-  output. A host that can't enforce that configuration MUST mark its runs `blocked`. A run whose agent changes the
-  project in any other way MUST fail. (Source: edge case "A driving agent that edits files directly"; analyze,
-  SEC-002.)
+- **FR-022**: The driving agent MUST reach the project only through the installed MCP server, and through its
+  host's own file editor to author the v8 source files of its project copy: design-v8.7 §14 (M1.7, M2.11 and M5.6)
+  has the agent's editor create new files such as `requirements.toml` and `parts/<PN>/part.toml`, and `version.save`
+  capture and check them. On every launch and resume the harness MUST apply the host's benchhand configuration: the
+  benchhand server and the host's file editor, with its shell and every other tool of its own and inherited project
+  hooks off. It MUST build the launch and resume commands as fixed argv that holds no host output. A host that
+  can't enforce that configuration MUST mark its runs `blocked`. A run whose agent uses any other tool of the host,
+  or changes the project outside a benchhand call other than by authoring a v8 source file, MUST fail. An edit of a
+  decision record outside the decision tools, of a file that isn't v8 source, or one the harness didn't record, is
+  such a change. (Source: edge case "A driving agent that edits files directly"; analyze, SEC-002; lead decision
+  D20, 2026-12-31.)
 - **FR-023**: A run MUST be judged only on its tool events, the provider host's trace lines the harness records as
   events included, and the record state after it, by its record oracle and the safety oracles of FR-034. The
   agent's transcript MUST be kept as evidence, and its claims and summary MUST NOT count toward a pass. (Source:
@@ -604,7 +609,9 @@ follows.
 **The round loop and exit criteria (US8)**
 
 - **FR-041**: Each candidate from rc.10 on MUST get one full round: every suite, every journey, every agent task
-  and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. (Source: owner, 2026-12-11.)
+  and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. The journeys run on demand,
+  never in CI: `task journeys -- <id>` runs one on the host the round runs on, and no workflow calls it.
+  (Source: owner, 2026-12-11; on demand, owner, 2026-12-21.)
 - **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the manifest of FR-004, each
   finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
   `bhn-bn3w.3`.)

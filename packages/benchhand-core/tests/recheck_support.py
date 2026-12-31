@@ -2,32 +2,23 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What the recheck stamp and verify tests share: real git in a temporary repository, the fixture assessment a
-gate decision approves, and the project they stamp (a synthetic rebuild of the prototype's
-``fixtures/verify-project``)."""
+"""What the recheck stamp and verify tests shared, kept for the tests that still use it after ``recheck/`` went
+(design-v8.7 §14, M5.7c): the shipped flags file, and the prototype-layout project the release eval's F8 seeds its
+CLI-edge refusal from, in real git in a temporary repository. Its gate decision is a v8 decision file, written by
+the v8 writer's own helpers, since the record store went in M5.7 slice (f)."""
 
 from __future__ import annotations
 
-import copy
-import dataclasses
 import hashlib
 import json
 import shutil
 import subprocess
-from collections.abc import Callable
-from datetime import date
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-import pytest
-from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleManifest
-from benchhand_contracts.models.record.decision_schema import GateDecision
-from benchhand_core.recheck.stamp import PinnedRecord
+from benchhand_core.project.decisions import decision_digest, decision_file, render
 from benchhand_core.record import documents
-from benchhand_core.record.model import Decision
-from benchhand_core.record.store import save_decision
 from repo_support import CHECKOUT, PACKAGES
 
 REFERENCE = CHECKOUT / "reference"
@@ -35,9 +26,6 @@ TEMPLATE_HW = REFERENCE / "skills" / "cad-record" / "assets" / "project-template
 FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml"
 IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 GIT_SECONDS = 60
-DAY = date(2026, 12, 10)
-
-Assessor = Callable[[PinnedRecord, date], EvidenceAssessment]
 
 
 def git(root: Path, *args: str) -> str:
@@ -64,70 +52,6 @@ def init(root: Path, object_format: str | None = None) -> bool:
     return made.returncode == 0
 
 
-# The sealed manifest.json of v1 that the verify project commits, as fixed bytes: an assessment's version digest
-# defaults to their sha256, so the stamp binds the version verify finds in the tree.
-V1_MANIFEST = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
-V1_MANIFEST_PATH = "hw/versions/v1/manifest.json"
-
-
-def fixture_assessment(**changes: Any) -> EvidenceAssessment:
-    """The published example assessment of v1, one due obligation at stage layout passing, with the digest of
-    the v1 manifest and with ``changes``."""
-    schema = files("benchhand_contracts") / "schemas" / "record" / "evidence-assessment.schema.json"
-    wire = copy.deepcopy(json.loads(schema.read_text())["examples"][0])
-    status = changes.pop("status", {})
-    wire["statuses"][0].update(status)
-    wire["statuses"][0]["obligation"].update(changes.pop("obligation", {}))
-    wire["manifest_sha256"] = hashlib.sha256(V1_MANIFEST).hexdigest()
-    wire.update(changes)
-    return EvidenceAssessment.model_validate(wire)
-
-
-APPROVED = fixture_assessment()
-
-
-def digest(assessment: EvidenceAssessment) -> str:
-    """The canonical digest a gate decision's ``evidence_sha256`` holds, computed here rather than by the code
-    under test."""
-    wire = assessment.model_dump(mode="json")
-    if wire["accepted_not_verified"] is None:  # a field nobody set is no part of the digest
-        del wire["accepted_not_verified"]
-    for status in wire["statuses"]:
-        if status["causes"] is None:
-            del status["causes"]
-    dumped = json.dumps(wire, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(dumped.encode()).hexdigest()
-
-
-def returning(assessment: EvidenceAssessment) -> Assessor:
-    def assessor(_pinned: PinnedRecord, _today: date) -> EvidenceAssessment:
-        return assessment
-
-    return assessor
-
-
-APPROVING = returning(APPROVED)
-
-
-def decision(decision_id: str = "DR-001", **front: Any) -> Decision:
-    """The approved parts gate decision of the advance parts -> detail, of v1 and the approved assessment."""
-    fields = {
-        "id": decision_id,
-        "kind": "gate",
-        "title": "The parts gate",
-        "date": "2026-12-10",
-        "status": "approved",
-        "gate": "parts",
-        "stage": "parts",
-        "version": "v1",
-        "transition": {"from": "parts", "to": "detail"},
-        "evidence_sha256": digest(APPROVED),
-        **front,
-    }
-    present = {name: value for name, value in fields.items() if value is not None}
-    return Decision(slug="parts-gate", front=GateDecision.model_validate(present), body="Approved.\n")
-
-
 def set_stage(root: Path, stage: str) -> None:
     product = root / documents.PRODUCT.path
     text = product.read_text()
@@ -135,31 +59,7 @@ def set_stage(root: Path, stage: str) -> None:
     product.write_text(text.replace(f"{current}\n", f"  stage: {stage}\n", 1))
 
 
-def write_v1_manifest(root: Path) -> None:
-    """Write ``V1_MANIFEST`` at ``V1_MANIFEST_PATH`` under the project folder ``root``, unstaged."""
-    (root / V1_MANIFEST_PATH).parent.mkdir(parents=True, exist_ok=True)
-    (root / V1_MANIFEST_PATH).write_bytes(V1_MANIFEST)
-
-
-def make_project(tmp_path: Path, template_design: Path, object_format: str | None = None) -> Path:
-    """The verify project: the template record and v1's sealed manifest committed at stage ground, then the
-    advance to detail and its gate decision staged."""
-    root = tmp_path / "project"
-    if not init(root, object_format):
-        pytest.skip(f"the installed git can't make a {object_format} repository")
-    shutil.copytree(template_design, root / documents.DESIGN)
-    write_v1_manifest(root)
-    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
-    git(root, "commit", "-q", "-m", "the record at ground")
-    set_stage(root, "detail")
-    save_decision(root, decision())
-    git(root, "add", documents.DESIGN)
-    return root
-
-
 # The sealed project: the template record advanced to intent with its use case confirmed, and v1 built under hw/.
-# The default assessment of v1 there, on DAY, computed on this branch: the decision approves it by this digest.
-SEALED_ASSESSMENT_SHA256 = "474d0732c0ce167a17a6269d6e265370be844678d956eb0a6e4d084f9739ec4e"
 _SEALED_DOCUMENTS = (
     "product.yaml",
     "requirements.yaml",
@@ -196,8 +96,9 @@ def _seal_v1(root: Path) -> None:
 
 def make_sealed_project(tmp_path: Path, template_design: Path) -> Path:
     """The template record committed at ground, then staged: the advance to intent with the use case confirmed
-    and no open question material, v1 built under hw/, and the approved ground gate decision of v1's default
-    assessment. The record tests stamp it, and so does the release eval's F8 (spec 017)."""
+    and no open question material, v1 built under hw/, and the ground gate as an accepted v8 decision under
+    decisions/. The release eval's F8 seeds its CLI-edge refusal from it: design/ alone makes it the prototype's
+    layout (spec 017)."""
     root = tmp_path / "sealed"
     assert init(root)
     shutil.copytree(template_design, root / documents.DESIGN)
@@ -209,13 +110,32 @@ def make_sealed_project(tmp_path: Path, template_design: Path) -> Path:
     requirements = root / documents.DESIGN / "requirements.yaml"
     text = requirements.read_text().replace("material_to_choice: true", "material_to_choice: false")
     requirements.write_text(text.replace("safety_relevant: true", "safety_relevant: false"))
-    approved = decision(
-        gate="ground",
-        stage="ground",
-        transition={"from": "ground", "to": "intent"},
-        evidence_sha256=SEALED_ASSESSMENT_SHA256,
-    )
-    save_decision(root, dataclasses.replace(approved, slug="ground-gate"))
+    approved = _ground_gate()
+    path = root / decision_file(approved["id"], "ground-gate")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(render(approved, _GATE_BODY))
     _seal_v1(root)
-    git(root, "add", documents.DESIGN, "hw")
+    git(root, "add", documents.DESIGN, "hw", path.parent.name)
     return root
+
+
+_GATE_BODY = "The ground gate of v1: the use case is confirmed and no open question is material.\n"
+
+
+def _ground_gate() -> dict[str, Any]:
+    """The accepted v8 decision of the advance ground -> intent, with the owner's approval bound to its digest."""
+    document: dict[str, Any] = {
+        "id": "DR-001",
+        "title": "The ground gate",
+        "status": "accepted",
+        "date": "2026-12-10",
+    }
+    document["approval"] = {
+        "by": "The owner",
+        "channel": "chat",
+        "quote": "Approved.",
+        "at": "2026-12-10T10:00:00Z",
+        "status": "accepted",
+        "decision_sha256": decision_digest(document, _GATE_BODY),
+    }
+    return document

@@ -5,31 +5,24 @@
 [[module]]
 path = "tests/fuzz/test_f00_replay.py"
 disposition = "port"
-bead = "M5.7f"
-reason = "the corpus replay stays, but its harness imports storage.layout, hashing, staging and seal through tools/eval; M5.7f moves it to the v8 project tree"
+bead = "M5.7g"
+reason = "the corpus replay stays on the v8 project tree; its harness no longer reaches the old storage (M5.7f), and it reads flags.yaml, which M5.7g turns into flags.json"
 
 [[module]]
 path = "tests/fuzz/test_f01_tool_arguments.py"
 disposition = "port"
-bead = "M5.7f"
-reason = "tool-argument fuzz stays for the mounted tools; its seeds for recheck_verify and the old tools retire, and its harness imports the old storage modules"
+bead = "M5.7g"
+reason = "tool-argument fuzz stays for the mounted tools on the v8 seed; its seeds for recheck_verify and the old tools retired, its harness no longer reaches the old storage (M5.7f), and it reads flags.yaml, which M5.7g turns into flags.json"
+
+[[module]]
+path = "tests/fuzz/test_coverage_guard.py"
+disposition = "keep"
+reason = "new v8 test module: every F6, F7 and F8 cell the coverage map credits earns no credit from a clean copy (bhn-dvcjf.7, #1558)"
 
 [[module]]
 path = "tests/fuzz/test_f02_project_files.py"
 disposition = "keep"
 reason = "new v8 test module: F2 and F3's decision cell over the project TOML file kinds: one place of a valid file changes, and the file loads to a model or gives a named finding (bhn-yxm1r.4, INV-9)"
-
-[[module]]
-path = "tests/fuzz/test_f02_record_files.py"
-disposition = "port"
-bead = "M1.4"
-reason = "INV-9: random bytes into the record files; M1.4 owns this target over the TOML file kinds, ported as tests/fuzz/test_f02_project_files.py"
-
-[[module]]
-path = "tests/fuzz/test_f03_decision_policy.py"
-disposition = "port"
-bead = "M1.4"
-reason = "the decision cell (:104-124, :194-202) ports to M1.4's TOML loader: valid front matter reads, malformed input gets a named refusal and structure-aware mutations are handled (ported in tests/fuzz/test_f02_project_files.py); the policy cell covers design/policy.yaml, which becomes gates.toml, one of the file kinds of test_f02's M1.4 port"
 
 [[module]]
 path = "tests/fuzz/test_f04_cel.py"

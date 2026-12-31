@@ -1,0 +1,90 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Nothing imports the code M5.7 slice (e) deleted (design-v8.7 §13 and §14, M5.7): the gate machinery of flow/ (its
+# transitions, gates, gate modes and policy, seals, freezes, evidence binding and migration), gateflow/, record/evidence/,
+# record/impact/, record/selection/, record/reconcile.py, the record rules that read the evidence and the codes/ modules
+# approval, impact, recheck and selection. The kept flow/
+# modules (the loader, the definition, cel, expressions, files, findings, limits, lists, literals, project_lists,
+# records, source and advisory) stay importable. import-linter refuses a module that isn't in the graph, so this rule
+# reads the source, over the kept tools and the provider packages too.
+id: no-import-flow-gate-machinery
+language: python
+severity: error
+message: Don't import a module M5.7 slice (e) deleted (the old gate flow, record evidence, impact or selection).
+note: The advisory flow is flow.advisory and flow.toml (§5); the save checks and build checks replace the evidence.
+files:
+  - packages/**/*.py
+  - providers/**/*.py
+  - tools/**/*.py
+rule:
+  any:
+    # import benchhand_core.<deleted>[.x] [as m]
+    - kind: dotted_name
+      regex: ^benchhand_core\.(gateflow|flow\.(activation|approval_scope|basis|boundary|commitment_facts|decision_index|decision_request|decision_writer|decisions|evidence_binding|expected|facts|freeze_check|gate_view|gates|interval_credit|invariant|item_states|items|listing|merge|migration|migration_surface|next_actions|obligations|phase|policy|recheck_threshold|routing|sealed_basis|sealed_bundles|snapshot|transition|transition_approval|transition_checks|transition_edges|transition_load|transition_state|unconfirmed|version_findings)|record\.(evidence|impact|selection|reconcile)|record\.rules\.(evidence_anchor|evidence_cells|frozen_folder|service_downgrade)|codes\.(approval|impact|recheck|selection))(\.\w+)*$
+      inside:
+        any:
+          - kind: import_statement
+          - kind: aliased_import
+    # from benchhand_core.<deleted>[.x] import y
+    - kind: dotted_name
+      regex: ^benchhand_core\.(gateflow|flow\.(activation|approval_scope|basis|boundary|commitment_facts|decision_index|decision_request|decision_writer|decisions|evidence_binding|expected|facts|freeze_check|gate_view|gates|interval_credit|invariant|item_states|items|listing|merge|migration|migration_surface|next_actions|obligations|phase|policy|recheck_threshold|routing|sealed_basis|sealed_bundles|snapshot|transition|transition_approval|transition_checks|transition_edges|transition_load|transition_state|unconfirmed|version_findings)|record\.(evidence|impact|selection|reconcile)|record\.rules\.(evidence_anchor|evidence_cells|frozen_folder|service_downgrade)|codes\.(approval|impact|recheck|selection))(\.\w+)*$
+      inside:
+        kind: import_from_statement
+        field: module_name
+    # from benchhand_core.flow import <deleted> [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: dotted_name, regex: ^benchhand_core\.flow$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^(activation|approval_scope|basis|boundary|commitment_facts|decision_index|decision_request|decision_writer|decisions|evidence_binding|expected|facts|freeze_check|gate_view|gates|interval_credit|invariant|item_states|items|listing|merge|migration|migration_surface|next_actions|obligations|phase|policy|recheck_threshold|routing|sealed_basis|sealed_bundles|snapshot|transition|transition_approval|transition_checks|transition_edges|transition_load|transition_state|unconfirmed|version_findings)$}
+              - kind: aliased_import
+                has: {field: name, regex: ^(activation|approval_scope|basis|boundary|commitment_facts|decision_index|decision_request|decision_writer|decisions|evidence_binding|expected|facts|freeze_check|gate_view|gates|interval_credit|invariant|item_states|items|listing|merge|migration|migration_surface|next_actions|obligations|phase|policy|recheck_threshold|routing|sealed_basis|sealed_bundles|snapshot|transition|transition_approval|transition_checks|transition_edges|transition_load|transition_state|unconfirmed|version_findings)$}
+    # from benchhand_core.record import <deleted> [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: dotted_name, regex: ^benchhand_core\.record$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^(evidence|impact|selection|reconcile)$}
+              - kind: aliased_import
+                has: {field: name, regex: ^(evidence|impact|selection|reconcile)$}
+    # from benchhand_core.record.rules import <deleted> [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: dotted_name, regex: ^benchhand_core\.record\.rules$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^(evidence_anchor|evidence_cells|frozen_folder|service_downgrade)$}
+              - kind: aliased_import
+                has: {field: name, regex: ^(evidence_anchor|evidence_cells|frozen_folder|service_downgrade)$}
+    # from benchhand_core import gateflow [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: dotted_name, regex: ^benchhand_core$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^gateflow$}
+              - kind: aliased_import
+                has: {field: name, regex: ^gateflow$}
+    # from benchhand_core.codes import <deleted> [as m]
+    - kind: import_from_statement
+      all:
+        - has: {field: module_name, kind: dotted_name, regex: ^benchhand_core\.codes$}
+        - has:
+            field: name
+            stopBy: neighbor
+            any:
+              - {kind: dotted_name, regex: ^(approval|impact|recheck|selection)$}
+              - kind: aliased_import
+                has: {field: name, regex: ^(approval|impact|recheck|selection)$}

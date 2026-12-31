@@ -29,9 +29,12 @@ from benchhand_core.project.settings import load_project_settings
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REFERENCE = HERE.parent / "reference" / "examples" / "lamp-arm" / "hw"
-LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea"]
+LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea", "lamp-fdm-sheets"]
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 NOTES = {"README.md", "MAPPING.md", "spec.md"}
+# The one value a fixture sets away from the reference's default (bhn-11xo2): the reference engraves "LMP", and the "M"
+# of the fixture's font leaves a wedge of plate 0.035 mm wide at its apex, which fdm.min_feature rightly fails.
+DEVIATIONS: dict[str, dict[str, Any]] = {"LMP-0001": {"engraving": "LP"}}
 """The files that are prose about a fixture, not part of the project's record."""
 
 
@@ -89,7 +92,7 @@ def test_the_base_engraving_is_a_string_parameter_and_font_path_binds_the_font()
     part = fixture_part("lamp-fdm", "LMP-0001")
     settings = document(load_project_settings(FIXTURES / "lamp-fdm"))
 
-    assert part["parameters"]["engraving"] == "LMP"
+    assert part["parameters"]["engraving"] == "LP"
     assert part["inputs"] == {"font_path": "font"}
     font = FIXTURES / "lamp-fdm" / settings["build"]["inputs"]["font"]
     assert font.read_bytes()[:4] == b"\x00\x01\x00\x00", "a TrueType file"
@@ -164,7 +167,7 @@ def test_the_toml_parameters_are_the_reference_defaults(pn: str) -> None:
     """TOML is authoritative, so each model default of the reference is a ``[parameters]`` value, none more."""
     parameters = fixture_part("lamp-fdm", pn)["parameters"]
 
-    assert parameters == reference_params(pn)
+    assert parameters == {**reference_params(pn), **DEVIATIONS.get(pn, {})}
 
 
 @pytest.mark.parametrize("pn", PARTS)
@@ -480,3 +483,70 @@ def test_no_build_result_measures_a_requirement_yet_so_req_004_and_req_102_both_
     outcomes = {each["id"]: each["outcome"] for each in facts.activation["requirements"]["items"]}
 
     assert outcomes == {**dict.fromkeys((f"REQ-00{n}" for n in range(1, 8)), "unknown"), "REQ-102": "unknown"}
+
+
+SHEETS_LAMP = "lamp-fdm-sheets"
+SHEET_PARTS = ("LMP-0001", "LMP-0004")
+
+
+def test_lamp_fdm_sheets_differs_from_lamp_fdm_in_the_drawing_defaults_the_fits_and_the_sheets_part_files_alone() -> (
+    None
+):
+    fdm, sheets = files_of("lamp-fdm"), files_of(SHEETS_LAMP)
+
+    assert sorted(fdm) == sorted(sheets)
+    assert sorted(name for name in fdm if fdm[name] != sheets[name]) == [
+        "benchhand.toml",
+        "flow.toml",
+        "interfaces.toml",
+        "parts/LMP-0001/part.toml",
+        "parts/LMP-0004/part.toml",
+    ]
+    for pn in SHEET_PARTS:
+        without = {key: value for key, value in fixture_part(SHEETS_LAMP, pn).items() if key != "drawing"}
+        assert without == fixture_part("lamp-fdm", pn)
+
+
+@pytest.mark.parametrize("pn", SHEET_PARTS)
+def test_each_sheet_s_block_is_the_reference_s_drawing_block_without_manufacturing(pn: str) -> None:
+    """The departures are LMP-0001's engraving note, which names the text the fixture engraves, `LP` (bhn-11xo2), and
+    the basis of LMP-0004's `cable_entry_depth`, `full_diameter`, the record intent the lead's ruling D10 gives it
+    (batch D2, #1595), as the kernel suite's REFERENCE_BLOCKS state it."""
+    reference = {key: value for key, value in reference_part(pn)["drawing"].items() if key != "manufacturing"}
+    if pn == "LMP-0001":
+        (note,) = [each for each in reference["notes"] if each.get("reference") == "engraving"]
+        note["text"] = note["text"].replace("the text LMP ", "the text LP ")
+    if pn == "LMP-0004":
+        (depth,) = [each for each in reference["dimensions"] if each["id"] == "cable_entry_depth"]
+        depth["basis"] = "full_diameter"
+    assert fixture_part(SHEETS_LAMP, pn)["drawing"] == reference
+
+
+def test_the_drawing_defaults_are_the_reference_product_s() -> None:
+    settings = load_project_settings(FIXTURES / SHEETS_LAMP)
+    assert settings.document is not None
+    assert settings.document["drawing"] == reference_yaml("product.yaml")["drawing"]
+
+
+def test_each_heat_set_fit_states_the_reference_s_hole_limits_and_if_005_s_source_is_unknown() -> None:
+    """The limits of `interfaces.yaml`'s `heat_set` entries (`hole_d`, `hole_tol`), on the hole, end `a`; IF-001's
+    and IF-003's from the SPIROL flyer the reference cites, IF-005's unknown, as its note says."""
+    interfaces = document(load.load_interfaces(FIXTURES / SHEETS_LAMP))
+    reference = {
+        each["id"]: each["limits"]["heat_set"][0]
+        for each in reference_yaml("interfaces.yaml")["interfaces"]
+        if "heat_set" in each.get("limits", {})
+    }
+    assert sorted(reference) == ["IF-001", "IF-003", "IF-005"]
+    for interface, heat_set in reference.items():
+        fit = interfaces[interface]["fit"]
+        side = fit["limits"]["a"]
+        low, high = heat_set["hole_tol"]
+        assert (fit["hole"], interfaces[interface]["a"]["feature"]) == ("a", heat_set["feature"])
+        assert (side["size_mm"], side["lower_mm"], side["upper_mm"]) == (heat_set["hole_d"], low, high)
+        if interface == "IF-005":
+            assert side["source"]["status"] == "unknown"
+            assert "UNKNOWN" in heat_set["note"]
+        else:
+            assert heat_set["source"] in side["source"]
+    assert "fit" not in interfaces["IF-006"]

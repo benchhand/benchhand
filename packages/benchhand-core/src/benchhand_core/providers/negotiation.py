@@ -38,12 +38,18 @@ HOST_FEATURES: tuple[str, ...] = (
     "rich-unfold",
     "integer-parameters",
     "step-import",
+    "reach-engagement",
+    "fit-diameter",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
 `rich-unfold` says the host may send `cad-app/unfold` the K table, DIN 6935 and the check block, and reads the
 output's bend ids, check and readback (`unfold.py`). `integer-parameters` says the host may send a `kernel/build`
-part an integer parameter, and `step-import` a part imported as STEP (`kernel_parameters.py`)."""
+part an integer parameter, and `step-import` a part imported as STEP (`kernel_parameters.py`). `reach-engagement` says
+the host may send `kernel/inspect` a `tool_reach` request and reads its result with schema 2.26.0's meaning
+(`kernel_parameters.py`). `fit-diameter` says the host checks a fit painted on the diameter a sheet adds to a fitted
+feature no size dimension gives, bound to that feature by the reply's annotation model, and expects its stated
+limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
@@ -55,6 +61,15 @@ STEP_IMPORT = "step-import"
 """The feature a kernel provider lists, required or optional, when it builds a part whose `modelFormat` is `step`
 from its STEP file (provider protocol schema 2.24.0, bead bhn-jathi): a provider that doesn't list it is sent no
 such part, as one that predates `modelFormat` would drop the field and run the file as a model."""
+REACH_ENGAGEMENT = "reach-engagement"
+"""The feature a kernel provider lists, required or optional, when its `tool_reach` holds the operated part and its
+unit as obstacles past the engagement tolerance, and no deeper than it within it (provider protocol schema 2.26.0,
+bead bhn-bn3w.9.21; PR #1441 review r2, P0): a provider that doesn't list it is sent no `tool_reach` request, as one
+before 2.26.0 exempts the unit over the whole travel and could pass a reach that collides with it."""
+FIT_DIAMETER = "fit-diameter"
+"""The feature a kernel provider lists when its `draw_sheet` adds the diameter of a fitted feature no size dimension
+gives (provider protocol schema 2.30.0, bead bhn-hdcaj.36): a sheet that adds one under a connection without it is
+refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

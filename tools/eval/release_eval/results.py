@@ -17,6 +17,11 @@ DIGEST_VARIABLE = "BENCHHAND_EVAL_MANIFEST_DIGEST"
 """The manifest's digest, which the round names to each suite it runs, for the suite's evidence to carry."""
 
 
+RETIRED_SKIP = "retired: "
+"""The start of the skip reason of a case that stands for a cell ``coverage.uncovered`` retires. The round plugin
+records such a skip as ``retired``, where any other skip is ``unrun``."""
+
+
 def manifest_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

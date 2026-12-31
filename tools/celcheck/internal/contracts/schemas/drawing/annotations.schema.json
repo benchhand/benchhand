@@ -4,7 +4,7 @@
   "title": "DrawingAnnotations",
   "description": "Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -111,6 +111,51 @@
       "notes": [
         "Remove burrs; edges per ISO 13715."
       ]
+    },
+    {
+      "format": "benchhand.annotations/1",
+      "dimensions": [],
+      "frames": [
+        {
+          "id": "form_profile_on_neck_transition",
+          "characteristic": "profile_surface",
+          "feature": "neck_transition",
+          "zone_mm": 0.4,
+          "zone": "0.4",
+          "datums": [
+            "A",
+            "B",
+            "C"
+          ]
+        },
+        {
+          "id": "form_profile_on_shade_profile",
+          "characteristic": "profile_surface",
+          "feature": "shade_profile",
+          "zone_mm": 0.4,
+          "zone": "0.4",
+          "datums": [
+            "A",
+            "B",
+            "C"
+          ]
+        }
+      ],
+      "datums": [
+        {
+          "label": "A",
+          "feature": "knuckle_seating_face"
+        },
+        {
+          "label": "B",
+          "feature": "seat"
+        },
+        {
+          "label": "C",
+          "feature": "cap"
+        }
+      ],
+      "notes": []
     }
   ],
   "$defs": {
@@ -137,13 +182,16 @@
             "length",
             "axis_distance",
             "diameter",
-            "radius"
+            "radius",
+            "depth",
+            "location"
           ]
         },
         "features": {
+          "description": "The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor",
           "type": "array",
           "minItems": 1,
-          "maxItems": 2,
+          "maxItems": 1024,
           "items": {
             "$ref": "sheet.schema.json#/$defs/SheetSlug"
           }
@@ -177,12 +225,17 @@
       ],
       "properties": {
         "id": {
+          "description": "The tolerance's id; for a profile of a surface, the id of its frame on one surface, `<tolerance>_on_<feature>`",
           "$ref": "sheet.schema.json#/$defs/SheetSlug"
         },
         "characteristic": {
           "enum": [
             "position",
-            "flatness"
+            "flatness",
+            "circular_runout",
+            "perpendicularity",
+            "coaxiality",
+            "profile_surface"
           ]
         },
         "feature": {

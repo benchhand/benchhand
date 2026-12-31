@@ -32,6 +32,7 @@ finding code or an exception name, never a host path or a value a source returne
 from __future__ import annotations
 
 import errno
+import shlex
 import unicodedata
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -69,6 +70,8 @@ __all__ = [
     "SetupContext",
     "SetupInput",
     "SetupOutcome",
+    "project_command",
+    "setup_command",
     "NotingSource",
     "SetupPlanner",
     "StepDone",
@@ -127,12 +130,9 @@ def installed_sources() -> tuple[StepSource, ...]:
     """The step sources this install has, in plan order, for the ``env.setup`` body."""
     from benchhand_core.env.freecad_download import FreecadDownloadSource  # noqa: PLC0415 - it imports this module.
     from benchhand_core.env.solvers import SolverSource  # noqa: PLC0415 - solvers imports this module.
-    from benchhand_core.env.steps import (  # noqa: PLC0415 - steps imports this module.
-        StorageSource,
-        UvSource,
-    )
+    from benchhand_core.env.steps import UvSource  # noqa: PLC0415 - steps imports this module.
 
-    return (StorageSource(), UvSource(), FreecadDownloadSource(), SolverSource())
+    return (UvSource(), FreecadDownloadSource(), SolverSource())
 
 
 Opener = Callable[[Path], BufferedIOBase]
@@ -143,8 +143,7 @@ PackageRead = Callable[[str, bytes], None]
 read, so the stamp names them too (FR-058)."""
 Reported = Callable[[Mapping[str, str]], None]
 """Tells the call's report the project files a source read by itself, each by its project-relative path with the
-sha256 of the bytes read, as ``storage.ignores.stale_managed_files`` hands them (spec 003, FR-051), so the stamp
-names them too (FR-058)."""
+sha256 of the bytes read, so the stamp names them too (FR-058)."""
 
 
 @dataclass(frozen=True)
@@ -307,16 +306,14 @@ class SetupPlanner:
             return SetupOutcome(plan.result(), plan.findings, plan.refusal)
         if (arguments.apply or arguments.download_freecad) and not arguments.consent:
             message = "Setup changes nothing without consent to the plan."
-            return _refused(
-                plan, CONSENT_MISSING, message, "Run benchhand setup --yes, or answer yes at its prompt."
-            )
+            retry = setup_command(plan.result().project_root, "--yes")
+            return _refused(plan, CONSENT_MISSING, message, f"Run {retry}, or answer yes at its prompt.")
         if not arguments.apply:
             return SetupOutcome(plan.result(), plan.findings)
         if arguments.plan_sha256 != plan.digest:
             message = "The plan changed after it was reviewed, so no step ran."
-            return _refused(
-                plan, PLAN_CHANGED, message, "Review the new plan, then run benchhand setup again."
-            )
+            again = setup_command(plan.result().project_root)
+            return _refused(plan, PLAN_CHANGED, message, f"Review the new plan, then run {again} again.")
         return _Run(plan, arguments.download_freecad).outcome()
 
     def _plan(self, root: Path) -> _Plan:
@@ -583,6 +580,25 @@ def _subject(name: object) -> dict[str, str]:
     if isinstance(name, str) and name and not violations(_FINDING_CODE_SCHEMA, name + ".source"):
         return {"subject": name}
     return {"subject": _TOOL}
+
+
+def setup_command(project: str, *flags: str) -> str:
+    """The command that runs setup again for ``project``, as the plan shows it (``~`` for the home folder), with
+    ``flags``. It names ``--project``, since the command is run from anywhere: without it, the call that was given a
+    folder would be refused outside that folder (``cli.project_required``; bead bhn-1m7qy)."""
+    return project_command(("setup", *flags), project)
+
+
+def project_command(words: Sequence[str], project: str) -> str:
+    """The ``benchhand`` command of ``words`` with ``--project`` for ``project``, which is quoted for a shell, with the
+    leading ``~/`` left bare so the shell still expands it."""
+    if project == "~":
+        folder = "~"
+    elif project.startswith("~/"):
+        folder = "~/" + shlex.quote(project[2:])
+    else:
+        folder = shlex.quote(project)
+    return " ".join(["benchhand", *words, "--project", folder])
 
 
 def display_path(path: Path, home: Path | None) -> str:

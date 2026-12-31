@@ -22,9 +22,6 @@
             "max_issues": 50,
             "excerpt_max_chars": 400
           },
-          "record": {
-            "quote_max_chars": 200
-          },
           "audit": {
             "retention_days": 60
           },
@@ -37,6 +34,7 @@
           },
           "kernel": {
             "build_workers": 8,
+            "diff_time_budget_s": 60,
             "source_max_files": 2048
           }
         }
@@ -79,9 +77,6 @@
               "max_issues": 50,
               "excerpt_max_chars": 400
             },
-            "record": {
-              "quote_max_chars": 200
-            },
             "audit": {
               "retention_days": 60
             },
@@ -94,6 +89,7 @@
             },
             "kernel": {
               "build_workers": 8,
+              "diff_time_budget_s": 60,
               "source_max_files": 2048
             },
             "x-conformance-unknown": true
@@ -111,9 +107,6 @@
               "max_issues": 50,
               "excerpt_max_chars": 400
             },
-            "record": {
-              "quote_max_chars": 200
-            },
             "audit": {
               "retention_days": 60
             },
@@ -126,6 +119,7 @@
             },
             "kernel": {
               "build_workers": 8,
+              "diff_time_budget_s": 60,
               "source_max_files": 2048
             }
           }

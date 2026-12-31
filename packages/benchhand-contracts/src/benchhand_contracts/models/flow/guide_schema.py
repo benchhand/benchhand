@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field, RootModel
 from benchhand_contracts.base import ContractModel
 from ..record import common_schema
 from enum import Enum
+from ..project import flow_schema
 from . import gate_state_schema
 
 
@@ -157,6 +158,10 @@ class GuideProjectPayload(ContractModel):
     flow_stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     """
     For live guidance of a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guidance stands in, and the conditions are those out of this stage. A request for any shipped stage gets reference guidance. Absent otherwise
+    """
+    phase: flow_schema.FlowStagePhase | None = None
+    """
+    For live guidance, the phase of the stage the project is at (flow_stage when present, else stage), as the flow in force gives it. Absent for reference guidance and when the flow doesn't load
     """
     role: Annotated[str, Field(min_length=1)]
     """

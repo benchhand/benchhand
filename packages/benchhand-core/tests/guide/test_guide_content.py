@@ -5,8 +5,8 @@
 """The stage guides' content (spec 008, B4; FR-021 to FR-027, research R16).
 
 The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
-Each test reads the stages and roles from a loaded flow, never from flow.yaml by hand, and reads the guides as
-files. COVERED lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
+Each test reads the stages and roles from flow.yaml as the guide reads it, and reads the guides as files. COVERED
+lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
 """
 
 from __future__ import annotations
@@ -14,18 +14,18 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
+import benchhand_contracts
 import benchhand_core.flow as flow_package
 import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.record.formats import FormatError, parse_yaml
 from capability_catalogue.catalogue import load_catalogue
-from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
-from flow.legacy_loader import load_flow
 from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
@@ -71,7 +71,7 @@ FIFTH = (
     "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
     "smallest-feature limits?"
 )
-# Record v3 (record/migrate/product.py) removed flow.profile.human_approval, so the eighth question no longer sets a
+# Record v3 (record migrate's product rule, deleted in M5.7 slice (d)) removed flow.profile.human_approval, so the eighth question no longer sets a
 # profile field: every gate asks by default, and a gate goes ahead without asking only through a gate policy entry that
 # cites a decision. The four commitment gates (brief, layout_freeze, design_freeze, release) can never be auto (spec 001
 # FR-027). Provisional user-visible text, pending the owner's review (bhn-j2xf).
@@ -223,15 +223,9 @@ def numbered(text: str) -> list[tuple[int, str]]:
 
 
 def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
-    """Each stage's guide references by role, from the flow spec 001's loader gives for `flow_yaml`."""
-    load = load_flow(flow_yaml.read_bytes(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
-    assert load.flow is not None, load.issues
-    stages = load.flow.flow.stages
-    return {
-        name: {"lead": guides.lead, **(guides.model_extra or {})}
-        for name in type(stages).model_fields
-        for guides in [getattr(stages, name).guides]
-    }
+    """Each stage's guide references by role, from `flow_yaml` as the guide reads it (`guide.fragments`)."""
+    stages = parse_yaml(flow_yaml.read_text(encoding="utf-8"))["stages"]
+    return {name: dict(stage["guides"]) for name, stage in stages.items()}
 
 
 @pytest.fixture(scope="module")
@@ -318,11 +312,19 @@ def test_goal_paragraph(stage: str, shipped_guides: dict[str, dict[str, str]]) -
 # --- embedded examples (FR-023, SC-009) ------------------------------------------------------------------------------
 
 
+def parse_example(fence: Fence) -> object:
+    """The parsed body of one example, in the language its info string names: TOML, YAML or JSON."""
+    language = fence.info.partition(" ")[0]
+    if language == "toml":
+        return tomllib.loads(fence.body)
+    return parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+
+
 def fence_problems(fence: Fence, name: str) -> list[str]:
     """What is wrong with one fenced block: no contract `$id` after its language, an `$id` no packaged contract has,
     a body that doesn't parse, or an instance its contract refuses."""
     where = f"{name}:{fence.line}"
-    language, _, schema_id = fence.info.partition(" ")
+    schema_id = fence.info.partition(" ")[2]
     schema_id = schema_id.strip()
     if not schema_id:
         return [f"{where}: the block names no contract $id"]
@@ -331,7 +333,7 @@ def fence_problems(fence: Fence, name: str) -> list[str]:
     except UnknownSchemaError:
         return [f"{where}: no packaged contract has the $id {schema_id}"]
     try:
-        instance = parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+        instance = parse_example(fence)
     except (FormatError, ValueError) as error:
         return [f"{where}: the body doesn't parse: {error}"]
     return [
@@ -395,6 +397,19 @@ def test_an_example_the_contract_refuses_fails() -> None:
     problems = example_problems(f"```yaml {REQUIREMENTS}\nrequirements: []\n```\n", "probe")
     assert len(problems) == 1
     assert problems[0].startswith("probe:1: /requirements: ")
+
+
+PART = "https://benchhand.dev/contracts/project/part.schema.json"
+
+
+def test_a_toml_example_is_checked_against_its_contract() -> None:
+    """A part.toml example is TOML, and a field its contract doesn't hold, or a body that isn't TOML, fails."""
+    good = 'title = "Base"\nsupply = "buy"\n'
+    assert example_problems(f"```toml {PART}\n{good}```\n", "probe") == []
+    refused = example_problems(f'```toml {PART}\n{good}make_buy = "buy"\n```\n', "probe")
+    assert len(refused) == 1 and refused[0].startswith("probe:1: /: ")
+    broken = example_problems(f"```toml {PART}\ntitle = \n```\n", "probe")
+    assert len(broken) == 1 and broken[0].startswith("probe:1: the body doesn't parse: ")
 
 
 UNKNOWN_ID = REQUIREMENTS.replace("requirements", "nothing")
@@ -634,7 +649,7 @@ def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict
 def test_the_guides_name_no_removed_profile_field(
     stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """Record v3 removed flow.profile.human_approval (record/migrate/product.py); no guide stores an answer there."""
+    """Record v3 removed flow.profile.human_approval (record migrate's product rule); no guide stores an answer there."""
     assert "human_approval" not in guide_text(shipped_guides, stage)
 
 
@@ -874,7 +889,11 @@ def test_the_tool_notes_name_each_tool_once() -> None:
 def test_the_rule_list_selects_checks_by_their_catalogue_names(catalogue_tools: set[str]) -> None:
     assert {"record.validate", "fits.stackup", "recheck.stamp"} <= selectable_checks()
     assert "validate" not in selectable_checks()
-    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= catalogue_tools
+    # A check id names its catalogue entry, a dropped one too: the evidence checks name evidence.assess, which v8
+    # dropped (M5.7b), until the rule list itself goes (M5.7e).
+    named = {tool["name"] for tool in load_catalogue(CATALOGUE).tools}
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) <= named
+    assert set(CATALOGUE_NAME_OF_CHECK.values()) - catalogue_tools == {"evidence.assess"}
     assert "layout" not in selectable_checks()
     assert "cad-analyst" not in selectable_checks()
 
@@ -1176,7 +1195,7 @@ def example_values(node: object) -> list[str]:
 
 def foreign_part_numbers(text: str) -> list[str]:
     """The part numbers of the parsed examples of `text` that are not lamp-arm part numbers (LMP-)."""
-    values = [value for fence in fences(text) for value in example_values(parse_yaml(fence.body))]
+    values = [value for fence in fences(text) for value in example_values(parse_example(fence))]
     return sorted(
         {value for value in values if PART_NUMBER.fullmatch(value) and not value.startswith("LMP-")}
     )
@@ -1244,7 +1263,7 @@ def test_the_layout_guide_lays_out_each_clearance_at_its_minimum_plus_the_margin
     assert "inside the margin is a warning, never a failure. Below the minimum it fails" in text
 
 
-def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_before_the_full_check(
+def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_before_the_review(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     text = lead_prose(shipped_guides, "parts")
@@ -1256,25 +1275,26 @@ def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_befor
             "Accept a part delivery only when its scratch build passed",
             "Merge only the accepted deliveries",
             "save one integrated version with `version.save`, which runs its save checks",
+            "The version is built only when the payload's `attach.outcome` is `attached` or `kept`",
             "call `flow.guide` to see what each condition of the move out of this stage says",
-            "Run the full check on the same version, and start the light review beside it",
+            "Start the light review on the same version",
             "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
             "prepare the summary for the user",
             "ask whether the parts are right",
             "Otherwise call `flow.advance` to move on",
         ),
     )
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     assert "A report that says background work is still running is partial" in text
 
 
 def test_the_parts_guide_waits_for_both_light_reviews_and_loops_back_for_an_earlier_change(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """The full check counts as done once both light reviews returned, and a change of an earlier stage goes back
+    """The version counts as checked once both light reviews returned, and a change of an earlier stage goes back
     with `flow.loop_back`; no gate stays pending, since the conditions only warn (design-v8.7 §5 Flow graph)."""
     text = lead_prose(shipped_guides, "parts")
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     moving = text[text.index("Show the user the summary before you move on") :]
     assert "When the work of an earlier stage has to change, call `flow.loop_back`" in moving
     assert "stays pending" not in text and "The parts gate runs in three steps" not in text
@@ -1447,3 +1467,82 @@ def test_a_part_unit_edits_its_own_parts_builds_and_hands_back_only_after_the_bu
             ),
         )
         assert {"work.init", "work.deliver"} & set(listed_tools(fragments[name])) == set()
+
+
+REGISTRY_FILE = Path(benchhand_contracts.__file__).parent / "tools" / "registry.json"
+
+
+def served_tools() -> set[str]:
+    """The tools a v8 project's MCP server can list: each registry tool that isn't admin and works on the v8 layout."""
+    registry = json.loads(REGISTRY_FILE.read_text(encoding="utf-8"))
+    return {
+        entry["descriptor"]["name"]
+        for entry in registry["tools"]
+        if entry["descriptor"]["access"] != "admin" and entry["descriptor"].get("v8_layout") is True
+    }
+
+
+def test_the_ground_steps_start_from_what_the_server_offers(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-ph5oq F6, F7: the ground guide told the agent to start a warm-up no MCP tool starts, and to read the record
+    with a tool that reads one named file. Its warm-up step now says the open starts it and names the tool that
+    reports it, its reading step says how to find the files, and each tool its steps name is one the server offers."""
+    text = lead_prose(shipped_guides, "ground")
+    steps = text.partition("Do not assume")[0]
+    named = {
+        name for name in re.findall(r"`([a-z]+\.[a-z_]+)`", steps) if not name.endswith((".toml", ".md"))
+    }
+    assert named and named <= served_tools(), sorted(named - served_tools())
+    assert "Start the warm-up" not in text
+    assert_in_order(text, ("starts by itself when `project.open` opens the project", "call `env.doctor`"))
+    assert_in_order(
+        text, ("List the project folder with your own tools", "`record.read`", "`benchhand.toml` first")
+    )
+
+
+def test_the_ground_guide_keeps_the_record_to_the_product_and_its_interfaces(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-ph5oq F8: in GROUND an agent asked the owner to design-detail the shelf a wall bracket carries. The guide
+    says the record covers the product and its interfaces, and gives the use-case questions as a short list."""
+    fragment = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
+    questions = fragment.partition("## Use-case questions")[2].partition("\n## ")[0]
+    asked = [line for line in questions.splitlines() if line.startswith("- ")]
+    assert 0 < len(asked) <= 8, asked
+    assert "The record covers the product being designed and its interfaces" in questions
+    assert "never ask the user to design or detail a part they don't want designed." in questions
+
+
+@pytest.mark.parametrize("tool", ["selection.assess", "flow.impact"])
+def test_the_tool_notes_give_no_note_to_a_tool_no_surface_offers(tool: str) -> None:
+    """bhn-ygz0f: selection.assess and flow.impact have descriptors but no body, so the registry hides them, and
+    tools.md doesn't tell an agent when to use a tool it can't call."""
+    assert tool not in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+
+
+def test_the_record_read_note_says_how_to_read_the_whole_record() -> None:
+    """bhn-ph5oq F7: `record.read` takes one path, and no tool reads the whole record, so its note says how."""
+    note = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["record.read"]
+    assert "It reads one file at a time" in note
+    assert "so list the folder with your own tools first" in note
+
+
+def test_the_ground_guide_offers_record_list_to_a_host_with_no_tool_to_list_the_folder(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """bhn-gwdn1: `record.list` names every file of the record with its sha256, so the ground guide and the
+    `record.read` note send an MCP-only host to it before `record.read`."""
+    text = lead_prose(shipped_guides, "ground")
+    assert_in_order(
+        text, ("or call `record.list` when you have none", "`record.read`", "`benchhand.toml` first")
+    )
+    lead = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
+    assert "record.list" in listed_tools(lead)
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert (
+        "names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes"
+        in notes["record.list"]
+    )
+    assert "`complete` is then false" in notes["record.list"]
+    assert "or with `record.list`" in notes["record.read"]

@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../steps.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# J03's calls, joined to journey.md by step id. Each oracle reads the envelope the relay logged for its call, or
+# the project copy after it.
+journey: J03
+project: prototype-lamp
+steps:
+  - id: S1
+    calls:
+      - tool: project.open
+        arguments: {folder: "${project}"}
+        request: {init: false, adopt_repository: false}
+        oracle:
+          - event: {status: error, finding: {code: project.old_layout, names: design}}
+          - tree: unchanged
+          - state: untouched
+          - unchanged: design/decisions/DR-001-print-the-head-in-petg.md
+  - id: S2
+    calls:
+      - tool: project.open
+        arguments: {folder: "${project}", init: true, adopt_repository: true}
+        request: {init: true, adopt_repository: true}
+        oracle:
+          - event: {status: error, finding: {code: project.old_layout, names: design}}
+          - tree: unchanged
+          - state: untouched
+          - unchanged: design/decisions/DR-001-print-the-head-in-petg.md
+  - id: S3
+    calls:
+      - tool: flow.guide
+        arguments: {}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/fragment, equals: guides/open-project.md}, {pointer: /payload, lacks: '"stage"'}]}
+      - tool: record.list
+        arguments: {}
+        oracle:
+          - event: {status: error, finding: {code: flow.migration.no_project}}
+          - tree: unchanged
+  - id: S4
+    calls:
+      - tool: record.read
+        arguments: {path: design/decisions/DR-001-print-the-head-in-petg.md}
+        oracle:
+          - event: {status: error, finding: {code: flow.migration.no_project}}
+          - tree: unchanged
+          - unchanged: design/decisions/DR-001-print-the-head-in-petg.md

@@ -1,0 +1,188 @@
+# yaml-language-server: $schema=../steps.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# J02's calls, joined to journey.md by step id. J01 runs first on the same copy, so its bindings, ${version} and
+# ${view_sha256} among them, still hold 0.1.0's.
+journey: J02
+project: lamp-fdm
+after: J01
+steps:
+  - id: S2
+    calls:
+      - tool: record.read
+        arguments: {path: parts/LMP-0001/part.toml}
+        bind: {base_text: /payload/text, base_sha256: /payload/sha256}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/text, contains: "radius = 80.0"}]}
+      - tool: record.edit
+        arguments: {path: parts/LMP-0001/part.toml, start: "0000000000000000000000000000000000000000000000000000000000000000"}
+        text_from: {binding: base_text, old: "\nradius = 80.0\n", new: "\nradius = 85.0\n"}
+        oracle:
+          - event: {status: refused, finding: {code: write.conflict}}
+          - unchanged: parts/LMP-0001/part.toml
+      - tool: record.edit
+        arguments: {path: parts/LMP-0001/part.toml, start: "${base_sha256}"}
+        text_from: {binding: base_text, old: "\nradius = 80.0\n", new: "\nradius = 85.0\n"}
+        oracle:
+          - event: {status: ok}
+          - record: {glob: parts/LMP-0001/part.toml, where: [{pointer: /parameters/radius, equals: 85.0}]}
+  - id: S3
+    calls:
+      - tool: version.diff
+        arguments: {from: "${version}", to: "@working"}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/bump, equals: patch}
+                - {pointer: /payload/changes, length: 1}
+                - {pointer: /payload/changes/0/key, equals: LMP-0001/radius}
+                - {pointer: /payload/changes/0/before, equals: 80}
+                - {pointer: /payload/changes/0/after, equals: 85}
+                - {pointer: /payload/changes, lacks: LMP-0003}
+                - {pointer: /payload/changes, lacks: LMP-0004}
+                - {pointer: /payload/changes, lacks: LMP-0008}
+  - id: S4
+    calls:
+      - tool: version.save
+        arguments: {message: Make the base 10 mm wider, op_id: "${ulid}"}
+        bind: {changed: /payload/version}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/version, equals: 0.1.1}, {pointer: /payload/tag, equals: v0.1.1}]}
+  - id: S5
+    calls:
+      - tool: release.prepare
+        arguments: {version: "${changed}"}
+        oracle:
+          - event: {status: refused, finding: {code: release.not_built}}
+  - id: S6
+    calls:
+      - tool: model.build
+        arguments: {version: "${changed}"}
+        bind: {job: /job/jobId}
+        oracle:
+          - event: {status: pending}
+      - tool: jobs.result
+        arguments: {job_id: "${job}"}
+        wait_job: 3600
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/job/status, equals: succeeded}]}
+  - id: S7
+    calls:
+      - tool: release.prepare
+        arguments: {version: "${changed}"}
+        bind: {changed_view: /payload/view_sha256, changed_waivable: /payload/view/waivable}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/view/version, equals: "${changed}"}
+                - {pointer: /payload/view_sha256, lacks: "${view_sha256}"}
+                - {pointer: /payload/view/failed, has: {check: mass_target, subject: LMP-0001}}
+      - tool: release.approve
+        arguments:
+          version: "${changed}"
+          view_sha256: "${view_sha256}"
+          by: Journey Owner
+          channel: chat
+          quote: Release the wider base
+        waive_all: {binding: changed_waivable, reason: accepted for the wider base}
+        oracle:
+          - event: {status: refused, finding: {code: release.stale}}
+      - tool: release.approve
+        arguments:
+          version: "${changed}"
+          view_sha256: "${changed_view}"
+          by: Journey Owner
+          channel: chat
+          quote: Release the wider base
+        waive_all: {binding: changed_waivable, reason: accepted for the wider base}
+        oracle:
+          - event: {status: refused, finding: {code: release.blocked, names: mass_target}}
+  - id: S8
+    calls:
+      - tool: record.read
+        arguments: {path: parts/LMP-0001/part.toml}
+        bind: {base_text: /payload/text, base_sha256: /payload/sha256}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/text, contains: "mass_target_g = 313"}]}
+      - tool: record.edit
+        arguments: {path: parts/LMP-0001/part.toml, start: "${base_sha256}"}
+        text_from: {binding: base_text, old: "\nmass_target_g = 313\n", new: "\nmass_target_g = 366\n"}
+        oracle:
+          - event: {status: ok}
+          - record: {glob: parts/LMP-0001/part.toml, where: [{pointer: /mass_target_g, equals: 366}]}
+  - id: S9
+    calls:
+      - tool: version.save
+        arguments: {message: Raise the base's mass target for the wider base, op_id: "${ulid}"}
+        bind: {retargeted: /payload/version}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/version, equals: 0.1.2}]}
+      - tool: model.build
+        arguments: {version: "${retargeted}"}
+        bind: {job: /job/jobId}
+        oracle:
+          - event: {status: pending}
+      - tool: jobs.result
+        arguments: {job_id: "${job}"}
+        wait_job: 3600
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/job/status, equals: succeeded}]}
+  - id: S10
+    calls:
+      - tool: release.prepare
+        arguments: {version: "${retargeted}"}
+        bind: {retargeted_view: /payload/view_sha256, retargeted_waivable: /payload/view/waivable}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/view/failed, lacks: mass_target}]}
+      - tool: release.approve
+        arguments:
+          version: "${retargeted}"
+          view_sha256: "${retargeted_view}"
+          by: Journey Owner
+          channel: chat
+          quote: Release the wider base with its new mass target
+        waive_all: {binding: retargeted_waivable, reason: accepted for the wider base}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/approval/view_sha256, equals: "${retargeted_view}"}]}
+  - id: S11
+    calls:
+      - tool: release.compose
+        arguments: {version: "${retargeted}"}
+        bind: {retargeted_zip: /payload/zip, retargeted_zip_sha256: /payload/zip_sha256}
+        oracle:
+          - event: {status: ok, where: [{pointer: /payload/release_tag, equals: "refs/tags/release/v${retargeted}"}]}
+          - record: {glob: "${retargeted_zip}"}
+      - tool: version.verify
+        arguments: {version: "${retargeted}"}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: "${retargeted}"}
+                - {pointer: /verdict, equals: pass}
+                - {pointer: /payload/checks, has: {check: manifest, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: build, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: release_tag, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: zip, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: entries, verdict: pass}}
+                - {pointer: /payload/zip/present, equals: true}
+                - {pointer: /payload/zip/sha256, equals: "${retargeted_zip_sha256}"}
+      - tool: version.verify
+        arguments: {version: "${version}"}
+        oracle:
+          - event:
+              status: ok
+              where:
+                - {pointer: /payload/version, equals: "${version}"}
+                - {pointer: /verdict, equals: pass}
+                - {pointer: /payload/checks, has: {check: manifest, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: build, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: release_tag, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: zip, verdict: pass}}
+                - {pointer: /payload/checks, has: {check: entries, verdict: pass}}
+                - {pointer: /payload/zip/present, equals: true}
+                - {pointer: /payload/zip/sha256, equals: "${zip_sha256}"}

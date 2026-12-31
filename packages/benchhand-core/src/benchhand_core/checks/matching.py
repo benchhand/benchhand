@@ -134,7 +134,10 @@ def _absent(pair: ExpectedPair) -> CheckResult:
         message = f"{pair.check} doesn't apply to {pair.subject}: {pair.inapplicable}"
         return _record(pair, CheckResultStatus.not_applicable, pair.inapplicable, message)
     if pair.excluded:
-        message = f"[{pair.milestone.value}] leaves {pair.check} out, so it isn't assessed on {pair.subject}"
+        message = (
+            f"[{pair.milestone.value}] leaves {pair.check} out, so it isn't assessed on {pair.subject}; add "
+            f'"{pair.check}" to the checks of [{pair.milestone.value}] in flow.toml to assess it'
+        )
         return result(pair, CheckResultStatus.unknown, CHECK_EXCLUDED, message)
     if pair.gap == "not_built":
         message = f"{pair.check} isn't built yet, so nothing assessed it on {pair.subject}"

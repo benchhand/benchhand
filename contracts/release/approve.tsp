@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.1.1",
+      note: """
+        `release/approve.schema.json` 0.1.1 changes only the description of `release.approve` (bead `bhn-06otg`): on the MCP surface it approves only a `view_sha256` whose gate view this project and session were served whole, every part retrieved with `result.retrieve` and none with an `envelope.part_unshowable` stand-in, and refuses any other with `release.view_unserved`, writing nothing. The arguments, the payload and the stored records don't change. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `release/approve.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Release, step 2; O11; bead `bhn-hdcaj.5`, M4.5). Its root, `ReleaseApproveArguments`, is the arguments of `release.approve` and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`): `version`, `view_sha256`, the digest `release.prepare` returned, `by` and `quote` (nonblank, at most 200 and 4,000 characters), `channel` (`chat` or `app`), and `waivers`, each a `release/view` `ReleaseWaiver` with its (check, subject) and reason, at most 10,000. The payload, `ReleaseApprovePayload`, names the pending release: `pending_ref`, `pending_commit`, the sha256 of the stored `manifest.json` bytes, and the stored approval, `store/approval`'s `ReleaseApproval`. Migration note: none, because the contract is new.
@@ -33,7 +39,7 @@ namespace Release.Approve;
 const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
   name: "release.approve",
   title: "Record the user's approval of a release",
-  description: "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+  description: "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -50,7 +56,7 @@ const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload */
 @summary("benchhand release.approve arguments, provisional")
 @id("https://benchhand.dev/contracts/release/approve.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseApproveTool)
 @extension("x-tool-payload", ReleaseApprovePayload)

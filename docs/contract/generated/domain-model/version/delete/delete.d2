@@ -1,0 +1,42 @@
+...@../../classes
+direction: right
+
+"version_delete": {
+  class: document
+  label: "delete  «document»"
+  shape: sql_table
+  "version": "string" { constraint: "req" }
+  "tag_object": "ObjectId" { constraint: "req" }
+}
+"aggregate__version_delete__VersionDeleteResult": {
+  class: aggregate
+  label: "VersionDeleteResult"
+  "version_delete__VersionDeleteResult": {
+    class: union
+    label: "VersionDeleteResult  «union»"
+    shape: sql_table
+  }
+  "version_delete__VersionDeletePayload": {
+    class: owned
+    label: "VersionDeletePayload  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "tombstone": "string" { constraint: "req" }
+    "record": "tombstone" { constraint: "req" }
+  }
+  "version_delete__VersionDeleteStopped": {
+    class: owned
+    label: "VersionDeleteStopped  «type»"
+    shape: sql_table
+    "publication": "VersionDeletePublication = published|not_published|unknown" { constraint: "req" }
+  }
+}
+"stub__store_tombstone": {
+  class: stub
+  label: "tombstone\n(store/tombstone)"
+  link: "../../store/tombstone/tombstone.svg"
+}
+
+"aggregate__version_delete__VersionDeleteResult"."version_delete__VersionDeletePayload" -> "aggregate__version_delete__VersionDeleteResult"."version_delete__VersionDeleteResult": { class: inheritance }
+"aggregate__version_delete__VersionDeleteResult"."version_delete__VersionDeleteStopped" -> "aggregate__version_delete__VersionDeleteResult"."version_delete__VersionDeleteResult": { class: inheritance }
+"aggregate__version_delete__VersionDeleteResult"."version_delete__VersionDeletePayload"."record" -> "stub__store_tombstone": "record [1]" { class: association }

@@ -19,7 +19,6 @@ import json
 import os
 import shutil
 import signal
-import time
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -32,18 +31,20 @@ from benchhand_contracts.models.release.view_schema import ReleaseResult, Releas
 from benchhand_contracts.models.store.approval_schema import ReleaseApproval
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_core.kernel.attach import build_ref
+from benchhand_core.preview.api import answer
+from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release import view
 from benchhand_core.release.approve import Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
+from pause_support import wait_until_ready
 from project.save_support import World
 
 from release.test_release import _approval, _built, _code, _data, _prepared, _refs, _waivers
 
-_WAIT_SECONDS = 60.0
-_POLL_SECONDS = 0.02
 _HEAD = "LMP-0004"
 _REQ_101 = (
     '\n[REQ-101]\ntext = "The head weighs at most 50 g"\npriority = "must"\nquantity = "mass"\n'
@@ -215,12 +216,23 @@ def _without_requirements_met(folder: Path) -> None:
     flow.write_text(text.replace(listed, "", 1))
 
 
+def _served_req_101(project: World, version: str) -> dict[str, Any]:
+    """REQ-101's outcome as ``GET /api/requirements?version=<version>`` of ``serve`` gives it."""
+    reply = answer(KeptBuilds(project.open()), "/api/requirements", f"version={version}")
+    assert reply.status == 200, reply.body[:300]
+    rows = {row["id"]: row for row in json.loads(reply.body)["requirements"]}
+    return rows["REQ-101"]["outcome"]
+
+
 def test_a_requirement_the_release_list_leaves_out_is_waived_never_credited_as_measured(
     tmp_path: Path,
 ) -> None:
+    """The release gate and ``serve``'s ``/api/requirements`` count REQ-101 alike, before and after an approval
+    that waives it: ``unknown`` with ``check.excluded``, never measured credit (PR #1439 r1, P0)."""
     project, version = _built(tmp_path, _without_requirements_met)
     _rebuild(project, version, checks=_head_mass(_mass(45)))
     prepared = _prepared(project, version)
+    served_before = _served_req_101(project, version)
 
     found = _result(prepared, "requirements_met", "REQ-101")
     assert (found.status.value, found.reason) == ("unknown", "check.excluded")
@@ -233,6 +245,10 @@ def test_a_requirement_the_release_list_leaves_out_is_waived_never_credited_as_m
     manifest = ReleaseManifest.model_validate_json(_data(tree, "manifest.json"))
     stored = next(each for each in manifest.release_checks if each.subject == "REQ-101")
     assert stored.reading.value == "waived" and stored.credit is not RequirementCredit.measured
+    served_after = _served_req_101(project, version)
+    for served in (served_before, served_after):
+        assert (served["credit"], served.get("reason")) == ("unknown", "check.excluded")
+        assert served["evaluation"]["measured"]["value"] == 45
 
 
 def test_a_kept_build_whose_receipt_and_checks_both_leave_out_a_print_file_is_release_unplanned_entry(
@@ -292,13 +308,12 @@ def _kill_approve_at(project: World, prepared: Prepared, point: str) -> None:
         finally:
             os._exit(status)
     ready = signal_file(pauses, point, "ready")
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        error = pauses / "error"
-        assert not done, f"the child left before {point}: {error.read_text() if error.exists() else ''}"
-        assert time.monotonic() < deadline, f"the child never reached {point}"
-        time.sleep(_POLL_SECONDS)
+    error = pauses / "error"
+    wait_until_ready(
+        ready,
+        lambda: bool(os.waitpid(pid, os.WNOHANG)[0]),
+        lambda: f"the child left before {point}: {error.read_text() if error.exists() else ''}",
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
     shutil.rmtree(pauses)
@@ -324,3 +339,65 @@ def test_an_approval_killed_after_its_ref_before_b2_reopens_as_release_interrupt
     manifest = ReleaseManifest.model_validate_json(_data(commit.tree, "manifest.json"))
     assert stored.view_sha256 == manifest.view_sha256 == prepared.view_sha256
     assert _refs(project) == refs
+
+
+def test_a_save_check_result_that_breaks_the_published_contract_is_release_record_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-iicsz: the reader holds each result of the version's ``checks.json`` to the ``process/check-result``
+    schema, which the generated model lets a ``limit`` with no ``measured`` value through. Neither the save nor its
+    pending record writes such a result now, so the blob the reader gets has one added, as an older save left it."""
+    project, version = _built(tmp_path)
+    real = view._blob
+    broken = {
+        "milestone": "save",
+        "check": "mass_target",
+        "subject": _HEAD,
+        "status": "pass",
+        "message": "the mass is within its band",
+        "limit": {"quantity": "mass", "comparison": "within", "lower": 9.0, "upper": 11.0, "unit": "g"},
+    }
+
+    def blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:
+        data = real(repo, tree, path, what, version)
+        return json.dumps([*json.loads(data), broken]).encode() if what == "save checks" else data
+
+    monkeypatch.setattr(view, "_blob", blob)
+
+    found = prepare(project.open(), version)
+
+    assert _code(found) == "release.record_unreadable"
+    assert isinstance(found, Finding)
+    assert found.message == f"{version}: its save checks can't be read as check results"
+
+
+def test_a_save_blob_wrapped_in_a_build_document_is_release_record_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-iicsz: only a build's ``checks.json`` is a ``store/checks`` document (``attached_build`` validated
+    it). A save's is a bare array, so a document there, with one passing row, must not earn ``save_checks: pass``."""
+    project, version = _built(tmp_path)
+    real = view._blob
+    wrapped = {
+        "checks": [
+            {
+                "milestone": "save",
+                "check": "schema",
+                "subject": "project",
+                "status": "pass",
+                "message": "valid",
+            }
+        ]
+    }
+
+    def blob(repo: pygit2.Repository, tree: pygit2.Tree, path: str, what: str, version: str) -> bytes:
+        data = real(repo, tree, path, what, version)
+        return json.dumps(wrapped).encode() if what == "save checks" else data
+
+    monkeypatch.setattr(view, "_blob", blob)
+
+    found = prepare(project.open(), version)
+
+    assert _code(found) == "release.record_unreadable"
+    assert isinstance(found, Finding)
+    assert found.message == f"{version}: its save checks can't be read as check results"

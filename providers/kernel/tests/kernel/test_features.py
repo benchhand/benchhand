@@ -182,10 +182,23 @@ BAD = [
         END_FACES.replace("[face(high, 1)]", "[face(high, 1), dict(face(high, 1), point_mm=(high, 5, 0))]"),
         "drawing_features result at load_end.patches.1: the witness [100.0, 5.0, 0.0] lies on 2 faces",
     ),
+    (
+        END_FACES.replace("[face(high, 1)]", "[face(high, -1)]"),
+        "drawing_features result at load_end.patches.0: the normal [-1.0, 0.0, 0.0] isn't the outward normal of "
+        "face",
+    ),
+    (
+        END_FACES.replace("[face(high, 1)]", "[dict(face(high, 1), normal=[0.9999995, 0.0016, 0])]"),
+        "drawing_features result at load_end.patches.0: the normal [0.9999995, 0.0016, 0.0] isn't the outward normal "
+        "of face",
+    ),
 ]
-"""Each bad result, with a part of its message. The last three are each one valid witness and one bad one in the same
+"""Each bad result, with a part of its message. Three are each one valid witness and one bad one in the same
 feature: an explicit null, which the schema refuses and nothing drops; a witness inside the beam, on no face; and one
-on the edge between the end face and a side, on two."""
+on the edge between the end face and a side, on two. The last is a witness on its one face with the normal reversed,
+a unit vector that points into the beam, which a consumer would match to no face (bhn-hdcaj.36, PR #1534 r1). And a
+normal whose length is 1.00000078, within the unit tolerance, and whose direction is 0.092 degrees off the face's: its
+dot product with the face's normal, 0.9999995, passes 0.999999 only when the length isn't divided out."""
 
 
 @pytest.mark.parametrize(("hook", "message"), BAD)
@@ -400,6 +413,28 @@ def test_the_lamp_head_builds_with_every_feature_witnessed_on_one_face_of_its_wr
     assert {len(face) for patches in faces.values() for face in patches} == {1}
 
 
+def close_to(expected: Any, found: Any, *, abs_tol: float = 1e-9) -> bool:
+    """Whether ``found`` is ``expected`` with each float within ``abs_tol`` and everything else equal: the same keys,
+    the same list lengths, the same strings. A CadQuery face centre carries rounding noise (-7.77e-16 on one
+    platform, 1.11e-16 on another) that nothing downstream reads: the part key hashes the model's sources, not the
+    features it writes, and a witness is resolved to its face within ``WITNESS_TOLERANCE_MM``."""
+    if isinstance(expected, dict):
+        return (
+            isinstance(found, dict)
+            and expected.keys() == found.keys()
+            and all(close_to(value, found[key], abs_tol=abs_tol) for key, value in expected.items())
+        )
+    if isinstance(expected, list):
+        return (
+            isinstance(found, list)
+            and len(expected) == len(found)
+            and all(close_to(want, got, abs_tol=abs_tol) for want, got in zip(expected, found, strict=True))
+        )
+    if isinstance(expected, float) and isinstance(found, (int, float)) and not isinstance(found, bool):
+        return math.isclose(expected, found, rel_tol=0.0, abs_tol=abs_tol)
+    return bool(type(expected) is type(found) and expected == found)
+
+
 @pytest.mark.skipif(SUITE != "cadquery", reason="the Kirsch plate is a CadQuery model")
 def test_the_kirsch_plate_s_features_are_the_solver_fixture_s_and_resolve_to_its_two_end_faces(
     tmp_path: Path,
@@ -420,7 +455,10 @@ def test_the_kirsch_plate_s_features_are_the_solver_fixture_s_and_resolve_to_its
 
     assert built.parts[0]["status"] == "pass", built.parts[0]
     written = json.loads((out / "parts/KRS-0001/features.json").read_text(encoding="utf-8"))
-    assert written == json.loads((solver / "features.json").read_text(encoding="utf-8"))
+    held = json.loads((solver / "features.json").read_text(encoding="utf-8"))
+    assert close_to(held, written), (
+        f"the written features differ from the solver fixture's beyond 1e-9: {written}"
+    )
     [case] = record["load_case"]
     assert [*case["fixed"], *(force["feature"] for force in case["forces"])] == ["fixed_end", "load_end"]
     faces = resolved(out, "KRS-0001", written["parts"]["KRS-0001"]["features"])

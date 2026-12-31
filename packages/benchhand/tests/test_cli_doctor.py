@@ -26,7 +26,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand.cli import doctor as doctor_module
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
@@ -39,7 +38,6 @@ from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.host import ProviderHost
-from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 from provider_world import manifest_text
 from repo_support import CHECKOUT
@@ -47,6 +45,7 @@ from repo_support import CHECKOUT
 MakeEdge = Callable[..., Edge]
 
 TEMPLATE_HW = CHECKOUT / "reference/skills/cad-record/assets/project-template/hw"
+CORE_TESTS = CHECKOUT / "packages" / "benchhand-core" / "tests"
 
 UV_FIX = "Install uv with its official installer or your system's package manager, then run benchhand setup."
 UV_SCRIPT = '#!/bin/sh\necho "uv 0.9.7 (0adb44480 2025-10-30)"\n'
@@ -120,17 +119,21 @@ def test_the_exit_code_and_json_of_a_failed_required_check(
     assert err == "doctor: fail\n"
 
 
-def test_a_required_check_that_is_unknown_exits_1(machine: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """FR-022, FR-030: with uv and the configuration passing, the owners that aren't installed leave the required
-    checks ``unknown``, so the report is ``unknown`` and the command never passes."""
+def test_a_host_with_uv_and_no_project_passes_and_exits_0(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """FR-022: with uv and the configuration passing and no project, no required check is unknown: the Chromium
+    placeholder that left the report ``unknown`` on every host is gone (design-v8.7 §13; bhn-ph5oq, F4), and the
+    viewer's bundle ships in the package."""
     _install_uv(machine)
     code, out, err = _run(["doctor", "--json"], capsys)
     envelope = json.loads(out)
     checks = _checks(envelope["payload"])
     assert (checks["uv"]["status"], checks["config"]["status"]) == ("pass", "pass")
-    assert (checks["chromium"]["status"], checks["chromium"]["required"]) == ("unknown", True)
-    assert (code, envelope["verdict"], envelope["payload"]["status"]) == (1, "unknown", "unknown")
-    assert err == "doctor: unknown\n"
+    assert "chromium" not in checks
+    assert (checks["viewer.threejs"]["status"], checks["viewer.threejs"]["required"]) == ("pass", False)
+    assert (code, envelope["verdict"], envelope["payload"]["status"]) == (0, "pass", "pass")
+    assert err == "doctor: pass\n"
 
 
 def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
@@ -138,20 +141,108 @@ def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
 ) -> None:
     _install_uv(machine)
     code, out, err = _run(["doctor"], capsys)
-    assert code == 1
+    assert code == 0
     assert "pass uv (required): uv\n  version: 0.9.7\n" in out
-    assert (
-        "unknown chromium (required): Chromium\n"
-        "  reason: The render provider isn't installed.\n"
-        "  fix: Upgrade benchhand to a version with the render provider.\n"
-    ) in out
-    assert "unknown viewer.threejs (optional): Viewer three.js cache\n" in out
+    assert "pass viewer.threejs (optional): Viewer three.js bundle\n" in out
+    assert "freecad (optional): FreeCAD\n  reason: No supported FreeCAD was found" in out
+    assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in out
     assert (
         "skip fea.solver (required): FEA solver\n  reason: No project is open, so no profile enables FEA.\n"
         in out
     )
-    assert out.splitlines()[-1].startswith("unknown: the required checks only, in ")
-    assert err == "doctor: unknown\n"
+    assert "Upgrade benchhand" not in out
+    assert err == "doctor: pass\n"
+
+
+def _how_they_ended(checks: Sequence[dict[str, Any]]) -> str:
+    counted = Counter(check["status"] for check in checks)
+    return ", ".join(f"{number} {status}" for status, number in counted.items()) or "none"
+
+
+def test_the_summary_line_counts_the_required_and_the_optional_checks_of_the_report(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-prt1e: the last line gave the status with "the required checks only", as if no optional check had
+    run. It now counts how every check of the report ended, required and optional apart, so it is the report's own."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    checks = json.loads(out)["payload"]["checks"]
+    assert any(
+        not check["required"] and check["status"] == "warn" for check in checks
+    )  # an optional warn ran
+
+    _code, text, _err = _run(["doctor"], capsys)
+
+    required = _how_they_ended([check for check in checks if check["required"]])
+    optional = _how_they_ended([check for check in checks if not check["required"]])
+    last = text.splitlines()[-1]
+    assert re.fullmatch(
+        rf"pass: required checks \({re.escape(required)}\); optional checks \({re.escape(optional)}\), "
+        r"which don't change it; in \d+ ms, benchhand \S+",
+        last,
+    ), last
+
+
+def test_a_check_that_is_not_pass_or_skip_is_printed_once_in_the_text_and_is_a_finding_in_the_json(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-prt1e: the FreeCAD warning printed twice, as a finding line and as the check's block. The text keeps
+    the block; the envelope keeps the one finding, so ``--json`` and the exit code are as before."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    envelope = json.loads(out)
+    warned = [finding for finding in envelope["findings"] if finding["code"] == "doctor.freecad.warn"]
+    [check] = [check for check in envelope["payload"]["checks"] if check["id"] == "freecad"]
+    assert (len(warned), check["status"]) == (1, "warn")
+
+    _code, text, _err = _run(["doctor"], capsys)
+
+    assert text.count(check["reason"]) == 1
+    assert not any(line.startswith(("warning ", "error ")) for line in text.splitlines())
+
+
+def test_a_failed_required_check_is_printed_once_in_the_text_and_still_exits_1(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The table holds the failed check's reason and fix, so its finding isn't printed apart; the exit stays 1."""
+    code, text, _err = _run(["doctor"], capsys)  # no uv on the machine's PATH
+    assert code == 1
+    assert text.count(UV_FIX) == 1
+
+
+def test_the_config_check_says_so_when_no_benchhand_toml_was_read(
+    machine: Path, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Bead bhn-prt1e: outside a project, with no user file, the check passed as if it had read a benchhand.toml.
+    Having none is valid there, so it passes and gives that as its reason. With a project's file it has no reason."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    [bare] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert bare["status"] == "pass"
+    assert bare["reason"] == "No benchhand.toml file was read, which is valid."
+
+    project = _project(tmp_path / "project")
+    _code, out, _err = _run(["doctor", "--json", "--project", str(project)], capsys)
+    [read] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert (read["status"], read.get("reason")) == ("pass", None)
+
+
+def test_the_config_check_with_a_limit_flag_and_no_file_says_only_that_no_file_was_read(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #1681 review, P0: a fileless run with a non-default ``--limit`` has no file to read, which is valid, but its
+    reason said every setting was a default, beside the limit fact that says otherwise."""
+    _install_uv(machine)
+
+    _code, out, _err = _run(["doctor", "--json", "--limit", "chain.max_arguments_bytes=4096"], capsys)
+
+    [config] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert config["status"] == "pass"
+    assert config["reason"] == "No benchhand.toml file was read, which is valid."
+    assert "default" not in config["reason"]
+    assert {fact["name"]: fact["value"] for fact in config["facts"]} == {
+        "chain.max_arguments_bytes": "4096 (cli)"
+    }
 
 
 def test_allow_unsupported_is_the_tools_argument(
@@ -194,7 +285,7 @@ def test_doctor_reports_spec28_freecad_check(
     assert (freecad["status"], freecad["required"], freecad["owner"]) == ("warn", False, "freecad-runtime")
     assert freecad["fix"] == "Run benchhand setup to download a supported FreeCAD."
     assert "No supported FreeCAD was found" in freecad["reason"]
-    assert (code, report["status"], report["results_unknown"]) == (1, "unknown", False)
+    assert (code, report["status"], report["results_unknown"]) == (0, "pass", False)
 
 
 def test_a_limit_the_files_set_out_of_range_is_a_failed_config_check_not_a_refusal(
@@ -265,12 +356,11 @@ def test_an_optional_failed_check_is_a_warning_and_a_skipped_one_has_no_finding(
     _install_uv(machine)
     code, out, _err = _run(["doctor", "--json"], capsys)
     envelope = json.loads(out)
-    assert code == 1
+    assert code == 0  # FreeCAD is optional, so its warning leaves the report passing
     by_code = {f["code"]: f for f in envelope["findings"]}
     assert "doctor.uv.pass" not in by_code
     assert by_code["doctor.freecad.warn"]["severity"] == "warning"
     assert by_code["doctor.freecad.warn"]["action"] == "Run benchhand setup to download a supported FreeCAD."
-    assert by_code["doctor.chromium.unknown"]["severity"] == "warning"
 
 
 def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
@@ -290,51 +380,18 @@ def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
     assert "path" not in config
     assert str(private_user_state) not in out
 
+    _code, text, _err = _run(["doctor"], capsys)
 
-def _converted_template(root: Path) -> Path:
-    """Write the project template's record, migrated to this release's record version, to ``root``/design."""
-    scratch = root.parent / "scratch"
-    shutil.copytree(TEMPLATE_HW, scratch / "hw")
-    result = migrate(scratch)
-    assert result.status in (MigrationStatus.ready, MigrationStatus.current), result.refusals
-    design = root / "design"
-    shutil.copytree(scratch / "hw", design)
-    for change in result.changes:
-        (design / Path(change.path).relative_to("hw")).write_bytes(change.after.encode("utf-8"))
-    return design
+    located = [line for line in text.splitlines() if line.startswith("error doctor.config.fail")]
+    assert len(located) == 1  # the table has no place for the location, so the finding line keeps it
+    assert f"{config['host_path']}:{config['line']}:{config['column']}" in located[0]
 
 
-def _project(root: Path, profile: dict[str, Any] | None = None) -> Path:
-    """A project whose design/ is the template's converted record, with ``profile`` as its ``flow.profile``."""
-    design = _converted_template(root)
-    if profile is not None:
-        product = yaml.safe_load((design / "product.yaml").read_text(encoding="utf-8"))
-        product["flow"]["profile"] = profile
-        (design / "product.yaml").write_text(yaml.safe_dump(product), encoding="utf-8")
+def _project(root: Path) -> Path:
+    """A project folder its ``benchhand.toml`` marks (design-v8.7 §1)."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     return root
-
-
-FEA_OFF_PROFILE = {
-    "stack_up": "auto",
-    "critique": "light",
-    "motion": "auto",
-    "storage_results_in_git": False,
-    "processes": {
-        "fdm": {
-            "orientation": "propose",
-            "supports": "allowed",
-            "overhang_deg": "calibrated",
-            "bridge_mm": "calibrated",
-            "min_wall_mm": "calibrated",
-            "min_feature_mm": "calibrated",
-            "warp": "calibrated",
-            "cosmetic_faces": False,
-            "print_in_place": False,
-            "pip_clearance_mm": {"xy": "calibrated", "z": "calibrated"},
-        }
-    },
-    "fea": {"enabled": False},
-}
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -359,7 +416,7 @@ def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit
     files, are the same before and after, but for the call's one audit entry, and the call starts only the fixed
     local probe, ``uv --version``. No sandbox: the processes are the ones the call itself starts."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     audit_folder = project / ".benchhand" / "logs" / "audit"
     audit_folder.mkdir(parents=True)
     monkeypatch.chdir(project)
@@ -414,10 +471,10 @@ def _sha(data: bytes) -> str:
 def test_doctor_stamp_inputs(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and, in a project call, the project's
-    ``design/product.yaml`` (which holds the profile that gates FEA) under the project root, and each provider
-    manifest the provider checks read under the root the host places it in (an installed one under ``provider``),
-    each with the digest of the bytes read. The FEA check read the same product: its profile turns FEA off."""
+    """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and each provider manifest the provider
+    checks read under the root the host places it in (an installed one under ``provider``), each with the digest of
+    the bytes read, and the project's own ``benchhand.toml``, which marks it. The FEA check reads no project file: the
+    old layout's product record went in M5.7 slice (f2)."""
     installed, listed = _manifests(tmp_path, user_config_dir)
     # only a provider package that a distribution of the site registers is under the ``provider`` root (FR-046): a
     # manifest merely pinned by an absolute path in the site folder lies under no root
@@ -431,8 +488,7 @@ def test_doctor_stamp_inputs(
         b'[chain]\nmax_arguments_depth = 10\n\n[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
     )
     (user_config_dir / CONFIG_FILE).write_bytes(user)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
-    product = (project / "design" / "product.yaml").read_bytes()
+    project = _project(tmp_path / "project")
     # the built-in providers ship with the package, so their manifests are provider check's input as well, one per
     # shipped provider, in the order discovery reads them
     shipped = {
@@ -448,7 +504,7 @@ def test_doctor_stamp_inputs(
     stamped = envelope.provenance
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
-        {"path": "design/product.yaml", "sha256": _sha(product)},
+        {"path": "benchhand.toml", "sha256": _sha((project / "benchhand.toml").read_bytes())},
         *(
             {
                 "root": "package",
@@ -473,7 +529,7 @@ def test_doctor_stamp_inputs(
     checks = _checks(envelope.payload)
     assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (
         "skip",
-        "The project's profile doesn't enable FEA.",
+        "The project's files have no FEA setting yet, so no profile enables FEA.",
     )
     assert checks["provider.manifest.installed"]["status"] == "pass"
     assert checks["provider.manifest.listed"]["status"] == "pass"
@@ -585,31 +641,6 @@ def test_a_collision_message_names_no_losing_absolute_pin(
     assert str(home.resolve()) not in out
 
 
-def test_doctor_reads_product_yaml_under_the_record_yaml_limit(
-    tmp_path: Path,
-    machine: Path,
-    user_config_dir: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """``record.yaml_max_bytes`` bounds the FEA check's read of product.yaml, as it bounds every record read: with
-    the limit under the file's size, the check reports the limit finding."""
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
-    monkeypatch.chdir(project)
-    size = (project / "design" / "product.yaml").stat().st_size
-    assert size > 1024
-    code, out, _err = _run(["doctor", "--json", "--limit", "record.yaml_max_bytes=1024"], capsys)
-    fea = _checks(json.loads(out)["payload"])["fea.solver"]
-    facts = {fact["name"]: fact["value"] for fact in fea["facts"]}
-    assert (fea["status"], facts["code"], facts["path"]) == (
-        "fail",
-        "record.too_large",
-        "design/product.yaml",
-    )
-    _code, out, _err = _run(["doctor", "--json"], capsys)
-    assert _checks(json.loads(out)["payload"])["fea.solver"]["status"] == "skip"
-
-
 def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
     """Spec 011's argument budget refuses the call before the body runs, with its finding."""
     edge = make_edge(["doctor", "--limit", "chain.max_arguments_bytes=200"])
@@ -622,9 +653,11 @@ def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
 
 # --- doctor --warm (spec 009, FR-024, FR-058, FR-070; bead bhn-mol-rk7c.1) ---------------------------------------
 
-FAILING_UV = (
-    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\necho "no index" >&2\nexit 1\n'
+GATED_FAILING_UV = (
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\n'
+    'read -r _ < "$UV_GATE"\necho "no index" >&2\nexit 1\n'
 )
+"""A ``uv`` whose build fails, but only once the test writes a line to the fifo ``UV_GATE`` names."""
 PROVIDER = """name = "alpha"
 version = "1.0.0"
 kinds = ["solver"]
@@ -713,7 +746,7 @@ def test_doctor_warm_audit(
     ``chain.audit.not_written`` as a warning, and nothing else: it holds the same findings (however many the
     doctor makes of its checks, by code and severity) and the same status, verdict and payload."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     code, doctor, warm, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
@@ -744,7 +777,7 @@ def test_plain_doctor_writes_one_audit_entry_and_never_calls_warm(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     _run(["doctor", "--json"], capsys)
@@ -763,7 +796,7 @@ def test_doctor_warm_json_stdout_is_one_document_the_doctors(
     """FR-008: with ``--json`` stdout parses as one document, the doctor's envelope; the ``env.warm`` envelope, the
     two times and each environment's state are on stderr."""
     _install_uv(machine)
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
 
     code, out, err = _run(["doctor", "--warm", "--json"], capsys)
@@ -774,7 +807,7 @@ def test_doctor_warm_json_stdout_is_one_document_the_doctors(
         {"environments": []}
     ]
     assert re.search(r"^warm-up first response: \d+ ms$", err, re.MULTILINE)
-    assert code == 1  # the required checks that are unknown, as plain ``doctor`` exits
+    assert code == 0  # no environment to build, and every required check passes or is skipped
 
 
 def test_doctor_warm_outside_a_project_refuses_with_one_envelope(
@@ -807,23 +840,40 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The gate of spec 010 (SC-006) needs the two times apart: the call returns once the warm-up runs, and the
-    command then waits for the warm-up and says when it ended. A build that failed is shown and exits 1."""
+    command then waits for the warm-up and says when it ended. A build that failed is shown and exits 1. The fake
+    ``uv`` fails only once the first response is printed, so that response always shows the build running."""
+    gate = tmp_path / "uv-gate"
+    os.mkfifo(gate)
+    # Held read-write, so neither end's open blocks, and a line written before the fake uv opens it still waits.
+    held = os.open(gate, os.O_RDWR)
+    monkeypatch.setenv("UV_GATE", str(gate))
     uv = machine / "uv"
-    uv.write_text(FAILING_UV, encoding="utf-8")
+    uv.write_text(GATED_FAILING_UV, encoding="utf-8")
     uv.chmod(0o755)
     (user_config_dir / "alpha").mkdir()
     (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
     )
-    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    project = _project(tmp_path / "project")
     monkeypatch.chdir(project)
+    wait_warm = ProviderHost.wait_warm
 
-    code, out, _err = _run(["doctor", "--warm"], capsys)
+    def release_after_the_first_response(host: ProviderHost, timeout: float) -> bool:
+        os.write(held, b"go\n")
+        return wait_warm(host, timeout)
+
+    monkeypatch.setattr(ProviderHost, "wait_warm", release_after_the_first_response)
+
+    try:
+        code, out, _err = _run(["doctor", "--warm"], capsys)
+    finally:
+        os.close(held)
 
     lines = out.splitlines()
     assert code == 1
-    assert "alpha: running" in lines
+    # The running build's progress, once it has one, follows its state.
+    assert re.search(r"^alpha: running(: .+)?$", out, re.MULTILINE)
     assert re.search(r"^warm-up first response: \d+ ms$", out, re.MULTILINE)
     assert re.search(r"^warm-up completion: \d+ ms$", out, re.MULTILINE)
     assert out.index("warm-up first response") < out.index("warm-up completion")
@@ -861,7 +911,7 @@ def test_doctor_warm_that_isnt_done_in_time_says_so_exits_1_and_ends_the_build(
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
     )
-    monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
+    monkeypatch.chdir(_project(tmp_path / "project"))
     monkeypatch.setattr(doctor_module, "WAIT_SECONDS", 0.5)
     wait_warm = ProviderHost.wait_warm
 
@@ -917,7 +967,7 @@ def test_doctor_warm_names_a_freecad_environment_it_didnt_build_and_fails(
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["gamma/benchhand-provider.toml"]\nselect = ["gamma"]\n', encoding="utf-8"
     )
-    monkeypatch.chdir(_project(machine.parent / "project", FEA_OFF_PROFILE))
+    monkeypatch.chdir(_project(machine.parent / "project"))
     printed = doctor_module.print_envelope
 
     def plain_passes(envelope: Any, **options: Any) -> int:
@@ -931,3 +981,39 @@ def test_doctor_warm_names_a_freecad_environment_it_didnt_build_and_fails(
     assert code == 1
     assert "  gamma: not_run (the warm-up builds no freecad environment" in out
     assert "gamma: finished" not in out
+
+
+FAILING_UV = (
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\necho "no index" >&2\nexit 1\n'
+)
+"""A ``uv`` whose every build fails at once: enough to show which command starts a build."""
+
+
+def test_the_command_an_unbuilt_environments_fix_names_builds_that_environment(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """bhn-ph5oq F1: the doctor's fix for an environment no warm-up has built names a command, and running that
+    command starts the build of that environment. The fix names ``benchhand setup`` second, which plans that build
+    for review since bhn-vlrmb."""
+    uv = machine / "uv"
+    uv.write_text(FAILING_UV, encoding="utf-8")
+    uv.chmod(0o755)
+    (user_config_dir / "alpha").mkdir()
+    (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    fix = _checks(json.loads(out)["payload"])["provider.environment.alpha"]["fix"]
+    named = re.match(r"Run benchhand ([a-z][a-z -]*[a-z])\b", fix)
+    assert named is not None, fix
+
+    _code, ran, _err = _run(named.group(1).split(), capsys)
+
+    assert re.search(r"^\s*alpha: (running|finished)", ran, re.MULTILINE), ran

@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/release-tag.schema.json",
+  "title": "ReleaseTagMessage",
+  "description": "Provisional: the JSON message of a release tag object (design-v8.7 §5 Release, step 4). approval is the stored approval.json the release was composed from, and zip names the issued archive and its sha256: the two claims of a release. The object is closed",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "approval",
+    "zip"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.release-tag/1"
+    },
+    "approval": {
+      "$ref": "approval.schema.json"
+    },
+    "zip": {
+      "$ref": "#/$defs/ReleaseZip"
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.release-tag/1",
+      "approval": {
+        "format": "benchhand.approval/1",
+        "version": "0.1.0",
+        "version_commit": "1111111111111111111111111111111111111111",
+        "build_commit": "2222222222222222222222222222222222222222",
+        "view_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        "payload": [
+          {
+            "path": "env/lock.txt",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "size": 1024
+          }
+        ],
+        "approval": {
+          "by": "Sjors",
+          "channel": "chat",
+          "quote": "Release 0.1.0 with those waivers",
+          "at": "2026-12-24T10:00:00Z"
+        },
+        "waivers": [],
+        "drift_accepted": "waived"
+      },
+      "zip": {
+        "name": "lamp-fdm-0.1.0-9f86d081.zip",
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      }
+    }
+  ],
+  "$defs": {
+    "ReleaseZip": {
+      "description": "The issued archive: its file name in exports/, <project>-<pfx><semver>-<sha8>.zip, and the sha256 of its bytes",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400,
+          "pattern": "^[^/\\\\\\u0000-\\u001f\\u007f]+\\.zip$"
+        },
+        "sha256": {
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        }
+      }
+    }
+  }
+}

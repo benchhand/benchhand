@@ -65,7 +65,7 @@ __all__ = [
 ]
 
 SETTINGS_NO_PROJECT = "settings.no_project"
-"""A ``config`` command that names a project folder with no ``design/`` folder or ``benchhand.toml``, a
+"""A ``config`` command that names a project folder with no ``benchhand.toml``, a
 ``config.set`` that targets the project's file in a call with no project, or one with no user configuration
 folder."""
 
@@ -203,7 +203,7 @@ def refuse_no_project(given: bool) -> Envelope:
     finding = _finding(
         SETTINGS_NO_PROJECT,
         CONFIG_FILE,
-        f"{folder} is not a project: it has no design/ folder or benchhand.toml",
+        f"{folder} is not a project: it has no benchhand.toml",
         fix="run this in a project folder, or name one with --project DIR",
     )
     return _refusal(finding, again=_LISTED, why="The folder is not a project, so nothing was read or written")

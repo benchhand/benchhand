@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# A tag run checks out the event's own commit: the default ref, github.sha. A `ref:` on a checkout step, or any
+# `ref:` read from an input or a job output, lets a dispatch input or a job's output choose the code that builds and
+# publishes, which CodeQL counts as untrusted. release-provenance.yml is called with a sha and checks that out by
+# design, so it is outside this rule. The rule replaced `test_no_checkout_takes_its_commit_from_an_input_or_a_job_output`.
+id: release-checkout-takes-the-events-commit
+language: yaml
+severity: error
+message: A checkout of a tag run takes no `ref`, and no `ref` reads an input or a job output.
+note: Drop the `ref:`; the checkout then takes github.sha, and each job checks that HEAD is that commit.
+files:
+  - .github/workflows/ci.yml
+  - .github/workflows/ci.yaml
+  - .github/workflows/release.yml
+  - .github/workflows/release.yaml
+  - .github/workflows/release-gate.yml
+  - .github/workflows/release-gate.yaml
+# `with: {ref: main}` is a flow mapping (flow_pair), `with:\n  ref: main` a block mapping (block_mapping_pair); a step can
+# be either too, so both kinds are matched at each level.
+rule:
+  any:
+    - kind: block_mapping_pair
+    - kind: flow_pair
+  has:
+    field: key
+    regex: '^["'']?ref["'']?$'
+  all:
+    - any:
+        # Any `ref` under an actions/checkout step.
+        - inside:
+            stopBy: end
+            any:
+              - kind: block_mapping
+              - kind: flow_mapping
+            has:
+              any:
+                - kind: block_mapping_pair
+                - kind: flow_pair
+              all:
+                - has:
+                    field: key
+                    regex: '^["'']?uses["'']?$'
+                - has:
+                    field: value
+                    regex: '^["'']?actions/checkout@'
+        # A `ref` of any step whose value comes from an input or a job output.
+        - has:
+            field: value
+            regex: 'inputs\.|outputs\.'

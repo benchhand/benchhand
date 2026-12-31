@@ -42,4 +42,4 @@ Bead bhn-ni4ib.21. Design-v8.7 §6 (FDM), §14 M3.20, C-12, C-22, C-57. The read
 
 - **LMP-0004's readback was `unknown` with `readback.not_compared` on the real kernel, so the first acceptance item was only partly met.** M3.20b (bhn-g8glc, `m3-20b-print-readback-fillets.md`) closes it: the face is measured on the B-rep, and LMP-0004 passes.
 - `release.prepare` listing the arm64 `unknown` is M4.5's (C-57).
-- A reused part still isn't run through its plugin (M3.7e), so its `fdm.print_readback` reads `check.not_run`.
+- A reused part still isn't run through its plugin (M3.7e), so its `fdm.print_readback` reads `check.not_run`. Bead `bhn-lykus` closes this gap: the entry stores the measurements the plugin's run made, and a reused part's checks run again over them and its print files.

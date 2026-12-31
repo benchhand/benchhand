@@ -30,7 +30,7 @@ import benchhand_core
 import pytest
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
-from benchhand.flags import file_provider
+from benchhand.flags import FLAGS_FILE, file_provider
 from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
@@ -78,14 +78,16 @@ def host(cwd: Path, tmp_path: Path) -> Host:
 
 def v8_view() -> list[str]:
     """The ``mcp`` view of ``benchhand mcp``, generated from the bundled registry: each tool that isn't admin, sets
-    ``v8_layout`` and has no flag, since the shipped flags are off (FR-011, FR-062; design-v8.7 §14, M1.7)."""
+    ``v8_layout`` and has no flag or one that the shipped flags.yaml turns on (FR-011, FR-062; design-v8.7 §14,
+    M1.7)."""
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
+    shipped = file_provider(FLAGS_FILE)
     return sorted(
         descriptor["name"]
         for entry in registry["tools"]
         if (descriptor := entry["descriptor"])["access"] != "admin"
         and descriptor.get("v8_layout") is True
-        and "flag" not in descriptor
+        and ((flag := descriptor.get("flag")) is None or shipped.resolve_boolean_details(flag, False).value)
     )
 
 
@@ -217,6 +219,23 @@ def test_each_negotiated_protocol_version_gets_the_bootstrap_instructions_byte_f
     if protocol != MODERN_VERSION:
         assert result["protocolVersion"] == protocol
     assert client.end_input() == 0
+
+
+def test_the_server_with_the_shipped_flags_lists_the_eight_model_tools(unbound: Client) -> None:
+    """bhn-ir1q2: the shipped flags.yaml turns kernel-tools on, so an installed ``benchhand mcp`` lets an agent build a
+    saved version."""
+    tools = unbound.request("tools/list", {})["result"]["tools"]
+
+    assert sorted(tool["name"] for tool in tools if tool["name"].startswith("model.")) == [
+        "model.build",
+        "model.diff",
+        "model.export",
+        "model.inspect",
+        "model.interference",
+        "model.mass_props",
+        "model.measure",
+        "model.section",
+    ]
 
 
 def test_the_tool_list_is_the_mcp_view_with_the_bundled_schemas_and_descriptor_hints(unbound: Client) -> None:

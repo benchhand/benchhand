@@ -47,6 +47,10 @@ CONTRACT_OF = {
     ),
 }
 NAMES = list(CONTRACT_OF)
+# recheck/stamp 0.3.0 and recheck/verify 0.3.0 drop their descriptors with the tools (design-v8.7 §14, M5.7b); the
+# shapes stay until M5.7h.
+DROPPED = ["recheck.stamp", "recheck.verify"]
+REGISTERED = [name for name in NAMES if name not in DROPPED]
 READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
 NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
 
@@ -111,28 +115,28 @@ FAILED_RESULTS = {
         _finding("impact.version_unknown", "no sealed version v7 in this project", subject="v7"),
         "flow.guide",
     ),
-    "recheck.stamp": _refused(
-        "the evidence packet has a blocking result",
-        _finding(
-            "recheck.packet_refused", "obligation OBL-0001 is due and its result is fail", subject="OBL-0001"
-        ),
-        "flow.guide",
-    ),
-    "recheck.verify": _error(_finding("recheck.git_unavailable", "git was not found on PATH", subject="git")),
 }
 
 
-# The version of each contract that isn't at 0.2.0: the stamp requires its transition from 0.2.0, and the
-# 2026-12-21 $id move bumped each one (docs/contract/versioning.md, Version bumps).
-VERSION_OF = {"record/recheck-stamp.schema.json": "0.3.0", "record/change-impact.schema.json": "0.3.0"}
+# The version of each registered payload contract that isn't at 0.2.0: the 2026-12-21 $id move bumped it
+# (docs/contract/versioning.md, Version bumps).
+VERSION_OF = {"record/change-impact.schema.json": "0.3.0"}
+# selection/assess and flow/impact 0.2.1 say the tools are unavailable until their bodies are built (bhn-1frvd).
+INPUT_VERSION_OF = {"selection.assess": "0.2.1", "flow.impact": "0.2.1"}
 
 
 def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:
     entries = _entries()
 
-    for name, (input_contract, payload_contract) in CONTRACT_OF.items():
+    assert [name for name in DROPPED if name in entries] == []
+    assert [name for name in DROPPED if (TOOLS / f"{name}.input.schema.json").is_file()] == []
+    for name in REGISTERED:
+        input_contract, payload_contract = CONTRACT_OF[name]
         entry = entries[name]
-        assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}, name
+        assert entry["input"] == {
+            "id": CONTRACTS + input_contract,
+            "version": INPUT_VERSION_OF.get(name, "0.2.0"),
+        }, name
         version = VERSION_OF.get(payload_contract, "0.2.0")
         assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": version}, name
         assert (entry["input_schema"], entry["output_schema"]) == (
@@ -141,13 +145,12 @@ def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versio
         )
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", REGISTERED)
 def test_each_tool_is_sync_with_no_stage_gate_in_phase_3(name: str) -> None:
-    # FR-039 and research R12: three read tools and one write tool, all sync, gate none, phase 3, no flag.
+    # FR-039 and research R12: the read tools are sync, gate none, phase 3, no flag.
     descriptor = _entries()[name]["descriptor"]
-    write = name == "recheck.stamp"
 
-    assert descriptor["access"] == ("write" if write else "read")
+    assert descriptor["access"] == "read"
     assert (descriptor["stage_gate_class"], descriptor["execution_mode"], descriptor["phase"]) == (
         "none",
         "sync",
@@ -155,11 +158,10 @@ def test_each_tool_is_sync_with_no_stage_gate_in_phase_3(name: str) -> None:
     )
     assert "flag" not in descriptor
     assert "idempotency_key" not in descriptor
-    if not write:
-        assert descriptor["annotations"] == READ_HINTS
+    assert descriptor["annotations"] == READ_HINTS
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", REGISTERED)
 def test_each_descriptor_passes_spec_011s_descriptor_check(name: str) -> None:
     entry = _entries()[name]
     input_schema = json.loads((TOOLS / entry["input_schema"]).read_text())
@@ -182,25 +184,20 @@ def test_each_input_and_payload_example_validates_against_its_contract(name: str
     assert payloads
     for example in inputs:
         assert violations(CONTRACTS + input_contract, example) == [], example
-        assert _bundle(name, "input").is_valid(example), example
+        assert name in DROPPED or _bundle(name, "input").is_valid(example), example
     for example in payloads:
         assert violations(CONTRACTS + payload_contract, example) == [], example
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", REGISTERED)
 def test_an_ok_result_carrying_each_payload_example_fits_the_tools_output_schema(name: str) -> None:
     output = _bundle(name, "output")
 
     for payload in _examples(CONTRACT_OF[name][1]):
-        extra = (
-            {"verdict": "fail" if payload.get("status") == "fail" else "pass"}
-            if name == "recheck.verify"
-            else {}
-        )
-        assert output.is_valid(_ok(payload, **extra)), payload
+        assert output.is_valid(_ok(payload)), payload
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", REGISTERED)
 def test_the_output_schema_refuses_an_ok_result_with_another_tools_payload(name: str) -> None:
     # The bundle narrows payload to the tool's own contract, so a sibling's payload doesn't pass.
     other = NAMES[(NAMES.index(name) + 1) % len(NAMES)]
@@ -209,7 +206,7 @@ def test_the_output_schema_refuses_an_ok_result_with_another_tools_payload(name:
     assert not _bundle(name, "output").is_valid(_ok(foreign))
 
 
-@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("name", REGISTERED)
 def test_each_tools_fr_064_refused_or_error_result_fits_its_output_schema(name: str) -> None:
     result = FAILED_RESULTS[name]
 
@@ -228,7 +225,7 @@ def test_each_generated_malformed_input_is_refused_by_the_tools_input_schema(nam
     assert case["invalid"]
     for fixture in case["invalid"]:
         assert violations(CONTRACTS + input_contract, fixture["instance"]) != [], fixture
-        assert not _bundle(name, "input").is_valid(fixture["instance"]), fixture
+        assert name in DROPPED or not _bundle(name, "input").is_valid(fixture["instance"]), fixture
 
 
 def test_flow_impact_requires_a_since_version_that_is_a_version_label() -> None:
@@ -316,5 +313,6 @@ def test_the_catalogue_names_each_tools_input_and_payload_from_its_contract() ->
     for name, (input_contract, payload_contract) in CONTRACT_OF.items():
         tool = tools[name]
         assert (tool["input"], tool["output"]) == (input_contract, payload_contract), name
-        assert (tool["status"], tool["source"]["kind"]) == ("planned", "contract"), name
+        status = "dropped" if name in DROPPED else "planned"
+        assert (tool["status"], tool["source"]["kind"]) == (status, "contract"), name
     assert tools["recheck.diff"]["status"] == "dropped"

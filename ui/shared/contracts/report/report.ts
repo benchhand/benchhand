@@ -332,6 +332,10 @@ export type ProjectVec33 = [number, number, number];
  */
 export type ReportInstancePath = string;
 /**
+ * no waiver needed: pass or not_applicable. waiver required: warn or unknown, which a release waives by its check and subject. no waiver clears it: fail
+ */
+export type ReportReleaseNeed = "no waiver needed" | "waiver required" | "no waiver clears it";
+/**
  * made: the build makes it. orderable: a bought part with an order identity. to drawing: a bought part ordered against its own drawing. not orderable: a bought part that states unresolved sourcing, or has no order identity (design-v8.7 §2, C-10)
  */
 export type ReportSourcing = "made" | "orderable" | "to drawing" | "not orderable";
@@ -382,6 +386,11 @@ export interface BuildReport {
    * Each assembly operation in the assembly sequence, each assembly/<sub>.toml in name order and then assembly.toml (design-v8.7 §§2, 10, O13): what the build guide, report/assembly.html, sets out and the viewer steps through. It is empty when the project has no operations
    */
   steps: ReportStep[];
+  document?: CheckResult4;
+  /**
+   * The sheet section (design-v8.7 §§6 Sheet metal, 10; M4.16): one entry per made part of the sheet process, in part-number order. It is empty when no made part is sheet
+   */
+  sheet: ReportSheetPart[];
 }
 /**
  * The product's identity from benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here (design-v8.7 §2, Product identity)
@@ -668,6 +677,12 @@ export interface CheckResult {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
   /**
@@ -689,6 +704,12 @@ export interface CheckResult {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -702,6 +723,12 @@ export interface CheckResult {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
@@ -709,6 +736,7 @@ export interface CheckResult {
    */
   reason?: string;
   measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
   /**
    * What the report shows for this result
    */
@@ -731,13 +759,125 @@ export interface CheckResult {
  *
  * This interface was referenced by `CheckResult2`'s JSON-Schema
  * via the `definition` "CheckResultMeasured".
+ *
+ * This interface was referenced by `CheckResult3`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
+ *
+ * This interface was referenced by `CheckResult4`'s JSON-Schema
+ * via the `definition` "CheckResultMeasured".
  */
 export interface CheckResultMeasured {
   /**
    * The quantity's name, as a requirement's quantity names it, such as mass
    */
   quantity: string;
+  /**
+   * The value as a float, as the report shows it
+   */
   value: number;
+  /**
+   * The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value
+   */
+  exact?: string;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  unit:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+}
+/**
+ * The limit the check compared its measured value with, in the quantity measured names: at least or at most value, or within lower to upper, both included. Only a check that judges measured against a limit sets it, and the status is the check's: the limit is what the report shows beside measured, never a second verdict. It names one unit of the closed list, and a value and a limit are compared in their dimension's canonical unit (design-v8.8 §M6.1)
+ *
+ * This interface was referenced by `CheckResult`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ *
+ * This interface was referenced by `CheckResult1`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ *
+ * This interface was referenced by `CheckResult2`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ *
+ * This interface was referenced by `CheckResult3`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ *
+ * This interface was referenced by `CheckResult4`'s JSON-Schema
+ * via the `definition` "CheckResultLimit".
+ */
+export interface CheckResultLimit {
+  /**
+   * The quantity the limit bounds, the one measured names, such as mass or wall_thickness
+   */
+  quantity: string;
+  /**
+   * How measured stands to the limit for the check to clear it: at_least value, at_most value, or within lower to upper
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultComparison".
+   */
+  comparison: "at_least" | "at_most" | "within";
+  /**
+   * The bound of at_least or at_most
+   */
+  value?: number;
+  /**
+   * The low end of within, included
+   */
+  lower?: number;
+  /**
+   * The high end of within, included
+   */
+  upper?: number;
   /**
    * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
    */
@@ -798,6 +938,12 @@ export interface CheckResult1 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
   /**
@@ -819,6 +965,12 @@ export interface CheckResult1 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -832,6 +984,12 @@ export interface CheckResult1 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
@@ -839,6 +997,7 @@ export interface CheckResult1 {
    */
   reason?: string;
   measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
   /**
    * What the report shows for this result
    */
@@ -865,7 +1024,7 @@ export interface ReportSweep {
   result: CheckResult2;
 }
 /**
- * Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
+ * Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
  */
 export interface CheckResult2 {
   /**
@@ -878,6 +1037,12 @@ export interface CheckResult2 {
    * via the `definition` "CheckResultMilestone".
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
    * via the `definition` "CheckResultMilestone".
    */
   milestone: "save" | "build" | "release";
@@ -900,6 +1065,12 @@ export interface CheckResult2 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
    */
   status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
   /**
@@ -913,6 +1084,12 @@ export interface CheckResult2 {
    *
    * This interface was referenced by `CheckResult2`'s JSON-Schema
    * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
    */
   basis?: "machine" | "calibrated" | "generic";
   /**
@@ -920,6 +1097,7 @@ export interface CheckResult2 {
    */
   reason?: string;
   measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
   /**
    * What the report shows for this result
    */
@@ -1077,6 +1255,7 @@ export interface ReportStep {
    * The instance path of each part occurrence of the scene the step takes out: its part, for a disassemble step; empty for any other kind. Sorted, each once
    */
   removes: ReportInstancePath[];
+  tool_reach?: CheckResult3;
 }
 export interface Uncertainty {
   lower?: number;
@@ -1118,6 +1297,384 @@ export interface ProjectCure {
       })
     | FactUnknown
     | FactNotApplicable;
+}
+/**
+ * Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
+ */
+export interface CheckResult3 {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
+ */
+export interface CheckResult4 {
+  /**
+   * The milestone whose checks the result belongs to
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultMilestone".
+   */
+  milestone: "save" | "build" | "release";
+  /**
+   * The check id, such as mass_target or fdm.enclosure
+   */
+  check: string;
+  /**
+   * What the check ran on, such as a part number or a scene pair
+   */
+  subject: string;
+  /**
+   * A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultStatus".
+   */
+  status: "pass" | "fail" | "warn" | "unknown" | "not_applicable";
+  /**
+   * Where a limit came from: the machine's field, its calibration, or a stated generic rule
+   *
+   * This interface was referenced by `CheckResult`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult1`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult2`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult3`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   *
+   * This interface was referenced by `CheckResult4`'s JSON-Schema
+   * via the `definition` "CheckResultBasis".
+   */
+  basis?: "machine" | "calibrated" | "generic";
+  /**
+   * The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
+   */
+  reason?: string;
+  measured?: CheckResultMeasured;
+  limit?: CheckResultLimit;
+  /**
+   * What the report shows for this result
+   */
+  message: string;
+  /**
+   * The check's own detail for the report section
+   */
+  report?: {
+    [k: string]: unknown;
+  };
+}
+/**
+ * One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order
+ */
+export interface ReportSheetPart {
+  /**
+   * A part number, such as LMP-0001
+   */
+  part: string;
+  /**
+   * Each matched sheet.* result of the part, in the plugin's check order: sheet.unfold, sheet.k_factor, sheet.min_flange, sheet.hole_to_bend, sheet.bend_relief, sheet.bend_sequence, sheet.other_rules
+   */
+  checks: ReportSheetCheck[];
+  flat?: ReportSheetFlat;
+  k?: ReportSheetK;
+  order?: ReportSheetOrder;
+}
+/**
+ * One matched sheet result and what a release needs of it (design-v8.7 §§5 Release, 10; O11, C-53). The report says only that a waiver is required: the waiver and its reason are in the release's manifest.json alone, so the report is the same whatever the approval
+ */
+export interface ReportSheetCheck {
+  result: CheckResult2;
+  release: ReportReleaseNeed;
+}
+/**
+ * The flat pattern of a sheet.unfold pass, as cut/<PN>.dxf and cut/<PN>.bends.json hold it; absent when the unfold isn't a pass
+ */
+export interface ReportSheetFlat {
+  /**
+   * The sheet thickness flatmat measured, in mm
+   */
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
+  /**
+   * The flat pattern's area with its holes taken out, in mm²
+   */
+  flat_area: number;
+  /**
+   * The bend table, one row per bend in flatmat's order
+   */
+  bends: CadAppUnfoldBend[];
+}
+/**
+ * The flat pattern's bounding box, in mm: the outline of cut/<PN>.dxf
+ */
+export interface CadAppUnfoldFlatSize {
+  x: number;
+  y: number;
+}
+/**
+ * One row of the bend table, from flatmat's bend table.
+ */
+export interface CadAppUnfoldBend {
+  /**
+   * flatmat's id of the bend, which `check` and the bend plan name it by.
+   */
+  id?: number;
+  kind: "bend" | "hem" | "sharp" | "joggle";
+  direction: "up" | "down";
+  /**
+   * The bend angle, in degrees: 90 for a right-angle bend, 180 for a hem.
+   */
+  angle: number;
+  /**
+   * The inner bend radius, in mm.
+   */
+  innerRadius: number;
+  kFactor: number;
+  /**
+   * The bend allowance, in mm.
+   */
+  bendAllowance: number;
+  /**
+   * The bend deduction, in mm; null where the setback is undefined, at 179 degrees and over.
+   */
+  bendDeduction: number | null;
+  /**
+   * The outside setback, in mm; null where it is undefined, at 179 degrees and over.
+   */
+  outsideSetback: number | null;
+}
+/**
+ * The K the bends were developed with; absent when sheet.k_factor judged none, as for a part with no bends or an unfold that isn't a pass
+ */
+export interface ReportSheetK {
+  /**
+   * The K: one figure, a range, or DIN 6935
+   */
+  k: string;
+  /**
+   * The press brake's bend-table row the K came from, or why no row matched
+   */
+  row: string;
+  /**
+   * ansi or din for a row, din6935 for DIN 6935
+   */
+  convention: "ansi" | "din" | "din6935";
+  /**
+   * Where the K came from: the row's source kind, reference and date, or DIN 6935
+   */
+  source: string;
+}
+/**
+ * The bend order flatmat proposes, which is never a pass of sheet.bend_sequence; absent when it proposes none
+ */
+export interface ReportSheetOrder {
+  /**
+   * The bends by id, in the order proposed
+   */
+  order: number[];
+  steps: CadAppUnfoldBendStep[];
+  /**
+   * The bends flatmat set aside, such as hems and joggles, which the order doesn't cover
+   */
+  unchecked: number[];
+  /**
+   * The nodes the search took
+   */
+  nodes: number;
+  /**
+   * What flatmat's model of the press brake leaves out
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  leaves_out: [string, ...string[]];
+}
+/**
+ * One step of a bend order.
+ */
+export interface CadAppUnfoldBendStep {
+  bend: number;
+  /**
+   * The part is turned over before this bend.
+   */
+  flip: boolean;
+  /**
+   * The part lies the other way round.
+   */
+  turned: boolean;
+}
+/**
+ * A verified flat pattern: what flatmat measured and the bend table it was unfolded with, as cut/<PN>.bends.json holds it
+ */
+export interface ReportSheetFlat1 {
+  /**
+   * The sheet thickness flatmat measured, in mm
+   */
+  thickness: number;
+  flat_size: CadAppUnfoldFlatSize;
+  /**
+   * The flat pattern's area with its holes taken out, in mm²
+   */
+  flat_area: number;
+  /**
+   * The bend table, one row per bend in flatmat's order
+   */
+  bends: CadAppUnfoldBend[];
+}
+/**
+ * The K a part's bends were developed with, as sheet.k_factor judged it
+ */
+export interface ReportSheetK1 {
+  /**
+   * The K: one figure, a range, or DIN 6935
+   */
+  k: string;
+  /**
+   * The press brake's bend-table row the K came from, or why no row matched
+   */
+  row: string;
+  /**
+   * ansi or din for a row, din6935 for DIN 6935
+   */
+  convention: "ansi" | "din" | "din6935";
+  /**
+   * Where the K came from: the row's source kind, reference and date, or DIN 6935
+   */
+  source: string;
+}
+/**
+ * The bend order flatmat found: a proposal, never a pass, because its model leaves things out (design-v8.7 §6 Bend sequence)
+ */
+export interface ReportSheetOrder1 {
+  /**
+   * The bends by id, in the order proposed
+   */
+  order: number[];
+  steps: CadAppUnfoldBendStep[];
+  /**
+   * The bends flatmat set aside, such as hems and joggles, which the order doesn't cover
+   */
+  unchecked: number[];
+  /**
+   * The nodes the search took
+   */
+  nodes: number;
+  /**
+   * What flatmat's model of the press brake leaves out
+   *
+   * @minItems 1
+   *
+   * Items: Text with at least one character that isn't whitespace. Whitespace is every Unicode White_Space character (every Zs character among them, and U+0085 NEXT LINE), U+FEFF, which ECMAScript's whitespace class adds, and U+001C to U+001F, which Python's str.isspace adds. The class lists them as code points, since the regex engines read \s differently
+   */
+  leaves_out: [string, ...string[]];
 }
 /**
  * The von Mises picture of one load case at its finest mesh level (design-v8.8 §M6.8): where it is in the build tree, the sha256 of its bytes, and the lines it says. It is never evidence of a check

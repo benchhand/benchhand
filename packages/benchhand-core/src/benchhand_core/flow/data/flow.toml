@@ -10,82 +10,98 @@
 # A fea.strength result that is unknown with fea.strength_regional meets each build condition: FEA gives only
 # regional strength, a stated limitation that is neither a pass nor a blocker (bead bhn-1n1pz). Any fea.* fail, and
 # any other unknown, still leaves it unmet.
+# Each stage's phase is the one of the five the companion's band shows it under (design-v8.8-m6 section M6.2, O31 (b)):
+# brief, design, develop (develop and verify), issue (issue a revision) and make (make and test). No shipped stage is
+# a make one yet: making and testing a printed part happens after release.
 
 [[stages]]
 id = "ground"
 title = "Ground"
+phase = "brief"
 guides = { lead = "guides/ground.md" }
 outputs = ["benchhand.toml"]
 
 [[stages]]
 id = "intent"
 title = "Intent"
+phase = "brief"
 guides = { lead = "guides/intent.md" }
 outputs = []
 
 [[stages]]
 id = "specify"
 title = "Specify"
+phase = "brief"
 guides = { lead = "guides/specify.md" }
 outputs = ["requirements.toml", "interfaces.toml"]
 
 [[stages]]
 id = "concept"
 title = "Concept"
+phase = "design"
 guides = { lead = "guides/concept.md", cad-concept-designer = "guides/concept.md#variant-unit" }
 outputs = []
 
 [[stages]]
 id = "layout"
 title = "Layout"
+phase = "design"
 guides = { lead = "guides/layout.md" }
 outputs = ["assembly.toml", "parts/"]
 
 [[stages]]
 id = "parts"
 title = "Parts"
-guides = { lead = "guides/parts.md", cad-part-designer = "guides/parts.md#part-unit", cad-sourcing-researcher = "guides/parts.md#sourcing-unit", cad-mech-reviewer = "guides/parts.md#light-review", cad-dfm-reviewer = "guides/parts.md#light-review" }
+phase = "develop"
+guides = { lead = "guides/parts.md", cad-part-designer = "guides/parts-units.md#part-unit", cad-sourcing-researcher = "guides/parts-units.md#sourcing-unit", cad-mech-reviewer = "guides/parts-units.md#light-review", cad-dfm-reviewer = "guides/parts-units.md#light-review" }
 outputs = []
 
 [[stages]]
 id = "detail"
 title = "Detail"
+phase = "develop"
 guides = { lead = "guides/detail.md", cad-part-designer = "guides/detail.md#detail-unit" }
 outputs = []
 
 [[stages]]
 id = "bom"
 title = "BOM"
+phase = "develop"
 guides = { lead = "guides/bom.md", cad-clerk = "guides/bom.md#clerk-chore" }
 outputs = []
 
 [[stages]]
 id = "analysis"
 title = "Analysis"
+phase = "develop"
 guides = { lead = "guides/analysis.md", cad-analyst = "guides/analysis.md#analysis-case" }
 outputs = []
 
 [[stages]]
 id = "critique"
 title = "Critique"
+phase = "develop"
 guides = { lead = "guides/critique.md", cad-mech-reviewer = "guides/critique.md#mechanical-review", cad-dfm-reviewer = "guides/critique.md#dfm-review" }
 outputs = []
 
 [[stages]]
 id = "reconcile"
 title = "Reconcile"
+phase = "develop"
 guides = { lead = "guides/reconcile.md" }
 outputs = []
 
 [[stages]]
 id = "design_freeze"
 title = "Design freeze"
+phase = "issue"
 guides = { lead = "guides/design-freeze.md" }
 outputs = []
 
 [[stages]]
 id = "release"
 title = "Release"
+phase = "issue"
 guides = { lead = "guides/release.md" }
 outputs = []
 

@@ -14,7 +14,6 @@
   padding-top: calc(var(--space-2) + var(--space-2));
 }
 .product { text-transform: uppercase; letter-spacing: 0.06em; font-weight: var(--weight-bold); }
-.phase { border-top-width: 4px; }
 
 /* Drawn edges between regions. */
 .panel-handle { border-left-color: var(--color-ink); }

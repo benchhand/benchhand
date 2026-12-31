@@ -117,9 +117,10 @@ from benchhand_contracts.models.store.pending_save_schema import (
 from benchhand_contracts.models.store.result_schema import ResultRecord
 from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
 from benchhand_contracts.models.store.tag_message_schema import TagBump, VersionTagMessage
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from pygit2.enums import FileMode
 
+from benchhand_core.checks.result_contract import breach_reason, first_breach
 from benchhand_core.machines.library import Library, open_library
 from benchhand_core.machines.project import load_machine_view, resolve_in_use
 from benchhand_core.machines.resolve import ResolvedMachine
@@ -127,7 +128,7 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
-from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture
+from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
@@ -208,6 +209,7 @@ from benchhand_core.project.versions import (
     overlapping,
     project_versions,
     saved_versions,
+    tombstoned,
     tree_prefix,
 )
 from benchhand_core.record.finding import error, warning
@@ -241,6 +243,7 @@ __all__ = [
 GIT_BUSY = "save.git_busy"
 CHECKOUT_CHANGED = "save.checkout_changed"
 VERSION_TAKEN = "save.version_taken"
+CHECKS_INVALID = "save.checks_invalid"
 TAG_PREFIX_CONFLICT = "git.tag_prefix_conflict"
 TAG_PREFIX_CHANGED = "git.tag_prefix_changed"
 TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
@@ -495,7 +498,7 @@ class _Save:
                 stored.reply, self.settled
             )
         if records:
-            stale = _result_stale(records[0].tag, records[0].tag_object, self._target(records[0].tag))
+            stale = _result_stale(records[0].tag, records[0].tag_object, self._now(records[0].tag))
             return SaveStopped(stale, self.settled)
         if isinstance(stored, Finding):
             return SaveStopped(stored, self.settled)
@@ -531,7 +534,7 @@ class _Save:
             except RefSyncError as sync_error:
                 failed = sync_error
         if not self._names(tag, tag_object):
-            return SaveStopped(_result_stale(tag, tag_object, self._target(tag)), self.settled)
+            return SaveStopped(_result_stale(tag, tag_object, self._now(tag)), self.settled)
         if failed is not None:
             return SaveStopped(_sync_failed(failed, published=True), self.settled, published=True)
         return None
@@ -548,9 +551,22 @@ class _Save:
             return None
         return target if isinstance(target, pygit2.Oid) else None
 
+    def _now(self, tag: str) -> pygit2.Oid | str | None:
+        """What the ref of ``tag`` holds now, for ``save.result_stale``: the object, ``"deleted"`` when a tombstone
+        holds it, or None when it is gone."""
+        target = self._target(tag)
+        return (
+            "deleted"
+            if target is not None and tombstoned(self.repo, self.site.project_id, target)
+            else target
+        )
+
     def _names(self, tag: str, tag_object: str) -> bool:
-        """Whether the ref of ``tag`` names ``tag_object`` now."""
-        return self._target(tag) == pygit2.Oid(hex=tag_object)
+        """Whether the ref of ``tag`` names ``tag_object`` now, and no tombstone holds it: a version deleted since,
+        whose tag is still there until the open settles it, is no evidence that this save published a version
+        every reader lists (design-v8.7 §5 Delete)."""
+        oid = pygit2.Oid(hex=tag_object)
+        return self._target(tag) == oid and not tombstoned(self.repo, self.site.project_id, oid)
 
     def _stored(self) -> SaveResultRecord | Finding | None:
         """The stored result of this ``op_id``: this worktree's, or one another worktree's settlement wrote."""
@@ -603,6 +619,8 @@ class _Save:
         head = self._head()
         captured = self._capture(head, pin)
         source = _Source(self.repo, captured, self.prefix)
+        if (linked := linked_project_file(source.links)) is not None:
+            raise _Refused(linked)
         derived = self._derive(head, captured, source)
         self._check_checkout(pin, head, captured)
         crossed("checkout.checked")
@@ -728,6 +746,9 @@ class _Save:
             raise _Refused(_foreign(versions.foreign[0], settings.prefix, self.site.project_id))
         previous = self._previous(versions)
         machines, machine_findings, checks = self._judged(source)
+        refusal = _checks_refusal(checks)
+        if refusal is not None:
+            raise _Refused(refusal)
         suggestion = suggest(derived, snapshot_hashes(machines), None if previous is None else previous[0])
         if isinstance(suggestion, Finding):
             raise _Refused(suggestion)
@@ -1041,10 +1062,26 @@ def _library(folder: Path | None) -> Library:
     return Library(Path(), None, {}) if folder is None else open_library(folder)
 
 
+def _checks_wire(checks: tuple[CheckResult, ...]) -> list[JsonValue]:
+    return [check.model_dump(mode="json", by_alias=True, exclude_none=True) for check in checks]
+
+
 def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
-    return canonical_json(
-        [check.model_dump(mode="json", by_alias=True, exclude_none=True) for check in checks]
+    return canonical_json(_checks_wire(checks))
+
+
+def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:
+    """``save.checks_invalid`` for the first result that breaks the published check-result contract, which the
+    generated model lets through (a ``limit`` with no ``measured`` value), so that no version holds a ``checks.json``
+    that breaks it. None when each keeps it (bead bhn-po3d4)."""
+    breach = first_breach(_checks_wire(checks))
+    if breach is None:
+        return None
+    message = (
+        f"the save's checks break their contract at {breach.pointer or '/'}: {breach_reason(breach)}, "
+        "so no version was made"
     )
+    return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=breach.pointer or None, subject=PROJECT)
 
 
 @dataclass(frozen=True)
@@ -1177,8 +1214,13 @@ def _overlap(clash: str, tag: str) -> Finding:
     return error(TAG_PREFIX_CONFLICT, PROJECT, message, subject=clash)
 
 
-def _result_stale(tag: str, tag_object: str, target: pygit2.Oid | None) -> Finding:
-    now = "its ref is gone" if target is None else f"its ref names {target} now"
+def _result_stale(tag: str, tag_object: str, target: pygit2.Oid | str | None) -> Finding:
+    if target is None:
+        now = "its ref is gone"
+    elif target == "deleted":
+        now = "a tombstone holds that tag object, so the version is deleted"
+    else:
+        now = f"its ref names {target} now"
     message = (
         f"this op_id's save recorded {tag} as the tag object {tag_object}, and {now}: the tag was made again or "
         "deleted since, so nothing shows this op_id's save published the tag there and no version is credited to "

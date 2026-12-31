@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum, StrEnum
 from benchhand_contracts.base import ContractModel
+from ..viewer import glb_extras_schema
 from ..project import drawing_schema, shared_schema
 from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
@@ -541,6 +542,10 @@ class ExportTreeLeaf(ContractModel):
     """
     A 4×4 row-major matrix, in mm
     """
+    role: glb_extras_schema.GlbRole | None = None
+    """
+    What the occurrence is to a viewer: the supply of a part that ships, `existing` for an existing part, else `context` or `tooling`. The `assemble` stage writes it into the GLB node's mark (viewer/glb-extras) and refuses a leaf without one with kernel.tree_refused; `kernel/inspect` doesn't read it
+    """
 
 
 class KernelPartStatus(Enum):
@@ -684,6 +689,145 @@ class Output(ContractModel):
     """
 
 
+class KernelPlateFormat(Enum):
+    """
+    A file of a print plate: the 3MF of its items' meshes, or the STEP of their shapes
+    """
+
+    field_3mf = "3mf"
+    step = "step"
+
+
+class KernelBedMm(RootModel[float]):
+    root: Annotated[float, Field(ge=0.0, le=100000.0)]
+    """
+    A length on the bed, in millimetres: finite, 0 or more
+    """
+
+
+class KernelPlateItem(ContractModel):
+    """
+    One part on a print plate: `print`, the part's own 3MF as the host published it, whose one object, as modelled, is the item's object and whose build item's rotation is the item's, and `at_mm`, the X and Y on the bed where the low corner of the part's bounding box, turned by that rotation, goes. The provider rests the turned part's lowest point on the bed, the plane Z 0, and writes the item's transform as the rotation followed by that shift, at six decimals
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    print: KernelFileRef
+    at_mm: Annotated[list[KernelBedMm], Field(max_length=2, min_length=2)]
+
+
+class Output3(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    format: KernelPlateFormat
+    path: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+
+
+class KernelExportPlate(ContractModel):
+    """
+    A print plate of a `kernel/export` request (design-v8.8 §14 M6.6a): its `name`, the bed's X and Y in millimetres, the material its parts are printed in, written as its 3MF's material, its items in their order, at most the 64 build items a readback reads, and one destination of each format, under `outDir/exports/`. The 3MF holds one object per item, named for its part, and one build item each, in the items' order; the STEP holds one product named for the plate, a compound of each part's shape turned by its rotation and moved by its item's shift
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str, Field(max_length=69, min_length=3, pattern="^[a-z0-9][a-z0-9_-]{0,63}-[1-9][0-9]{0,3}$")
+    ]
+    """
+    A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+    """
+    bed_mm: Annotated[list[KernelBedMm], Field(max_length=2, min_length=2)]
+    material: Annotated[str | None, Field(max_length=128, min_length=1)] = None
+    items: Annotated[list[KernelPlateItem], Field(max_length=64, min_length=1)]
+    outputs: Annotated[list[Output3], Field(max_length=2, min_length=2)]
+
+
+class KernelPlateField(StrEnum):
+    """
+    A field of a print plate that its readback found wrong
+    """
+
+    plate_read = "plate.read"
+    """
+    The plate's 3MF doesn't open, isn't a mesh lib3mf reads, isn't in millimetres, or is past the readback's limits; or an item's own 3MF doesn't read so
+    """
+    plate_items = "plate.items"
+    """
+    The plate's 3MF doesn't hold one build item per item, in the items' order, each an object named for its part
+    """
+    plate_transform = "plate.transform"
+    """
+    An item's turn isn't the rotation of its part's own 3MF
+    """
+    plate_triangles = "plate.triangles"
+    """
+    An item's triangles, placed by its transform, aren't those of its part's own 3MF placed by that transform
+    """
+    plate_bed = "plate.bed"
+    """
+    An item's placed mesh leaves the bed: a corner outside 0 to the bed's X or Y, or below the plane Z 0, by more than 0.001 mm
+    """
+    plate_placement = "plate.placement"
+    """
+    An item's placed mesh doesn't have its low corner at the item's `at_mm` and its lowest point on the plane Z 0, within 0.001 mm
+    """
+    plate_overlap = "plate.overlap"
+    """
+    An item's placed footprint, the X and Y extent of its placed mesh, shares an area wider than 0.001 mm on both axes with an earlier item's; the failure names the later item's part
+    """
+    plate_step = "plate.step"
+    """
+    The plate's STEP doesn't read back as one shape holding every item's solids within the bed
+    """
+
+
+class KernelPlateFailure(ContractModel):
+    """
+    One field of a print plate found wrong, the part whose item it is when it is one item's, and what was found
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    field: KernelPlateField
+    pn: Annotated[str | None, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")] = None
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    message: Annotated[str, Field(max_length=500, min_length=1)]
+
+
+class File(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    format: KernelPlateFormat
+    path: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+    bytes: Annotated[int, Field(ge=0)]
+
+
 class KernelReadbackField(StrEnum):
     """
     A field of a print file that `fdm.print_readback` found wrong
@@ -791,7 +935,7 @@ class KernelPrintReadback(ContractModel):
     """
 
 
-class File(ContractModel):
+class File1(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -827,24 +971,6 @@ class Check(ContractModel):
     crack: Annotated[str | None, Field(max_length=500, min_length=1)] = None
     """
     The crack found, when the mesh has one
-    """
-
-
-class KernelExportOutput(ContractModel):
-    """
-    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    kernel: KernelIdentity
-    files: Annotated[list[File], Field(max_length=10000)]
-    checks: Annotated[list[Check], Field(max_length=10000)]
-    readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
-    """
-    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
     """
 
 
@@ -974,36 +1100,91 @@ class KernelInterferenceOccurrence(ContractModel):
     """
 
 
-class Pair(ContractModel):
+class KernelInterferenceFit(ContractModel):
+    """
+    A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The interface's id, as the record has it
+    """
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
     The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
     """
 
 
-class KernelInterferenceInput(ContractModel):
+class KernelFitFeatures(ContractModel):
+    """
+    The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    operation: Literal["interference"]
-    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
     """
-    The placed occurrences to check
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
     """
-    pairs: Annotated[list[Pair] | None, Field(max_length=10000)] = None
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
     """
-    The pairs to check, by occurrence; absent checks every pair
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
     """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+
+
+class KernelSurfaceFit(ContractModel):
+    """
+    Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    resolved: bool
+    reason: Annotated[str | None, Field(max_length=4000, min_length=1)] = None
+    """
+    A message or a warning: 1 to 4,000 characters, as a $/log message
+    """
+
+
+class KernelSurfaceReading(ContractModel):
+    """
+    How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    located: bool
+    depth_mm: Annotated[float | None, Field(ge=0.0)] = None
 
 
 class KernelInspectPartsInput(ContractModel):
@@ -1056,6 +1237,30 @@ class BRegion(ContractModel):
     )
     min: Annotated[list[float], Field(max_length=3, min_length=3)]
     max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
+class KernelSweepSurfaces(ContractModel):
+    """
+    A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    hole: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    hole_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    shaft_feature: Annotated[str, Field(max_length=64, min_length=1, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+    """
+    max_depth_mm: Annotated[float, Field(gt=0.0)]
 
 
 class KernelSweepFitKind(Enum):
@@ -1127,6 +1332,68 @@ class KernelStepFace(ContractModel):
         populate_by_name=True,
     )
     face: Annotated[int, Field(ge=0)]
+
+
+class KernelSheetFit1(ContractModel):
+    """
+    One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    interface: Annotated[str, Field(pattern="^IF-[0-9]{3}$")]
+    """
+    The fit interface, IF and three digits
+    """
+    class_: Annotated[str, Field(alias="class", pattern="^(?:H|[cdfghkmnps]|js)(?:[6-9]|1[01])$")]
+    """
+    The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11
+    """
+    size_mm: Annotated[float | None, Field(gt=0.0)] = None
+    """
+    The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws
+    """
+    lower_mm: float | None = None
+    upper_mm: float | None = None
+    unconfirmed: bool | None = None
+    """
+    True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+    """
+
+
+class KernelSheetFit2(ContractModel):
+    """
+    One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    interface: Annotated[str, Field(pattern="^IF-[0-9]{3}$")]
+    """
+    The fit interface, IF and three digits
+    """
+    class_: Annotated[str | None, Field(alias="class", pattern="^(?:H|[cdfghkmnps]|js)(?:[6-9]|1[01])$")] = (
+        None
+    )
+    """
+    The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11
+    """
+    size_mm: Annotated[float, Field(gt=0.0)]
+    """
+    The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws
+    """
+    lower_mm: float
+    upper_mm: float
+    unconfirmed: bool | None = None
+    """
+    True when the limits' source isn't known: the sheet draws "unconfirmed" beside them
+    """
 
 
 class KernelSheetTitle(ContractModel):
@@ -1308,9 +1575,13 @@ class Component(ContractModel):
     """
     Axis-aligned bounds, in mm
     """
+    surfaces: Annotated[list[KernelSurfaceReading] | None, Field(max_length=64)] = None
+    """
+    The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)
+    """
 
 
-class Pair2(ContractModel):
+class Pair(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -1331,6 +1602,10 @@ class Pair2(ContractModel):
     """
     The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b)
     """
+    fits: Annotated[list[KernelSurfaceFit] | None, Field(max_length=64)] = None
+    """
+    Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)
+    """
 
 
 class Values3(ContractModel):
@@ -1338,7 +1613,7 @@ class Values3(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    pairs: Annotated[list[Pair2], Field(max_length=10000)]
+    pairs: Annotated[list[Pair], Field(max_length=10000)]
     """
     Each requested pair, or each overlapping pair when the request named none; at most 10,000
     """
@@ -2489,7 +2764,7 @@ class CadAppDocumentExportInput(ContractModel):
     )
     project: Annotated[str, Field(max_length=128, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
     """
-    The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+    The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim, except that a root project, whose path is `.` and has no basename, is named from its project id. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
     """
     version: CadAppDocumentVersion
     parts: Annotated[list[CadAppDocumentPart], Field(max_length=5000, min_length=1)]
@@ -3487,7 +3762,7 @@ class Part3(ContractModel):
 
 class KernelExportInput(ContractModel):
     """
-    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
+    What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format. A request of `plates` alone asks no format and no output; any other asks at least one of each
     """
 
     model_config = ConfigDict(
@@ -3496,10 +3771,72 @@ class KernelExportInput(ContractModel):
     )
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
     parts: Annotated[list[Part3], Field(max_length=5000, min_length=1)]
-    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=1)]
-    outputs: Annotated[list[Output], Field(max_length=10000, min_length=1)]
+    formats: Annotated[list[KernelExportFormat], Field(max_length=2, min_length=0)]
+    outputs: Annotated[list[Output], Field(max_length=10000, min_length=0)]
     """
     Where each file goes, made by the host under `outDir/exports/` before dispatch (FR-069)
+    """
+    plates: Annotated[list[KernelExportPlate] | None, Field(max_length=1000)] = None
+    """
+    The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation`
+    """
+
+
+class KernelPlateReadback(ContractModel):
+    """
+    A print plate read back (design-v8.8 §14 M6.6a): lib3mf reads the plate's 3MF and each item's own 3MF, and the kernel reads the STEP. `pass` with no failure and no `reason`, `fail` with each field found wrong, or `unknown` with the `reason` code: `readback.oracle_missing` when lib3mf isn't installed, as on Linux arm64, with no failure, or `readback.not_compared` when an item's coordinates are too large for lib3mf's 32-bit floats to hold it to 0.001 mm, with a `plate.read` entry naming its part, which is a finding and no failure. A `pass` with a `reason` is no pass
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    status: KernelReadbackStatus
+    failures: Annotated[list[KernelPlateFailure], Field(max_length=256)]
+    reason: Annotated[str | None, Field(max_length=128, pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")] = None
+    """
+    A finding or error code, such as kernel.glb_disagrees
+    """
+
+
+class KernelPlateResult(ContractModel):
+    """
+    A print plate as written: each file at its destination, also listed as an artifact, and its readback
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str, Field(max_length=69, min_length=3, pattern="^[a-z0-9][a-z0-9_-]{0,63}-[1-9][0-9]{0,3}$")
+    ]
+    """
+    A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
+    """
+    files: Annotated[list[File], Field(max_length=2, min_length=2)]
+    readback: KernelPlateReadback
+
+
+class KernelExportOutput(ContractModel):
+    """
+    What a `kernel/export` result carries in `output`: each file at its destination, also listed as an artifact, each mesh check (FR-033), and each part's print-file readback
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kernel: KernelIdentity
+    files: Annotated[list[File1], Field(max_length=10000)]
+    checks: Annotated[list[Check], Field(max_length=10000)]
+    readback: Annotated[list[KernelPrintReadback] | None, Field(max_length=5000)] = None
+    """
+    One per part exported in both formats whose two files were written, when the provider reads its print files back; a part exported in one format has none, and a provider before 2.6.0 sends none
+    """
+    plates: Annotated[list[KernelPlateResult] | None, Field(max_length=1000)] = None
+    """
+    One per plate of the request, in its order, once both of its files are written; a provider before 2.29.0 sends none
     """
 
 
@@ -3517,6 +3854,46 @@ class KernelMeasureInput(ContractModel):
     to: KernelPartRef | KernelFaceRef | KernelPointRef
     """
     What a measure starts or ends at: a part, a face of a part by its B-rep index, or a point
+    """
+
+
+class Pair1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    fits: Annotated[list[KernelInterferenceFit] | None, Field(max_length=64)] = None
+    """
+    The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none
+    """
+
+
+class KernelInterferenceInput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["interference"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
+    """
+    The placed occurrences to check
+    """
+    pairs: Annotated[list[Pair1] | None, Field(max_length=10000)] = None
+    """
+    The pairs to check, by occurrence; absent checks every pair
+    """
+    features: KernelFileRef | None = None
+    """
+    A features.json (store/features FeaturesDocument) that holds the entry of each part a pair's `fits` name, with its sha256. Absent, no fit's features resolve
     """
 
 
@@ -3603,6 +3980,10 @@ class KernelSweepFit(ContractModel):
     b_region: BRegion | None = None
     """
     Axis-aligned bounds, in mm
+    """
+    surfaces: KernelSweepSurfaces | None = None
+    """
+    A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples
     """
 
 
@@ -4636,11 +5017,15 @@ class KernelJointSweepInput(ContractModel):
     """
     The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence
     """
+    features: KernelFileRef | None = None
+    """
+    A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve
+    """
 
 
 class KernelReach(ContractModel):
     """
-    One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle
+    One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` and of `unit` is an obstacle, except that over the first 1/64 mm of travel from the engaged pose, the engagement tolerance, or over the whole reach when it is shorter, an occurrence of `unit` is one only where the envelope holds it deeper than that band: the envelope engages the operated part there, the pose at the band's far end, the reach's non-engaged start for a short reach, that overlaps the part or its unit is a `reach.collision` with it, and so is any pose past it that meets them
     """
 
     model_config = ConfigDict(
@@ -4667,7 +5052,7 @@ class KernelReach(ContractModel):
         Field(max_length=5000, min_length=1),
     ]
     """
-    The occurrences that move with `base`, `base` among them
+    The occurrences that move with `base`, `base` among them: obstacles past the engagement tolerance
     """
     in_place: Annotated[
         list[
@@ -4750,6 +5135,10 @@ class KernelDrawSheetInput(ContractModel):
     benchhand.toml's [drawing] defaults
     """
     title_block: KernelSheetTitle
+    fits: Annotated[list[KernelSheetFit1 | KernelSheetFit2] | None, Field(max_length=1000)] = None
+    """
+    The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one. A feature whose intent is size general or size interface, that no size dimension of the table gives, gets its diameter `<feature>_diameter` followed by its fit when it is a whole bore or shaft and the host negotiated the protocol feature `fit-diameter`, and refuses the sheet otherwise (provider/protocol 2.30.0; bead `bhn-hdcaj.36`)
+    """
 
 
 class KernelSupportMap(ContractModel):
@@ -4987,7 +5376,7 @@ class KernelBuildPartsInput(ContractModel):
 
 class KernelToolReachInput(ContractModel):
     """
-    The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
+    The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state, the operated part and what moves with it among them past the engagement tolerance: within 1/64 mm of the engaged pose, or the whole reach when it is shorter, the envelope may meet the occurrences of its `unit`, but no deeper than that band, so the pose at its far end must overlap none of them. A provider lists the feature `reach-engagement` to be sent this request (schema 2.26.0). It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037)
     """
 
     model_config = ConfigDict(
@@ -5298,7 +5687,7 @@ class KernelBuildAssembleInput(ContractModel):
 
 class ExportTree(ContractModel):
     """
-    One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021)
+    One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, and `joints` the scene's joints, which the assemble stage writes into the scene GLB as joint frames under a hidden `[Joints]` group (spec 006 FR-041; design-v8.8 M6.3b). Nothing else is carried: no pose, envelope, finding, other construction item or saved view, so the assemble stage writes none of them, and no file but the scene GLB holds a joint (FR-021)
     """
 
     model_config = ConfigDict(
@@ -5311,6 +5700,10 @@ class ExportTree(ContractModel):
     """
     product: ExportTreeNode
     scene: ExportTreeNode
+    joints: Annotated[list[KernelSweepJoint] | None, Field(max_length=5000)] = None
+    """
+    The scene's joints, in joint id order, each as the record has it: every joint whose `parent` and `child` are both leaves of the scene tree, a fixed one included, because a fixed joint's child rides on its parent. The assemble stage refuses a joint whose `parent` or `child` isn't one, or a joint id given twice, with kernel.tree_refused. Omitted, the scene has none (protocol 2.26.0)
+    """
 
 
 class ExportTreeNode(ContractModel):

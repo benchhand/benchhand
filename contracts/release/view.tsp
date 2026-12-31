@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.1.1",
+      note: """
+        `release/view.schema.json` 0.1.1 marks the view's six lists, `checks`, `waivable`, `failed`, `payload`, `missing` and `mates_with`, with spec 008's `x-bounded` (bead `bhn-06otg`). On the MCP surface, a gate view over the result bound is now cut into parts that `result.retrieve` returns in order, a prefix of each list at a time, beside the view's unmarked fields and `release/prepare`'s `view_sha256`. Before, the cut had no list to shorten, so the lamp assembly's view of 17,500 bytes was one item no part could hold, `envelope.part_unshowable`, and no agent could read or approve it. The shape, the view's RFC 8785 bytes and so `view_sha256` don't change, and a stored approval or release manifest still verifies. Migration note: none. A caller assembles every part before it shows the view to the user and asks for an approval.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `release/view.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Release; bead `bhn-hdcaj.5`, M4.5). Its root, `ReleaseView`, is the gate view of one version and its kept build: `version`, `version_commit`, `build_commit`, `checks`, one `ReleaseResult` per release check and subject (`save_checks`, `build_checks`, `outputs_present`, `requirements_met` per `must` requirement, `drift_accepted`, and `machine_resolved` per process that has a machine kind), each with the pairs it covers; `waivable`, each (check, subject) whose results are `warn` or `unknown` and that a waiver must name before the release can be approved; `failed`, each pair with a `fail`, which no waiver covers; `payload`, every zip entry but `manifest.json` with its path, sha256 and size; `missing`, the source paths that `[source] no_redistribute` keeps out of the zip; and `mates_with`, each interface between an existing part and one that isn't. Its `$defs` hold `ReleaseResult`, `ReleasePair`, `PayloadEntry`, `MatesWith` and `ReleaseWaiver`, which `release/prepare`, `release/approve`, `store/approval` and `store/release-manifest` reuse. A requirement's `credit` says whether its result was measured, only asserted by its author, or neither. Migration note: none, because the contract is new.
@@ -32,10 +38,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Release.View;
 
-/** Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed */
+/** Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. Each list is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed */
 @summary("ReleaseView")
 @id("https://benchhand.dev/contracts/release/view.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 model ReleaseView {
   /** The version, without the tag prefix */
@@ -49,26 +55,32 @@ model ReleaseView {
 
   /** One result per release check and subject, in check order */
   @maxItems(100000)
+  @extension("x-bounded", true)
   checks: ReleaseResult[];
 
   /** Each (check, subject) whose results are warn or unknown, and none fail: a waiver must name it */
   @maxItems(100000)
+  @extension("x-bounded", true)
   waivable: ReleasePair[];
 
   /** Each (check, subject) with a fail: never waived, and the release is blocked while one stands */
   @maxItems(100000)
+  @extension("x-bounded", true)
   failed: ReleasePair[];
 
   /** Every zip entry but manifest.json, sorted by path */
   @maxItems(100000)
+  @extension("x-bounded", true)
   payload: PayloadEntry[];
 
   /** The version's source paths that [source] no_redistribute keeps out of the zip, sorted */
   @maxItems(100000)
+  @extension("x-bounded", true)
   missing: PayloadPath[];
 
   /** Each interface that joins an existing part to a part that isn't existing, by interface id */
   @maxItems(10000)
+  @extension("x-bounded", true)
   mates_with: MatesWith[];
 }
 

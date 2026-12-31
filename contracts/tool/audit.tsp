@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `tool/audit.schema.json` 0.3.1 changes `@@example` values only (bead `bhn-am9yq`; PR #1672 review r1, r2, and the lead's check of fix1). No registry holds `version.seal` since M5.7b: a call to it is an unknown tool, and the examples named it as a known tool and one of them listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3. The `ok` entry is now a `record.read` call, with the access `read`, the stage-gate class `none`, and the input `parts/LMP-0001/part.toml` and contract ids the tool gives, taken from a real audit line of a copy of `tests/fixtures/lamp-fdm`. The refused entry that held a `version.seal` call is a `project.open` call refused with `project.not_found`, as the tool returns it for a folder that holds no project. The `chain.validation.argument_invalid` entry is a `version.save` call, with the access `write` and the stage-gate class `none`, and its status is `error`, as the chain gives it, with no `reason_code`, which only a refused entry carries. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `tool/audit.schema.json` (version `0.3.0`) is provisional too. `AuditEntry` is one line of the tool-call audit (spec 011, FR-043 to FR-047). It names the tool, or marks an unknown tool name with `unknown_tool: true` and no name or hash, with the tool's access and stage-gate class. It also holds the time, the call id, the arguments digest, the status, a refusal's reason code, the finding codes, the duration, the job id and the provenance stamp. Each field refers to the shared scalar of its owner: `Timestamp` and `JobId` of `jobs/job`, `ToolName`, `Access` and `StageGateClass` of `tool/descriptor`, `Sha256` of `provider/protocol`, `EnvelopeStatus` of `envelope/envelope` and `FindingCode` of `common/finding`. The object is closed, so it refuses an argument value or a free-text reason. An unknown tool name's entry has status `error`, and its provenance stamp, when present, also holds `unknown_tool: true` and no arguments digest. A refused entry with findings has a `reason_code`, and only such an entry has one. That the code is the first finding code is a producer rule, which `benchhand_contracts.AuditEntry` checks. `AuditSettings` is the `audit` table of `benchhand.toml`, which spec 009 composes into `config/benchhand.schema.json`: `retention_days` and `rotate_bytes`, each at least 1. The ceilings are in spec 009's limit registry, not in the schema. It moves to `1.0.0` with the descriptor and the registry. Migration note for `0.1.0`: none, because no audit existed before this contract. Version `0.2.0` is a breaking change, announced by a minor version before the first release (spec 011, FR-043, FR-066, FR-068 and FR-071; ADR-0026). `tool_sha256` is gone: an unknown tool name is recorded as `unknown_tool: true`, with no name and no hash, and the `oneOf` asks for exactly one of `tool` and `unknown_tool`. `AuditSettings` loses `budget_bytes` and `lock_wait_ms`. The audit has no byte budget, and takes its file lock without waiting. Its `provenance` refers to `tool/provenance` 0.2.0. Migration note: a reader of the audit reads `unknown_tool` in place of `tool_sha256`, and old lines that hold `tool_sha256` stay in their files and no longer validate. Remove `audit.budget_bytes` and `audit.lock_wait_ms` from `benchhand.toml`; the loader warns about each as a retired key and ignores it.\n
@@ -42,7 +48,7 @@ namespace Tool.Audit;
 /** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
 @summary("benchhand audit entry, provisional")
 @id("https://benchhand.dev/contracts/tool/audit.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -151,38 +157,40 @@ model AuditSettings {
   rotate_bytes?: integer = 8388608;
 }
 
-// The provenance stamps are tool/provenance's examples, and the tool is the one of tool/registry's example.
+// The first entry's values are those of a real audit line: record.read of parts/LMP-0001/part.toml on a copy of
+// tests/fixtures/lamp-fdm, and its provenance stamp is tool/provenance's first example. The entry of version.save
+// is a real line too, a call whose message the input contract refused.
 
 @@example(
   AuditEntry,
   #{
     time: "2026-03-02T09:14:07.412Z",
     call_id: "c-7f3a91d2",
-    tool: "version.seal",
-    access: "write",
-    stage_gate_class: "seal",
-    arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+    tool: "record.read",
+    access: "read",
+    stage_gate_class: "none",
+    arguments_sha256: "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
     status: "ok",
     finding_codes: #[],
-    duration_ms: 214,
+    duration_ms: 9,
     provenance: #{
-      tool: "version.seal",
+      tool: "record.read",
       benchhand_version: "0.3.0",
       contracts: #{
         input: #{
-          id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/record/read.schema.json",
+          version: "0.5.1",
         },
         payload: #{
-          id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+          version: "0.5.1",
         },
       },
-      arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+      arguments_sha256: "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
       inputs: #[
         #{
-          path: "design/product.yaml",
-          sha256: "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+          path: "parts/LMP-0001/part.toml",
+          sha256: "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
         }
       ],
       providers: #[],
@@ -195,13 +203,13 @@ model AuditSettings {
   #{
     time: "2026-03-02T09:15:30Z",
     call_id: "c-0b44e6a8",
-    tool: "version.seal",
+    tool: "project.open",
     access: "write",
-    stage_gate_class: "seal",
+    stage_gate_class: "none",
     arguments_sha256: "8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f",
     status: "refused",
-    reason_code: "flow.stage.gate_closed",
-    finding_codes: #["flow.stage.gate_closed", "record.version_unsupported"],
+    reason_code: "project.not_found",
+    finding_codes: #["project.not_found"],
     duration_ms: 9,
   }
 );
@@ -210,13 +218,29 @@ model AuditSettings {
   #{
     time: "2026-03-02T09:16:02Z",
     call_id: "c-51ce2f07",
-    tool: "version.seal",
+    tool: "version.save",
     access: "write",
-    stage_gate_class: "seal",
-    status: "refused",
-    reason_code: "chain.validation.argument_invalid",
+    stage_gate_class: "none",
+    status: "error",
     finding_codes: #["chain.validation.argument_invalid"],
     duration_ms: 2,
+    provenance: #{
+      tool: "version.save",
+      benchhand_version: "0.3.0",
+      contracts: #{
+        input: #{
+          id: "https://benchhand.dev/contracts/version/save.schema.json",
+          version: "0.2.0",
+        },
+        payload: #{
+          id: "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+          version: "0.2.0",
+        },
+      },
+      inputs: #[],
+      providers: #[],
+      cached: false,
+    },
   }
 );
 @@example(

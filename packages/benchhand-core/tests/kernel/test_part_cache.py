@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import signal
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -44,6 +43,7 @@ from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage.inside import LinkedFolderError
+from pause_support import wait_until_ready
 
 ENTRY = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
 PROJECT_ID = "01JH0000000000000000000000"
@@ -446,10 +446,9 @@ def _killed_store(
         finally:
             os._exit(0)
     ready = signal_file(pauses, point, "ready")
-    while not ready.exists():
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        assert not done, f"the store left before {point}"
-        time.sleep(0.005)
+    wait_until_ready(
+        ready, lambda: bool(os.waitpid(pid, os.WNOHANG)[0]), lambda: f"the store left before {point}"
+    )
     os.kill(pid, signal.SIGKILL)
     os.waitpid(pid, 0)
 

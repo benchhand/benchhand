@@ -140,7 +140,45 @@ model KernelInterferenceInput {
   pairs?: {
     a: KernelInstancePath;
     b: KernelInstancePath;
+
+    /** The press fits that name the pair and state their limits but no region, each with the features its two ends meet at (provider protocol 2.31.0; bead `bhn-5ecrd`). The kernel reads each component of the pair's overlap against each of them, as `KernelSurfaceReading`. Absent, none */
+    @maxItems(64)
+    fits?: KernelInterferenceFit[];
   }[];
+
+  /** A features.json (store/features FeaturesDocument) that holds the entry of each part a pair's `fits` name, with its sha256. Absent, no fit's features resolve */
+  features?: KernelFileRef;
+}
+
+/** A press fit of a pair, by its interface's id: the occurrence that holds the hole, `a` or `b` of the pair, and the features of the hole's part and of the shaft's part that the fit's ends name */
+model KernelInterferenceFit {
+  /** The interface's id, as the record has it */
+  id: KernelLabel;
+
+  ...KernelFitFeatures;
+}
+
+/** The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed */
+model KernelFitFeatures {
+  hole: KernelInstancePath;
+  hole_feature: Store.Features.FeatureSlug;
+  shaft_feature: Store.Features.FeatureSlug;
+}
+
+/** Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it */
+model KernelSurfaceFit {
+  id: KernelLabel;
+  resolved: boolean;
+  reason?: KernelText;
+}
+
+/** How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius */
+model KernelSurfaceReading {
+  id: KernelLabel;
+  located: boolean;
+
+  @minValue(0)
+  depth_mm?: float64;
 }
 
 model KernelInspectPartsInput {
@@ -209,6 +247,9 @@ model KernelJointSweepInput {
   /** The fit and contact interfaces of the scene, each as the pair of occurrences it names: one entry for each pair of instance paths an interface stands for. An interface's region is a box in the frame of its end's occurrence */
   @maxItems(10000)
   fits?: KernelSweepFit[];
+
+  /** A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve */
+  features?: KernelFileRef;
 }
 
 /** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm */
@@ -250,6 +291,17 @@ model KernelSweepFit {
   b: KernelInstancePath;
   a_region?: KernelBounds;
   b_region?: KernelBounds;
+
+  /** A press fit that states its limits and no region: its mating surfaces, and the most a component may reach beyond the bore's radius, half the largest shaft less the smallest hole (provider protocol 2.31.0). At each sample a component that lies on them within it is intended, as `interference` reads it (`KernelSurfaceReading`); it bounds no interval between samples */
+  surfaces?: KernelSweepSurfaces;
+}
+
+/** A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm */
+model KernelSweepSurfaces {
+  ...KernelFitFeatures;
+
+  @minValueExclusive(0)
+  max_depth_mm: float64;
 }
 
 /** An interface's kind that can touch by design: fit or contact */
@@ -258,7 +310,7 @@ union KernelSweepFitKind {
   "contact",
 }
 
-/** The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state that don't move with the operated part. It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037) */
+/** The reach of the tools of assembly steps (design-v8.8 §14 M6.7): for each tool access, the kernel places the tool's envelope in the operated part's model frame at the engaged pose and backs it out along `approach` by `reach_mm`, against the occurrences in place at the step's state, the operated part and what moves with it among them past the engagement tolerance: within 1/64 mm of the engaged pose, or the whole reach when it is shorter, the envelope may meet the occurrences of its `unit`, but no deeper than that band, so the pose at its far end must overlap none of them. A provider lists the feature `reach-engagement` to be sent this request (schema 2.26.0). It takes the envelope's exact overlap with each obstacle at the engaged pose and every 1 mm from it, the end itself last, and bounds the poses between two samples by the exact distance, halving a step it can't certify down to 1/64 mm, as `joint_sweep` does (M3.11). Reaches whose obstacles are the same occurrences share one obstacle set, and the request's samples together stay within its budget. The provider reads no project file: the steps, their states and the tools are the host's, from the version's snapshot (FR-037) */
 model KernelToolReachInput {
   operation: "tool_reach";
   ...KernelVersionGeometry;
@@ -279,14 +331,14 @@ model KernelToolReachInput {
   budget?: integer;
 }
 
-/** One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`, so none of it is an obstacle: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` outside `unit` is an obstacle */
+/** One tool access of a step, in the step's state. `base` is the operated part: the step's `part`, or for a step that installs a sub-build's unit the unit's base, the part its bench step names. The envelope is in `base`'s model frame at the engaged pose, and only `base`'s placement moves it into the world frame. `unit` is what moves with `base`: `base` alone for a part, every occurrence of the unit for a unit. Every occurrence of `in_place` and of `unit` is an obstacle, except that over the first 1/64 mm of travel from the engaged pose, the engagement tolerance, or over the whole reach when it is shorter, an occurrence of `unit` is one only where the envelope holds it deeper than that band: the envelope engages the operated part there, the pose at the band's far end, the reach's non-engaged start for a short reach, that overlaps the part or its unit is a `reach.collision` with it, and so is any pose past it that meets them */
 model KernelReach {
   /** The host's id of the tool access, such as its step's id and the entry's index, which the result repeats */
   id: KernelLabel;
 
   base: KernelInstancePath;
 
-  /** The occurrences that move with `base`, `base` among them */
+  /** The occurrences that move with `base`, `base` among them: obstacles past the engagement tolerance */
   @minItems(1)
   @maxItems(5000)
   unit: KernelInstancePath[];
@@ -422,6 +474,52 @@ model KernelDrawSheetInput {
   defaults: Project.Drawing.ProjectProductDrawing;
 
   title_block: KernelSheetTitle;
+
+  /** The fit of each feature that a fit interface of the version names on this part, from the interface's ISO 286 designation or its stated limits for this part's side (design-v8.7 §10 Part sheets, C-10, C-20; M4.15). A size dimension on such a feature is followed by its fit, and a feature whose intent is size interface needs one. A feature whose intent is size general or size interface, that no size dimension of the table gives, gets its diameter `<feature>_diameter` followed by its fit when it is a whole bore or shaft and the host negotiated the protocol feature `fit-diameter`, and refuses the sheet otherwise (provider/protocol 2.30.0; bead `bhn-hdcaj.36`) */
+  @maxItems(1000)
+  fits?: KernelSheetFit[];
+}
+
+/** One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed */
+@extension(
+  "oneOf",
+  #[
+    #{
+      required: #["class"],
+      not: #{
+        anyOf: #[
+          #{ required: #["lower_mm"] },
+          #{ required: #["upper_mm"] },
+          #{ required: #["unconfirmed"] }
+        ],
+      },
+    },
+    #{
+      required: #["size_mm", "lower_mm", "upper_mm"],
+      not: #{ required: #["class"] },
+    }
+  ]
+)
+model KernelSheetFit {
+  feature: Records.Common.semantic_id;
+
+  /** The fit interface, IF and three digits */
+  @pattern("^IF-[0-9]{3}$")
+  `interface`: string;
+
+  /** The ISO 286 tolerance class of this side, one the core's ISO 286 data covers: H on the hole's side, or c, d, f, g, h, js, k, m, n, p or s on the shaft's, of a grade from 6 to 11 */
+  @pattern("^(?:H|[cdfghkmnps]|js)(?:[6-9]|1[01])$")
+  class?: string;
+
+  /** The size the fit applies to, in millimetres: the stated limits' size, or the nominal size a designation such as 6 H7/g6 names with its class. The sheet draws the fit only after a size it measures as this one, to the digits it draws */
+  @minValueExclusive(0)
+  size_mm?: float64;
+
+  lower_mm?: float64;
+  upper_mm?: float64;
+
+  /** True when the limits' source isn't known: the sheet draws "unconfirmed" beside them */
+  unconfirmed?: boolean;
 }
 
 /** The title block fields that come from the version and the part (design-v8.7 §10, Title block). The sheet reads DRAFT and NOT APPROVED, creator benchhand and a blank legal owner whatever the request says, so the request carries none of them */
@@ -564,7 +662,15 @@ model KernelInterferenceOutput {
         volume_mm3: float64;
 
         bbox: KernelBounds;
+
+        /** The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0) */
+        @maxItems(64)
+        surfaces?: KernelSurfaceReading[];
       }[];
+
+      /** Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0) */
+      @maxItems(64)
+      fits?: KernelSurfaceFit[];
     }[];
   };
 }
@@ -1430,6 +1536,91 @@ model KernelQueryInvalidOutput {
 );
 
 @@example(
+  KernelInterferenceInput,
+  #{
+    operation: "interference",
+    geometry: #[
+      #{
+        pn: "GT-0002",
+        step: #{
+          path: "/work/gate/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/gate/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "built",
+      }
+    ],
+    occurrences: #[
+      #{
+        occurrence: "bearing",
+        pn: "GT-0002",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      },
+      #{
+        occurrence: "collar",
+        pn: "GT-0002",
+        placement: #[
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+      }
+    ],
+    pairs: #[
+      #{
+        a: "bearing",
+        b: "collar",
+        fits: #[
+          #{
+            id: "IF-012",
+            hole: "bearing",
+            hole_feature: "bore",
+            shaft_feature: "crush_ribs",
+          }
+        ],
+      }
+    ],
+    features: #{
+      path: "/work/gate/.benchhand/jobs/j1/interference/features.json",
+      sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+    },
+  }
+);
+
+@@example(
   KernelInspectPartsInput,
   #{
     operation: "inspect",
@@ -2006,6 +2197,36 @@ model KernelQueryInvalidOutput {
 );
 
 @@example(
+  KernelInterferenceOutput,
+  #{
+    operation: "interference",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      pairs: #[
+        #{
+          a: "bearing",
+          b: "collar",
+          overlap_mm3: 1.5,
+          components: #[
+            #{
+              volume_mm3: 0.75,
+              bbox: #{ min: #[3.9, -0.5, 0.0], max: #[4.4, 0.5, 7.0] },
+              surfaces: #[#{ id: "IF-012", located: true, depth_mm: 0.4 }],
+            },
+            #{
+              volume_mm3: 0.75,
+              bbox: #{ min: #[-4.4, -0.5, 0.0], max: #[-3.9, 0.5, 7.0] },
+              surfaces: #[#{ id: "IF-012", located: false }],
+            }
+          ],
+          fits: #[#{ id: "IF-012", resolved: true }],
+        }
+      ],
+    },
+  }
+);
+
+@@example(
   KernelInspectPartsOutput,
   #{
     operation: "inspect",
@@ -2216,6 +2437,63 @@ model KernelQueryInvalidOutput {
     a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
   }
 );
+
+@@example(
+  KernelSweepFit,
+  #{
+    id: "IF-011",
+    kind: "fit",
+    a: "bearing",
+    b: "ring",
+    surfaces: #{
+      hole: "ring",
+      hole_feature: "seat",
+      shaft_feature: "outer_race",
+      max_depth_mm: 0.5065,
+    },
+  }
+);
+
+@@example(
+  KernelSweepSurfaces,
+  #{
+    hole: "ring",
+    hole_feature: "seat",
+    shaft_feature: "outer_race",
+    max_depth_mm: 0.5065,
+  }
+);
+
+@@example(
+  KernelFitFeatures,
+  #{ hole: "collar", hole_feature: "journal_bore", shaft_feature: "crush_ribs" }
+);
+
+@@example(
+  KernelInterferenceFit,
+  #{
+    id: "IF-012",
+    hole: "bearing",
+    hole_feature: "bore",
+    shaft_feature: "crush_ribs",
+  }
+);
+
+@@example(KernelSurfaceFit, #{ id: "IF-012", resolved: true });
+@@example(
+  KernelSurfaceFit,
+  #{
+    id: "IF-012",
+    resolved: false,
+    reason: "the bore's faces aren't coaxial cylinders of one radius",
+  }
+);
+
+@@example(
+  KernelSurfaceReading,
+  #{ id: "IF-012", located: true, depth_mm: 0.42 }
+);
+@@example(KernelSurfaceReading, #{ id: "IF-012", located: false });
 
 @@example(
   KernelSweepRun,
@@ -2815,6 +3093,23 @@ model KernelQueryInvalidOutput {
     material: "PETG",
     revision: "v0.1.0",
     date: "2026-12-23",
+  }
+);
+
+@@example(
+  KernelSheetFit,
+  #{ `interface`: "IF-001", feature: "hole", class: "H7", size_mm: 6.0 }
+);
+
+@@example(
+  KernelSheetFit,
+  #{
+    `interface`: "IF-001",
+    feature: "hole",
+    size_mm: 6.0,
+    lower_mm: 0.0,
+    upper_mm: 0.012,
+    unconfirmed: true,
   }
 );
 

@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 from _builds import SUITE
+from benchhand_core.kernel.interference_stage import interference_of
 from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
 from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import inspection, measure, step, sweep
@@ -101,7 +102,7 @@ class World:
         change."""
         before = self.files()
         self.runs += 1
-        with provider(self.project, self.base / "tmp", features) as host:
+        with provider(self.base, self.base / "tmp", features) as host:
             result = host.inspect(self.base / f"out-{self.runs}", request)
         assert self.files() == before, "an inspection changed the record"
         return result
@@ -111,6 +112,11 @@ class World:
         assert output["operation"] == request["operation"]
         assert output["kernel"]["name"] == SUITE
         return output["values"]
+
+    @property
+    def work(self) -> inspection.Work:
+        """A scratch folder for a direct call of an operation, and the root beneath which it reads."""
+        return inspection.Work(self.base / "tmp", self.base)
 
     def out(self) -> Path:
         """The out folder of the last request."""
@@ -227,13 +233,13 @@ def test_check_measures_each_read_back_shape_once(
         inspection.KernelInspectPartsInput.model_validate(
             {"operation": "inspect", "geometry": twoarm, "parts": names}
         ),
-        world.base / "tmp",
+        world.work,
     )
     inspection.op_mass_props(
         inspection.KernelMassPropsInput.model_validate(
             {"operation": "mass_props", "geometry": twoarm, "parts": names}
         ),
-        world.base / "tmp",
+        world.work,
     )
     for counted in (bounds, mass):
         assert len(counted.shapes) == 2
@@ -246,9 +252,9 @@ def test_two_parts_of_one_step_file_and_digest_read_it_once(
     reads: list[str] = []
     real = inspection.read_verified
 
-    def counted(ref: Any, what: str) -> bytes:
+    def counted(ref: Any, what: str, root: Path) -> bytes:
         reads.append(ref.path)
-        return real(ref, what)
+        return real(ref, what, root)
 
     mass = Counted(measure.mass_of)
     monkeypatch.setattr(inspection, "read_verified", counted)
@@ -258,7 +264,7 @@ def test_two_parts_of_one_step_file_and_digest_read_it_once(
         inspection.KernelMassPropsInput.model_validate(
             {"operation": "mass_props", "geometry": [twoarm[0], twin]}
         ),
-        world.base / "tmp",
+        world.work,
     ).values
     assert reads == [twoarm[0]["step"]["path"]]
     assert len(mass.shapes) == 1
@@ -272,7 +278,7 @@ def test_a_static_inspection_counts_each_parts_solids_once(
     monkeypatch.setattr(measure, "count_solids", solids)
     inspection.op_inspect(
         inspection.KernelInspectPartsInput.model_validate({"operation": "inspect", "geometry": twoarm}),
-        world.base / "tmp",
+        world.work,
     )
     assert len(solids.shapes) == 2
     assert solids.repeated == 0
@@ -300,7 +306,7 @@ def test_two_parts_of_one_step_file_and_digest_are_inspected_statically_once(
         inspection.KernelInspectPartsInput.model_validate(
             {"operation": "inspect", "geometry": [twoarm[0], twin]}
         ),
-        world.base / "tmp",
+        world.work,
     ).values
     assert [row["pn"] for row in values["parts"]] == [twoarm[0]["pn"], "TST-0003"]
     assert values["parts"][0] == {**values["parts"][1], "pn": twoarm[0]["pn"]}
@@ -417,12 +423,10 @@ def test_a_section_through_the_real_host_returns_its_drawing_as_an_artifact_the_
     }
     world.runs += 1
     manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
-    connection = start_provider(
-        manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.project
-    )
+    connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.base)
     assert not isinstance(connection, ProviderFailure), connection
     try:
-        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        params = {"projectRoot": str(world.base), "outDir": str(out), "input": request}
         outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
     finally:
         connection.close()
@@ -537,6 +541,66 @@ def test_an_interference_of_half_a_block_gives_its_volume(world: World) -> None:
     assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, abs=1e-9)
 
 
+@pytest.mark.parametrize("named", [False, True], ids=["implicit pairs", "a listed pair"])
+def test_an_interference_with_an_operand_that_holds_no_solid_is_refused_not_cleared(
+    world: World, named: bool
+) -> None:
+    """Review r1 of PR #1440: a shell has no material to clear, so the zero-overlap row its disjoint box gave read as
+    clearance. The operand is refused before the bounding-box shortcut, so no row is returned for any pair."""
+    shell = world.part("TST-0001", BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shell())
+    solid = world.part("TST-0002", box((0, 0, 0), (10, 10, 10)))
+    request: dict[str, Any] = {
+        "operation": "interference",
+        "geometry": [shell, solid],
+        "occurrences": [
+            {"occurrence": "shell", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "solid", "pn": "TST-0002", "placement": at(40, 0, 0)},
+        ],
+    }
+    if named:
+        request["pairs"] = [{"a": "shell", "b": "solid"}]
+
+    assert _refused(world.inspect(request), "interference") == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP of TST-0001 holds no solid, so shell has no material to clear or overlap",
+    }
+
+
+def test_an_operand_with_no_solid_through_the_real_host_gives_the_build_no_row_to_credit(
+    world: World,
+) -> None:
+    """Review r1 of PR #1440, through the real host and the build's reading of the reply
+    (``benchhand_core.kernel.interference_stage.interference_of``): the refusal leaves no output, so the build reads
+    every pair ``interference.not_run``, never a pass."""
+    shell = world.part("TST-0001", BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10.0, 10.0, 10.0).Shell())
+    solid = world.part("TST-0002", box((0, 0, 0), (10, 10, 10)))
+    request = {
+        "operation": "interference",
+        "geometry": [shell, solid],
+        "occurrences": [
+            {"occurrence": "shell", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "solid", "pn": "TST-0002", "placement": at(40, 0, 0)},
+        ],
+        "pairs": [{"a": "shell", "b": "solid"}],
+    }
+    out = world.out_path("interference").parent
+    world.runs += 1
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.base)
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        params = {"projectRoot": str(world.base), "outDir": str(out), "input": request}
+        outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
+    finally:
+        connection.close()
+
+    reply = interference_of(f"kernel-{SUITE}", outcome)
+
+    assert reply.output is None
+    assert reply.finding is not None
+    assert reply.finding.code == "kernel.input_unreadable"
+
+
 def at(x: float, y: float, z: float) -> list[float]:
     """A placement that moves by (x, y, z) and does not rotate."""
     moved = IDENTITY.copy()
@@ -601,7 +665,7 @@ def test_a_pair_with_more_components_than_a_result_lists_is_refused_not_cut(
         }
     )
     with pytest.raises(inspection.Refusal) as refused:
-        inspection.op_interference(request, world.base / "tmp")
+        inspection.op_interference(request, world.work)
     assert (refused.value.code, refused.value.message) == (
         "kernel.query_invalid",
         "fork and bar overlap in 2 components, more than the 1 a pair lists",
@@ -710,7 +774,7 @@ def test_only_pairs_whose_boxes_meet_are_ranked_and_the_rows_keep_the_request_or
                 "occurrences": [{"occurrence": o, "pn": pn, "placement": p} for o, pn, p in occurrences],
             }
         )
-        rows = inspection.op_interference(request, world.base / "tmp").values["pairs"]
+        rows = inspection.op_interference(request, world.work).values["pairs"]
         return [(each["a"], each["b"], round(each["overlap_mm3"], 6)) for each in rows]
 
     clear = interfere([(f"c{n}", "TST-0302", at(10.0 * n, 0, 0)) for n in range(6)])
@@ -1115,9 +1179,7 @@ def test_a_step_distance_occt_cannot_finish_gives_one_query_invalid(
     request = inspection.KernelStepQueryInput.model_validate(
         study.query({"kind": "distance", "from": {"face": 0}, "to": {"point": [5, 5, 25]}})
     )
-    params = HookParamsBase.model_validate(
-        {"projectRoot": str(world.project), "outDir": str(out), "input": {}}
-    )
+    params = HookParamsBase.model_validate({"projectRoot": str(world.base), "outDir": str(out), "input": {}})
     ctx = Context(Request(1, out, frozenset(FEATURES), threading.Event()), lambda *_: None)
     kernel = inspection.KernelIdentity.model_validate({"name": SUITE, "version": "0"})
     result = inspection.serve_inspect(request, params, ctx, kernel)
@@ -1197,9 +1259,126 @@ def test_a_step_query_reads_the_verified_bytes_and_not_the_path(
     monkeypatch.setattr(step, "read_shapes", spy)
     request = inspection.KernelStepQueryInput.model_validate(study.query({"kind": "faces"}))
     out = world.base / "spy"
-    with inspection.scratch(out) as work:
+    with inspection.scratch(out, world.base) as work:
         inspection.op_step_query(request, work)
     assert [(path.parent.parent, path.read_bytes() if path.exists() else b"") for path in seen] == [
         (out / "scratch", b"")
     ]
     assert seen[0] != study.path
+
+
+@pytest.fixture
+def outside(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder that is not beneath the world's project root."""
+    return tmp_path_factory.mktemp("outside")
+
+
+def test_a_step_that_is_a_link_to_a_file_outside_the_project_is_refused_not_read(
+    world: World, study: StepFile, outside: Path
+) -> None:
+    real = outside / "study.step"
+    real.write_bytes(study.path.read_bytes())
+    link = world.base / "link.step"
+    link.symlink_to(real)
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(link), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query") == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP file (link.step) is, or lies behind, a symbolic link, which isn't followed",
+    }
+
+
+def test_a_step_behind_a_linked_folder_is_refused_not_read(
+    world: World, study: StepFile, outside: Path
+) -> None:
+    (outside / "study.step").write_bytes(study.path.read_bytes())
+    (world.base / "linked").symlink_to(outside, target_is_directory=True)
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(world.base / "linked" / "study.step"), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query") == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP file (study.step) is, or lies behind, a symbolic link, which isn't followed",
+    }
+
+
+def test_a_step_that_is_a_link_to_a_file_inside_the_project_is_refused_too(
+    world: World, study: StepFile
+) -> None:
+    link = world.base / "inside.step"
+    link.symlink_to(study.path)
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(link), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query")["message"] == (
+        "the STEP file (inside.step) is, or lies behind, a symbolic link, which isn't followed"
+    )
+
+
+def test_a_step_outside_the_project_is_refused_not_read(world: World, study: StepFile, outside: Path) -> None:
+    (outside / "study.step").write_bytes(study.path.read_bytes())
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(outside / "study.step"), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query") == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP file (study.step) isn't beneath the project root",
+    }
+
+
+def test_a_step_that_steps_up_out_of_the_project_is_refused_not_read(
+    world: World, study: StepFile, outside: Path
+) -> None:
+    (outside / "study.step").write_bytes(study.path.read_bytes())
+    up = Path(world.base, "..", outside.name, "study.step")
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(up), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query")["message"] == (
+        "the STEP file (study.step) isn't beneath the project root"
+    )
+
+
+def _serve_step_query(world: World, study: StepFile, out: Path) -> Any:
+    request = inspection.KernelStepQueryInput.model_validate(study.query({"kind": "faces"}))
+    params = HookParamsBase.model_validate({"projectRoot": str(world.base), "outDir": str(out), "input": {}})
+    ctx = Context(Request(1, out, frozenset(FEATURES), threading.Event()), lambda *_: None)
+    kernel = inspection.KernelIdentity.model_validate({"name": SUITE, "version": "0"})
+    return inspection.serve_inspect(request, params, ctx, kernel)
+
+
+def test_an_out_dir_outside_the_project_gets_no_scratch_folder(
+    world: World, study: StepFile, outside: Path
+) -> None:
+    result = _serve_step_query(world, study, outside)
+    assert result.output is not None
+    assert result.output["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir isn't beneath the project root",
+    }
+    assert list(outside.iterdir()) == []
+
+
+def test_a_scratch_folder_that_is_a_link_out_of_the_project_is_refused_and_leaves_the_target_empty(
+    world: World, study: StepFile, outside: Path
+) -> None:
+    out = world.base / "linked-scratch"
+    out.mkdir()
+    (out / "scratch").symlink_to(outside, target_is_directory=True)
+    result = _serve_step_query(world, study, out)
+    assert result.output is not None
+    assert result.output["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir/scratch is a symbolic link, which isn't followed",
+    }
+    assert list(outside.iterdir()) == []
+
+
+def test_an_out_dir_that_steps_up_with_dots_is_refused_and_makes_nothing_beside_the_project(
+    world: World, study: StepFile
+) -> None:
+    """The path resolves to a folder in the project, but its missing first name would be made where the project isn't."""
+    out = world.base.parent / "made-by-dots" / ".." / world.base.name / "out"
+    result = _serve_step_query(world, study, out)
+    assert result.output is not None
+    assert result.output["invalid"] == {
+        "code": "kernel.input_unreadable",
+        "message": "outDir steps up with '..', which isn't followed",
+    }
+    assert not (world.base.parent / "made-by-dots").exists()

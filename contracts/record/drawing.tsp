@@ -12,6 +12,18 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.2.0",
+      note: """
+        `record/drawing.schema.json` 2.2.0 gives `dimension_request` one optional member for a length (bead `bhn-hdcaj.36`, batch D2, the lead's ruling D10). `basis`, `full_diameter` only: the length of one bore or shaft is the axial interval over which its wall keeps its full diameter, from the first complete circumference past one end to the last before the other, for a wall whose ends a curved surface or a breakthrough trims. A part sheet proves both circumferences from the wall's trim geometry and refuses the length (`drawing.unsupported`) when it can't. Without `basis`, a length runs between the wall's two square ends, as before. Migration note: none: a document that 2.1.0 accepted still validates, and means the same.
+        """,
+    },
+    #{
+      version: "2.1.0",
+      note: """
+        `record/drawing.schema.json` 2.1.0 gives `dimension_request` two optional members for a radius (M6.4a, bead `bhn-bn3w.9.11`). `count`, a boolean: when true, the radius states the equal radii of the two or more features it lists once, with their number, as `2x R3`; a part sheet measures each and refuses a count over radii it draws differently (`drawing.count_unequal`). `centre`, two distinct datum labels: the arc's centre is located by one coordinate from each datum's plane, drawn as two dimensions to the centre, for an arc whose centre no tangent face fixes. Migration note: none: a document that 2.0.0 accepted still validates, and means the same.
+        """,
+    },
+    #{
       version: "2.0.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `record/drawing.schema.json` moves from 1.0.1 to 2.0.0.
@@ -30,7 +42,7 @@ namespace Records.Drawing;
 /** A library of definitions, with no document of its own: the drawing intent that the product, part and interface records state, such as sheets, views, tolerances and tolerance policies, dimension requests, fits and threads. */
 @summary("Drawing intent definitions shared by the product, part and interface records")
 @id("https://benchhand.dev/contracts/record/drawing.schema.json")
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.2.0")
 union Drawing {
   unknown,
 }
@@ -406,7 +418,43 @@ model dimension_request {
     detail,
   };
   reference?: boolean;
+
+  /** radius: true states the equal radii of the two or more features listed once, with their number, as 2x R3; each feature must measure that radius */
+  count?: boolean;
+
+  /** radius: the two plane datums the arc's centre is located from, one coordinate from each, drawn as dimensions to its centre; for an arc whose centre no tangent face fixes */
+  @minItems(2)
+  @maxItems(2)
+  @uniqueItems
+  centre?: datum_label[];
+
+  /** length of one bore or shaft: what it measures. full_diameter: the axial interval over which the wall keeps its full diameter, from the first complete circumference past one end to the last before the other, for a wall whose ends a curved surface or a breakthrough trims. Without it, a length runs between the wall's two square ends */
+  basis?: DrawingDimensionRequestBasis;
 }
+
+@extension("x-inline", true)
+enum DrawingDimensionRequestBasis {
+  full_diameter,
+}
+
+@@example(
+  dimension_request,
+  #{
+    id: "cap_inner_depth",
+    operation: DrawingDimensionRequestOperation.length,
+    features: #["cap_inner_wall"],
+  }
+);
+
+@@example(
+  dimension_request,
+  #{
+    id: "cable_entry_depth",
+    operation: DrawingDimensionRequestOperation.length,
+    features: #["cable_entry"],
+    basis: DrawingDimensionRequestBasis.full_diameter,
+  }
+);
 
 @extension("x-inline", true)
 enum DrawingDimensionRequestOperation {

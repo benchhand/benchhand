@@ -1,0 +1,53 @@
+...@../../classes
+direction: right
+
+"aggregate__serve_explorations__ServeRound": {
+  class: aggregate
+  label: "ServeRound"
+  "serve_explorations__ServeRound": {
+    class: owned
+    label: "ServeRound  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "round": "exploration-round" { constraint: "req" }
+    "decision_status": "ProjectDecisionStatus = proposed|accepted|rejected or null" { constraint: "req" }
+    "fate_shown": "boolean" { constraint: "req" }
+    "concepts": "ServeConcept[0..12]" { constraint: "req" }
+    "first_version": "ManifestSemver or null" { constraint: "req" }
+  }
+  "serve_explorations__ServeConcept": {
+    class: owned
+    label: "ServeConcept  «type»"
+    shape: sql_table
+    "id": "ProjectEntityId" { constraint: "req" }
+    "fate": "ProjectConceptStatus = open|carried|dropped|merged|chosen o…" { constraint: "req" }
+    "total": "ServeConceptTotal" { constraint: "req" }
+    "incomplete": "boolean" { constraint: "req" }
+    "sketch": "ServeSketch or null" { constraint: "req" }
+  }
+  "serve_explorations__ServeConceptTotal": {
+    class: owned
+    label: "ServeConceptTotal  «type»"
+    shape: sql_table
+    "percent": "number or null" { constraint: "req" }
+    "scored": "integer" { constraint: "req" }
+    "of": "integer" { constraint: "req" }
+  }
+  "serve_explorations__ServeSketch": {
+    class: owned
+    label: "ServeSketch  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "url": "string" { constraint: "req" }
+  }
+}
+"stub__project_exploration_round": {
+  class: stub
+  label: "exploration-round\n(project/exploration-round)"
+  link: "../../project/exploration-round/exploration-round.svg"
+}
+
+"aggregate__serve_explorations__ServeRound"."serve_explorations__ServeRound"."round" -> "stub__project_exploration_round": "round [1]" { class: association }
+"aggregate__serve_explorations__ServeRound"."serve_explorations__ServeConcept"."total" -> "aggregate__serve_explorations__ServeRound"."serve_explorations__ServeConceptTotal": "total [1]" { class: composition }
+"aggregate__serve_explorations__ServeRound"."serve_explorations__ServeConcept"."sketch" -> "aggregate__serve_explorations__ServeRound"."serve_explorations__ServeSketch": "sketch [0..1]" { class: composition }
+"aggregate__serve_explorations__ServeRound"."serve_explorations__ServeRound"."concepts" -> "aggregate__serve_explorations__ServeRound"."serve_explorations__ServeConcept": "concepts [0..12]" { class: composition }

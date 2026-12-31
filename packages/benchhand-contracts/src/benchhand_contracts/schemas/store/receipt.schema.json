@@ -4,7 +4,7 @@
   "title": "BuildReceipt",
   "description": "Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)",
   "x-status": "provisional",
-  "x-version": "0.3.1",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -180,6 +180,10 @@
         },
         "measurements_sha256": {
           "description": "The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs",
+          "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
+        },
+        "process_sha256": {
+          "description": "The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none",
           "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
         }
       },

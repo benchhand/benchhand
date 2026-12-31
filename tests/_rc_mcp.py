@@ -6,21 +6,30 @@
 this checkout, a scripted stdio MCP client over it, and the `mcp` view that the installed registry gives.
 
 The client speaks JSON-RPC lines on the server's stdin and stdout, as an agent host does. `Served.close` ends the
-input and checks that the server stopped with exit status 0 and wrote nothing but replies to stdout.
+input and checks that the server stopped with exit status 0 and wrote nothing but replies to stdout. Every read of
+the server's stdout waits at most `REPLY_S`, so a server that never answers fails the test instead of holding its
+worker; the wheel tier runs with no per-test timeout.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import queue
 import subprocess
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import pytest
+import yaml
 
 WAIT_S = 60
+REPLY_S = 600.0
+"""The longest the client waits for the server's next stdout line, past the longest call a wheel test makes, which
+may build a provider environment."""
 INSTRUCTIONS = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
     "ask the user at gates as instructed."
@@ -45,15 +54,17 @@ def installed_contracts(venv: Path) -> Path:
 
 def v8_view(contracts: Path) -> list[str]:
     """The `mcp` view of `benchhand mcp`, generated from the installed registry: each tool that isn't admin, sets
-    `v8_layout` and has no flag, since the shipped flags are off. The server binds only a v8 project, so it lists
-    nothing else (design-v8.7 §14, M1.7)."""
+    `v8_layout` and has no flag or one that the installed `flags.yaml` turns on. The server binds only a v8 project, so
+    it lists nothing else (design-v8.7 §14, M1.7)."""
     registry = json.loads((contracts / "registry.json").read_text(encoding="utf-8"))
+    shipped = yaml.safe_load((contracts.parents[1] / "benchhand" / "flags.yaml").read_text(encoding="utf-8"))
+    on = {key for key, flag in shipped["flags"].items() if flag["variants"][flag["defaultVariant"]] is True}
     return sorted(
         descriptor["name"]
         for entry in registry["tools"]
         if (descriptor := entry["descriptor"])["access"] != "admin"
         and descriptor.get("v8_layout") is True
-        and "flag" not in descriptor
+        and descriptor.get("flag") in (None, *on)
     )
 
 
@@ -99,23 +110,42 @@ class Served:
             stderr=subprocess.PIPE,
         )
         self._next = 0
-        self.initialized = self.request(
-            "initialize",
-            {
-                "protocolVersion": "2025-06-18",
-                "capabilities": {},
-                "clientInfo": {"name": "rc5", "version": "0"},
-            },
+        assert self._process.stdout is not None
+        self._lines: queue.Queue[bytes] = queue.Queue()
+        self._reader = threading.Thread(
+            target=_read_lines, args=(self._process.stdout, self._lines), name="rc-mcp-stdout", daemon=True
         )
+        self._reader.start()
+        try:
+            self.initialized = self.request(
+                "initialize",
+                {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "rc5", "version": "0"},
+                },
+            )
+        except BaseException:
+            self.kill()  # a server that didn't answer its initialize has no client left to stop it
+            raise
         self.notify("notifications/initialized")
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        assert self._process.stdout is not None
         self.send(method, params)
-        reply = json.loads(self._process.stdout.readline())
+        line = self.line()
+        assert line, f"the server ended before it answered {method}"
+        reply = json.loads(line)
         assert reply.get("id") == self._next, reply
         assert "error" not in reply, reply
         return reply["result"]
+
+    def line(self) -> bytes:
+        """The server's next stdout line, b"" once stdout ended; a `TimeoutError` when none comes within
+        `REPLY_S`."""
+        try:
+            return self._lines.get(timeout=REPLY_S)
+        except queue.Empty:
+            raise TimeoutError(f"the server wrote no line to stdout in {REPLY_S} s") from None
 
     def send(self, method: str, params: dict[str, Any]) -> None:
         """Send the request `method` and read no reply: a kill test stops the server before it gives one."""
@@ -141,10 +171,14 @@ class Served:
 
     def close(self) -> None:
         """End the input, and check the server stopped with exit status 0 and wrote only replies to stdout."""
-        assert self._process.stdin is not None and self._process.stdout is not None
+        assert self._process.stdin is not None
         self._process.stdin.close()
         exit_status = self._process.wait(WAIT_S)
-        assert self._process.stdout.read() == b"", "the server wrote something other than replies to stdout"
+        # A process the server started may hold its stdout open: wait for it at most WAIT_S.
+        self._reader.join(WAIT_S)
+        assert not self._reader.is_alive(), f"the server's stdout stayed open {WAIT_S} s after it exited"
+        rest = b"".join(iter(self._lines.get_nowait, b""))
+        assert rest == b"", "the server wrote something other than replies to stdout"
         assert exit_status == 0
 
     def kill(self) -> None:
@@ -157,6 +191,17 @@ class Served:
     def returncode(self) -> int | None:
         """The server's exit status once it stopped, negative for the signal that stopped it; None while it runs."""
         return self._process.poll()
+
+
+def _read_lines(stream: IO[bytes], lines: queue.Queue[bytes]) -> None:
+    """Put each line of ``stream`` on ``lines``, then b"" once it ends."""
+    try:
+        for line in iter(stream.readline, b""):
+            lines.put(line)
+    except (OSError, ValueError):
+        pass
+    finally:
+        lines.put(b"")
 
 
 def gate_record() -> Path:
@@ -179,3 +224,13 @@ def gate_record() -> Path:
             pytrace=False,
         )
     return folder
+
+
+def record_digests(record: Path) -> dict[str, str]:
+    """The sha256 of every file of `record`, followed through any link, by its path: a gate checks the owner's record
+    holds the same after the flow ran on its copy."""
+    return {
+        path.relative_to(record).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(record.rglob("*"))
+        if path.is_file()
+    }

@@ -204,8 +204,9 @@ def test_each_retired_flow_key_warns_while_the_flow_settings_beside_it_apply(tmp
 def test_each_key_no_code_read_is_retired_and_warns_while_the_settings_beside_it_apply(
     tmp_path: Path,
 ) -> None:
-    """Bead bhn-04j49: four registry entries that nothing read, and no setting did anything, are retired. A file that
-    still sets one loads with a warning for it, and the settings beside it apply."""
+    """Bead bhn-04j49: two registry entries that nothing read, and no setting did anything, are retired. A file that
+    still sets one loads with a warning for it, and the settings beside it apply. The two ``kernel`` diff keys were
+    retired with them and are settings again (M4.4, bead bhn-hdcaj.4), so they warn no more."""
     project = (
         "[flow]\nescalate_after_attempts = 2\nmax_view_packets = 10\nmax_issues = 7\n"
         "[kernel]\ndiff_time_budget_s = 9\ndiff_reply_headroom_s = 3\nbuild_workers = 2\n"
@@ -219,18 +220,18 @@ def test_each_key_no_code_read_is_retired_and_warns_while_the_settings_beside_it
         for pointer in (
             "/flow/escalate_after_attempts",
             "/flow/max_view_packets",
-            "/kernel/diff_time_budget_s",
-            "/kernel/diff_reply_headroom_s",
         )
     ]
     assert loaded.unusable == ()
-    assert (resolved.values["flow.max_issues"].value, resolved.values["kernel.build_workers"].value) == (7, 2)
-    assert not {
-        "flow.escalate_after_attempts",
-        "flow.max_view_packets",
-        "kernel.diff_time_budget_s",
-        "kernel.diff_reply_headroom_s",
-    } & {entry.name for entry in REGISTRY.entries()}
+    assert (
+        resolved.values["flow.max_issues"].value,
+        resolved.values["kernel.build_workers"].value,
+        resolved.values["kernel.diff_time_budget_s"].value,
+        resolved.values["kernel.diff_reply_headroom_s"].value,
+    ) == (7, 2, 9, 3)
+    assert not {"flow.escalate_after_attempts", "flow.max_view_packets"} & {
+        entry.name for entry in REGISTRY.entries()
+    }
 
 
 SPEC_009_KEYS = {
@@ -284,11 +285,11 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
     """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
-    that lost its last key (`storage`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the refusal is
+    that lost its last key (`storage`, `cel`, `doctor`, `setup`, `rules`, `record`) is out of the contract too, so the refusal is
     at the document. The `evidence` table lost its last key and came back with others (config/benchhand 0.21.0), so
     its retired key is refused at the table."""
     table, key = parts
-    refused_at = "" if table in {"storage", "cel", "doctor", "setup", "rules"} else f"/{table}"
+    refused_at = "" if table in {"storage", "cel", "doctor", "setup", "rules", "record"} else f"/{table}"
     found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
     assert [violation.pointer for violation in found] == [refused_at]
 
@@ -297,7 +298,7 @@ def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_
     """``storage.max_path_bytes`` was the last key of its table, which the contract no longer has: the empty table
     goes with it, so it is no unknown table."""
     loaded = load_config(
-        _paths(tmp_path, project="[storage]\nmax_path_bytes = 5\n[record]\nquote_max_chars = 60\n")
+        _paths(tmp_path, project="[storage]\nmax_path_bytes = 5\n[assembly]\nmax_depth = 60\n")
     )
 
     finding = _only(loaded.findings)
@@ -307,18 +308,18 @@ def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_
         "/storage/max_path_bytes",
     )
     assert loaded.unusable == ()
-    assert loaded.config.record is not None
-    assert loaded.config.record.quote_max_chars == 60
+    assert loaded.config.assembly is not None
+    assert loaded.config.assembly.max_depth == 60
 
 
 def test_an_empty_table_of_a_removed_table_loads_without_a_finding(tmp_path: Path) -> None:
     """A file written when ``[storage]`` still existed may hold it empty: it says what a missing table does."""
-    loaded = load_config(_paths(tmp_path, project="[storage]\n[record]\nquote_max_chars = 60\n"))
+    loaded = load_config(_paths(tmp_path, project="[storage]\n[assembly]\nmax_depth = 60\n"))
 
     assert loaded.findings == ()
     assert loaded.unusable == ()
-    assert loaded.config.record is not None
-    assert loaded.config.record.quote_max_chars == 60
+    assert loaded.config.assembly is not None
+    assert loaded.config.assembly.max_depth == 60
 
 
 def test_a_table_of_a_removed_table_with_an_unknown_key_is_still_refused(tmp_path: Path) -> None:

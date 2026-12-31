@@ -19,6 +19,7 @@ import dataclasses
 import json
 import math
 import os
+import threading
 import tomllib
 import types
 from pathlib import Path
@@ -54,11 +55,12 @@ from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
 from benchhand_kernel.drawing.geometry import Point, Segment, distance_to_segment  # noqa: E402
 from benchhand_kernel.drawing.plan import ViewPlan  # noqa: E402
 from benchhand_kernel.drawing.primitives import Line, Polygon, Tag, Text, line  # noqa: E402
-from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
+from benchhand_kernel.drawing.resolved import Frame, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.section import Cut, build_section, refuse_over_bounds  # noqa: E402
 from benchhand_kernel.drawing.sectionview import fill_primitives  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
-from benchhand_provider import framing  # noqa: E402
+from benchhand_provider import Context, framing  # noqa: E402
+from benchhand_provider.context import Request  # noqa: E402
 from provider_driver import Result, provider  # noqa: E402
 from test_drawing import (  # noqa: E402
     BRK_0002,
@@ -68,6 +70,7 @@ from test_drawing import (  # noqa: E402
     Built,
     _build,
     _ref,
+    _staged,
     compose_sheet,
     draw,
     refusal,
@@ -265,16 +268,17 @@ def _reply(tmp_path: Path, built: Built, table: dict[str, Any]) -> Result:
     reply."""
     (tmp_path / "project").mkdir(parents=True, exist_ok=True)
     (tmp_path / "tmp").mkdir(exist_ok=True)
+    staged = _staged(built, tmp_path / "project")
     request = {
         "operation": "draw_sheet",
         "pn": "BRK-0001",
-        "step": _ref(built.step),
-        "features": _ref(built.features),
+        "step": _ref(staged.step),
+        "features": _ref(staged.features),
         "drawing": table,
         "defaults": DEFAULTS,
         "title_block": TITLE,
     }
-    with provider(tmp_path / "project", tmp_path / "tmp") as host:
+    with provider(tmp_path, tmp_path / "tmp") as host:
         return host.inspect(tmp_path / "out", request)
 
 
@@ -462,6 +466,46 @@ def test_a_normal_axis_through_a_circular_pocket_s_floor_cuts_through_its_centre
     assert sum(hatch.face_area(face) for face in drawn.faces) == pytest.approx(400.0 - 12.0 * 7.0, abs=1e-3)
 
 
+def _bored() -> bd.Shape:
+    """A 40 x 20 x 10 mm block about the origin with a ⌀6 bore through it along z at x = 5."""
+    return bd.Box(40, 20, 10) - bd.Pos(5, 0, 0) * bd.Cylinder(3, 10)
+
+
+BORE = {
+    "bore": {
+        "locator": {
+            "patches": [{"support_type": "cylinder", "point_mm": [8.0, 0.0, 0.0], "normal": [-1, 0, 0]}]
+        }
+    }
+}
+SIDE = ViewPlan("side", (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0), "below")
+
+
+@pytest.mark.parametrize("lean", [0.0, 1e-5], ids=["exact", "leaning"])
+def test_a_section_normal_to_z_under_a_plan_principal_keeps_the_plan_s_y_up(lean: float) -> None:
+    """In a stated XYZ frame, a principal plan along z (exactly, or leaning 10⁻⁵ rad toward x, which the planner
+    still takes as a plan), a side view along +y, and a section normal to z through the bore's centre: the section is
+    seen as the plan is, +y up, rather than undefined (exact) or rolled to -x up (leaning)."""
+    part = _bored()
+    features = resolve.resolve_features(part, BORE, {"bore"})
+    plan = ViewPlan(
+        "plan",
+        (math.sin(lean), 0.0, math.cos(lean)),
+        (0.0, 1.0, 0.0),
+        (math.cos(lean), 0.0, -math.sin(lean)),
+        "principal",
+    )
+    frame = Frame((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+    view = types.SimpleNamespace(
+        id="section_a", through=["bore"], normal_axis=types.SimpleNamespace(value="z")
+    )
+    cut = section.cutting_plane(view, features, {}, [plan, SIDE], frame)
+    assert (cut.origin, cut.normal, cut.parent.id) == ((5.0, 0.0, 0.0), (0.0, 0.0, 1.0), "side")
+    drawn = build_section(part, _Record("section_a"), "A", cut, 1.0)
+    assert drawn.view.plan.up == pytest.approx((0.0, 1.0, 0.0), abs=1e-9)
+    assert drawn.view.plan.right == pytest.approx((1.0, 0.0, 0.0), abs=1e-9)
+
+
 def test_a_section_naming_a_selector_it_doesnt_own_is_refused(brk_0001: Built, tmp_path: Path) -> None:
     table = _section_view(_table("BRK-0001"), normal_to="base_top_face")
     assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
@@ -615,7 +659,7 @@ def test_a_section_id_that_repeats_another_view_s_is_refused(brk_0001: Built, tm
     table = _section_view(_table("BRK-0001"), id="top")
     assert refusal(draw(tmp_path, "BRK-0001", brk_0001, table)) == [
         (
-            "drawing.unsupported",
+            "drawing.table_invalid",
             "views: id top names 2 views; each view needs its own id",
         )
     ]
@@ -642,23 +686,29 @@ def test_views_whose_svg_passes_what_one_sheet_carries_stop_at_the_view_that_pas
 def test_a_sheet_whose_reply_passes_the_reply_bound_is_over_budget(
     brk_0001: Built, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    (tmp_path / "project").mkdir()
+    staged = _staged(brk_0001, tmp_path / "project")
     request = KernelDrawSheetInput.model_validate(
         {
             "operation": "draw_sheet",
             "pn": "BRK-0001",
-            "step": _ref(brk_0001.step),
-            "features": _ref(brk_0001.features),
+            "step": _ref(staged.step),
+            "features": _ref(staged.features),
             "drawing": _table("BRK-0001"),
             "defaults": DEFAULTS,
             "title_block": TITLE,
         }
     )
-    shape, features = bd.import_step(str(brk_0001.step)), serve._features(request)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    shape, features = bd.import_step(str(brk_0001.step)), serve._features(request, tmp_path)
+    ctx = Context(
+        Request(1, tmp_path, frozenset(), threading.Event(), framing.DEFAULT_MAX_MESSAGE_BYTES),
+        lambda *_: None,
+    )
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "pass"
     size = len(json.dumps(values, separators=(",", ":")).encode())
     monkeypatch.setattr(serve, "MAX_REPLY_BYTES", size - 1)
-    values, coverage = serve._values(request, shape, features, framing.DEFAULT_MAX_MESSAGE_BYTES)
+    values, coverage = serve._values(request, shape, features, ctx)
     assert coverage.status.value == "fail"
     assert [f["code"] for f in values["findings"]] == ["drawing.over_budget"]
 

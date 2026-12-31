@@ -4,7 +4,7 @@
   "title": "DrawingSheet",
   "description": "Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -273,6 +273,7 @@
           "$ref": "#/$defs/SheetSlug"
         },
         "beside": {
+          "description": "Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>`",
           "enum": [
             "principal",
             "above",
@@ -280,7 +281,8 @@
             "left",
             "right",
             "detail",
-            "section"
+            "section",
+            "rear"
           ]
         },
         "direction": {

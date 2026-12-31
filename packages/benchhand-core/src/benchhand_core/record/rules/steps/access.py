@@ -30,8 +30,8 @@ from benchhand_core.record.rules.steps.sequence import sequence
 class AccessRequest:
     """What a geometric access check of one step needs (assembly_operations.py:575): the operated occurrence
     (`part`), the one that travels (`moving`, None when the step moves no part) and its direction in the
-    `frame` occurrence's model frame, the tools, and the occurrences present at that state as obstacles (the
-    moving part and its receiver excluded for the part path; the operated part excluded for the tools).
+    `frame` occurrence's model frame, the tools, and the occurrences present at that state as the part path's
+    obstacles (the moving part and its receiver excluded).
     `path` is the declared insertion path (receiver frame), None for the default straight line along
     `direction`. `unknown` lists what keeps reach unknown."""
 
@@ -40,7 +40,6 @@ class AccessRequest:
     frame: str
     direction: Vec | None
     path_obstacles: frozenset[str]
-    tool_obstacles: frozenset[str]
     tools: tuple[Tool, ...]
     unknown: tuple[str, ...]
     path: tuple[Vec, ...] | None = None
@@ -103,7 +102,6 @@ def access_plan(
             step.into or step.part,
             op.direction,
             path_obstacles,
-            frozenset(after - {step.part}),
             op.tools,
             _access_unknowns(op, state),
             op.path,

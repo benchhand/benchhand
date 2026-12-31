@@ -1,0 +1,26 @@
+{
+  "version": "0.3.0",
+  "version_commit": "3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b",
+  "files": [
+    {
+      "path": "benchhand.toml",
+      "size": 412
+    },
+    {
+      "path": "parts/LMP-0001/model.py",
+      "size": 1830
+    },
+    {
+      "path": "parts/LMP-0001/part.toml",
+      "size": 380
+    },
+    {
+      "path": "parts/LMP-0004/model.py",
+      "size": 1830
+    },
+    {
+      "path": "parts/LMP-0004/part.toml",
+      "size": 380
+    }
+  ]
+}

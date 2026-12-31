@@ -42,14 +42,25 @@ export interface AnnotationDimension {
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
   id: string;
-  operation: "plane_separation" | "thickness" | "width" | "length" | "axis_distance" | "diameter" | "radius";
+  operation:
+    | "plane_separation"
+    | "thickness"
+    | "width"
+    | "length"
+    | "axis_distance"
+    | "diameter"
+    | "radius"
+    | "depth"
+    | "location";
   /**
+   * The features it measures, as the record names them: one or two, or for a radius with count every feature whose radius it states; a location names its one plane, measured from the origin plane parallel to it, and a thickness from a blind bore names the bore, measured from its floor
+   *
    * @minItems 1
-   * @maxItems 2
+   * @maxItems 1024
    *
    * Items: An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
-  features: [string] | [string, string];
+  features: [string, ...string[]];
   /**
    * The value measured on the part's STEP, in mm
    */
@@ -65,7 +76,7 @@ export interface AnnotationFrame {
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */
   id: string;
-  characteristic: "position" | "flatness";
+  characteristic: "position" | "flatness" | "circular_runout" | "perpendicularity" | "coaxiality" | "profile_surface";
   /**
    * An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
    */

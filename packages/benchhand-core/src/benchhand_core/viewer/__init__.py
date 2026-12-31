@@ -10,7 +10,21 @@ security policy allows none. The script is ``viewer.js``, bundled from ``ui/view
 
 A build with assembly steps passes them, as its report holds them (M4.10). The page holds them as JSON, ``<``
 escaped so no step can end its script, and its step control shows the scene at each step: the occurrences the
-steps up to it put in place, on top of those no step moves."""
+steps up to it put in place, on top of those no step moves.
+
+The page is rendered only for the scene its GLB depicts (:mod:`~benchhand_core.viewer.marks`): the caller names the
+scene's occurrences, each as its instance path, part number, role, ``hidden`` and placement, and a GLB whose marks
+aren't exactly those, that holds geometry no occurrence owns, or that places an occurrence elsewhere than its placement
+does, is a :class:`ViewerError` (PR #1443 review r1, PR #1464 review r1).
+
+The page also holds the check rows of each part, as the report's ``analyses`` hold them (M6.3a): one row for each
+load case, as its ``strength`` and ``stiffness`` results. Its part selector opens one part number in the scene,
+also through ``#part=<PN>``: every occurrence of it, where the scene places it, the rest hidden, with the part's
+rows beside it. It shows the scene's own geometry of the part, not the part's standalone built files.
+
+The scene the caller names holds its joints too (M6.3b), as :func:`scene_joints` gives them, and the GLB must hold
+exactly their frames. The page gives each revolute or prismatic joint a slider over its ``range``, which turns or slides the
+child's occurrences, and those that ride on them, about the joint's axis: kinematics only, which no check reads."""
 
 from __future__ import annotations
 
@@ -21,11 +35,23 @@ from collections.abc import Sequence
 from importlib.resources import files
 from pathlib import Path
 
-from benchhand_contracts.models.report.report_schema import ReportStep
+from benchhand_contracts.models.report.report_schema import ReportAnalysisCase, ReportStep
+from benchhand_contracts.models.viewer.glb_extras_schema import GlbJointMark
 
 from benchhand_core.storage.atomic import write_atomic
+from benchhand_core.viewer.marks import SceneMark, mark_problem, scene_joints, scene_marks
 
-__all__ = ["GLB_PATH", "INDEX_PATH", "ViewerError", "render_viewer", "viewer_size", "write_viewer"]
+__all__ = [
+    "GLB_PATH",
+    "INDEX_PATH",
+    "SceneMark",
+    "ViewerError",
+    "render_viewer",
+    "scene_joints",
+    "scene_marks",
+    "viewer_size",
+    "write_viewer",
+]
 
 GLB_PATH = "viewer/product.glb"
 INDEX_PATH = "viewer/index.html"
@@ -36,7 +62,7 @@ _GLB_BIN_CHUNK = b"BIN\0"
 _GLB_HEADER, _GLB_CHUNK_HEADER = 12, 8
 _GLTF_VERSION = re.compile(r"2\.[0-9]+")
 """The glTF asset versions the page's loader reads: 2.0 and any later minor version of 2."""
-_GLB_SLOT, _STEPS_SLOT, _SCRIPT_SLOT = "@@GLB@@", "@@STEPS@@", "@@SCRIPT@@"
+_GLB_SLOT, _STEPS_SLOT, _CHECKS_SLOT, _SCRIPT_SLOT = "@@GLB@@", "@@STEPS@@", "@@CHECKS@@", "@@SCRIPT@@"
 
 
 class ViewerError(ValueError):
@@ -47,11 +73,11 @@ def _asset(name: str) -> str:
     return files(__name__).joinpath(name).read_text(encoding="utf-8")
 
 
-def _check_glb(glb: bytes) -> None:
+def _check_glb(glb: bytes) -> dict[str, object]:
     """``ViewerError`` unless ``glb`` is a whole GLB 2.0 file: the header, a declared length equal to the actual
     length, chunks that each fit in the file and end exactly at its end, a first chunk that is a JSON chunk holding a
     JSON object whose asset is glTF 2.x, every buffer in the file, none named by a ``uri``, and a binary chunk that
-    holds every byte the first buffer declares, so the page's loader reads every mesh it names."""
+    holds every byte the first buffer declares, so the page's loader reads every mesh it names. Gives the JSON."""
     if len(glb) < _GLB_HEADER + _GLB_CHUNK_HEADER or glb[:4] != _GLB_MAGIC:
         raise ViewerError("the product GLB isn't a GLB 2.0 file, so no viewer is written")
     if int.from_bytes(glb[4:8], "little") != _GLB_VERSION:
@@ -72,6 +98,18 @@ def _check_glb(glb: bytes) -> None:
         raise ViewerError("the product GLB's JSON chunk isn't an object, so no viewer is written")
     _check_asset(document)
     _check_buffer(document, chunks)
+    return document
+
+
+def _check_scene(document: dict[str, object], scene: Sequence[SceneMark | GlbJointMark]) -> None:
+    """``ViewerError`` unless the GLB's marks show the occurrences and the joints ``scene`` names, and only those."""
+    problem = mark_problem(
+        document,
+        [each for each in scene if isinstance(each, SceneMark)],
+        [each for each in scene if isinstance(each, GlbJointMark)],
+    )
+    if problem is not None:
+        raise ViewerError(f"the scene GLB {problem}, so no viewer is written")
 
 
 def _check_asset(document: dict[str, object]) -> None:
@@ -137,46 +175,77 @@ def _check_buffer(document: dict[str, object], chunks: list[tuple[bytes, memoryv
         )
 
 
-def _parts() -> tuple[str, str, str, str]:
-    """The page's text around its three slots: before the GLB, between it and the steps, between them and the
-    script, and after the script."""
+def _parts() -> tuple[str, str, str, str, str]:
+    """The page's text around its four slots: before the GLB, between it and the steps, between them and the check
+    rows, between them and the script, and after the script."""
     head, _, rest = _asset("page.html").partition(_GLB_SLOT)
     middle, _, rest = rest.partition(_STEPS_SLOT)
+    between, _, rest = rest.partition(_CHECKS_SLOT)
     after, _, tail = rest.partition(_SCRIPT_SLOT)
-    return head, middle, after, tail
+    return head, middle, between, after, tail
 
 
-def _steps(steps: Sequence[ReportStep]) -> str:
-    """The steps as the page's JSON, with ``<`` escaped, which JSON reads back as the same character."""
-    if not steps:
+def _json(found: Sequence[object]) -> str:
+    """``found`` as the page's JSON, with ``<`` escaped, which JSON reads back as the same character; empty for none."""
+    if not found:
         return ""
-    found = [each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in steps]
     return json.dumps(found, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
 
 
-def viewer_size(glb: bytes, steps: Sequence[ReportStep] = ()) -> int:
-    """The size in bytes of the ``viewer/index.html`` that :func:`render_viewer` gives for ``glb`` and ``steps``,
-    worked out without rendering it: the page's text, the steps, the script, and the GLB in base64."""
-    text = "".join((*_parts(), _steps(steps), _asset("viewer.js")))
+def _steps(steps: Sequence[ReportStep]) -> str:
+    return _json([each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in steps])
+
+
+def _checks(analyses: Sequence[ReportAnalysisCase]) -> str:
+    """The check rows of each part as the report holds them: each load case's part, id, and the matched result of its
+    strength and stiffness checks, in the report's order. Its solve and its picture stay in the report."""
+    keep = {"part", "load_case", "strength", "stiffness"}
+    return _json(
+        [each.model_dump(mode="json", by_alias=True, exclude_none=True, include=keep) for each in analyses]
+    )
+
+
+def _page(glb: str, steps: str, checks: str) -> str:
+    head, middle, between, after, tail = _parts()
+    return head + glb + middle + steps + between + checks + after + _asset("viewer.js") + tail
+
+
+def viewer_size(
+    glb: bytes, steps: Sequence[ReportStep] = (), analyses: Sequence[ReportAnalysisCase] = ()
+) -> int:
+    """The size in bytes of the ``viewer/index.html`` that :func:`render_viewer` gives for ``glb``, ``steps`` and
+    ``analyses``, worked out without rendering it: the page's text, the steps, the check rows, the script, and the
+    GLB in base64."""
+    text = _page("", _steps(steps), _checks(analyses))
     return len(text.encode("utf-8")) + 4 * ((len(glb) + 2) // 3)
 
 
-def render_viewer(glb: bytes, steps: Sequence[ReportStep] = ()) -> str:
-    """The text of ``viewer/index.html`` for the product GLB ``glb`` and the build's assembly ``steps``.
-    ``ViewerError`` when ``glb`` isn't a whole GLB 2.0."""
-    _check_glb(glb)
-    head, middle, after, tail = _parts()
-    encoded = base64.b64encode(glb).decode("ascii")
-    return head + encoded + middle + _steps(steps) + after + _asset("viewer.js") + tail
+def render_viewer(
+    glb: bytes,
+    scene: Sequence[SceneMark | GlbJointMark],
+    steps: Sequence[ReportStep] = (),
+    analyses: Sequence[ReportAnalysisCase] = (),
+) -> str:
+    """The text of ``viewer/index.html`` for the GLB ``glb`` of the scene whose occurrences and joints are ``scene``,
+    the build's assembly ``steps`` and the ``analyses`` whose check rows it lists beside each part. ``ViewerError``
+    when ``glb`` isn't a whole GLB 2.0 or doesn't depict ``scene``."""
+    _check_scene(_check_glb(glb), scene)
+    return _page(base64.b64encode(glb).decode("ascii"), _steps(steps), _checks(analyses))
 
 
-def write_viewer(build_root: Path, glb: bytes, steps: Sequence[ReportStep] = ()) -> None:
-    """Write ``viewer/product.glb`` and ``viewer/index.html``, with the build's assembly ``steps``, under
-    ``build_root``. The GLB is checked and the page
+def write_viewer(
+    build_root: Path,
+    glb: bytes,
+    scene: Sequence[SceneMark | GlbJointMark],
+    steps: Sequence[ReportStep] = (),
+    analyses: Sequence[ReportAnalysisCase] = (),
+) -> None:
+    """Write ``viewer/product.glb`` and ``viewer/index.html`` of the scene whose occurrences and joints are
+    ``scene``, with the build's assembly ``steps`` and ``analyses``, under ``build_root``. The GLB is checked and the page
     rendered before anything is written, so a bad GLB leaves the tree, an earlier viewer included, as it was. Each
     file goes to a temporary name and is renamed over its target; the page's temporary file is complete before the
     GLB is replaced, so a failed write of the page leaves the GLB alone."""
-    page = render_viewer(glb, steps).encode("utf-8")
+    page = render_viewer(glb, scene, steps, analyses).encode("utf-8")
     (build_root / "viewer").mkdir(parents=True, exist_ok=True)
     write_atomic(
         build_root / INDEX_PATH, page, before_replace=lambda: write_atomic(build_root / GLB_PATH, glb)

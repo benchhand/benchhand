@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.1",
+      note: """
+        `flow/impact.schema.json` 0.2.1 changes the text of the descriptor `flowImpactTool` (bead `bhn-1frvd`). Its description now opens with `Unavailable:`, because `flow.impact` has no tool body and benchhand lists and runs no tool of that name. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `flow/impact.schema.json` moves from 0.1.0 to 0.2.0.
@@ -40,7 +46,7 @@ namespace Flow.Impact;
 const flowImpactTool: Tool.Descriptor.ToolDescriptor = #{
   name: "flow.impact",
   title: "Assess a change's impact",
-  description: "Compares the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
+  description: "Unavailable: no tool body exists yet, so benchhand lists and runs no tool of this name on any surface. The tool will compare the record with the sealed version since_version over spec 007's domain fingerprints. Gives the changed domains per subject, the subjects added and removed, the obligations and evidence made stale, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and, after freeze, the affected parts. Refuses a since_version that names no sealed version. Changes nothing.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -51,7 +57,7 @@ const flowImpactTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact */
 @summary("benchhand flow.impact arguments, provisional")
 @id("https://benchhand.dev/contracts/flow/impact.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("x-tool", flowImpactTool)
 @extension("x-tool-payload", Records.ChangeImpact.ChangeImpact)

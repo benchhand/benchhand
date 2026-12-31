@@ -391,6 +391,57 @@ def test_a_measured_value_without_its_quantity_value_or_unit_is_refused(field: s
     assert _refusals("process/check-result", result) == [("/measured", "required", field)]
 
 
+WALL = {"quantity": "wall_thickness", "value": 1.2, "unit": "mm"}
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        {"quantity": "wall_thickness", "comparison": "at_least", "value": 0.4, "unit": "mm"},
+        {"quantity": "wall_thickness", "comparison": "at_most", "value": 3, "unit": "mm"},
+        {"quantity": "wall_thickness", "comparison": "within", "lower": 0.4, "upper": 3, "unit": "mm"},
+    ],
+)
+def test_a_check_result_carries_a_typed_limit_beside_its_measured_value(limit: dict[str, Any]) -> None:
+    """design-v8.8 M6.1: a limit is at_least or at_most a value, or within a closed band, in a unit of the list."""
+    result = RESULT | {"measured": WALL, "limit": limit}
+
+    assert violations(CONTRACTS + "process/check-result.schema.json", result) == []
+    assert CheckResult.model_validate(result).model_dump(mode="json", exclude_none=True)["limit"] == limit
+
+
+AT_LEAST = {"quantity": "wall_thickness", "comparison": "at_least", "value": 0.4, "unit": "mm"}
+
+
+@pytest.mark.parametrize(
+    ("limit", "refusals"),
+    [
+        (
+            _without(AT_LEAST, "value") | {"comparison": "within", "value": 1},
+            [("/limit", "required", "lower"), ("/limit", "required", "upper"), ("/limit", "not", None)],
+        ),
+        (
+            _without(AT_LEAST, "value") | {"lower": 0.4, "upper": 3},
+            [("/limit", "required", "value"), ("/limit", "not", None)],
+        ),
+        (_without(AT_LEAST, "value") | {"comparison": "at_most"}, [("/limit", "required", "value")]),
+        (AT_LEAST | {"unit": "furlong"}, [("/limit/unit", "enum", None)]),
+        (AT_LEAST | {"comparison": "near"}, [("/limit/comparison", "enum", None)]),
+        (AT_LEAST | {"limit_mm": 0.4}, [("/limit", "additionalProperties", None)]),
+    ],
+)
+def test_a_limit_outside_its_shape_is_refused(
+    limit: dict[str, Any], refusals: list[tuple[str, str, str | None]]
+) -> None:
+    assert _refusals("process/check-result", RESULT | {"measured": WALL, "limit": limit}) == refusals
+
+
+def test_a_limit_without_the_measured_value_it_bounds_is_refused() -> None:
+    result = _without(RESULT, "measured") | {"limit": AT_LEAST}
+
+    assert _refusals("process/check-result", result) == [("", "dependentRequired", None)]
+
+
 OPERATION_SHAPES = (
     "ProjectOperation",
     "ProjectAcceptance",

@@ -29,7 +29,12 @@ from freecad_stand_in import TEST_MANIFEST, WAIT, assert_gone, make_stand_in
 from provider_conformance.cli import run_provider
 from wait_support import wait_until
 
-FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)  # the kit's own cases, with short host timers
+# The kit's own cases, with short cancel and exit timers. The shutdown timer stays the kit's default, the 5 s the
+# host gives a provider: the runner ends a job with SIGTERM, a 2 s grace (job_guard.GRACE_SECONDS) and then SIGKILL,
+# so a stop that hits the grace takes longer than the 2 s this once had, and a loaded CI shard's stall in the
+# job's stop or its scratch folder's removal did too (bhn-xiurn). The timer is a deadline: a run that passes
+# doesn't wait for it.
+FAST_TIMERS = Timers(cancel_grace=1.0, exit=2.0)
 
 
 @pytest.fixture

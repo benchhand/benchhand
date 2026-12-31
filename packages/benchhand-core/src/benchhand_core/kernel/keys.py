@@ -5,7 +5,7 @@
 """The part key and the assembly key, and when a stored build may stand in for one (spec 016, FR-020, FR-058,
 FR-059; research R4, R17).
 
-A key is the ``fingerprints.digest`` of every input the build or the assembly reads, and never of an output path:
+A key is the ``middleware.digest.sorted_json_sha256`` of every input the build or the assembly reads, and never of an output path:
 
 - **The part key** covers the request a part is built from, with its ``model.py`` path and its output paths left
   out (the part number, the product name, the model frame, the kernel, the manufacturing state and tolerance, the
@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -50,9 +50,9 @@ from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 
 from benchhand_core.freecad.lock import PLACEHOLDER_VERSION, UNPUBLISHED_SHA256
 from benchhand_core.kernel.header import TargetEnvironment, applied_lock
+from benchhand_core.middleware.digest import sorted_json_sha256
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.host import PinnedDistribution, Preflight
-from benchhand_core.record.evidence.fingerprints import digest
 
 REUSE_UNKEYED = "kernel.reuse_unkeyed"
 PART_RECORD = "part.yaml"
@@ -65,6 +65,11 @@ def primary_step_path(pn: str) -> str:
     """The path, relative to ``build/``, a part's record gives its primary STEP (``step`` in the protocol's
     ``outputs``). The optional ``manufactureStep`` is ``parts/<pn>.manufacture.step``."""
     return f"parts/{pn}.step"
+
+
+def primary_glb_path(pn: str) -> str:
+    """The path, relative to ``build/``, a part's record gives its GLB (``glb`` in the protocol's ``outputs``)."""
+    return f"parts/{pn}.glb"
 
 
 class EnvironmentKeys(Protocol):
@@ -85,6 +90,19 @@ class InputCheck(Protocol):
 
     def check_inputs(self) -> ProviderFailure | None:
         """None while every input discovery read holds the same bytes, else the refusal."""
+        ...
+
+
+@runtime_checkable
+class LockCheck(Protocol):
+    """The host's lock check, as ``ProviderHost.check_locks`` serves it: the refusal of the first lock of the
+    providers named that no longer holds the bytes its manifest's sha256 names, else None. An accessor that serves
+    it is asked before a part is looked up in the part cache, for each provider the part's key names, so a part
+    stored under a key resolved from a lock since changed or removed is neither reused nor stored again under it
+    (bead bhn-qmn20)."""
+
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        """None while the lock of each of ``names`` holds the bytes it named, else the refusal."""
         ...
 
 
@@ -194,6 +212,19 @@ def reuse_unkeyed(runtime: Runtime) -> Finding | None:
     )
 
 
+def lock_unkeyed(provider: str, failure: ProviderFailure) -> Finding:
+    """The finding a build reports once for ``provider`` when its lock no longer holds the bytes the key of its
+    stored results was resolved from (``LockCheck``): no part keyed by it is reused or stored under that key, and
+    each is built again."""
+    return Finding(
+        code=REUSE_UNKEYED,
+        severity=Severity.info,
+        subject=provider,
+        message=f"{provider}: {failure.message}, so nothing stored under its environment key is reused or stored, "
+        "and each of its parts is built again",
+    )
+
+
 def export_unkeyed(provider: str, pns: Sequence[str]) -> Finding:
     """The finding a build reports once for the print exporter ``provider`` when it exported the print files of
     ``pns`` in another environment than the key their key documents hold, or in one the host reported no key of:
@@ -251,7 +282,7 @@ def part_key(
     }
     if font_sha256 is not None:
         keyed["font_sha256"] = font_sha256
-    return digest(keyed)
+    return sorted_json_sha256(keyed)
 
 
 def assembly_key(
@@ -267,7 +298,9 @@ def assembly_key(
         key=lambda leaf: leaf["pn"],
     )
     trees_message = [tree.model_dump(mode="json", by_alias=True, exclude_none=True) for tree in trees]
-    return digest({"key": "assembly", "trees": trees_message, "geometry": leaves, "runtime": runtime.key})
+    return sorted_json_sha256(
+        {"key": "assembly", "trees": trees_message, "geometry": leaves, "runtime": runtime.key}
+    )
 
 
 def matches(stored: str | None, current: str | None) -> bool:

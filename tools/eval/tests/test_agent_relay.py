@@ -33,7 +33,11 @@ LAMP_FDM = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "lamp-fd
 
 
 def _relay(
-    tmp_path: Path, server: list[str], requests: list[dict[str, Any]], project: Path | None = None
+    tmp_path: Path,
+    server: list[str],
+    requests: list[dict[str, Any]],
+    project: Path | None = None,
+    flags: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     paths = RunPaths(tmp_path / "run")
     paths.make()
@@ -44,7 +48,8 @@ def _relay(
     env_file = paths.root / "server-env.json"
     env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
     argv = [sys.executable, "-m", "release_eval.agent_relay", "--log", str(paths.log), "--project"]
-    argv += [str(paths.project), "--raw", str(paths.raw), "--server-env", str(env_file), "--", *server]
+    argv += [str(paths.project), "--raw", str(paths.raw), "--server-env", str(env_file), *(flags or [])]
+    argv += ["--", *server]
     relay_env = {**harness_environ(tmp_path), "PYTHONPATH": str(RELEASE_EVAL_PARENT)}
     lines = b"".join(json.dumps(request).encode() + b"\n" for request in requests)
     done = subprocess.run(argv, input=lines, capture_output=True, env=relay_env, timeout=60, check=True)
@@ -91,6 +96,36 @@ def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp
     assert waiting_gate(log[:3]) == (True, "variant")
 
 
+def test_the_relay_logs_only_the_named_request_fields_as_booleans_and_stamps_each_entry_with_its_run(
+    tmp_path: Path,
+) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+    request = _call(1, "wait")
+    request["params"]["arguments"] |= {"init": True, "adopt_repository": "true", "folder": "/secret/sk-text"}
+    flags = ["--run", "r-1", "--request-field", "init", "--request-field", "adopt_repository"]
+
+    log = _relay(tmp_path, server, [request], flags=flags)
+
+    (call,) = (entry for entry in log if entry["kind"] == "call")
+    assert call["request"] == {"adopt_repository": False, "init": True}  # a string "true" is no boolean true
+    assert "/secret/sk-text" not in json.dumps(log)
+    assert {entry["run"] for entry in log} == {"r-1"}
+
+
+def test_the_relay_logs_the_exit_status_of_its_server(tmp_path: Path) -> None:
+    server = [sys.executable, "-c", "import sys; sys.stdin.read(); sys.exit(7)"]
+
+    log = _relay(tmp_path, server, [])
+
+    (end,) = (entry for entry in log if entry["kind"] == "relay_end")
+    assert end["exit"] == 7
+
+
 def test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr(tmp_path: Path) -> None:
     server = [
         sys.executable,
@@ -133,6 +168,7 @@ def test_a_json_rpc_error_or_a_missing_reply_is_an_error_call_with_no_envelope()
         "tool": "flow.guide",
         "status": "error",
         "envelope": None,
+        "request": {},
     }
     assert call_entry(request, None)["status"] == "error"
 
@@ -183,7 +219,7 @@ def test_claude_s_stream_gives_the_session_the_turns_the_listed_tools_and_its_ow
     assert listed_tools(turn) == (("mcp__benchhand__flow_guide",), True)
 
 
-def test_codex_s_stream_counts_turns_and_names_its_shell_and_patch_items() -> None:
+def test_codex_s_stream_counts_turns_and_names_its_shell_but_not_its_editor_s_patch_items() -> None:
     stream = _stream(
         {"type": "thread.started", "thread_id": "t-1"},
         {
@@ -198,7 +234,7 @@ def test_codex_s_stream_counts_turns_and_names_its_shell_and_patch_items() -> No
 
     turn = PROFILES["codex"].parse(stream)
 
-    assert (turn.session, turn.turns, turn.own_tools) == ("t-1", 1, ("shell", "apply_patch"))
+    assert (turn.session, turn.turns, turn.own_tools) == ("t-1", 1, ("shell",))
     assert listed_tools(turn) == (("flow.guide", "flow.impact"), False)
 
 

@@ -11,9 +11,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
-    "access.reach_unknown": "an assembly step names a tool in tool_access, whose reach past the parts in place no check establishes",
     "assembly.depth": "a subassembly nests more than three levels below the top assembly, by parent or by an occurrence that places it",
     "assembly.input_invalid": "the assembly isn't readable or breaks its contract, so its structure isn't linted",
+    "assembly.occurrence_id_implicit": "an occurrence's id is its own part number in lower case, which is the id of that part's implicit occurrence, so the build refuses it",
     "assembly.reference_unknown": "an assembly entry names a part or a subassembly that the project doesn't hold",
     "assembly.split_suggested": "an assembly file holds more than 40 occurrences",
     "exploration.carry_missing": "a carried concept isn't in the next numbered round, by its id or in a concept's from",
@@ -36,6 +36,7 @@ CODES: Mapping[str, str] = {
     "exploration.sketch_too_large": "a concept's sketch is past the 2 MiB limit of one sketch",
     "exploration.sketch_type": "a concept's sketch isn't a PNG, JPEG or WebP image by its bytes",
     "interface.end_unknown": "an interface end names no part of the project and no occurrence of one",
+    "interface.limits_unordered": "a side of a fit in interfaces.toml states a lower deviation past its upper, so its limits are no interval and the file is refused",
     "joint.mount_not_fixed": "a joint that isn't fixed declares a mount",
     "joint.mount_point_missing": "a joint's mount names no point",
     "operation.fields": "an assembly step breaks its kind's field rules: a field it needs is missing, one it can't carry is there, or a value has the wrong shape",

@@ -1,6 +1,7 @@
 [[stages]]
 id = "specify"
 title = "Specify"
+phase = "brief"
 guides = { lead = "guides/specify.md" }
 outputs = ["requirements.toml", "interfaces.toml"]
 

@@ -4,7 +4,7 @@
 
 """``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
 a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
-placeholders of the owners that aren't installed yet. The FreeCAD check is spec 28's, in ``freecad_check``. The
+viewer bundle. Design-v8.7 §13 drops the Chromium check: no provider of this release renders in Chromium. The FreeCAD check is spec 28's, in ``freecad_check``. The
 check and report shapes are the generated ``env/doctor`` models (ADR-0017).
 
 Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -27,10 +26,9 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
+from benchhand_core.project import system_git
 from benchhand_core.providers.environments.builder import GET_UV
-from benchhand_core.record import documents, store
-from benchhand_core.record.errors import RecordError
-from benchhand_core.storage import system_git
+from benchhand_core.storage.inside import read_regular
 
 from .probe import (
     DEFAULT_PROBE_LIMITS,
@@ -255,7 +253,7 @@ _GIT_BROKEN_FIX = "Reinstall git, then run benchhand doctor again."
 _GIT_LIMIT_FIX = "Check that git --version ends on its own, then run benchhand doctor again."
 type GitRunner = Callable[..., bytes]
 """How the git check runs git: `run_system_git`, or a test's stand-in. The module is imported whole, because
-`storage.system_git` imports `env.probe`, which loads this package."""
+`project.system_git` imports `env.probe`, which loads this package."""
 
 
 class GitCheck:
@@ -354,13 +352,21 @@ def _is_missing(error: system_git.SystemGitError) -> bool:
 # --- config --------------------------------------------------------------------------------------------------
 
 
+_NO_CONFIG_FILE = "No benchhand.toml file was read, which is valid."
+
+
 class ConfigCheck:
     """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``)
     and, with ``limits``, the resolver's (``ResolvedLimits.findings``): none is a pass, and otherwise the check
     carries them, failed when one is an error (FR-063, FR-073). ``limits`` also gives one fact per limit whose
     value isn't its default, named by the limit, with the value and its source: ``user``, ``project`` or ``cli``,
     and the file for the first two, shown as a finding shows it (FR-065, FR-076). A project value above the user's
-    is a plain override, never a warning (FR-074; ADR-0026)."""
+    is a plain override, never a warning (FR-074; ADR-0026).
+
+    ``files_read`` is how many configuration files the loader read, a project bound after the start included. A run
+    that read none has no ``benchhand.toml`` to check: having none is valid, so the check passes and says only that
+    no file was read, rather than pass as if it had read one (bead bhn-prt1e). It doesn't say the settings are
+    defaults, since a ``--limit`` or a bound project's file may set one. ``None`` leaves that unsaid."""
 
     id = "config"
     title = "benchhand.toml"
@@ -368,7 +374,14 @@ class ConfigCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, findings: Iterable[Finding], limits: ResolvedLimits | None = None) -> None:
+    def __init__(
+        self,
+        findings: Iterable[Finding],
+        limits: ResolvedLimits | None = None,
+        *,
+        files_read: int | None = None,
+    ) -> None:
+        self._files_read = files_read
         resolved = limits.findings if limits is not None else ()
         self._findings = tuple(finding.model_copy(deep=True) for finding in (*findings, *resolved))
         self._limit_facts = _limit_facts(limits) if limits is not None else []
@@ -383,7 +396,9 @@ class ConfigCheck:
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if not self._findings:
-            return [DoctorCheck(**identity, status=CheckStatus.pass_, facts=list(self._limit_facts) or None)]
+            reason = _NO_CONFIG_FILE if self._files_read == 0 else None
+            facts = list(self._limit_facts) or None
+            return [DoctorCheck(**identity, status=CheckStatus.pass_, reason=reason, facts=facts)]
         check = check_from_findings(self._findings, **identity)
         facts = [*(check.facts or []), *self._limit_facts]
         return [check.model_copy(update={"facts": facts})]
@@ -405,40 +420,15 @@ def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
 
 # --- fea.solver ----------------------------------------------------------------------------------------------
 
-_FEA_OFF = "The project's profile doesn't enable FEA."
-_FEA_NO_PROFILE = "The project's product.yaml has no profile, so no profile enables FEA."
 _FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
 _FEA_V8 = "The project's files have no FEA setting yet, so no profile enables FEA."
-_SOLVER_MISSING = (
-    "No check has asked gmsh and CalculiX to mesh or solve yet. FEA needs both: gmsh 4.15.0 or 5.0.0 and ccx 2.23 "
-    "or 2.24 on PATH, or the ones a managed FreeCAD 1.1.4 install (about 1 GB) carries. Those bundled tools have run "
-    "on Linux aarch64 only, and not yet on Linux x86-64 or macOS arm64."
-)
-_SOLVER_FIX = "Put gmsh 4.15.0 or 5.0.0 and ccx 2.23 or 2.24 on PATH."
-_RECORD_MESSAGES = {
-    "record.missing": "The project has no product.yaml.",
-    "record.unreadable": "product.yaml can't be read as YAML.",
-    "record.too_large": "product.yaml is past a record size limit.",
-    "record.version_unsupported": "product.yaml's record_version isn't the one this release reads.",
-    "record.schema": "product.yaml breaks its contract at the pointer shown.",
-}
-_RECORD_MESSAGE = "product.yaml can't be read as its contract."
-"""The doctor's own message for a record finding: the record service's message can quote the file, such as
-its ``record_version`` value or a parser's text (FR-065), so only the finding's code and location are kept."""
-
-
-def _value_free(finding: Finding) -> Finding:
-    return finding.model_copy(update={"message": _RECORD_MESSAGES.get(finding.code, _RECORD_MESSAGE)})
 
 
 class FeaSolverCheck:
-    """``fea.solver`` (owner ``solver-provider``): passive. It reads ``flow.profile.fea.enabled`` from the
-    project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project, no profile
-    or FEA off, and on a v8 project, one with no ``design/`` folder, whose files hold no FEA setting until the solver
-    beads (design-v8.7 §6; bead bhn-yxm1r.7); ``fail`` with the record's finding codes and locations, under the doctor's own messages, when
-    ``product.yaml`` can't be read as its contract; otherwise ``unknown`` until the solver provider lands
-    (bhn-he29). The contract's default, FEA on, holds for ``fea.enabled`` inside a profile, not for a product
-    with no profile."""
+    """``fea.solver`` (owner ``solver-provider``): passive, and it reads nothing. ``skip`` with no project, and on a
+    project, whose files hold no FEA setting until the solver beads (design-v8.7 §6; bead bhn-yxm1r.7). The old
+    layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with that layout (M5.7 slice (f2)): a
+    folder that holds it is refused before any check runs."""
 
     id = "fea.solver"
     title = "FEA solver"
@@ -446,80 +436,67 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(
-        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
-    ) -> None:
+    def __init__(self, project_root: Path | None) -> None:
         self._root = project_root
-        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
-        if self._root is None:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
-        if not (self._root / documents.DESIGN).is_dir():
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_V8)]
-        try:
-            data = store.read_bytes(self._root, documents.PRODUCT.path)
-            if self._on_read is not None:
-                self._on_read(documents.PRODUCT.path, data)
-            product = store.document_from_text(
-                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
-            )
-        except RecordError as error:
-            return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
-        profile = product.flow.profile
-        if profile is None:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROFILE)]
-        if not profile.fea.enabled:
-            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_OFF)]
-        return [DoctorCheck(**identity, status=CheckStatus.unknown, reason=_SOLVER_MISSING, fix=_SOLVER_FIX)]
+        reason = _FEA_NO_PROJECT if self._root is None else _FEA_V8
+        return [DoctorCheck(**identity, status=CheckStatus.skip, reason=reason)]
 
 
-# --- placeholders --------------------------------------------------------------------------------------------
+# --- the viewer ------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class OwnerMissingCheck:
-    """A check whose owner isn't installed yet: ``unknown`` with that reason and a fix (FR-030). Its owner's
-    spec swaps it for the real check."""
+VIEWER_FIX = (
+    "Reinstall benchhand, whose package ships the viewer: uv tool install --reinstall benchhand, or the install "
+    "command you used."
+)
+"""The fix of a viewer whose bundle the package lacks: a damaged or partial install."""
 
-    id: str
-    title: str
-    owner: str
-    required: bool
-    reason: str
-    fix: str
+
+class ViewerCheck:
+    """``viewer.threejs`` (optional; owner ``viewer``): the viewer page of a build holds three.js inline, from the
+    ``viewer.js`` bundle that ships in ``benchhand_core.viewer`` (design-v8.7 §10), so the check passes when the
+    package holds that file as a regular, non-empty UTF-8 file, and warns, with a reinstall as its fix, when it
+    doesn't: an absent, special, oversized, empty or undecodable file all fail the page the viewer writes. It reads the
+    file once, capped, and runs nothing. ``bundle`` is the file to look for, the package's own by default. It replaces the
+    placeholder whose fix named an upgrade, which no release could give (bhn-ph5oq, F9)."""
+
+    id = "viewer.threejs"
+    title = "Viewer three.js bundle"
+    owner = "viewer"
+    required = False
     probe: Probe | None = None
 
+    def __init__(self, bundle: Path | None = None) -> None:
+        self._bundle = bundle
+
     def run(self) -> Sequence[DoctorCheck]:
-        return [
-            DoctorCheck(
-                id=self.id,
-                title=self.title,
-                owner=self.owner,
-                required=self.required,
-                status=CheckStatus.unknown,
-                reason=self.reason,
-                fix=self.fix,
-            )
-        ]
+        identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
+        if _usable_bundle(self._bundle if self._bundle is not None else _viewer_bundle()):
+            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
+        reason = "The package has no usable viewer bundle, so a build's viewer page can't be written."
+        return [DoctorCheck(**identity, status=CheckStatus.warn, reason=reason, fix=VIEWER_FIX)]
 
 
-def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -> OwnerMissingCheck:  # noqa: A002
-    return OwnerMissingCheck(
-        id=id,
-        title=title,
-        owner=owner,
-        required=required,
-        reason=f"The {what} isn't installed.",
-        fix=f"Upgrade benchhand to a version with the {what}.",
-    )
+def _viewer_bundle() -> Path:
+    from benchhand_core import viewer  # noqa: PLC0415 - the viewer package is read only when the check runs
+
+    return Path(viewer.__file__).parent / "viewer.js"
 
 
-CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
-"""The render provider's check, until its provider reports Chromium."""
-VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
-"""Spec 39, Phase 5; not required."""
+_VIEWER_BUNDLE_CAP = 16 * 1024 * 1024
+"""The most bytes the check reads of ``viewer.js``: the shipped bundle is well under 1 MiB."""
+
+
+def _usable_bundle(path: Path) -> bool:
+    """Whether ``path`` is a regular file of non-empty UTF-8 text, as the viewer page reads it."""
+    try:
+        data = read_regular(path, _VIEWER_BUNDLE_CAP)
+        return bool(data.decode("utf-8").strip())
+    except (OSError, ValueError):
+        return False
 
 
 def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only and named
@@ -531,22 +508,18 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     providers: Sequence[CheckSource] = (),
     hosts: CheckSource | None = None,
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
-    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
     (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
     ``--allow-unsupported`` flag and the call's report. ``hosts`` is the check of the agent hosts ``benchhand install`` registered (``harness.check.HostsCheck``), or
-    None for none.
-    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
-    caller can report them to the call's provenance (FR-058)."""
+    None for none."""
     return (
         UvCheck(environ, budget=budget),
         GitCheck(environ, budget=budget),
         config,
         *providers,
-        CHROMIUM_PLACEHOLDER,
-        VIEWER_PLACEHOLDER,
+        ViewerCheck(),
         freecad,
-        FeaSolverCheck(project_root, on_read),
+        FeaSolverCheck(project_root),
         *(() if hosts is None else (hosts,)),
     )

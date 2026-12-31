@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The staged build writer of ``model.build`` (spec 016 FR-014, FR-019, FR-055, FR-069, FR-071; research R3;
-security review S4).
+"""The request outputs and part records of ``model.build`` (spec 016 FR-014, FR-019, FR-055, FR-069, FR-071;
+research R3; security review S4).
 
 Before a kernel request is dispatched, the host makes every output destination under a fresh request root,
-``outDir`` (``new_request_root``, ``part_outputs``, ``model_outputs``, ``prepare_destinations``). A destination
+``outDir`` (``new_request_root``, ``prepare_destinations``). A destination
 outside the root, or one that two outputs share, is refused with ``kernel.destination_refused`` before any
 provider writes. Two destinations whose names differ only in case, such as those of the subassembly ``lmp-0001``
 and the part ``LMP-0001``, are one file on a case-insensitive volume, so they are refused with
@@ -21,57 +21,34 @@ file or 4 GiB for the request with ``kernel.reply_too_large`` before it copies a
 part or model and by role, to exactly one verified artifact; a missing, swapped, duplicated or unexpected one is
 refused with ``kernel.artifact_unmatched``. Only that verified copy is staged, never the provider's path.
 
-``stage_build`` writes nothing until the last child has finished and every record has been read. It then writes the
-copies and one ``PartBuildRecord`` per part through spec 003's ``BuildWriter``, and ``build.json`` last, listing
-each part's outputs. A copy past 1 GiB is refused again; the 4 GiB cap is per request, so the requests of a build
-may pass it together. The staged layout is ``parts/<pn>.step``, ``.glb``, ``.manufacture.step`` and
-``.build.json``, and ``models/<model>/<file>``. A failure, a full disk included, removes the staging folder this
-build made, so a failed build leaves nothing and no ``build.json``; a folder that already holds ``build.json`` is
-left alone, because that is the publication point (FR-071). No provider writes into the record, staging or
-``.benchhand/sealed/`` (FR-055): this module is the only writer of a staged build.
-
-The host fills in each record's ``part_key``. It reads the record as strict JSON that the published
-``record/part-build`` schema accepts before the model reads it, so a boolean in a number's place or an explicit null
-is refused, not coerced or dropped. It checks that the record names the staged outputs it was given, each
-with its sha256, and refuses one that doesn't, or whose report passes its byte bound. The record is written as
-canonical JSON (RFC 8785), so the same inputs give the same record bytes whatever the worker count and whether the
-part was built or reused (FR-019). ``build.json`` keeps its job id and completion time, which differ between jobs,
-so its digest is not compared; its ``inputs`` and ``outputs`` maps are.
-
-Not here: the check for an accepted cancel under the project lock just before ``build.json`` is written
-(FR-071), which belongs to the coordinator that calls ``stage_build``."""
+``parsed_part_record`` reads a part's record as strict JSON that the published ``record/part-build`` schema accepts
+before the model reads it, so a boolean in a number's place or an explicit null is refused, not coerced or dropped.
+No provider writes into the project (FR-055). The old layout's staged build writer, ``stage_build``, went with that
+layout (M5.7 slice (f2)): a v8 build is the job directory ``kernel.build_job`` writes."""
 
 from __future__ import annotations
 
 import os
-import shutil
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
-from datetime import datetime
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from pydantic import ValidationError
 
-from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.kernel_reply import KERNEL_REPLY_TOO_LARGE, MAX_FILE_BYTES
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.staging import BuildWriter
+from benchhand_core.providers.kernel_reply import MAX_FILE_BYTES
 
 KERNEL_DESTINATION_REFUSED = "kernel.destination_refused"
 KERNEL_ARTIFACT_UNMATCHED = "kernel.artifact_unmatched"
 KERNEL_OUTPUT_ALIAS = "kernel.output_alias"
 KERNEL_RECORD_REFUSED = "kernel.record_refused"
 
-REPORT_MAX_BYTES: Final = 102_400
-"""The most bytes of a record's ``report``, as canonical JSON (``PartBuildRecord``, ``x-max-bytes``)."""
 RECORD_SCHEMA: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
 _RECORD_BOUNDS: Final = ArgumentBounds(max_bytes=MAX_FILE_BYTES, max_depth=64)
 """A record is read as strict JSON within the kernel's bound of one file and 64 levels deep."""
@@ -84,12 +61,6 @@ _PART_FILES: Final = {
     GLB: "part.glb",
     MANUFACTURE_STEP: "manufacture.step",
     PART_BUILD: "build.json",
-}
-_PART_STAGED: Final = {
-    STEP: ".step",
-    GLB: ".glb",
-    MANUFACTURE_STEP: ".manufacture.step",
-    PART_BUILD: ".build.json",
 }
 _MODEL_FILES: Final = {
     PRODUCT_STEP: "product.step",
@@ -133,51 +104,12 @@ class BuiltPart:
     rev: str | None = None
 
 
-@dataclass(frozen=True)
-class BuiltModel:
-    """An exported model ready to stage: its verified product and scene files by role."""
-
-    model: str
-    artifacts: Mapping[str, VerifiedArtifact]
-
-
-@dataclass(frozen=True)
-class BuildContents:
-    """Everything a build stages: its parts, its models, and the sha256 of each record file it read, by its path
-    relative to the record root."""
-
-    parts: Sequence[BuiltPart]
-    models: Sequence[BuiltModel]
-    inputs: Mapping[str, str]
-
-
-@dataclass(frozen=True)
-class _Staged:
-    """What one part or model adds to the build: each file by its path below ``build/``, and the part's row."""
-
-    files: dict[str, bytes] = field(default_factory=dict)
-    row: VersionPart | None = None
-
-
 # --------------------------------------------------------------------------- before dispatch
 
 
 def new_request_root(parent: Path) -> str:
     """A new, empty request root below ``parent``, which exists. Only the host's user can enter it."""
     return tempfile.mkdtemp(prefix="kernel-", dir=parent)
-
-
-def part_outputs(out_dir: str, pn: str, *, manufacture: bool = False) -> tuple[ExpectedOutput, ...]:
-    """The files a ``parts`` request asks for one part, each under ``<out_dir>/parts/<pn>/``."""
-    roles = [STEP, GLB, PART_BUILD] + ([MANUFACTURE_STEP] if manufacture else [])
-    return tuple(ExpectedOutput(pn, role, f"{out_dir}/parts/{pn}/{_PART_FILES[role]}") for role in roles)
-
-
-def model_outputs(out_dir: str, model: str) -> tuple[ExpectedOutput, ...]:
-    """The four files an ``assemble`` request asks for one model, each under ``<out_dir>/models/<model>/``."""
-    return tuple(
-        ExpectedOutput(model, role, f"{out_dir}/models/{model}/{name}") for role, name in _MODEL_FILES.items()
-    )
 
 
 def _beneath(out_dir: str, path: str) -> list[str]:
@@ -255,24 +187,7 @@ def match_outputs(
     return matched
 
 
-# --------------------------------------------------------------------------- the staged build
-
-
-def _part_paths(pn: str, roles: Iterable[str]) -> dict[str, str]:
-    return {role: f"parts/{pn}{_PART_STAGED[role]}" for role in roles}
-
-
-def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
-    """The paths, relative to ``build/``, of the files a staged build holds for part ``pn`` (``_stage_part``): its
-    STEP, GLB and record, and its manufacturing STEP when ``manufacture``, a part built in a manufacturing state."""
-    roles = [STEP, GLB, PART_BUILD] + ([MANUFACTURE_STEP] if manufacture else [])
-    return tuple(_part_paths(pn, roles).values())
-
-
-def _parsed_record(part: BuiltPart) -> PartBuildRecord:
-    """The part's record, once its bytes are strict JSON that the published ``record/part-build`` schema accepts,
-    read with no coercion (:func:`parsed_part_record`)."""
-    return parsed_part_record(part.pn, part.artifacts[PART_BUILD].data)
+# --------------------------------------------------------------------------- a part's record
 
 
 def parsed_part_record(pn: str, raw: bytes) -> PartBuildRecord:
@@ -291,101 +206,3 @@ def parsed_part_record(pn: str, raw: bytes) -> PartBuildRecord:
         return PartBuildRecord.model_validate_json(raw, strict=True)
     except ValidationError as error:
         raise refused from error
-
-
-def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
-    """The part's record as canonical JSON, with the host's part key, once it is checked to name the staged
-    outputs."""
-    record = _parsed_record(part)
-    if record.pn != part.pn:
-        raise KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {part.pn} names the part {record.pn}")
-    listed = {output.path: output.sha256 for output in record.outputs}
-    staged = {paths[role]: part.artifacts[role].sha256 for role in paths if role != PART_BUILD}
-    if listed != staged or len(listed) != len(record.outputs):
-        raise KernelStagingError(
-            KERNEL_RECORD_REFUSED, f"the record of {part.pn} doesn't list the staged outputs"
-        )
-    document = record.model_copy(update={"part_key": part.part_key}).model_dump(
-        mode="json", exclude_none=True
-    )
-    report: Any = document.get("report", {})
-    if len(canonical_json(report)) > REPORT_MAX_BYTES:
-        raise KernelStagingError(
-            KERNEL_RECORD_REFUSED, f"the report of {part.pn} is over {REPORT_MAX_BYTES} bytes"
-        )
-    return canonical_json(document)
-
-
-def _stage_part(part: BuiltPart) -> _Staged:
-    roles = [role for role in _PART_STAGED if role in part.artifacts]
-    if {STEP, GLB, PART_BUILD} - set(roles) or set(part.artifacts) - set(_PART_STAGED):
-        raise KernelStagingError(
-            KERNEL_ARTIFACT_UNMATCHED, f"the artifacts of {part.pn} are not its step, glb and record"
-        )
-    paths = _part_paths(part.pn, roles)
-    files = {paths[role]: part.artifacts[role].data for role in roles if role != PART_BUILD}
-    files[paths[PART_BUILD]] = _record(part, paths)
-    return _Staged(files, VersionPart(source_sha256=part.source_sha256, rev=part.rev, outputs=sorted(files)))
-
-
-def _stage_model(model: BuiltModel) -> _Staged:
-    if set(model.artifacts) != set(_MODEL_FILES):
-        raise KernelStagingError(
-            KERNEL_ARTIFACT_UNMATCHED, f"the artifacts of {model.model} are not its product and scene files"
-        )
-    return _Staged(
-        {f"models/{model.model}/{_MODEL_FILES[role]}": model.artifacts[role].data for role in _MODEL_FILES}
-    )
-
-
-def _refuse_duplicates(names: Iterable[str], what: str) -> None:
-    """Refuse a name built twice, and two names that differ only in case, whose files would share a folder or a
-    name on a case-insensitive volume."""
-    seen: dict[str, str] = {}
-    for name in names:
-        _claim(seen, name, KERNEL_ARTIFACT_UNMATCHED, f"{what} {name} is built twice")
-
-
-def _refuse_oversized_copies(parts: Sequence[BuiltPart], models: Sequence[BuiltModel]) -> None:
-    """Refuse a copy past 1 GiB (FR-069). The 4 GiB cap is per request, and the host's verification held each reply
-    to it; the requests of one build may pass it together."""
-    artifacts = [a for part in parts for a in part.artifacts.values()]
-    artifacts += [a for model in models for a in model.artifacts.values()]
-    for artifact in artifacts:
-        if artifact.size > MAX_FILE_BYTES:
-            raise KernelStagingError(
-                KERNEL_REPLY_TOO_LARGE, f"{artifact.name} has {artifact.size} bytes, over 1 GiB"
-            )
-
-
-def _remove_unpublished(writer: BuildWriter) -> None:
-    """Remove the staging folder this build made, unless it holds ``build.json``: that file is the publication."""
-    if not os.path.lexists(writer.layout.staged_build_manifest(writer.job_id)):
-        shutil.rmtree(writer.folder, ignore_errors=True)
-
-
-def stage_build(
-    layout: ProjectLayout, job_id: str, contents: BuildContents, *, completed_at: datetime | None = None
-) -> str:
-    """Stage the build of job ``job_id``: each part's verified copies and record, each model's files, then
-    ``build.json`` last. Returns the build digest.
-
-    Everything is read and checked before the staging folder is made, and a failure after that removes it, so a
-    failed build leaves no folder. Raises ``KernelStagingError`` for a refusal, and spec 003's ``StagingError``
-    (``storage.disk_full`` for a full disk) or ``OSError`` for a write that failed."""
-    parts, models = contents.parts, contents.models
-    _refuse_duplicates((part.pn for part in parts), "the part")
-    _refuse_duplicates((model.model for model in models), "the model")
-    _refuse_oversized_copies(parts, models)
-    staged_parts = {part.pn: _stage_part(part) for part in sorted(parts, key=lambda part: part.pn)}
-    staged_models = [_stage_model(model) for model in sorted(models, key=lambda model: model.model)]
-    writer = BuildWriter.start(layout, job_id)
-    try:
-        for staged in (*staged_parts.values(), *staged_models):
-            for relative, data in staged.files.items():
-                writer.write_output(relative, data)
-        rows = {pn: staged.row for pn, staged in staged_parts.items() if staged.row is not None}
-        return writer.complete(contents.inputs, rows, completed_at=completed_at)
-    except BaseException:
-        _remove_unpublished(writer)
-        raise

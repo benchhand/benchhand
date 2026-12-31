@@ -36,7 +36,9 @@ opens of one folder that start before it has an id or a repository settle on one
    worktree goes on without asking, and another worktree or clone asks once for itself.
 4. **Under the store lock** (:func:`~benchhand_core.storage.lock.hold_store_lock`): the worktree id, written on the
    first open, then ``<W>/location``, checked again for ``project.moved``. Only then does ``init`` write
-   ``benchhand.toml``, and the first open create the location.
+   ``benchhand.toml``, then ``flow.toml`` with the shipped check lists when the folder holds none, a retried init of
+   a project a kill left with no ``flow.toml`` included (design-v8.7 §2; beads bhn-uapln, bhn-xyvgk), and the first
+   open create the location.
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
@@ -96,12 +98,14 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
+from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
 from benchhand_core.project.build_queue import build_queue
 from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
+from benchhand_core.project.load import FLOW_FILE
 from benchhand_core.project.onepath import (
     OnePathWrite,
     pending_paths,
@@ -117,8 +121,9 @@ from benchhand_core.project.read import read_bytes, read_text
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
+from benchhand_core.project.tombstones import settle_tombstones
 from benchhand_core.project.ulid import is_project_id
-from benchhand_core.release.pending import interrupted_releases
+from benchhand_core.release.pending import settle_releases
 from benchhand_core.storage.lock import (
     StorageBusyError,
     hold_existing_store_lock,
@@ -146,6 +151,7 @@ __all__ = [
     "SettingsWritten",
     "handle_site",
     "inspect_project",
+    "old_layout_finding",
     "open_project",
     "recheck_handle",
     "recheck_site",
@@ -244,6 +250,14 @@ def _finding(code: str, message: str, *, path: str | None = None, subject: str =
     if path is None:
         return Finding(code=code, severity=Severity.error, message=message, subject=subject)
     return Finding(code=code, severity=Severity.error, message=message, path=path, subject=subject)
+
+
+def old_layout_finding(folder: Path) -> Finding | None:
+    """The opener's ``project.old_layout`` refusal of ``folder``, with its fix, when it holds the prototype's
+    layout (``OLD_LAYOUT_MARKERS``), else None. Every one-shot command gives it as ``benchhand mcp``'s open does
+    (design-v8.7 §1; M5.7 slice (f2)). It reads nothing but the markers' names."""
+    refused = _old_layout(folder)
+    return None if refused is None else refused.finding
 
 
 def _old_layout(folder: Path) -> Refused | None:
@@ -857,6 +871,8 @@ def _open_locked(
     if isinstance(edited, Finding):
         return Refused(edited)
     edit_findings, settings_write = edited
+    if asked.init and where.recorded is None:
+        edit_findings = (*edit_findings, *_write_flow_lists(examined.folder))
     with _pinned_folder(examined.folder) as pinned:
         changed = _site_changed(store, state, examined, asked, where)
         if changed is not None and _publishes(where):
@@ -864,8 +880,9 @@ def _open_locked(
         if changed is None:
             _remove_stale_jobs(examined.folder, pinned)
     _record_location(store, state, examined.project_path, where)
+    deleted = settle_tombstones(store, project_id)
     queued = build_queue(store.repo, project_id, examined.project_path)
-    releases = interrupted_releases(store.repo, project_id, examined.project_path)
+    releases = settle_releases(store, project_id, examined.project_path)
     return Opened(
         examined.folder,
         project_id,
@@ -879,6 +896,7 @@ def _open_locked(
             *(() if pending is None else (pending,)),
             *recovered,
             *edit_findings,
+            *deleted,
             *releases,
         ),
         queued=tuple(queued),
@@ -1110,6 +1128,34 @@ def _write_settings(
     if not written.written:
         return written.findings[0]
     return written.findings, SettingsWrite(start, sha256_of(goal))
+
+
+def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
+    """An init's ``flow.toml``: the shipped check lists of each milestone (``flow/data/lists.toml``; design-v8.7
+    §2, Checks per milestone, and §22, "``flow.toml``'s shipped ``[build]`` list"), created by a one-path write when
+    the folder holds no ``flow.toml``, so a new project's first build expects ``outputs_present`` and can be
+    attached (bead bhn-uapln). An init that finds the project's id already there writes it too, since a kill between
+    the two writes leaves an id and no ``flow.toml`` (bead bhn-xyvgk); the caller calls this only for a worktree
+    whose ``<W>/location`` records no folder yet, so an established project whose ``flow.toml`` was deleted opens
+    as it is (bead bhn-lc7fv). A file already there, the user's own included, is left as it is. A write refused
+    because a file appeared meanwhile is a warning, since the open already wrote the project's id: the file there
+    stays, and the warning names the lists to add."""
+    if os.path.lexists(folder / FLOW_FILE):
+        return ()
+    lists = shipped_lists()
+    written = write_one_path(folder, OnePathWrite(FLOW_FILE, None, lists, limit=len(lists)))
+    if written.written:
+        return written.findings
+    return tuple(
+        each.model_copy(
+            update={
+                "severity": Severity.warning,
+                "message": f"{each.message}; flow.toml wasn't written, and a build is attached only once "
+                'its [release] checks name "outputs_present"',
+            }
+        )
+        for each in written.findings
+    )
 
 
 def inspect_project(folder: Path) -> Opened | Refused:

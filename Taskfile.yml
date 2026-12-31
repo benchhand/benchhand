@@ -48,7 +48,7 @@ vars:
   # The directories `package:contents` builds. The root is the uv workspace (packages/*, providers/kernel and
   # providers/freecad); the other three are the uv projects of their own that the release builds from their folders
   # (`release_gate pypi-inventory`, kind `own`).
-  PACKAGE_CONTENTS_PATHS: . providers/sheet-flatmat providers/solver-calculix providers/topopt-scikit providers/dynamics-mujoco
+  PACKAGE_CONTENTS_PATHS: . providers/flatmat providers/solver-calculix providers/topopt-scikit providers/dynamics-mujoco
   # The same globs as ci.yml's `hygiene` job (exclude-paths), so a local run and CI give the same findings.
   HYGIENE_EXCLUDE: |
     reference/**
@@ -93,7 +93,7 @@ tasks:
       - |
         set +e
         set -uo pipefail
-        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check typecheck lint-ui test-ui reuse lint lint-ast spell lint-toml lint-workflows dead-code complexity import-lint"
+        checks="test test-fuzz test-wheel provider-conformance provider-flatmat provider-solver-calculix provider-topopt-scikit provider-dynamics-mujoco provider-dynamics-mujoco-host test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check viewer-check companion-check typecheck lint-ui test-ui reuse lint lint-ast lint-links spell lint-toml lint-workflows dead-code complexity import-lint journeys-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
@@ -322,31 +322,14 @@ tasks:
           exit $status
         silent: true
 
-  # The CEL rules pipeline's smoke (spec 002 Phase 2 review gate, bead bhn-b52q) in DIR, a fresh folder: a copy of
-  # the record under `DIR/project/design/` with one project rule list, benchhand's list loaded by its bundle,
-  # the project list compiled once and then a cache hit, the lists evaluated on the record migrated and on the example
-  # record, and FR-048's sizes. It builds the compile tool into `DIR/celcheck/` and selects it with
-  # BENCHHAND_CELCHECK. The arguments after DIR go to the tool (`--record`, `--example`):
-  # `task cel-smoke -- DIR [ARGS...]`. It exits 1 on any unexpected outcome.
-  cel-smoke:
-    desc: 'The CEL rules pipeline''s smoke in a fresh folder: `task cel-smoke -- DIR [ARGS...]`.'
-    cmds:
-      - task: _need
-        vars: {tool: go}
-      - cmd: |
-          set -euo pipefail
-          set -- {{.CLI_ARGS}}
-          [ $# -ge 1 ] || { echo "cel-smoke takes a folder and the tool's arguments: task cel-smoke -- DIR [ARGS...]" >&2; exit 1; }
-          dir=$(cd "$1" && pwd)
-          shift
-          "{{.TASK_EXE}}" cel-tool -- "$dir/celcheck/benchhand-celcheck"
-          BENCHHAND_CELCHECK="$dir/celcheck/benchhand-celcheck" PYTHONPATH=tools/cel_smoke \
-              uv run --all-packages --locked python -m cel_smoke "$dir" "$@"
-        silent: true
+  # `task cel-smoke` went with the old layout in M5.7 slice (f2). The v8
+  # compile path is tested by
+  # packages/benchhand-core/tests/rules/test_rules_compile.py and
+  # packages/benchhand/tests/test_cli_rules_compile.py.
 
   # The compile tool's platform wheel (ADR-0020; bead bhn-mol-rk7c.6): build `benchhand-celcheck`'s wheel and sdist
   # from tools/celcheck/ with the pinned Go, check what they ship with ci-workflows' package-contents scanner at
-  # release.yml's pin (block mode; the project is build-only, so no other check reads them), install the wheel with
+  # release.yml's pin (block mode, as release.yml's `pypi` job scans the release's), install the wheel with
   # benchhand in a fresh environment that has no Go on PATH, and run `benchhand rules compile` on a synthetic policy
   # provider and a host load of a sample project, against the repository build's bundles
   # (tools/celcheck/wheel_smoke.py). It builds into a scratch folder and publishes nothing; CI's `celcheck-wheel` job
@@ -369,14 +352,30 @@ tasks:
         vars: {tool: golangci-lint}
       - cd tools/celcheck && GOTOOLCHAIN=local golangci-lint run ./...
 
-  # The structural lint rules of rules/ (sgconfig.yml), run with ast-grep: today the guard that a test reaches the
-  # checkout through repo_support and not by counting `parents[N]` from its own file (bhn-qq06h).
+  # The structural lint rules of rules/ (sgconfig.yml), run with ast-grep: the guard that a test reaches the checkout
+  # through repo_support and not by counting `parents[N]` from its own file (bhn-qq06h), and the rules on the
+  # workflows under .github/ (no runner selector, no literal shard count, no secret but GITHUB_TOKEN in a nightly
+  # or smoke job), and the guard that nothing imports the deleted record migrate code. `--no-ignore hidden` lets the
+  # scan into `.github/`; .gitignore still applies. `ast-grep test` runs the snippets of rule-tests/ (sgconfig.yml
+  # testConfigs): each of a rule's valid snippets passes it, each invalid one fails it, so a rule that stops matching a
+  # form of the YAML it was written for fails here.
   lint-ast:
     desc: The ast-grep rules of rules/ (sgconfig.yml).
     cmds:
       - task: _need
         vars: {tool: ast-grep}
-      - ast-grep scan
+      - ast-grep scan --no-ignore hidden
+      - ast-grep test --skip-snapshot-tests
+
+  # The links and images of the generated contract pages resolve to a file, with lychee offline (no network, so a
+  # remote URL is skipped, not checked). tests/test_contracts_gen_domain_docs.py holds the committed pages equal to
+  # what the generator writes, so this reads what a reader opens. It replaced the hand-rolled link test there.
+  lint-links:
+    desc: The links and images of docs/contract/generated resolve, with lychee offline.
+    cmds:
+      - task: _need
+        vars: {tool: lychee}
+      - lychee --offline --no-progress docs/contract/generated
 
   # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
   # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
@@ -547,18 +546,42 @@ tasks:
     cmds:
       - pnpm --dir ui lint
 
-  # The companion page (M6.2a0, ui/companion): the record, the model and the checks of a build, read from fixtures
-  # until the record server serves them. The build is reproducible: its own test builds twice and compares.
+  # The page checks every body it reads with the generated Ajv validators of the serve contracts, bundled into it. They
+  # are not committed (tools/gen/contracts_gen/validators.py): this writes them into ui/shared/.validators/ unless they are
+  # current, which the build, its check and the page's tests need.
+  contract-validators:
+    desc: Generate the Ajv validators the companion page bundles and the tests run (ui/shared/.validators/), unless current.
+    cmds:
+      - PYTHONPATH=tools/gen uv run --all-packages python -m contracts_gen validators
+
+  # The companion page (ui/companion), the front page of `benchhand serve` (design-v8.8-m6 M6.2): the record, the model and
+  # the checks of a build. `companion` builds it into benchhand-core's package data, which the wheel ships and `serve`
+  # serves at `/`. The bundle is committed, like the viewer's, so a wheel needs no Node; the build is reproducible, and
+  # `companion-check` fails when the committed folder differs from a fresh build.
   companion:
-    desc: Build the companion page into ui/companion/dist, on its fixtures.
+    desc: Build the companion page into benchhand-core's package data (benchhand_core/companion).
+    deps: [contract-validators]
     cmds:
       - pnpm --dir ui --filter @benchhand/companion run build
 
-  # The companion page's browser tests (ui/companion/tests): the smoke test in headless Chromium at 1440 px, the
-  # record-origin, check-status, replay and viewer regressions, and the build tests. CI runs them in the `test-ui` job.
+  companion-check:
+    desc: Fail when the committed companion bundle differs from a fresh build.
+    deps: [contract-validators]
+    cmds:
+      - |
+        fresh=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-companion.XXXXXX")
+        trap 'rm -rf "$fresh"' EXIT
+        pnpm --dir ui --filter @benchhand/companion run build "$fresh/companion"
+        diff -r "$fresh/companion" packages/benchhand-core/src/benchhand_core/companion \
+          || { echo "the companion bundle is stale: run \`task companion\`" >&2; exit 1; }
+
+  # The companion page's tests (ui/companion/tests): the unit tests of its logic (vitest), then the browser tests in
+  # headless Chromium at 1440 px (Playwright): the smoke test, the record-origin, check-status, live-stream and viewer
+  # regressions, and the build tests. CI runs them in the `test-ui` job.
   # `pnpm --dir ui --filter @benchhand/companion exec playwright install chromium` fetches the browser once.
   test-ui:
-    desc: The companion page's browser tests (Playwright, headless Chromium).
+    desc: The companion page's tests (vitest, then Playwright in headless Chromium).
+    deps: [contract-validators]
     cmds:
       - pnpm --dir ui test
 
@@ -628,10 +651,10 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate and not m2_gate and not verapdf and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not doctor_sandbox and not eval and not agent and not fuzz and not bench and not freecad_compat and not pypi_resolve and not m1_gate and not m2_gate and not m3_gate and not m4_gate and not rc9 and not rc10 and not verapdf and not journey and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations ${JUNIT_XML:+--junitxml="$JUNIT_XML"}
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
-  # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
+  # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `lint (contracts)` job, for the
   # shard count the `changes` job of ci.yml sets. `task test-shards-complete -- SPLITS`.
   test-shards-complete:
     desc: 'Fail unless the shards together collect exactly the full run''s tests: `task test-shards-complete -- SPLITS`.'
@@ -646,10 +669,24 @@ tasks:
         trap 'rm -rf "$work"' EXIT
         # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
         collect() { uv run pytest --collect-only --randomly-seed=0 "$@" | grep '::' | sort; }
-        collect > "$work/full"
+        # The full run's collection and each shard's run side by side: each is one CPU-bound process for most of
+        # its 20 to 30 s, and one after another they took nearly all the check's time. Every one must
+        # succeed: a failed collection leaves a partial file.
+        pids=()
+        collect > "$work/full" &
+        pids+=("$!")
+        for group in $(seq 1 "$splits"); do
+            collect --splits "$splits" --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group" &
+            pids+=("$!")
+        done
+        failed=0
+        for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+        if [ "$failed" -ne 0 ]; then
+            echo "shards: a collection failed, so the shards can't be checked" >&2
+            exit 1
+        fi
         : > "$work/union"
         for group in $(seq 1 "$splits"); do
-            collect --splits "$splits" --group "$group" --splitting-algorithm least_duration --durations-path tests/.test_durations > "$work/shard-$group"
             cat "$work/shard-$group" >> "$work/union"
         done
         sort -o "$work/union" "$work/union"
@@ -695,19 +732,13 @@ tasks:
     cmds:
       - uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
 
-  # The review-gate runs of a whole project through the gate tools (`gate_run`), which `addopts` leaves out of every
-  # other task. The heavy tier runs them: the nightly run and a release candidate (`provider-conformance` job).
-  test-gate-run:
-    desc: The review-gate runs of a whole project through the gate tools (`gate_run`).
-    cmds:
-      - uv run pytest -m gate_run -o addopts="-q -p benchhand_pytest_env"
-
   # The release gate's run of the golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`verapdf`, bead
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
   # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
-  # marker out of every other task; release-candidate.yml calls this one, so a pull request never does.
+  # marker out of every other task; ci.yml's veraPDF step in `lint (contracts)` calls this one, on a pull request that changes its inputs
+  # and on every merge group.
   verapdf:
-    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (release candidates only; downloads veraPDF).
+    desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's veraPDF step in lint (contracts); downloads veraPDF).
     cmds:
       - |
         home=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-verapdf.XXXXXX")
@@ -733,6 +764,14 @@ tasks:
     cmds:
       - uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25
 
+  # `test-wheel` without the `heavy` tests (tests/heavy-tests.txt): the `wheels` job on a run without the heavy tier,
+  # which is a pull request without `ci:heavy`, a merge group, or a nightly for which `nightly-since` reports
+  # `changed=false`.
+  test-wheel-no-heavy:
+    desc: The wheel tests without the heavy ones, 4 at once.
+    cmds:
+      - uv run pytest --timeout=0 -m "wheel and not heavy" -n 4 --dist loadgroup --durations=25
+
   # The conformance kit's provider half against every built-in provider (each manifest under
   # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
   # (spec 010 FR-060, SC-001). Prints every case of each provider. The script exits 0 when each case passes or doesn't
@@ -745,11 +784,11 @@ tasks:
       - PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance {{.CLI_ARGS}}
 
   # The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
-  # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
-  provider-sheet-flatmat:
+  # workspace (providers/flatmat/README.md). They start the provider and drive it with the conformance kit.
+  provider-flatmat:
     desc: The sheet-flatmat provider's tests, in its own uv project.
     cmds:
-      - uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4 --dist loadgroup
+      - uv run --project providers/flatmat --locked pytest providers/flatmat/tests -n 4 --dist loadgroup
 
   # The solver-calculix provider's tests, in its own uv project: it runs gmsh and ccx as separate programs, and its
   # tests use stand-ins on PATH (providers/solver-calculix/README.md).
@@ -1136,6 +1175,25 @@ tasks:
     cmds:
       - PYTHONPATH=tools/eval uv run python -m release_eval agents {{.CLI_ARGS}}
 
+  # Run one user journey of journeys/ on demand, never in CI (docs/journeys.md): `task journeys -- J01`. It copies the
+  # journey's project into .benchhand/journeys/<id>/<run>/, which git ignores, and makes each call of its steps.yaml
+  # through the relay in front of the checkout's `benchhand mcp`, as pytest under the `journey` marker. The run's
+  # manifest.json holds each step's result and the sha256 of the relay log and of each tree digest. `--mode agent --host
+  # <claude|codex|pi>` gives the journey's Do lines to an agent host instead, through the agent suite's runner, and
+  # judges the relay's log with the same oracles.
+  journeys:
+    desc: 'Run one user journey on demand: `task journeys -- <id> [--mode scripted | --mode agent --host <host>]`.'
+    cmds:
+      - PYTHONPATH=tools/eval uv run python -m release_eval.journeys run {{.CLI_ARGS}}
+
+  # The journeys' lint: the pi-user-journeys format's structural lint of journeys/, and each journey.md and its
+  # steps.yaml in step (same step ids in the same order, the schema, known tools and fixtures, a pair of files for
+  # each journey). Static; `task check` runs it beside the other lints.
+  journeys-lint:
+    desc: Lint journeys/ and keep each journey.md and steps.yaml in step.
+    cmds:
+      - PYTHONPATH=tools/eval uv run python -m release_eval.journeys lint
+
   # A round of a candidate (spec 017, How a round runs): `fnox exec -- task eval-round -- rc/v0.3.0-rc.N`. It checks the
   # tag out as a worktree in a scratch directory, installs the prerelease's verified wheels, writes the manifest with the
   # plan the cut froze in the tag's tree (the release scope under `## Scope` of docs/phases/rcN-eval-fuzz.md, and the
@@ -1157,8 +1215,8 @@ tasks:
       - PYTHONPATH=tools/eval:tools/release:tools/catalogue uv run python -m release_eval report {{.CLI_ARGS}}
 
   # The candidate's smoke acceptance (`pytest -m eval_smoke`: the simple suite and the corpus replay) on the wheels of a
-  # folder, installed outside the checkout: `BENCHHAND_RC_DIST=dist task eval-smoke`. release-candidate.yml's `smoke`
-  # job runs it on the wheels it is about to publish.
+  # folder, installed outside the checkout: `BENCHHAND_RC_DIST=dist task eval-smoke`. The release gate's
+  # `acceptance-eval-smoke` item runs the same selection; release.yml's `smoke` job runs no tests (#1458).
   eval-smoke:
     desc: 'The eval smoke selection on the wheels of BENCHHAND_RC_DIST: `BENCHHAND_RC_DIST=dist task eval-smoke`.'
     cmds:

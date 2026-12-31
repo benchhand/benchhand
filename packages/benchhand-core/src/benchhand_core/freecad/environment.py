@@ -70,6 +70,7 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.key import AddonRef, EnvironmentKey, FreecadKeyInputs
 from benchhand_core.providers.environments.runner import Bounds, ProgressCallback, ToolStopped
+from benchhand_core.providers.environments.sources import LOCK_SOURCES, UvCall
 from benchhand_core.providers.environments.store import RootRecord
 
 SITE_FOLDER = "site"
@@ -114,6 +115,8 @@ class FreecadSteps:
     tags: PythonTags
     addons: tuple[FreecadAddon, ...]
     addon_fetch_timeout_s: float
+    sources: UvCall = LOCK_SOURCES
+    """The installer's package sources, decided with the key (``UvSources.call``)."""
 
     def __call__(self, partial: Path, context: StepContext) -> None:
         site = partial / SITE_FOLDER
@@ -127,6 +130,7 @@ class FreecadSteps:
             cwd=context.cwd,
             held_fds=context.held_fds,
             wheelhouse=context.wheelhouse,
+            sources=self.sources,
         )
         (partial / MOD_FOLDER).mkdir()
         install_addons(
@@ -164,8 +168,9 @@ def resolve_freecad_environment(
     platform is the wheel platform the installer targets (``PythonTags.wheel_platform``). The resolved build carries
     the ``addons.json`` of the key and addons, so a found folder with another record, or none, is rebuilt. Raises
     ``EnvironmentBuildFailure``."""
+    sources = builder.sources()
     lock = read_lock(
-        environment.lock, expected_sha256=environment.lock_sha256, default_index=builder.default_index
+        environment.lock, expected_sha256=environment.lock_sha256, default_index=sources.keyed
     ).with_workspace_wheels(environment.workspace_wheels)
     folders = addon_folders([lock.addon(addon.url, addon.commit) for addon in environment.addons])
     builder.cache.mkdir(parents=True, exist_ok=True)
@@ -176,7 +181,8 @@ def resolve_freecad_environment(
         raise EnvironmentBuildFailure(stopped.reason, state="stopped", output=stopped.output) from None
     refs = tuple(AddonRef(addon.url.rstrip("/"), addon.commit) for addon in environment.addons)
     inputs = FreecadKeyInputs(tags.tag, environment.lock_sha256, refs)
-    steps = FreecadSteps(lock, tags, environment.addons, environment.addon_fetch_timeout_s)
+    installer = sources.call(names_index=lock.names_index)
+    steps = FreecadSteps(lock, tags, environment.addons, environment.addon_fetch_timeout_s, installer)
     request = BuildRequest(environment.provider, "", (), None, environment.files)
     resolved = builder.resolve_freecad(
         request,

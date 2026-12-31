@@ -8,7 +8,9 @@ FR-061; research R6).
 The installer is ``uv pip install --require-hashes --no-deps --only-binary :all: --target site/`` with FreeCAD's
 ``--python-version`` and the target ``PythonTags.installer_target`` gives, so it picks, for each pinned distribution, a wheel whose tags
 FreeCAD's Python accepts, and checks its sha256. It reads only ``FreecadLock.installer_requirements``, so no addon
-archive reaches it.
+archive reaches it. Its package sources are the build's (``sources.UvCall``): ``--no-config`` and, for a lock that
+names no index, the configured default index with its credentials as ``UV_DEFAULT_INDEX``, in an environment without
+uv's other source variables.
 
 When the install fails, each distribution is tried alone, as a dry run. Those the installer finds no wheel for
 under FreeCAD's tags refuse the build with one ``freecad.lock_abi_mismatch`` finding, which names FreeCAD's tag and
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import tempfile
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -27,8 +30,8 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.freecad.lock import FreecadLock
 from benchhand_core.freecad.python_tags import PythonTags
 from benchhand_core.providers.environments.builder import TAIL_BYTES, EnvironmentBuildFailure
-from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.providers.environments.runner import Bounds, run_tool
+from benchhand_core.providers.environments.sources import LOCK_SOURCES, UvCall
 
 LOCK_ABI_MISMATCH = "freecad.lock_abi_mismatch"
 DIAGNOSIS_TAIL_BYTES = 65536
@@ -66,9 +69,10 @@ def install_packages(  # noqa: PLR0913 - one install's inputs, each keyword-only
     cwd: Path,
     held_fds: Sequence[int] = (),
     wheelhouse: Path | None = None,
+    sources: UvCall = LOCK_SOURCES,
 ) -> None:
-    """Install ``lock``'s packages into ``site`` for the Python ``tags`` describe. A lock without packages
-    installs nothing. ``held_fds`` stay open until the installer's group is gone, as for the builder's own tools.
+    """Install ``lock``'s packages into ``site`` for the Python ``tags`` describe, from the package sources of the
+    build, ``sources``. A lock without packages installs nothing. ``held_fds`` stay open until the installer's group is gone, as for the builder's own tools.
     ``wheelhouse`` is a release candidate's downloaded wheels (``BENCHHAND_WHEELHOUSE``), passed as ``--find-links``
     to the install and to each distribution's diagnostic retry, so benchhand's own pins, which no index has, are
     found by their sha256. It can't change what is installed: each pin's hash names its bytes."""
@@ -83,11 +87,16 @@ def install_packages(  # noqa: PLR0913 - one install's inputs, each keyword-only
         cwd=cwd,
         held_fds=held_fds,
         wheelhouse=wheelhouse,
+        sources=sources,
     )
     if code == 0:
         return
     mismatched = [
-        package.name for package in lock.packages if _has_no_wheel(package, tags, uv, bounds, cwd, wheelhouse)
+        package.name
+        for package in lock.packages
+        if _has_no_wheel(
+            replace(lock, packages=(package,), addons=()), tags, uv, bounds, cwd, wheelhouse, sources
+        )
     ]
     if mismatched:
         raise LockAbiMismatch(tags, mismatched)
@@ -106,12 +115,22 @@ def installer_command(  # noqa: PLR0913 - one installer command's inputs, each k
     *,
     dry_run: bool = False,
     wheelhouse: Path | None = None,
+    sources: UvCall = LOCK_SOURCES,
 ) -> list[str]:
-    """The installer's argument list for ``requirements``, installing into ``site`` for FreeCAD's Python, with
-    ``wheelhouse`` as a ``--find-links`` location when there is one. It runs with ``tags.installer_target().env``
-    over the inherited environment."""
+    """The installer's argument list for ``requirements``, installing into ``site`` for FreeCAD's Python, with the
+    options of its package sources ``sources`` and ``wheelhouse`` as a ``--find-links`` location when there is one.
+    It runs with ``tags.installer_target().env`` in the environment of ``sources``."""
     target = tags.installer_target()
-    command = [uv, "pip", "install", "--require-hashes", "--no-deps", "--only-binary", ":all:"]
+    command = [
+        uv,
+        "pip",
+        "install",
+        *sources.options,
+        "--require-hashes",
+        "--no-deps",
+        "--only-binary",
+        ":all:",
+    ]
     command += ["--target", str(site), "--python-version", tags.python_version, *target.options]
     if wheelhouse is not None:
         command += ["--find-links", str(wheelhouse)]
@@ -129,18 +148,22 @@ def _run(  # noqa: PLR0913 - one installer run's inputs
     dry_run: bool = False,
     held_fds: Sequence[int] = (),
     wheelhouse: Path | None = None,
+    sources: UvCall = LOCK_SOURCES,
 ) -> tuple[int, bytes]:
     with tempfile.TemporaryDirectory(prefix="benchhand-freecad-install-") as scratch:
         requirements = Path(scratch, "requirements.txt")
         requirements.write_text(text, encoding="utf-8")
-        command = installer_command(uv, tags, site, requirements, dry_run=dry_run, wheelhouse=wheelhouse)
+        command = installer_command(
+            uv, tags, site, requirements, dry_run=dry_run, wheelhouse=wheelhouse, sources=sources
+        )
         try:
             return run_tool(
                 command,
                 cwd=cwd,
                 bounds=bounds,
                 tail_bytes=DIAGNOSIS_TAIL_BYTES if dry_run else TAIL_BYTES,
-                env=tags.installer_target().env,
+                env=sources.environ(tags.installer_target().env),
+                inherit=False,
                 held_fds=held_fds,
             )
         except OSError as error:
@@ -148,16 +171,17 @@ def _run(  # noqa: PLR0913 - one installer run's inputs
 
 
 def _has_no_wheel(  # noqa: PLR0913 - one diagnostic run's inputs
-    package: ResolvedDistribution,
+    alone: FreecadLock,
     tags: PythonTags,
     uv: str,
     bounds: Bounds,
     cwd: Path,
     wheelhouse: Path | None,
+    sources: UvCall,
 ) -> bool:
-    """Whether the installer, given ``package`` alone and the same ``wheelhouse``, finds no wheel for FreeCAD's
-    tags."""
-    text = FreecadLock((package,), ()).installer_requirements()
+    """Whether the installer, given the lock ``alone`` of one package and the same ``wheelhouse`` and ``sources``,
+    finds no wheel for FreeCAD's tags."""
+    text = alone.installer_requirements()
     with tempfile.TemporaryDirectory(prefix="benchhand-freecad-dry-") as scratch:
         code, output = _run(
             text,
@@ -168,5 +192,6 @@ def _has_no_wheel(  # noqa: PLR0913 - one diagnostic run's inputs
             cwd=cwd,
             dry_run=True,
             wheelhouse=wheelhouse,
+            sources=sources,
         )
     return code != 0 and NO_MATCHING_WHEEL in output.decode("utf-8", "replace")

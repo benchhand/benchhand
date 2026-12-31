@@ -51,7 +51,7 @@ from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import PinnedDistribution, Preflight
-from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
@@ -191,6 +191,9 @@ class Kernel(FakeKernel):
     sent: list[KernelBuildPartsInput] = field(default_factory=list)
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
+        verify_artifacts(
+            str(out_dir), []
+        )  # the host refuses a file its result doesn't list, a reused part's too
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
         self.sent.append(stage)
         rows: list[dict[str, Any]] = []
@@ -825,14 +828,14 @@ def test_an_entry_changed_after_its_lookup_publishes_the_bytes_the_lookup_verifi
     key = _rows(_warm(project, version))["LMP-0004"]["key"]
     stored = _cache(project) / key / "outputs" / "part.glb"
     good = stored.read_bytes()
-    place = build_job.place
+    publish = build_job.publish
 
     def changed_first(*args: Any) -> Any:
         if args[2].pn == "LMP-0004":  # after its lookup verified the entry
             stored.write_bytes(b"X" * len(good))
-        return place(*args)
+        return publish(*args)
 
-    monkeypatch.setattr(build_job, "place", changed_first)
+    monkeypatch.setattr(build_job, "publish", changed_first)
     try:
         done, kernel = _build(project, version)
     finally:
@@ -1060,6 +1063,110 @@ def test_a_source_folder_replaced_by_a_link_to_a_copy_binds_nothing(tmp_path: Pa
     os.symlink("copy", source)
 
     assert _code(_credit(project, done)) == "build.evidence_missing"
+
+
+def _unkeyed(tmp_path: Path) -> tuple[World, BuildDone]:
+    """A build of the lamp through a provider whose environment has no key, so no part has one."""
+    project = _lamp(tmp_path)
+    done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
+    assert {("key" in row, row["source"]) for row in _rows(done).values()} == {(False, "built")}
+    return project, done
+
+
+def _edit_part_toml(source: Path) -> None:
+    _edit(source / "parts/LMP-0004/part.toml", "cap_wall = 3.0", "cap_wall = 3.2")
+
+
+def _edit_model_py(source: Path) -> None:
+    model = source / "parts/LMP-0004/model.py"
+    model.write_text(model.read_text() + "\nCHANGED = True\n")
+
+
+def _add_file(source: Path) -> None:
+    (source / "parts/LMP-0004/extra.py").write_text("EXTRA = True\n")
+
+
+def test_a_build_whose_parts_have_no_key_is_credited_from_its_unedited_source(tmp_path: Path) -> None:
+    project, done = _unkeyed(tmp_path)
+
+    assert _credit(project, done) is None
+
+
+@pytest.mark.parametrize("edit", [_edit_model_py, _edit_part_toml, _add_file])
+def test_a_part_with_no_key_whose_staged_source_was_edited_gets_no_credit(
+    tmp_path: Path, edit: Callable[[Path], None]
+) -> None:
+    """Bead bhn-vtrqj: the evidence reader binds every part row to the version's manifest, keyed or not, so an edit
+    of the staged model, its record or a file beside it, left in place after the build, is the version's no more."""
+    project, done = _unkeyed(tmp_path)
+
+    edit(done.job.folder / "source")
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
+def _read_inodes(monkeypatch: pytest.MonkeyPatch) -> set[int]:
+    """The inode of each file the evidence reader or the key code hashes from now on, recorded as they are read."""
+    read: set[int] = set()
+    hash_into, file_digest = evidence._hash_into, hashlib.file_digest  # noqa: SLF001
+
+    def noted_into(source: int, cap: int) -> tuple[str, int]:
+        read.add(os.fstat(source).st_ino)
+        return hash_into(source, cap)
+
+    def noted_digest(stream: Any, algorithm: str) -> Any:
+        read.add(os.fstat(stream.fileno()).st_ino)
+        return file_digest(stream, algorithm)
+
+    monkeypatch.setattr(evidence, "_hash_into", noted_into)
+    monkeypatch.setattr(hashlib, "file_digest", noted_digest)
+    return read
+
+
+def test_a_part_with_no_key_whose_part_folder_holds_an_unlisted_file_is_refused_before_that_file_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1539 review r1, P2: the names the staged tree holds are compared to the manifest's before any file is
+    hashed, so a large file the manifest doesn't list costs no read."""
+    project, done = _unkeyed(tmp_path)
+    extra = done.job.folder / "source" / "parts/LMP-0004/extra.bin"
+    extra.write_bytes(b"x" * 4096)
+    read = _read_inodes(monkeypatch)
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+    assert extra.stat().st_ino not in read
+
+
+def test_a_part_with_no_key_whose_listed_file_is_over_the_read_bound_gets_no_credit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1539 review r1, P2: a staged file the manifest lists is read within a fixed bound, and one over it is
+    not the manifest's, whatever its bytes."""
+    project, done = _unkeyed(tmp_path)
+    monkeypatch.setattr(evidence, "STAGED_MAX_BYTES", 8, raising=False)
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
+
+
+def test_a_part_with_no_key_gets_no_credit_for_an_unlisted_read_file_over_the_read_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1547 review r1, P0: a version saved without ``materials.toml`` lists none, and the staged job's holding
+    one the reader refuses to read is not absence, so it earns no credit."""
+    project = _lamp(tmp_path)
+    (project.folder / "materials.toml").unlink()
+    done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
+    source = done.job.folder / "source"
+    assert not (source / "materials.toml").exists()
+    largest = max(path.stat().st_size for path in source.rglob("*") if path.is_file())
+    monkeypatch.setattr(evidence, "STAGED_MAX_BYTES", largest, raising=False)
+    assert _credit(project, done) is None, (
+        "every staged file is within the bound, so the build keeps its credit"
+    )
+
+    (source / "materials.toml").write_bytes(b"#" * (largest + 1))
+
+    assert _code(_credit(project, done)) == "build.reuse_unbound"
 
 
 def _edit_model(part: KernelPartRequest) -> None:

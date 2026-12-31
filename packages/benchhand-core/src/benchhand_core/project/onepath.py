@@ -75,7 +75,7 @@ import errno
 import hashlib
 import os
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
@@ -128,6 +128,7 @@ __all__ = [
     "Installed",
     "OnePathResult",
     "OnePathWrite",
+    "TooManyEntries",
     "Undetermined",
     "pending_path",
     "pending_paths",
@@ -141,6 +142,7 @@ CONFLICT = "write.conflict"
 RECOVERED = "write.recovered"
 GOAL_KEPT = "write.goal_kept"
 NOT_RESTORED = "write.not_restored"
+UNREADABLE = "record.unreadable"
 ABSENT = "absent"
 WRITE_PREFIX = "write-"
 PLAN_NAME = "plan.json"
@@ -183,12 +185,14 @@ class OnePathResult:
     """What a write did: ``written`` when the path holds the goal, installed now or found there; ``findings`` holds
     a refusal (``write.conflict``, ``write.cross_device``, ``write.path_outside``) or the ``write.recovered``
     warnings of its slots. ``missing`` is a write of an ``existing`` file that found nothing at the path: nothing
-    was written, and the caller names the refusal."""
+    was written, and the caller names the refusal. ``displaced`` says this write moved a file aside and installed
+    over it, so its bytes are in a slot; a path found holding the goal already displaced nothing."""
 
     written: bool
     findings: tuple[Finding, ...] = ()
     missing: bool = False
     plan_id: str | None = None
+    displaced: bool = False
 
 
 Installed = Callable[[str, OnePathPlan], Finding | None]
@@ -314,10 +318,9 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
     """Steps 2 and 3: classify, displace, check, install and complete. The flag says whether the write is done, so
     its ``tmp/write-<ulid>/`` goes; it is False only while a displaced entry the path held can't be put back, or a
     file it displaced stays in its slot behind a folder that became a link."""
-    try:
-        seen = observe_below(staged.folder, plan.path, write.limit)
-    except PathOutsideError:
-        return OnePathResult(False, (path_outside(plan.path),)), True
+    seen = _observed_start(staged.folder, plan.path, write.limit)
+    if isinstance(seen, OnePathResult):
+        return seen, True
     if (settled := _classified(plan, write, seen)) is not None:
         return (_landed(staged.folder, plan.path) if settled.written else settled), True
     fault_point("classified")
@@ -335,6 +338,28 @@ def _apply(staged: _Staged, plan: OnePathPlan, write: OnePathWrite) -> tuple[One
         return _check_and_install(staged, plan, slots)
     except PathOutsideError:
         return OnePathResult(False, (_outside_after(plan.path, slots),)), not slots
+
+
+def _observed_start(folder: Path, path: str, limit: int | None) -> Observed | OnePathResult:
+    """Step 2's read of what ``path`` holds, or the refusal that leaves it as it is: ``write.path_outside`` for a
+    folder on the way that is a link or not a folder, and ``record.unreadable`` for the path, or a folder on the way,
+    that the system won't search or read."""
+    try:
+        return observe_below(folder, path, limit)
+    except PathOutsideError:
+        return OnePathResult(False, (path_outside(path),))
+    except OSError as failed:
+        return OnePathResult(False, (_unreadable(path, failed),))
+
+
+def _unreadable(path: str, failed: OSError) -> Finding:
+    """``record.unreadable`` for the path whose bytes the classification can't read: nothing moved."""
+    reason = failed.strerror or type(failed).__name__
+    message = (
+        f"{path} can't be read: {reason}, so whether it still holds start isn't known and nothing was written; "
+        "make it readable again, then retry"
+    )
+    return Finding(code=UNREADABLE, severity=Severity.error, path=path, message=message)
 
 
 def _landed(folder: Path, path: str) -> OnePathResult:
@@ -373,7 +398,9 @@ def _check_and_install(
     if isinstance(installed, Finding):
         return OnePathResult(False, (installed,)), True
     fault_point("installed")
-    return OnePathResult(True, (*installed, *_recovered(slots, limit=plan.limit))), True
+    return OnePathResult(
+        True, (*installed, *_recovered(slots, limit=plan.limit)), displaced=bool(slots)
+    ), True
 
 
 def not_restored(path: str, slot: Slot, *, live: bool = False, unknown: bool = False) -> Finding:
@@ -638,15 +665,25 @@ def _remove_plan(tmp: Path) -> None:
     sync_folder(tmp)
 
 
-def _plan_folders(folder: Path, layout: Layout) -> list[str]:
+class TooManyEntries(Exception):
+    """The folder a bounded listing reads holds more entries than the bound lets it look at."""
+
+    def __init__(self, most: int) -> None:
+        super().__init__(f"more than {most:,} entries")
+        self.most = most
+
+
+def _plan_folders(folder: Path, layout: Layout, most: int | None = None) -> list[str]:
     """The ``write-<ulid>/`` folders in ``folder``'s ``tmp/``, in write order, listed through descriptors opened with
     no link followed: none when ``tmp/`` or ``folder`` is absent, or ``tmp/`` a link or not a folder, since no write
-    stages a plan there."""
+    stages a plan there. With ``most``, a ``tmp/`` of more entries than that raises :class:`TooManyEntries` without
+    the rest of it read, so a folder of a million entries is never listed to its end."""
     try:
         with contained(folder, PurePosixPath(layout.tmp).parts, layout.tmp) as fd:
             if fd is None:
                 return []
-            names = os.listdir(fd)
+            with os.scandir(fd) as entries:
+                names = _bounded(entries, most)
             return sorted(
                 name
                 for name in names
@@ -658,6 +695,15 @@ def _plan_folders(folder: Path, layout: Layout) -> list[str]:
         return []
 
 
+def _bounded(entries: Iterator[os.DirEntry[str]], most: int | None) -> list[str]:
+    names: list[str] = []
+    for entry in entries:
+        if most is not None and len(names) >= most:
+            raise TooManyEntries(most)
+        names.append(entry.name)
+    return names
+
+
 def _is_folder_at(fd: int, name: str) -> bool:
     try:
         return stat.S_ISDIR(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode)
@@ -665,12 +711,13 @@ def _is_folder_at(fd: int, name: str) -> bool:
         return False
 
 
-def pending_paths(folder: Path, layout: Layout = PROJECT) -> list[Path]:
-    """The ``plan.json`` of each one-path write that a kill left in ``folder``, in write order."""
+def pending_paths(folder: Path, layout: Layout = PROJECT, most: int | None = None) -> list[Path]:
+    """The ``plan.json`` of each one-path write that a kill left in ``folder``, in write order. With ``most``, a
+    ``tmp/`` of more entries raises :class:`TooManyEntries`."""
     root = folder / layout.tmp
     return [
         root / name / PLAN_NAME
-        for name in _plan_folders(folder, layout)
+        for name in _plan_folders(folder, layout, most)
         if os.path.lexists(root / name / PLAN_NAME)
     ]
 

@@ -262,20 +262,23 @@ def test_a_saved_version_is_read_from_the_steps_its_build_s_receipt_lists_and_no
     assert request["densities"] == [{"pn": "LMP-0001", "gPerCm3": PETG_DENSITY}]
 
 
-def test_a_saved_version_s_density_comes_from_its_commit_and_not_the_job_s_staged_materials(
+def test_a_job_whose_staged_materials_were_edited_after_the_build_is_refused_and_no_density_is_sent(
     built: tuple[Served, str],
 ) -> None:
-    """PR #1295 review r1, P1: the staged copy of materials.toml is changed after the receipt is published; the
-    density sent is the version commit's."""
+    """PR #1295 review r1, P1, and bead bhn-vtrqj: the staged copy of materials.toml is changed after the receipt is
+    published. Every part row is bound to the version's manifest, keyed or not, and the part's binding reads the
+    materials, so the build gets no credit and no request is sent with the edited density."""
     served, job_id = built
     materials = staged(served, job_id, "materials.toml")
     materials.write_text(materials.read_text().replace("density_g_cm3 = 1.27", "density_g_cm3 = 9.99"))
 
     result = served.call("model.mass_props", {"version": served.version, "parts": ["LMP-0001"]})
 
-    assert result.status is EnvelopeStatus.ok, result.findings
-    ((_, request),) = served.link.requests
-    assert request["densities"] == [{"pn": "LMP-0001", "gPerCm3": PETG_DENSITY}]
+    assert (result.status, [finding.code for finding in result.findings]) == (
+        EnvelopeStatus.error,
+        ["build.reuse_unbound"],
+    )
+    assert served.link.requests == []
 
 
 def test_an_interference_places_the_commit_s_occurrences_and_not_the_job_s_staged_assembly(

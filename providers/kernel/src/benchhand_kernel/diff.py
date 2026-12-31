@@ -23,8 +23,9 @@ order, and nothing else: the host merges them with its own rows into the ``Versi
   ``error`` row for that part with method ``exact`` and the failure's text, and the diff goes on with the others.
 
 The coverage is ``pass`` when every row is decided, and ``unknown`` with a reason that counts the rows that aren't
-when one is ``unknown`` or ``error``. No output holds a verdict (IR-201). The provider writes only the pool's scratch
-folders under ``outDir``, which it removes before it answers."""
+when one is ``unknown`` or ``error``. No output holds a verdict (IR-201). The provider writes only a private folder it makes
+under ``outDir/scratch`` (``inspection.scratch``, which refuses a link there) for the pool's scratch, and removes it
+before it answers."""
 
 from __future__ import annotations
 
@@ -45,7 +46,15 @@ from benchhand_provider import Context, HookParamsBase, HookResultBase
 from benchhand_kernel import measure, quiet
 from benchhand_kernel.build import run_pool
 from benchhand_kernel.capture import Forwarder
-from benchhand_kernel.inspection import QUERY_INVALID, Refusal, read_copy, refused, verified_copy
+from benchhand_kernel.inspection import (
+    QUERY_INVALID,
+    Refusal,
+    Work,
+    read_copy,
+    refused,
+    scratch,
+    verified_copy,
+)
 from benchhand_kernel.pool import PART_STOPPED, PART_UNREACHED, PartJob, PartOutcome, Pool
 
 WORK = "benchhand_kernel.diff:compare"
@@ -71,7 +80,11 @@ def compare(request: dict[str, Any]) -> dict[str, Any]:
     what = {side: f"the STEP of {pn} in version {side}" for side in ("a", "b")}
     try:
         copies = {
-            side: verified_copy(KernelFileRef.model_validate(request[side]), Path.cwd(), what[side])
+            side: verified_copy(
+                KernelFileRef.model_validate(request[side]),
+                Work(Path.cwd(), Path(request["root"])),
+                what[side],
+            )
             for side in ("a", "b")
         }
         quiet.install()
@@ -142,6 +155,33 @@ def serve_diff(  # noqa: PLR0913 - the request, its context and when it was read
     names = [pair.pn for pair in request.pairs]
     if len(set(names)) != len(names):
         return refused("diff", Refusal(QUERY_INVALID, "the pairs name a part number twice"), kernel)
+    try:
+        with scratch(Path(params.out_dir), Path(params.project_root)) as private:
+            rows = _rows(request, params, ctx, started, private.folder, work, sys_path)
+    except Refusal as refusal:
+        return refused("diff", refusal, kernel)
+    ordered = [rows[pn] for pn in sorted(rows)]
+    output = KernelInspectOutput.model_validate(
+        {"operation": "diff", "kernel": kernel.model_dump(mode="json"), "rows": ordered}
+    )
+    return HookResultBase(
+        coverage=_coverage(ordered),
+        artifacts=[],
+        output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
+    )
+
+
+def _rows(  # noqa: PLR0913 - what serve_diff holds, and the pool's private folder
+    request: KernelDiffInput,
+    params: HookParamsBase,
+    ctx: Context,
+    started: float,
+    folder: Path,
+    work: str,
+    sys_path: Sequence[str],
+) -> dict[str, dict[str, Any]]:
+    """The row of each pair by part number. The pool runs in ``folder``, a folder made for this request, so its
+    scratch is never a path the project holds."""
     rows: dict[str, dict[str, Any]] = {}
     jobs: list[PartJob] = []
     for pair in request.pairs:
@@ -152,17 +192,9 @@ def serve_diff(  # noqa: PLR0913 - the request, its context and when it was read
         refs = {
             side: geometry.step.model_dump(mode="json") for side, geometry in (("a", pair.a), ("b", pair.b))
         }
-        jobs.append(PartJob(pair.pn, {"pn": pair.pn, **refs}))
+        jobs.append(PartJob(pair.pn, {"pn": pair.pn, "root": params.project_root, **refs}))
     if jobs:
-        pool = Pool(Path(params.out_dir), work, sys_path=sys_path, on_done=Forwarder(ctx).outcome)
+        pool = Pool(folder, work, sys_path=sys_path, on_done=Forwarder(ctx).outcome)
         for outcome in run_pool(pool, jobs, ctx, started + request.budget_s):
             rows[outcome.pn] = row_of(outcome)
-    ordered = [rows[pn] for pn in sorted(rows)]
-    output = KernelInspectOutput.model_validate(
-        {"operation": "diff", "kernel": kernel.model_dump(mode="json"), "rows": ordered}
-    )
-    return HookResultBase(
-        coverage=_coverage(ordered),
-        artifacts=[],
-        output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
-    )
+    return rows

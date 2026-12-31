@@ -1,0 +1,83 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelExportInput": {
+  class: aggregate
+  label: "KernelExportInput"
+  "provider_protocol__KernelExportInput": {
+    class: owned
+    label: "KernelExportInput  «type»"
+    shape: sql_table
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "object[1..5000]" { constraint: "req" }
+    "formats": "KernelExportFormat = stl|3mf[0..2]" { constraint: "req" }
+    "outputs": "object[0..10000]" { constraint: "req" }
+    "plates": "KernelExportPlate[0..1000]"
+  }
+  "provider_protocol__KernelExportInput__parts": {
+    class: owned
+    label: "KernelExportInput.parts  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "colour": "string"
+    "material": "string"
+    "rotation": "ProjectRotation"
+  }
+  "provider_protocol__KernelExportInput__outputs": {
+    class: owned
+    label: "KernelExportInput.outputs  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "format": "KernelExportFormat = stl|3mf" { constraint: "req" }
+    "path": "KernelAbsPath" { constraint: "req" }
+  }
+  "provider_protocol__KernelExportPlate": {
+    class: owned
+    label: "KernelExportPlate  «type»"
+    shape: sql_table
+    "name": "KernelPlateName" { constraint: "req" }
+    "bed_mm": "KernelBedMm[2]" { constraint: "req" }
+    "material": "string"
+    "items": "KernelPlateItem[1..64]" { constraint: "req" }
+    "outputs": "object[2]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPlateItem": {
+    class: owned
+    label: "KernelPlateItem  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "print": "KernelFileRef" { constraint: "req" }
+    "at_mm": "KernelBedMm[2]" { constraint: "req" }
+  }
+  "provider_protocol__KernelExportPlate__outputs": {
+    class: owned
+    label: "KernelExportPlate.outputs  «type»"
+    shape: sql_table
+    "format": "KernelPlateFormat = 3mf|step" { constraint: "req" }
+    "path": "KernelAbsPath" { constraint: "req" }
+  }
+}
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../../project/shared/projectrotation.svg"
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kernelinterferenceinput.svg"
+}
+"stub__provider_protocol__PartGeometry": {
+  class: stub
+  label: "PartGeometry"
+  link: "./kernelinterferenceinput.svg"
+}
+
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."parts" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__parts": "parts [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput__outputs": "outputs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelPlateItem"."print" -> "stub__provider_protocol__KernelFileRef": "print [1]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportPlate"."items" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelPlateItem": "items [1..64]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportPlate"."outputs" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportPlate__outputs": "outputs [2]" { class: composition }
+"aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportInput"."plates" -> "aggregate__provider_protocol__KernelExportInput"."provider_protocol__KernelExportPlate": "plates [0..1000]" { class: composition }

@@ -14,7 +14,7 @@ import hashlib
 import os
 import shutil
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pygit2
@@ -119,3 +119,29 @@ def refs(folder: Path) -> list[str]:
     """Every ref of the repository that holds ``folder``, with the object it names, as git lists them."""
     listing = git(folder, "for-each-ref", "--format=%(refname) %(objectname)")
     return listing.splitlines()
+
+
+class _UnreadableOdb:
+    """A repository's object database whose header reads raise libgit2's :class:`pygit2.GitError` while ``failing()``
+    holds, as an EIO under ``objects/`` gives; everything else is the database's own."""
+
+    def __init__(self, odb: pygit2.Odb, failing: Callable[[], bool]) -> None:
+        self._odb = odb
+        self._failing = failing
+
+    def read_header(self, oid: pygit2.Oid) -> tuple[pygit2.enums.ObjectType, int]:
+        if self._failing():
+            raise pygit2.GitError(f"the header of {oid} can't be read")
+        return self._odb.read_header(oid)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._odb, name)
+
+
+def headers_unreadable(monkeypatch: pytest.MonkeyPatch, failing: Callable[[], bool]) -> None:
+    """``repo.odb.read_header`` of every repository raises :class:`pygit2.GitError` while ``failing()`` is true. The
+    odb is a C type whose methods can't be patched, so ``Repository.odb`` gives it wrapped."""
+    own = next(vars(kind)["odb"] for kind in pygit2.Repository.__mro__ if "odb" in vars(kind))
+    monkeypatch.setattr(
+        pygit2.Repository, "odb", property(lambda repo: _UnreadableOdb(own.__get__(repo), failing))
+    )

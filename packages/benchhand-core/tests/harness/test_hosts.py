@@ -49,12 +49,35 @@ def test_claude_code_files_are_the_users_and_the_projects() -> None:
     assert config_file(Harness.claude_code, Scope.project, places) == Path("/work/lamp/.mcp.json")
 
 
+def test_pi_files_are_the_users_agent_directory_and_the_projects_dot_pi() -> None:
+    places = HostPlaces(HOME, {}, Path("/work/lamp"))
+
+    assert config_file(Harness.pi, Scope.user, places) == Path("/home/u/.pi/agent/mcp.json")
+    assert config_file(Harness.pi, Scope.project, places) == Path("/work/lamp/.pi/mcp.json")
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        pytest.param({"PI_CODING_AGENT_DIR": "/work/pi"}, Path("/work/pi/mcp.json"), id="moved"),
+        pytest.param({"PI_CODING_AGENT_DIR": ""}, Path("/home/u/.pi/agent/mcp.json"), id="empty-is-unset"),
+        pytest.param({"PI_CODING_AGENT_DIR": "pi"}, None, id="relative-names-no-file"),
+    ],
+)
+def test_pi_coding_agent_dir_is_where_the_users_file_is(
+    environ: dict[str, str], expected: Path | None
+) -> None:
+    assert config_file(Harness.pi, Scope.user, HostPlaces(HOME, environ, None)) == expected
+
+
 def test_no_folder_gives_no_file() -> None:
     places = HostPlaces(None, {}, None, "linux")
 
     assert config_file(Harness.claude_desktop, Scope.user, places) is None
     assert config_file(Harness.claude_code, Scope.user, places) is None
     assert config_file(Harness.claude_code, Scope.project, places) is None
+    assert config_file(Harness.pi, Scope.user, places) is None
+    assert config_file(Harness.pi, Scope.project, places) is None
 
 
 def test_a_file_that_changed_during_the_edit_is_not_overwritten(
@@ -107,7 +130,7 @@ def test_doctor_has_one_skip_when_no_host_is_registered(tmp_path: Path) -> None:
     assert run_check(tmp_path, None, Path("/venv/bin/benchhand")) == {
         "host": (
             CheckStatus.skip,
-            "Run benchhand install --harness HOST, with --user or --project DIR for claude-code.",
+            "Run benchhand install --harness HOST, with --user or --project DIR for every host but claude-desktop.",
         )
     }
 
@@ -166,7 +189,7 @@ def test_doctor_cannot_check_a_host_file_it_cannot_read(tmp_path: Path) -> None:
     assert run_check(tmp_path, None, Path("/venv/bin/benchhand")) == {
         "host.claude_code": (
             CheckStatus.unknown,
-            "Fix ~/.claude.json so it is one JSON object, then run benchhand doctor again.",
+            "Fix ~/.claude.json so it is one JSON object or TOML table, then run benchhand doctor again.",
         )
     }
 
@@ -306,3 +329,118 @@ def test_a_file_is_named_below_the_home_and_whole_elsewhere() -> None:
     assert file_label(Path("/home/u/.claude.json"), HOME) == "~/.claude.json"
     assert file_label(Path("/work/lamp/.mcp.json"), HOME) == "/work/lamp/.mcp.json"
     assert file_label(Path("/work/lamp/.mcp.json"), None) == "/work/lamp/.mcp.json"
+
+
+# --- OpenCode: sources the doctor can't see (bead bhn-spbi9) -------------------------------------------------
+
+PROGRAM = Path("/venv/bin/benchhand")
+
+
+def opencode_server(**extra: object) -> str:
+    return json.dumps(
+        {"mcp": {"servers": {"benchhand": {"type": "local", "command": [str(PROGRAM), "mcp"], **extra}}}}
+    )
+
+
+def opencode_user_file(home: Path) -> Path:
+    file = home / ".config" / "opencode" / "opencode.json"
+    file.parent.mkdir(parents=True)
+    file.write_text(opencode_server(), encoding="utf-8")
+    return file
+
+
+def opencode_row(places: HostPlaces) -> Any:
+    [row] = [check for check in HostsCheck(places, lambda: PROGRAM).run() if check.id == "host.opencode"]
+    return row
+
+
+def test_opencode_passes_with_no_other_source(tmp_path: Path) -> None:
+    opencode_user_file(tmp_path)
+
+    assert opencode_row(HostPlaces(tmp_path, {}, None, "linux")).status is CheckStatus.pass_
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "OPENCODE_CONFIG_CONTENT",
+        "OPENCODE_CONFIG_PROJECT_DISABLE",
+        "OPENCODE_DISABLE_PROJECT_CONFIG",
+    ],
+)
+def test_opencode_is_unknown_while_a_variable_that_changes_its_config_is_set(
+    tmp_path: Path, variable: str
+) -> None:
+    """A file, folder or text the doctor can't read may replace the entry, so a registration that would pass is
+    ``unknown``, and the fix names the variable."""
+    opencode_user_file(tmp_path)
+
+    row = opencode_row(HostPlaces(tmp_path, {variable: "1"}, None, "linux"))
+
+    assert row.status is CheckStatus.unknown
+    assert variable in (row.reason or "") and variable in (row.fix or "")
+
+
+@pytest.mark.parametrize("variable", ["OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_DISABLE_PROJECT_CONFIG"])
+@pytest.mark.parametrize("value", ["", "0", "false"])
+def test_opencode_ignores_a_project_switch_that_is_off(tmp_path: Path, variable: str, value: str) -> None:
+    opencode_user_file(tmp_path)
+
+    assert opencode_row(HostPlaces(tmp_path, {variable: value}, None, "linux")).status is CheckStatus.pass_
+
+
+def test_opencode_fails_a_user_entry_that_the_system_folder_overrides(tmp_path: Path) -> None:
+    """The system folder (``%ProgramData%\\opencode`` here) is the highest file of the chain: its entry replaces the
+    user's whole, so a stale command there is what OpenCode starts."""
+    home, system = tmp_path / "home", tmp_path / "ProgramData" / "opencode"
+    opencode_user_file(home)
+    system.mkdir(parents=True)
+    (system / "opencode.json").write_text(
+        json.dumps(
+            {"mcp": {"servers": {"benchhand": {"type": "local", "command": ["/moved/benchhand", "mcp"]}}}}
+        ),
+        encoding="utf-8",
+    )
+    places = HostPlaces(home, {"ProgramData": str(tmp_path / "ProgramData")}, None, "win32")
+
+    row = opencode_row(places)
+
+    assert row.status is CheckStatus.fail
+    assert str(system / "opencode.json") in (row.reason or "")
+
+
+def test_opencode_is_unknown_while_a_managed_preferences_plist_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """macOS reads ``ai.opencode.managed.plist`` above the system folder, and the doctor doesn't parse it."""
+    from benchhand_core.harness import opencode_chain  # noqa: PLC0415 (the constant is patched)
+
+    managed = tmp_path / "Managed Preferences"
+    monkeypatch.setattr(opencode_chain, "_MACOS_MANAGED", managed)
+    opencode_user_file(tmp_path / "home")
+    places = HostPlaces(tmp_path / "home", {"USER": "u"}, None, "darwin")
+    assert opencode_row(places).status is CheckStatus.pass_
+    (managed / "u").mkdir(parents=True)
+    plist = managed / "u" / "ai.opencode.managed.plist"
+    plist.write_bytes(b"<plist/>")
+
+    row = opencode_row(places)
+
+    assert row.status is CheckStatus.unknown
+    assert str(plist) in (row.reason or "")
+
+
+def test_opencode_is_unknown_while_the_windows_policy_value_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from benchhand_core.harness import opencode_chain  # noqa: PLC0415 (the lookup is patched)
+
+    opencode_user_file(tmp_path)
+    monkeypatch.setattr(opencode_chain, "_registry_config", lambda: True)
+
+    row = opencode_row(HostPlaces(tmp_path, {}, None, "win32"))
+
+    assert row.status is CheckStatus.unknown
+    assert "Policies" in (row.reason or "")

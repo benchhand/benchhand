@@ -61,12 +61,28 @@ from . import __version__
 from .assemble import serve_assemble
 from .build import serve_parts
 from .diff import serve_diff
+from .drawing.fits import FIT_DIAMETER
 from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
 
 INTEGER_PARAMETERS = "integer-parameters"
 STEP_IMPORT = "step-import"
 """The feature this provider lists: it hands its model a part.toml integer as an ``int`` (protocol section 3)."""
+REACH_ENGAGEMENT = "reach-engagement"
+"""The feature this provider lists: its ``tool_reach`` holds the operated part and its unit as obstacles past the
+engagement tolerance, and no deeper than it within it (schema 2.26.0), so a host sends it a tool reach."""
+OPTIONAL_FEATURES: tuple[str, ...] = (
+    "progress",
+    "artifacts",
+    "cancel",
+    "project-root",
+    INTEGER_PARAMETERS,
+    STEP_IMPORT,
+    REACH_ENGAGEMENT,
+    FIT_DIAMETER,
+)
+"""The features this provider lists, all optional. ``fit-diameter``: its sheet adds the diameter of a fitted feature
+no size dimension gives, followed by its fit (schema 2.30.0), only when the host offers it."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
 
@@ -201,21 +217,15 @@ def make_provider(kernel: KernelIdentity) -> Provider:
     the order the manifests list them. It lists ``integer-parameters``: its model gets a part.toml integer as an
     ``int`` (provider protocol schema 2.9.0), so a host sends it a part with one (bead bhn-ni4ib.43), and
     ``step-import``: it builds a part whose ``modelFormat`` is ``step`` from its STEP file (schema 2.24.0), so a host
-    sends it a part imported as STEP (bead bhn-jathi)."""
+    sends it a part imported as STEP (bead bhn-jathi), and ``reach-engagement``: its ``tool_reach`` has schema
+    2.26.0's meaning, so a host sends it a tool reach (bead bhn-bn3w.9.21)."""
     provider = Provider(
         provider_name(kernel),
         __version__,
         ProviderOptions(
             needs=Needs(freecad=False, chromium=False, network=False),
             max_in_flight=1,
-            optional_features=(
-                "progress",
-                "artifacts",
-                "cancel",
-                "project-root",
-                INTEGER_PARAMETERS,
-                STEP_IMPORT,
-            ),
+            optional_features=OPTIONAL_FEATURES,
         ),
         runtime=RuntimeReport(name=kernel.name.value, version=kernel.version, addons=[]),
     )

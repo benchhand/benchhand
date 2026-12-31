@@ -115,7 +115,7 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section
+ * Historical: the arguments of the flow.migrate tool, which no surface serves since M5.7b; a v8 project's flow is its flow.toml (spec 001, FR-075). Without apply the call returned the preview and changed nothing. An apply carried back the preview_sha256 of the preview the user saw; the body previewed again and refused a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refused an apply whose preview didn't show every section
  */
 export interface MigrationInput {
   /**
@@ -384,7 +384,7 @@ export interface ChecksSection {
  */
 export interface Finding {
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    *
    * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".

@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: release-no-release-write
+valid:
+  - |
+    jobs:
+      read:
+        steps:
+          - run: gh release download "${TAG}" --pattern SHA256SUMS
+invalid:
+  - |
+    jobs:
+      write:
+        steps:
+          - run: gh release create "${TAG}"
+  - |
+    jobs:
+      write:
+        steps:
+          - run: gh release upload "${TAG}" dist/*
+  # The flag alone, in a step with no `gh release` command: the rule's `--clobber` alternative on its own.
+  - |
+    jobs:
+      write:
+        steps:
+          - run: gh api upload
+            env:
+              UPLOAD_ARGS: --clobber

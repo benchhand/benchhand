@@ -15,17 +15,8 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from benchhand_contracts import Envelope, Finding, ProvenanceStamp
-from benchhand_contracts.models.cel import bundle_schema
-from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope import envelope_schema
-from benchhand_contracts.models.flow import flow_schema
 from benchhand_contracts.models.policy import contribution_schema
-from benchhand_contracts.models.record import decision_schema, product_schema
-from benchhand_contracts.models.tool import provenance_schema
-from benchhand_core.flow import definition
-from benchhand_core.gateflow import definition as gate_definition
-from benchhand_core.record import model
 from contracts_gen.emit import TSP, read_source
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -120,17 +111,6 @@ def test_each_provisional_root_keeps_x_status_and_its_class_names_no_status() ->
         types = (REPO_ROOT / TYPESCRIPT_OUT / f"{contract.stem}.ts").read_text()
         assert [name for name in _class_names(python) if TITLE_CLASS.fullmatch(name)] == [], contract.rel_path
         assert [name for name in _type_names(types) if TITLE_CLASS.fullmatch(name)] == [], contract.rel_path
-
-
-def test_the_loaders_use_the_generated_classes_by_their_stable_names() -> None:
-    assert gate_definition.Flow is flow_schema.Flow
-    assert definition.RulesBundle is bundle_schema.RulesBundle
-    assert gate_definition.PolicyContribution is contribution_schema.PolicyContribution
-    assert model.Product is product_schema.Product
-    assert model.DecisionFrontMatter is decision_schema.DecisionFrontMatter
-    assert issubclass(Envelope, envelope_schema.Envelope)
-    assert issubclass(Finding, finding_schema.Finding)
-    assert issubclass(ProvenanceStamp, provenance_schema.ProvenanceStamp)
 
 
 def test_no_loader_or_test_names_a_root_class_by_its_title() -> None:

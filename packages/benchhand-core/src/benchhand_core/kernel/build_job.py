@@ -77,7 +77,7 @@ bhn-ni4ib.8).
    and the assembly's files must read the same again after the scene is loaded, else the assembly is
    ``build.source_changed`` and nothing is swept.
 2b. The process plugins (:mod:`~benchhand_core.kernel.process_stage`; design-v8.7 §6; M3.7e): a build given
-   ``BuildCall.processes`` (``model.build`` gives the FDM plugin) makes its expected set from their check registry,
+   ``BuildCall.processes`` (``model.build`` gives the FDM and sheet plugins) makes its expected set from their check registry,
    over the made parts' resolved materials, reads each plugin's machine from the version's snapshot, and plans their
    roles with the core's, all before any stage is sent. The materials are the record's ``materials.toml`` judged from
    the bytes the version's manifest lists: a staged file that isn't them is ``build.source_changed`` and no part is
@@ -85,16 +85,23 @@ bhn-ni4ib.8).
    its plugin no machine. Once the parts stages ran, each made part its kernel built in this build is measured,
    checked and exported through its plugin, from its verified manufacturing STEP when it is built in a distinct
    manufactured state and its installed STEP otherwise, and ``print/hints.json`` is published for a build of every
-   part. A print role, and the hints, count only as the bytes this build published there; a plugin's results count
-   only while its part is still built when the outputs are measured, and a ``fdm.print_readback`` pass only while
-   both of its part's print roles still hold those bytes. A reused part isn't run, so its process checks read
+   part. That manufacturing STEP is measured with the plan and listed in the receipt, as its GLB is. A print role,
+   and the hints, count only as the bytes this build published there; a plugin's results count
+   only while its part is still built when the outputs are measured, a ``fdm.print_readback`` pass only while
+   both of its part's print roles still hold those bytes, and a ``sheet.unfold`` pass only while both of its part's
+   cut roles, ``cut/<PN>.dxf`` and ``cut/<PN>.bends.json``, do; the recheck before the receipt withdraws every result
+   any plugin gave for a part whose STEP, manufacturing STEP or features document it found removed or replaced, and
+   every other result judged from a file it found so, through the one map of the files each was judged from
+   (``_judged_from``, bead bhn-802iz), then renders the report again from what is left (bead bhn-vuawl). A reused
+   part isn't run, so its process checks read
    ``check.not_run``, ``fdm.print_readback`` among them; its print files are its entry's, published from it, and
    count as this build's bytes (:mod:`~benchhand_core.kernel.reuse`).
 3c. The FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`; design-v8.7 §22, O26, C-45): a build given a
    ``DocumentExport`` (``model.build`` gives its host kernel) of every part, of a version with an assembly, plans the
    role ``cad/<project>.FCStd`` before any stage is sent, ``<project>`` being the last segment of the project path the
    version's manifest recorded at save, so a version built in a checkout of another folder name plans the same role.
-   A project saved at its repository's root records no name, so it plans no document and says so
+   A project saved at its repository's root takes its ``[project] id``, else a slug of its title (lead ruling D12,
+   bead bhn-mwgjv); with neither it plans no document and says so
    (``build.document_refused``). Once its assembly is built, the build derives the version's scene and the tree its
    document must read back as from the record it read before any part ran, its titles, materials and placements
    included, and from each part's verified build record that names this build's STEP, never from a later read of
@@ -104,7 +111,12 @@ bhn-ni4ib.8).
    ``build.document_refused``, and a request the host couldn't send, as with no ``freecad`` provider, is
    ``build.document_failed``, both warnings: the role is ``output.missing`` and the receipt is due. A reply to a
    request that was sent that isn't credited (``build.document_failed``, ``build.document_mismatch``) leaves the role
-   empty and fails the build, which gets no receipt; its parts and its assembly keep their results.
+   empty and fails the build, which gets no receipt; its parts and its assembly keep their results. A host where no
+   supported FreeCAD serves the hook (``DocumentExport.unserved``) plans no document: the warning
+   ``fcstd.freecad_missing`` says why. ``cad.document`` reads what came of it (M4.21): ``pass`` for a credited
+   document, ``fail`` for a tree that isn't the expected one (``fcstd.tree_mismatch``) or a Label collision, else
+   ``unknown`` with the finding's code, ``fcstd.freecad_missing`` among them. A build of some parts has none, so
+   it reads ``check.not_run``.
 4. The checks: the expected set of the staged record (:func:`~benchhand_core.checks.expected.expected_set`), the
    planned outputs, the core's and each process plugin's (:func:`~benchhand_core.process.run.planned_outputs`), and
    ``outputs_present``, matched
@@ -117,8 +129,12 @@ bhn-ni4ib.8).
    and features document must still be its kernel's verified bytes there, else the part fails with
    ``build.output_changed``, and each
    file of the assembly its verified bytes, else the build stops with it; a file that isn't its verified bytes
-   counts as missing for ``outputs_present``. A check this build doesn't run yet, such as
-   ``readback``, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
+   counts as missing for ``outputs_present``. ``readback``, ``mass_target`` and ``features_present`` are judged from the
+   build's verified records and features documents (:mod:`~benchhand_core.kernel.core_checks`), and
+   ``no_interference`` of each scene pair from one ``interference`` request over the assembly's scene
+   (:mod:`~benchhand_core.kernel.interference_stage`); each is withdrawn, ``unknown`` with ``build.output_changed``,
+   when a part it was judged from isn't its verified bytes at the final measurement. A check this build doesn't run
+   yet, or a process with no plugin dispatched here, reads ``unknown`` with its reason, never ``pass``.
    The plan is made once from the record, before any stage is sent. A build whose assembly is credited, its files
    still their verified bytes, publishes its viewer page and its report first
    (:mod:`~benchhand_core.kernel.build_documents`), rendered from the record the build read before any part ran, so
@@ -143,7 +159,8 @@ bhn-ni4ib.8).
    is no longer the file measured, removed or replaced since, fails the build with
    ``build.output_changed``, and no receipt, and a file of the assembly so withdraws its credit. Either rewrites
    each ``motion.hold`` result in ``checks.json`` and the build's checks as unknown with that code and no
-   ``measured``: the cases ran over a scene the build no longer vouches for. So
+   ``measured``: the cases ran over a scene the build no longer vouches for, and the ``cad.document`` pass of an FCStd
+   so found goes the same way. So
    a job directory with a receipt has its checks and its outputs, and a job that failed a part, was cancelled or
    was killed before it has none: a job is credited only from its own receipt (ADR-0026), which
    :mod:`benchhand_core.kernel.build_evidence` checks again before any credit.
@@ -159,15 +176,16 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
-from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
+from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion, FdmMachine
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint
 from benchhand_contracts.models.project.flow_schema import FlowFile
 from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
@@ -176,21 +194,36 @@ from benchhand_contracts.models.project.part_schema import PartDeclaredMass, Par
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
+    KernelInterferenceInput,
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
     KernelPartRequest,
+    KernelToolReachInput,
+    KernelToolReachOutput,
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
+from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
 
-from benchhand_core.checks import motion
+from benchhand_core.checks import features, motion
+from benchhand_core.checks import interference as interfering
 from benchhand_core.checks import mount as mounting
+from benchhand_core.checks import reach as reaching
 from benchhand_core.checks import sweep as sweeping
-from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, made_parts
+from benchhand_core.checks.expected import (
+    CheckRegistry,
+    ExpectedSet,
+    Record,
+    expected_set,
+    made_parts,
+    reach_subjects,
+)
 from benchhand_core.checks.fea import STIFFNESS, STRENGTH, unknown_results
+from benchhand_core.checks.fits import LIMIT_CHECK
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import (
@@ -206,11 +239,12 @@ from benchhand_core.checks.outputs import (
     measure,
     outputs_present,
 )
+from benchhand_core.checks.result_contract import breach_reason
 from benchhand_core.freecad.document_input import (
     DOCUMENT_REFUSED,
     document_input,
+    document_name,
     document_role,
-    project_name,
 )
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
@@ -225,7 +259,13 @@ from benchhand_core.kernel.assemble_stage import (
     assembled,
     assembling_kernel,
 )
-from benchhand_core.kernel.build_documents import DocumentInputs, Documents, publish_documents
+from benchhand_core.kernel.build_documents import (
+    DocumentInputs,
+    Documents,
+    publish_documents,
+    republish_documents,
+    retire_documents,
+)
 from benchhand_core.kernel.build_lock import Launches, LockSources, environment_of, publish_lock
 from benchhand_core.kernel.build_stage import (
     FEATURES_ROLE,
@@ -239,14 +279,19 @@ from benchhand_core.kernel.build_stage import (
     provider_of,
     stage_outcome,
 )
+from benchhand_core.kernel.core_checks import Evidence, Judged, judge_features, judge_parts
 from benchhand_core.kernel.document_stage import (
+    CAD_DOCUMENT,
     DOCUMENT_OUT,
     DOCUMENT_PROVIDER,
     DocumentExport,
     DocumentRequest,
+    document_result,
     expected_tree,
     exported,
+    freecad_missing,
 )
+from benchhand_core.kernel.drift import BuiltParts, Drift, drift_check
 from benchhand_core.kernel.fea_stage import (
     FEA_OUT,
     IMAGE_FAILED,
@@ -261,49 +306,74 @@ from benchhand_core.kernel.fea_stage import (
     tools_changed_results,
 )
 from benchhand_core.kernel.field_image import FieldImage, caption_of, image_role, is_image_role
+from benchhand_core.kernel.interference_stage import INTERFERENCE_OUT, InterferenceKernel
 from benchhand_core.kernel.keys import EnvironmentKeys, export_unkeyed, runtime_of
 from benchhand_core.kernel.motion_stage import MotionScene, Requests, low_fraction, motion_results
 from benchhand_core.kernel.mount_stage import MOUNT_OUT, MountKernel
 from benchhand_core.kernel.part_cache import Hit, lookup
 from benchhand_core.kernel.part_key import MANUFACTURE_ROLE, PRINT_PROCESS, ProviderUnkeyed, part_key
 from benchhand_core.kernel.part_plan import PartStages, PlanRecord, StagedFile, part_stages
+from benchhand_core.kernel.plate_stage import PlateInputs, PlateRun, Plates, folded, run_plates
 from benchhand_core.kernel.process_stage import (
     PRINT_KERNEL,
     Processes,
     ProcessRun,
+    ReusedProcess,
     StageInputs,
+    joined,
     publish_hints,
-    resolved_machines,
+    rerun_stage,
     resolved_materials,
+    resolved_snapshots,
     run_stage,
 )
+from benchhand_core.kernel.reach_stage import REACH_OUT, ReachKernel
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
+    Placement,
     Reused,
+    StoredWith,
     analysis_unpinned,
     evicted,
     header_refusal,
     image_roles,
     launch_mismatch,
     part_reuse,
-    place,
+    placement,
     plugin_roles,
     print_exporter,
     process_unpinned,
     producer_of,
+    publish,
     source_changed,
     stored,
 )
 from benchhand_core.kernel.scene import Built, scene_of
 from benchhand_core.kernel.scene import Refused as SceneRefused
+from benchhand_core.kernel.sheet_stage import CHECK as SHEET_CHECK
+from benchhand_core.kernel.sheet_stage import (
+    SheetPart,
+    SheetRun,
+    Sheets,
+    credited,
+    draw_sheets,
+    plan_sheets,
+    sheet_role,
+    uncredited,
+    uncredited_limit,
+)
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
-from benchhand_core.process.fdm.readback import held
+from benchhand_core.process.fdm.plates import plate_roles
+from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_roles
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
+from benchhand_core.process.sheet.checks import UNFOLD as SHEET_UNFOLD
+from benchhand_core.process.sheet.plugin import cut_roles
+from benchhand_core.process.sheet.plugin import held as cut_held
 from benchhand_core.project.assembly import (
     ASSEMBLY_FILE,
     assembly_of_files,
@@ -311,6 +381,7 @@ from benchhand_core.project.assembly import (
     is_assembly_file,
 )
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
+from benchhand_core.project.checks.reach_plan import reach_plan
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
     PATH_REFUSED,
@@ -374,6 +445,8 @@ __all__ = [
 
 CHECKS_FILE = "checks.json"
 CHECKS_FORMAT = "benchhand.checks/1"
+CHECKS_SCHEMA = "https://benchhand.dev/contracts/store/checks.schema.json"
+CHECKS_INVALID = "build.checks_invalid"
 CORE_PRODUCER = "benchhand"
 PROJECT = "project"
 KERNEL_OUT = "kernel"
@@ -420,6 +493,9 @@ class _Rows:
     steps: dict[str, tuple[str, str]] = field(default_factory=dict)
     features: dict[str, tuple[str, str]] = field(default_factory=dict)
     """The role and verified sha256 of each built part's features document, where its kernel wrote it."""
+    glbs: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each built part's GLB, where its kernel wrote it: its ``readback`` credits
+    the GLB agreement of this file, so it is measured with the plan and listed in the receipt."""
     findings: list[Finding] = field(default_factory=list)
     errors: dict[str, Finding] = field(default_factory=dict)
     geometry: dict[str, PartFiles] = field(default_factory=dict)
@@ -455,6 +531,9 @@ class _Rows:
     printed: dict[str, tuple[str, int]] = field(default_factory=dict)
     """The sha256 and size of each print file a reused part's entry gave, by its role, as this build published
     it: the only bytes there that count."""
+    rerun: dict[str, ReusedProcess] = field(default_factory=dict)
+    """What each reused part a process plugin serves is run through its plugin again over: its entry's measurements
+    and the print files the build published from it."""
     cached: dict[str, list[AnalysisReport]] = field(default_factory=dict)
     """The solves of each part reused with load cases, from its entry."""
     images: bool = False
@@ -470,10 +549,14 @@ class _Rows:
     """The assembly's trees the ``assemble`` stage was sent, over the record the build read, or None when none was
     sent: the report's BOM and the scene the joint sweep poses."""
     product_glb: bytes | None = None
+    scene_glb: bytes | None = None
     """The verified bytes of the product GLB the ``assemble`` stage gave: the viewer's model."""
     documents: Documents = field(default_factory=Documents)
     """The viewer's and the report's files this build published, with their sha256 and size, and the error that
     stopped them or a file of them changed since."""
+    document_inputs: DocumentInputs | None = None
+    """What the viewer and the report were rendered from, once the build rendered them: the late recheck renders them
+    again from its corrected results (:func:`_late_documents`)."""
     records: dict[str, bytes] = field(default_factory=dict)
     """The verified build record of each part built or reused, by part number: the FreeCAD document's measured
     solids, once the record names the part's verified STEP."""
@@ -485,15 +568,26 @@ class _Rows:
     document_error: Finding | None = None
     """The error of a ``cad-app/document-export`` request that was sent and whose reply isn't credited, or of the
     document published since changed: either fails the build."""
+    document_gap: Finding | None = None
+    """The warning that left a build of every part with no document, such as ``fcstd.freecad_missing``: what its
+    ``cad.document`` result reads."""
     checks: CheckRegistry = field(default_factory=CheckRegistry)
     """The check registry the expected set is made from: the core's, and each process plugin's the build runs."""
     process: ProcessRun = field(default_factory=ProcessRun)
     """What the process plugins gave, once they ran (:mod:`~benchhand_core.kernel.process_stage`)."""
     machines: Mapping[str, BaseModel] = field(default_factory=dict)
     """Each process plugin's machine, by plugin id, read from the version's snapshot before any part ran."""
+    machine_ids: dict[str, str] = field(default_factory=dict)
+    """The id of each process plugin's machine, by plugin id, from the same snapshot."""
+    plates: PlateRun = field(default_factory=PlateRun)
+    """The print plates the build laid out, planned and published (:mod:`~benchhand_core.kernel.plate_stage`)."""
     manufactured: dict[str, tuple[Path, str]] = field(default_factory=dict)
     """The manufacturing STEP of each part built in a distinct manufactured state, where its kernel wrote it, with
     the verified sha256: what its process plugin measures and prints, never the installed STEP."""
+    manufacture: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """The role and verified sha256 of each manufacturing STEP of ``manufactured``, in its kernel's folder: its
+    part's process checks are judged from it, so it is measured with the plan, rechecked before the receipt and
+    listed in it."""
     hints: tuple[str, int] | None = None
     """The sha256 and size of the ``print/hints.json`` this build published, once it did."""
     hinting: tuple[StageInputs, Sequence[PlannedOutput]] | None = None
@@ -516,6 +610,20 @@ class _Rows:
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
+    sheets: SheetRun = field(default_factory=SheetRun)
+    """The part sheets the build planned, drew and published (:mod:`~benchhand_core.kernel.sheet_stage`)."""
+    judged: list[Judged] = field(default_factory=list)
+    """The ``readback``, ``mass_target``, ``features_present`` and ``no_interference`` results, each with the parts it
+    was judged from: credited at the final measurement only while each is still the verified part
+    (:func:`_credited_core`)."""
+    late_changed: tuple[PlannedOutput, ...] = ()
+    """Each measured output the recheck after ``checks.json`` found removed or replaced since the measurement: its
+    roles withdraw the sheets and ``outputs_present`` credited from them, and its parts the core results judged from
+    them (:func:`_late_withdrawn`)."""
+    inspected: dict[str, frozenset[str]] = field(default_factory=dict)
+    """The part numbers whose verified geometry each ``kernel/inspect`` request the build sent carried, by the check
+    it answers: the joint sweep's, the mount distances' and the tool reach's, the envelope part's among them. The
+    late recheck withdraws that check's results when it finds a file of one of them lost (:func:`_inspected_files`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -604,7 +712,12 @@ class BuildCall:
     with none, the build plans no document, ``processes``, the process plugins and the kernel that measures their
     parts: with none, no plugin runs and a made part's process pair is ``unknown`` with ``process.unsupported``, and
     ``dynamics``, the port a motion case's masses and hold are sent through
-    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``."""
+    (:mod:`~benchhand_core.kernel.motion_stage`): with none, each case is ``motion.not_run``, ``drift``, what
+    the build's ``drift_accepted`` is judged with (:mod:`~benchhand_core.kernel.drift`): with none, it stays
+    ``check.not_built``, ``sheets``, the part sheets' kernel and painter
+    (:mod:`~benchhand_core.kernel.sheet_stage`): with none, the build plans no sheet and ``drawing.sheet`` reads
+    ``check.not_built``, and ``plates``, the print plates' kernel (:mod:`~benchhand_core.kernel.plate_stage`): with
+    none, the build lays out no plate and ``fdm.print_readback`` reads its parts' own files alone."""
 
     version: str
     job_id: str
@@ -615,6 +728,9 @@ class BuildCall:
     document: DocumentExport | None = None
     processes: Processes | None = None
     dynamics: Requests | None = None
+    drift: Drift | None = None
+    sheets: Sheets | None = None
+    plates: Plates | None = None
 
 
 def build_version(
@@ -668,7 +784,7 @@ def build_version(
     built.findings.extend(unkeyed)
     if call.document is not None:
         _plan_document(call, built)
-    plan = (*plan, *_document_plan(built))
+    plan = (*plan, *_document_plan(built), *_plan_sheets(call, built, record))
     _refused(planned, built)
     refused = _request_refused(planned, call, built)
     order = list(call.parts) if call.parts is not None else None
@@ -687,14 +803,18 @@ def build_version(
     )
     _launched_exporter(built)
     _store_printed(built)
+    _plates(call, built, record)
     _assemble(kernel, built, call)
     expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
     expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
+    expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
     if solver is not None:
         _analyse(solver, built, record, call)
     _hinted(call, built, record)
     if call.document is not None:
         _document(call.document, built, call)
+    _draw_sheets(call, built)
+    plan = _without_withdrawn_sheets(plan, built)
     _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
     return _finish(call, built, (expected, plan, swept), (record, order))
 
@@ -734,8 +854,44 @@ def _machines(call: BuildCall, built: _Rows) -> None:
     if call.processes is None:
         return
     job = built.job
-    built.machines, unread = resolved_machines(call.processes.registry, job.source, job.machines)
+    snapshots, unread = resolved_snapshots(call.processes.registry, job.source, job.machines)
+    built.machines = {key: snapshot.machine for key, snapshot in snapshots.items()}
+    built.machine_ids = {key: snapshot.id for key, snapshot in snapshots.items()}
     built.findings.extend(unread)
+
+
+def _plates(call: BuildCall, built: _Rows, record: Record) -> None:
+    """Lay the build's made FDM parts out on print plates (:mod:`~benchhand_core.kernel.plate_stage`), in a build of
+    every part whose call gives a plates kernel, each part from the geometry it is printed from, built or reused. A
+    cancel first lays out none."""
+    if call.plates is None or call.parts is not None or built.cancelled():
+        return
+    pns = sorted(
+        pn
+        for pn, part in record.parts.items()
+        if part.process == PRINT_PROCESS
+        and pn in built.made
+        and pn in built.geometry
+        and built.rows.get(pn, {}).get("state") in DONE
+    )
+    machine = built.machines.get(PRINT_PROCESS)
+    found = (
+        (built.machine_ids[PRINT_PROCESS], machine)
+        if isinstance(machine, FdmMachine) and PRINT_PROCESS in built.machine_ids
+        else None
+    )
+    recorded = dict(built.process.published) | built.printed  # as published, never hashed again
+    prints = {pn: recorded[role][0] for pn in pns if (role := f"print/{pn}.3mf") in recorded}
+    inputs = PlateInputs(
+        found,
+        {pn: record.parts[pn] for pn in pns},
+        {pn: _process_geometry(pn, built) for pn in pns},
+        prints,
+    )
+    built.plates = run_plates(call.plates, built.job, inputs)
+    built.findings.extend(built.plates.findings)
+    for role in built.plates.published:
+        built.producers[role] = provider_of(PRINT_KERNEL)
 
 
 def _processes(
@@ -745,9 +901,10 @@ def _processes(
     resolved: tuple[PartStages, Mapping[str, Any]],
 ) -> None:
     """Run the process plugins (:mod:`~benchhand_core.kernel.process_stage`) over each made part its kernel built in
-    this build, from the record the build pinned, the machines it read before any part ran and the resolved
-    materials the expected set was made from, then publish ``print/hints.json`` for a build of every part. A call
-    with no plugins runs none, and a cancel first runs no plugin."""
+    this build, and again over each one reused from the part cache, from the record the build pinned, the machines it
+    read before any part ran and the resolved materials the expected set was made from, then publish
+    ``print/hints.json`` for a build of every part. A call with no plugins runs none, and a cancel first runs no
+    plugin."""
     processes = call.processes
     if processes is None:
         return
@@ -761,7 +918,7 @@ def _processes(
     )
     given = StageInputs(
         {pn: (kernels[pn], _process_geometry(pn, built)) for pn in ran},
-        _densities(record, _materials_of(built.pinned), ran),
+        _densities(record, _materials_of(built.pinned), [*ran, *built.rerun]),
         materials,
         built.machines,
         {
@@ -775,6 +932,12 @@ def _processes(
         built.process = run_stage(processes, built.job, {pn: record.parts[pn] for pn in ran}, plan, given)
         built.producers.update(built.process.producers)
         built.findings.extend(built.process.findings)
+    reused = sorted(pn for pn in built.rerun if pn in built.made)
+    if not built.cancelled() and reused:  # no kernel sees them: their entries' measurements and print files
+        parts = {pn: record.parts[pn] for pn in reused}
+        again = rerun_stage(processes.registry, parts, plan, given, built.rerun)
+        built.process = joined(built.process, again)
+        built.findings.extend(again.findings)
     if call.parts is None:  # the hints describe the whole version's FDM parts, as the documents do
         built.hinting = (given, plan.outputs)  # published after the static analysis (:func:`_hinted`)
 
@@ -870,7 +1033,8 @@ def _store_printed(built: _Rows) -> None:
             built.pending[pn] = (document, printed)
             continue
         del built.pending[pn]
-        failed = stored(built.reuse.cache, document, printed, made_by)
+        process = StoredWith(process=built.process.measured.get(pn))
+        failed = stored(built.reuse.cache, document, printed, made_by, process)
         if failed is not None:
             built.findings.append(failed)
 
@@ -1016,7 +1180,11 @@ def _store_solved(
             continue
         _bind(built.parts[pn], document)
         failed = stored(
-            built.reuse.cache, document, {**files, **drawn}, made_by, [each for each in found if each]
+            built.reuse.cache,
+            document,
+            {**files, **drawn},
+            made_by,
+            StoredWith([each for each in found if each], built.process.measured.get(pn)),
         )
         if failed is not None:
             built.findings.append(failed)
@@ -1149,13 +1317,17 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
         for pn in pns:
             built.fail(pn, out_dir.code, out_dir.message)
         return
-    documents = _reused(name, out_dir, stage, built)
-    missed = [each for each in stage.parts if each.pn not in built.rows]
+    documents, hits = _reused(name, out_dir, stage, built)
+    missed = [each for each in stage.parts if each.pn not in built.rows and each.pn not in hits]
     if missed:
         for each in missed:
             _cross(f"dispatched({each.pn})")
         asked = stage.model_copy(update={"parts": missed, "workers": min(stage.workers, len(missed))})
         _ask_stage(kernel, name, (out_dir, asked), built, documents)
+    for (
+        hit
+    ) in hits.values():  # after the stage, whose outDir the host refuses to find any file in it didn't list
+        _publish_hit((name, out_dir), hit, built)
 
 
 @dataclass(frozen=True)
@@ -1169,29 +1341,38 @@ class _Staged:
     keyed: bool
 
 
+@dataclass(frozen=True)
+class _Hit:
+    """A part whose part-cache entry verified, with the key document it was looked up by and where its files go.
+    They are published once the part's kernel stage has run (M3.R, bead bhn-ni4ib.27): the provider host refuses a
+    stage whose outDir holds a file its result doesn't list, so a reused part's files placed there before the stage
+    failed every part built beside it."""
+
+    pn: str
+    document: PartKeyDocument
+    placed: Placement
+
+
 def _reused(
     name: KernelName, out_dir: Path, stage: KernelBuildPartsInput, built: _Rows
-) -> dict[str, _Staged]:
-    """Reuse each part of ``stage`` whose key's part-cache entry verifies, its files published where its request
-    names them, and give the request and key document of each other part with a key, which its build is stored
+) -> tuple[dict[str, _Staged], dict[str, _Hit]]:
+    """The parts of ``stage`` whose key's part-cache entry verifies, each with where its files go, published once
+    the stage has run, and the request and key document of each other part with a key, which its build is stored
     under. A part whose inline header the provider's environment doesn't satisfy is refused, hit or miss, keyed or
     not; one whose staged ``part.toml`` selects another model than its request sends is built with no key, as
     pinned. The header is read once the staged source's snapshot is taken, so a save between the two refuses the
     replacement or fails the build's source check, never approves one model while another is built; it is read
     whether or not the part has a key document. One whose key doesn't hold the pinned inputs (:func:`_unpinned_key`)
-    is built with no key, neither looked up nor stored, but its key document is kept, so its staged source is still
-    checked again once it is built, as is that of a part a provider serves with no key, its kernel included
-    (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header and source checks never depend on cache
-    eligibility."""
+    or names a stale lock (:func:`_stale_lock`) is built with no key, neither looked up nor stored, but its key
+    document is kept, so its staged source is still checked again once it is built, as is that of a part a provider
+    serves with no key, its kernel included (:class:`~benchhand_core.kernel.part_key.ProviderUnkeyed`): the header
+    and source checks never depend on cache eligibility."""
     documents: dict[str, _Staged] = {}
+    hits: dict[str, _Hit] = {}
     if built.reuse is None:
-        return documents
-    changed = built.reuse.inputs_changed(name)
-    if changed is not None:  # an input edited since the build began: the stage reuses and sends nothing
-        built.findings.append(changed)
-        for request in stage.parts:
-            built.fail(request.pn, changed.code, changed.message, changed.action)
-        return documents
+        return documents, hits
+    if _inputs_changed(name, stage, built):
+        return documents, hits
     for request in stage.parts:
         found = _staged_document(request, built)
         if found is not None and found[1]:
@@ -1203,9 +1384,58 @@ def _reused(
         if found is None:
             continue
         document, keyed = found
-        if not keyed or not _reuse_one((name, out_dir), request, document, built):
+        keyed, placed = _keyed_hit(name, (request, document), keyed, built)
+        if placed is None:
             documents[request.pn] = _Staged(request, document, keyed=keyed)
-    return documents
+        else:
+            hits[request.pn] = _Hit(request.pn, document, placed)
+    return documents, hits
+
+
+def _inputs_changed(name: KernelName, stage: KernelBuildPartsInput, built: _Rows) -> bool:
+    """Whether an input was edited since the build began; the stage then reuses and sends nothing, and each of its
+    parts fails with the finding. ``built.reuse`` is set."""
+    assert built.reuse is not None  # the caller checks it
+    changed = built.reuse.inputs_changed(name)
+    if changed is None:
+        return False
+    built.findings.append(changed)
+    for request in stage.parts:
+        built.fail(request.pn, changed.code, changed.message, changed.action)
+    return True
+
+
+def _keyed_hit(
+    name: KernelName, part: tuple[KernelPartRequest, PartKeyDocument], keyed: bool, built: _Rows
+) -> tuple[bool, Placement | None]:
+    """Whether the part of ``part``'s request stays keyed by its key document, which a stale lock
+    (:func:`_stale_lock`) ends before any hit is credited, and where its files go from a verified entry, or None
+    when it is unkeyed or missed."""
+    request, document = part
+    if not keyed or _stale_lock(name, document, built):
+        return False, None
+    return True, _hit_of(request, document, built)
+
+
+def _stale_lock(name: KernelName, document: PartKeyDocument, built: _Rows) -> bool:
+    """True when the lock of a provider ``document``'s key names, the kernel's, the print exporter's or the solver's,
+    no longer holds the bytes that key was resolved from, read now, before the part is looked up: the part is then
+    built with no key, neither reused nor stored under it, and the build reports that provider's
+    ``kernel.reuse_unkeyed`` once (bead bhn-qmn20)."""
+    assert built.reuse is not None  # the caller checks locks only with a reuse
+    providers = {provider_of(name)}
+    if document.exporter is not None:
+        providers.add(document.exporter.provider)
+    if document.solver is not None:
+        providers.add(SOLVER)
+    stale = False
+    for provider in sorted(providers):
+        finding = built.reuse.stale_lock(provider)
+        if finding is not None:
+            stale = True
+            if finding not in built.findings:
+                built.findings.append(finding)
+    return stale
 
 
 def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:
@@ -1246,31 +1476,32 @@ def _unpinned_key(document: PartKeyDocument, built: _Rows) -> Finding | None:
     )
 
 
-def _reuse_one(
-    stage: tuple[KernelName, Path], request: KernelPartRequest, document: PartKeyDocument, built: _Rows
-) -> bool:
-    """Reuse the part of ``request`` from its verified entry: True once it is reused or failed, False when it
-    missed and is built."""
+def _hit_of(request: KernelPartRequest, document: PartKeyDocument, built: _Rows) -> Placement | None:
+    """Where the files of the part of ``request`` go from its verified entry, or None when it missed and is
+    built."""
     assert built.reuse is not None  # the caller reuses only with a cache
-    name, out_dir = stage
     found = lookup(built.reuse.cache, document)
     if not isinstance(found, Hit):
         if found.finding is not None:
             built.findings.append(found.finding)
-        return False
+        return None
     if document.solver is not None:
         solves = _solves_of(found, document)
         if solves is None:
-            return False
+            return None
         built.cached[request.pn] = solves
-    placed = place(built.job, out_dir, request, found)
-    if isinstance(placed, Reused):
-        _record_reused(request.pn, (name, out_dir, placed), document, built)
-        return True
-    if isinstance(placed, Finding):
-        built.fail(request.pn, placed.code, placed.message)
-        return True
-    return False
+    return placement(built.job, request, found)
+
+
+def _publish_hit(stage: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> None:
+    """Publish the files of ``hit`` and record its part reused, or fail it with the finding of a write the job's
+    folder refused."""
+    name, out_dir = stage
+    published = publish(built.job, out_dir, hit.placed)
+    if isinstance(published, Finding):
+        built.fail(hit.pn, published.code, published.message)
+        return
+    _record_reused(hit.pn, (name, out_dir, published), hit.document, built)
 
 
 def _record_reused(
@@ -1305,7 +1536,24 @@ def _record_reused(
             built.reused[path] = (pn, reused.files[role].sha256)
     if (record := reused.files.get(RECORD_ROLE)) is not None:
         built.records[pn] = record.data
-    built.parts[pn] = {
+    _reused_manufactured(pn, reused, out_dir, built)
+    if document.processes:  # its plugin runs again over the entry's measurements and print files
+        files = {reused.paths[role]: reused.files[role].data for role in plugin_roles(document)}
+        built.rerun[pn] = ReusedProcess(producer, reused.process, files)
+    built.parts[pn] = _reused_row(pn, reused, document, producer)
+
+
+def _reused_manufactured(pn: str, reused: Reused, out_dir: Path, built: _Rows) -> None:
+    """Record the manufacturing STEP of ``pn`` reused from its entry, as when it is built: its process plugin and the
+    print plates print the manufactured state."""
+    manufactured = reused.files.get(MANUFACTURE_ROLE)
+    if manufactured is not None:
+        built.manufactured[pn] = (out_dir / manufactured.name, manufactured.sha256)
+
+
+def _reused_row(pn: str, reused: Reused, document: PartKeyDocument, producer: str) -> dict[str, Any]:
+    """The receipt's row of ``pn`` reused from its entry, naming the ``process.json`` it verified when it has one."""
+    row = {
         "pn": pn,
         "source": "reused",
         "key": reused.key,
@@ -1313,6 +1561,9 @@ def _record_reused(
         "entry": producer,
         "measurements_sha256": reused.files[RECORD_ROLE].sha256,
     }
+    if reused.process_sha256 is not None:
+        row["process_sha256"] = reused.process_sha256
+    return row
 
 
 def _solves_of(hit: Hit, document: PartKeyDocument) -> list[AnalysisReport] | None:
@@ -1443,7 +1694,7 @@ def _ask_stage(
         else:
             _record_part(pn, (name, outcome.steps[pn]), reply.provider, built)
             _record_features(pn, (name, outcome.files.get(pn, {}).get(FEATURES_ROLE)), reply.provider, built)
-            _record_geometry(pn, (name, out_dir, outcome), built)
+            _record_geometry(pn, (name, out_dir, outcome), reply.provider, built)
             _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
@@ -1458,19 +1709,28 @@ def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:
         built.fail(pn, failure.code, failure.message)
 
 
-def _record_geometry(pn: str, staged: tuple[KernelName, Path, StageOutcome], built: _Rows) -> None:
+def _record_geometry(
+    pn: str, staged: tuple[KernelName, Path, StageOutcome], provider: str, built: _Rows
+) -> None:
     """Keep the STEP and GLB of ``pn``, built, where its kernel wrote them, with their verified sha256, for the
     ``assemble`` stage, and its manufacturing STEP, when it has one, for its process plugin. A part with no verified
-    GLB has no geometry, so an assembly that names it isn't sent."""
+    GLB has no geometry, so an assembly that names it isn't sent. The GLB is the part's evidence too, since its
+    ``readback`` credits that file's agreement: it is measured with the plan and listed in the receipt."""
     name, out_dir, outcome = staged
     step, glb = outcome.steps[pn], outcome.glbs.get(pn)
     if glb is None or built.rows.get(pn, {}).get("state") != "built":
         return
     built.geometry[pn] = PartFiles(out_dir / step.name, step.sha256, out_dir / glb.name, glb.sha256)
+    role = f"{KERNEL_OUT}/{name.value}/{glb.name}"
+    built.producers[role] = provider
+    built.glbs.setdefault(pn, (role, glb.sha256))
     built.kernels.add(name)
     manufactured = outcome.files.get(pn, {}).get(MANUFACTURE_ROLE)
     if manufactured is not None:
         built.manufactured[pn] = (out_dir / manufactured.name, manufactured.sha256)
+        made = f"{KERNEL_OUT}/{name.value}/{manufactured.name}"
+        built.producers[made] = provider
+        built.manufacture.setdefault(pn, (made, manufactured.sha256))
 
 
 def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
@@ -1577,6 +1837,7 @@ def _assembly_reply(
         built.producers[role] = reply.provider
         built.assembled[role] = files[key].sha256
     built.product_glb = files["productGlb"].data
+    built.scene_glb = files["sceneGlb"].data
     built.served.add(reply.provider)
     for key, role in KEPT.items():
         built.producers[role] = reply.provider
@@ -1613,7 +1874,182 @@ def _swept(
     if _to_run(ran, mounting.CHECK):
         expected = ran
         results.extend(_mounts(kernel, built, call, joints))
+    ran = expected.built(reaching.CHECK)
+    if _to_run(ran, reaching.CHECK):
+        expected = ran
+        results.extend(_reaches(kernel, built, call, ran))
     return expected, results
+
+
+def _judged(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+    expected: ExpectedSet,
+) -> ExpectedSet:
+    """The expected set of a build that judged ``readback``, ``mass_target``, ``features_present`` and
+    ``no_interference``, with their results in ``built.judged`` until the final measurement credits them: each is
+    judged from evidence the build already holds, but for the interference of each scene pair, which the kernel
+    measures in one request."""
+    record, flow, interfaces = recorded
+    expected, interfered = _interfered(kernel, built, call, interfaces, expected.built(features.CHECK))
+    held = built.analysis
+    evidence = Evidence(
+        record.parts,
+        record.assembly,
+        record.interfaces,
+        flow,
+        {pn for pn, row in built.rows.items() if row["state"] in DONE},
+        built.records,
+        {pn: sha256 for pn, (_, sha256) in built.steps.items()},
+        {pn: files.glb_sha256 for pn, files in built.geometry.items()},
+        _densities(record, _materials_of(built.pinned), sorted(record.parts)),
+        {pn: held[pn][1] for pn in held},
+        built.pinned.interfaces.findings,
+    )
+    built.judged = [*judge_parts(evidence, expected), *judge_features(evidence, expected), *interfered]
+    return expected
+
+
+def _interfered(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    interfaces: Mapping[str, ProjectInterface],
+    expected: ExpectedSet,
+) -> tuple[ExpectedSet, list[Judged]]:
+    """The set of a build that ran ``no_interference``, and a result for each of its subjects, each judged from the
+    scene's parts: none, with the set as it is, when the build dispatches no pair of it."""
+    ran = expected.built(interfering.CHECK)
+    subjects = [pair.subject for pair in ran.to_dispatch if pair.check == interfering.CHECK]
+    if not subjects:
+        return expected, []
+    results = _interference(kernel, built, call, subjects, interfaces)
+    scene = frozenset(each.pn for each in built.scene.instances) if built.scene is not None else frozenset()
+    return ran, [Judged(each, scene) for each in results]
+
+
+def _interference(
+    kernel: InterferenceKernel,
+    built: _Rows,
+    call: BuildCall,
+    subjects: Sequence[str],
+    interfaces: Mapping[str, ProjectInterface],
+) -> list[CheckResult]:
+    """Send the one ``interference`` request over the scene the assembly was built from, and judge each pair of it
+    (:func:`~benchhand_core.checks.interference.interference_results`); each subject is ``interference.not_run`` when
+    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
+    reply."""
+    request = _interference_request(built, call, interfaces)
+    if isinstance(request, str):
+        return interfering.not_run(subjects, request)
+    asked, value = request
+    folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
+    if isinstance(folder, Finding):
+        return interfering.not_run(subjects, folder.message)
+    body = _with_features(
+        built, value, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
+    )
+    if isinstance(body, str):
+        return interfering.not_run(subjects, body)
+    reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
+    if reply.output is None:
+        why = f"{reply.provider} gave no interference" + (
+            f": {reply.finding.message}" if reply.finding else ""
+        )
+        return interfering.not_run(subjects, why)
+    instances = (
+        built.scene.instances if built.scene is not None else ()
+    )  # the request was made from the scene
+    return interfering.interference_results(asked, reply.output.values.pairs, instances, interfaces)
+
+
+def _interference_request(
+    built: _Rows, call: BuildCall, interfaces: Mapping[str, ProjectInterface]
+) -> tuple[list[tuple[str, str]], dict[str, Any]] | str:
+    """The pairs the scene holds and the interference request that names them, with each pair's press fits
+    (:func:`~benchhand_core.checks.interference.surface_fits`) and no features file yet, or why there is none."""
+    if built.assembly != "built" or built.scene is None:
+        return "the build has no assembly built from every part, so it has no scene to check"
+    if call.cancelled():
+        return "the build was cancelled before its interference was measured"
+    geometry = _geometry(built, built.scene)
+    if isinstance(geometry, str):
+        return geometry
+    pairs = interfering.scene_pairs(built.scene.instances)
+    if not pairs:
+        return "the scene has no pair, or more pairs than one request holds"
+    fits = interfering.surface_fits(built.scene.instances, interfaces, pairs)
+    return pairs, interfering.interference_input(built.scene.instances, geometry, pairs, fits)
+
+
+FEATURES_FORMAT = get_args(FeaturesDocument.model_fields["format"].annotation)[0]
+"""The ``format`` of a ``store/features`` document, as the generated contract states it."""
+INSPECT_INPUTS = "inspect-inputs"
+"""The folder in the job directory where an inspection's input files are published, beside its ``outDir`` and never
+in it: the host refuses a reply whose ``outDir`` holds a file the reply doesn't list (provider protocol §6), so a
+features file there made every press fit's interference and sweep ``not_run`` (bead bhn-wbvdk)."""
+
+
+def _inspect_input(stage: str, name: str) -> str:
+    """The role in the job directory of the input file ``name`` of the inspection whose ``outDir`` is ``stage``."""
+    return f"{INSPECT_INPUTS}/{stage}/{name}"
+
+
+def _with_features[Request: (KernelInterferenceInput, KernelJointSweepInput)](
+    built: _Rows, value: dict[str, Any], relative: str, model: type[Request]
+) -> Request | str:
+    """``value``, a request whose press fits name parts, validated against ``model`` with a features file that holds
+    each named part's verified entry, published at ``relative`` in the job; or why it breaks its contract or can't
+    be published. A part with no verified features document has no entry, so its fits don't resolve. A request that
+    names no press fit gets no file."""
+    document = _press_features(built, _press_parts(value))
+    if document is not None:
+        path = publish_in_job(built.job, relative, document)
+        if isinstance(path, Finding):
+            return path.message
+        value = {**value, "features": {"path": str(path), "sha256": hashlib.sha256(document).hexdigest()}}
+    try:
+        return model.model_validate(value)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+
+
+def _press_parts(value: Mapping[str, Any]) -> set[str]:
+    """The part numbers of the occurrences a request's press fits name: an interference pair's ``fits`` or a sweep
+    fit's ``surfaces``."""
+    pn = {each["occurrence"]: each["pn"] for each in value["occurrences"]}
+    named: set[str] = set()
+    for pair in value.get("pairs") or []:
+        if pair.get("fits"):
+            named.update((pn[pair["a"]], pn[pair["b"]]))
+    for fit in value.get("fits") or []:
+        if "surfaces" in fit:
+            named.update((pn[fit["a"]], pn[fit["b"]]))
+    return named
+
+
+def _press_features(built: _Rows, pns: Collection[str]) -> bytes | None:
+    """One ``store/features`` document of each of ``pns``' verified entries, as sorted JSON, or None when ``pns`` is
+    empty. A part whose document is missing or doesn't parse has no entry."""
+    if not pns:
+        return None
+    parts: dict[str, Any] = {}
+    for pn in sorted(pns):
+        data = _features_of(built, pn)
+        if data is None:
+            continue
+        try:
+            entry = FeaturesDocument.model_validate_json(data, strict=True).parts.get(pn)
+        except ValidationError:
+            continue
+        if entry is not None:
+            parts[pn] = entry.model_dump(mode="json", exclude_none=True, by_alias=True)
+    document = {"format": FEATURES_FORMAT, "parts": parts}
+    return (json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode()
 
 
 def _to_run(ran: ExpectedSet, check: str) -> bool:
@@ -1713,12 +2149,16 @@ def _sweep(
         return sweeping.not_run(joints, why)
     if call.cancelled():
         return sweeping.not_run(joints, "the build was cancelled before its sweep")
-    request = _sweep_request(built, built.scene, joints, interfaces)
-    if isinstance(request, str):
-        return sweeping.not_run(joints, request)
+    value = _sweep_request(built, built.scene, joints, interfaces)
+    if isinstance(value, str):
+        return sweeping.not_run(joints, value)
     folder = make_new_job_folder(built.job, SWEEP_OUT)
     if isinstance(folder, Finding):
         return sweeping.not_run(joints, folder.message, {"code": folder.code})
+    request = _with_features(built, value, _inspect_input(SWEEP_OUT, "features.json"), KernelJointSweepInput)
+    if isinstance(request, str):
+        return sweeping.not_run(joints, request)
+    built.inspected[sweeping.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.sweep(built.job.folder / SWEEP_OUT, request)
     if reply.output is None:
         finding = reply.finding
@@ -1752,15 +2192,18 @@ def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:
         files = built.geometry.get(pn)
         if files is None:
             return f"the scene places {pn}, which has no verified geometry in this build"
-        geometry.append(
-            {
-                "pn": pn,
-                "step": {"path": str(files.step), "sha256": files.step_sha256},
-                "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
-                "source": files.source,
-            }
-        )
+        geometry.append(_geometry_row(pn, files))
     return geometry
+
+
+def _geometry_row(pn: str, files: PartFiles) -> dict[str, Any]:
+    """One part's verified geometry as the ``kernel/inspect`` requests carry it."""
+    return {
+        "pn": pn,
+        "step": {"path": str(files.step), "sha256": files.step_sha256},
+        "glb": {"path": str(files.glb), "sha256": files.glb_sha256},
+        "source": files.source,
+    }
 
 
 def _mounts(
@@ -1779,6 +2222,7 @@ def _mounts(
     folder = make_new_job_folder(built.job, MOUNT_OUT)
     if isinstance(folder, Finding):
         return mounting.not_measured(declared, folder.message, {"code": folder.code})
+    built.inspected[mounting.CHECK] = frozenset(each.pn for each in request.geometry)
     reply = kernel.mount(assembling_kernel(built.kernels), built.job.folder / MOUNT_OUT, request)
     if reply.output is None:
         finding = reply.finding
@@ -1814,39 +2258,135 @@ def _mount_request(
         return f"its request breaks the kernel's contract at {where}: {first['msg']}"
 
 
+def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: ExpectedSet) -> list[CheckResult]:
+    """One ``assembly.tool_reach`` result for each step the set expects it of, in its order (:mod:`benchhand_core.checks.
+    reach`): the one ``tool_reach`` request over the scene the assembly was built from, with each step's state from the
+    record the build pinned. A step the plan doesn't give is ``reach.not_run``, as every step is while there is no built
+    assembly, a cancel came first, the request breaks its contract or the call gives no usable reply."""
+    plan = reach_plan(built.pinned)
+    given = {} if isinstance(plan, str) else {each.step: each for each in plan}
+    gap = plan if isinstance(plan, str) else "the project's steps give it no tool access to ask"
+    declared = set(reach_subjects(built.pinned.assembly.model))
+    steps = [
+        given.get(pair.subject)
+        or reaching.StepReach(pair.subject, (reaching.Doubt("its tools", reaching.NOT_RUN, gap),))
+        for pair in expected.to_dispatch
+        if pair.check == reaching.CHECK and pair.subject in declared
+    ]
+    if not steps:
+        return []
+    if built.assembly != "built" or built.scene is None:
+        return reaching.not_run(
+            steps, "the build has no assembly built from every part, so it has no scene to reach in"
+        )
+    if call.cancelled():
+        return reaching.not_run(steps, "the build was cancelled before its tool reaches")
+    instances = built.scene.instances
+    geometry = {pn: _geometry_row(pn, files) for pn, files in built.geometry.items()}
+    asked = reaching.ask(steps, instances, geometry)
+    if asked.request is None:
+        return reaching.reach_results(asked, (None, "no tool access of it can be asked"), instances)
+    why = _reach_sent(kernel, built, asked)
+    return reaching.reach_results(asked, why, instances)
+
+
+def _reach_sent(
+    kernel: ReachKernel, built: _Rows, asked: reaching.Asked
+) -> tuple[KernelToolReachOutput | None, str]:
+    """The kernel's output for ``asked``'s request, or None and why there is none."""
+    try:
+        request = KernelToolReachInput.model_validate(asked.request)
+    except ValidationError as refusal:
+        first = refusal.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return None, f"its request breaks the kernel's contract at {where}: {first['msg']}"
+    folder = make_new_job_folder(built.job, REACH_OUT)
+    if isinstance(folder, Finding):
+        return None, folder.message
+    built.inspected[reaching.CHECK] = frozenset(each.pn for each in request.geometry)
+    reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / REACH_OUT, request)
+    if reply.output is None:
+        found = reply.finding.message if reply.finding is not None else "no output"
+        return None, f"{reply.provider} gave no tool reach: {found}"
+    built.served.add(reply.provider)
+    return reply.output, ""
+
+
 def _sweep_request(
     built: _Rows,
     scene: Built,
     joints: Mapping[str, ProjectJoint],
     interfaces: Mapping[str, ProjectInterface],
-) -> KernelJointSweepInput | str:
-    """The sweep's request with the verified geometry of each part the scene places, or why there is none."""
+) -> dict[str, Any] | str:
+    """The sweep's request with the verified geometry of each part the scene places and no features file yet, or why
+    there is none."""
     geometry = _geometry(built, scene)
     if isinstance(geometry, str):
         return geometry
-    try:
-        return KernelJointSweepInput.model_validate(
-            sweeping.sweep_input(joints, scene.instances, interfaces, geometry)
-        )
-    except ValidationError as refusal:
-        first = refusal.errors()[0]
-        where = ".".join(str(part) for part in first["loc"])
-        return f"its request breaks the kernel's contract at {where}: {first['msg']}"
+    return sweeping.sweep_input(joints, scene.instances, interfaces, geometry)
+
+
+def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[PlannedOutput, ...]:
+    """Plan the part sheets before any stage is sent, from the record the build read once and its pinned
+    ``interfaces.toml``, judged as it is, when the call draws sheets
+    (:func:`~benchhand_core.kernel.sheet_stage.plan_sheets`)."""
+    if call.sheets is None:
+        return ()
+    job, pinned = built.job, built.pinned
+    product = (pinned.settings.model, _materials_of(pinned))
+    built.sheets = plan_sheets(record, pinned.interfaces, product, (job.tag, job.committed))
+    return built.sheets.outputs
+
+
+def _draw_sheets(call: BuildCall, built: _Rows) -> None:
+    """Draw, paint and publish each planned sheet from its part's published STEP and verified features, built or
+    reused; the providers that answered count as served, and each refusal's findings are the build's."""
+    if call.sheets is None or not built.sheets.planned:
+        return
+    sources = {
+        pn: SheetPart((built.job.folder / built.steps[pn][0], built.steps[pn][1]), _features_of(built, pn))
+        for pn in built.sheets.planned
+        if built.rows.get(pn, {}).get("state") in DONE and pn in built.steps
+    }
+    draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
+    built.served |= built.sheets.served
+    built.findings.extend(built.sheets.findings)
+
+
+def _without_withdrawn_sheets(plan: tuple[PlannedOutput, ...], built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The plan without the PDF of each sheet the kernel can't draw (``drawing.unsupported``), which no build of
+    this table writes."""
+    withdrawn = {sheet_role(pn) for pn in built.sheets.withdrawn}
+    return tuple(each for each in plan if each.role not in withdrawn) if withdrawn else plan
+
+
+def _features_of(built: _Rows, pn: str) -> bytes | None:
+    features = built.analysis.get(pn, (None, None, None))[1]
+    return None if features is None else features.data
 
 
 def _plan_document(call: BuildCall, built: _Rows) -> None:
     """Plan the project's FreeCAD document, before any stage is sent, for a build of every part of a version with
     an assembly, as the build read its files: its role is named after the project path the version's manifest
-    recorded (C-45). A project at its repository's root records no name, so it has none, and a warning says why."""
+    recorded (C-45), or at its repository's root its id or title (D12, bead bhn-mwgjv). One with neither has none,
+    and a warning says why; so does a host where no supported FreeCAD serves the hook (``fcstd.freecad_missing``)."""
     if call.parts is not None or not isinstance(built.assembly_source, dict) or not built.assembly_source:
         return
-    project = project_name(built.job.project_path)
+    assert call.document is not None  # the caller plans only with an exporter
+    project = document_name(built.job.project_path, built.pinned.settings.model)
     if project is None:
         why = (
-            "the project was saved at its repository's root, so its manifest records no name for its document"
+            "the project was saved at its repository's root, and its benchhand.toml has no [project] id or title "
+            "to name its document"
         )
         message = f"the build has no FreeCAD document: {why}"
-        built.findings.append(warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT))
+        built.document_gap = warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT)
+        built.findings.append(built.document_gap)
+        return
+    unserved = call.document.unserved()
+    if unserved is not None:
+        built.document_gap = freecad_missing(unserved)
+        built.findings.append(built.document_gap)
         return
     built.document_role = document_role(project)
 
@@ -1868,6 +2408,7 @@ def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
         if found.severity.value == "error":
             built.document_error = found
         else:
+            built.document_gap = found
             built.findings.append(found)
         return
     published = _publish_document(built.job, role, found.data)
@@ -1884,7 +2425,7 @@ def _exported_document(document: DocumentExport, built: _Rows, role: str) -> Ver
     STEP, the request in a new ``document/`` folder, and the credited document of its reply, or the finding that
     says why there is none."""
     job = built.job
-    project = project_name(job.project_path)
+    project = document_name(job.project_path, built.pinned.settings.model)
     assert project is not None  # the role is planned only for a project with a name
     steps = {pn: job.folder / step_role for pn, (step_role, _) in built.steps.items()}
     scene = document_input(built.pinned, project, (job.version, str(job.version_commit)), steps)
@@ -1952,13 +2493,22 @@ def _finish(
     order of the parts asked."""
     job = built.job
     expected, plan, swept = checked
-    plan = (*plan, *_image_outputs(built))
+    plan = (*plan, *_image_outputs(built), *built.plates.planned)
     record, order = recorded
     if built.fea is not None:
         expected = expected.built(STRENGTH).built(STIFFNESS)
+    if built.sheets.ran:
+        expected = expected.built(SHEET_CHECK).built(LIMIT_CHECK)
     _documents(call, built, expected, swept)
     _lock(built)
-    extra = (*_scene_steps(built), *_features(built), *_reused_files(built), *_assembly_scene(built))
+    extra = (
+        *_scene_steps(built),
+        *_features(built),
+        *_fresh_glbs(built),
+        *_manufacture_steps(built),
+        *_reused_files(built),
+        *_assembly_scene(built),
+    )
     taken = _measured(job, (*plan, *extra))
     if isinstance(taken, Finding):
         return taken
@@ -1968,6 +2518,13 @@ def _finish(
     _changed_documents(taken, built)
     _changed_fcstd(taken, built)
     measured = _verified(taken, built)
+    drifted = drift_check(
+        call.drift,
+        expected,
+        BuiltParts(job, built.rows, built.parts, built.steps, built.geometry, built.lock),
+    )
+    expected = drifted.expected
+    built.findings.extend(drifted.findings)
     present = outputs_present(plan, None, built.process.unplanned, measured=measured[: len(plan)])
     matched = match(
         expected,
@@ -1975,8 +2532,12 @@ def _finish(
             present,
             *swept,
             *_credited_process(built, measured),
+            *_credited_core(built),
             *_credited_fea(built, record),
             *_credited_motion(built),
+            *drifted.results,
+            *credited(built.sheets, measured, _kept(built)),
+            *_document_check(built),
         ],
     )
     data = _checks_bytes(job, matched.results, built.declared)
@@ -1989,7 +2550,8 @@ def _finish(
     stopped = _settled(call, built, (expected, measured, data))
     if isinstance(stopped, Finding) and stopped.code == "build.path_refused":
         return stopped
-    results = _late_withdrawn(job, built, matched.results, _late_change(stopped, before, built))
+    present = partial(_late_present, built, expected, plan, measured)
+    results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
     findings = [*built.findings, *_missing(results)]
@@ -2012,7 +2574,10 @@ def _checks_bytes(
 ) -> bytes | Finding:
     """The ``checks.json`` bytes of ``results``, with each declared mass a ``motion.hold`` result names listed once
     (bead bhn-vxfcy), or ``build.checks_too_large`` when they are past the bytes the evidence reader reads: nothing
-    of a source or a result is cut to fit, so the build fails instead (PR #1367 review r1, P2)."""
+    of a source or a result is cut to fit, so the build fails instead (PR #1367 review r1, P2). The document is
+    checked against the published ``store/checks`` schema, which the generated model leaves the ``if`` and
+    ``dependentRequired`` of out of, so a ``limit`` with no ``measured`` never reaches disk: it is
+    ``build.checks_invalid`` instead (bead bhn-fl8jn)."""
     document: dict[str, Any] = {
         "format": CHECKS_FORMAT,
         "version_commit": str(job.version_commit),
@@ -2022,7 +2587,13 @@ def _checks_bytes(
     if rows:
         document["declared_mass"] = rows
     checks = BuildChecks.model_validate(document)
-    data = canonical_json(checks.model_dump(mode="json", by_alias=True, exclude_none=True))
+    wire = checks.model_dump(mode="json", by_alias=True, exclude_none=True)
+    found = violations(CHECKS_SCHEMA, wire)
+    if found:
+        first = found[0]
+        message = f"the build's checks break their contract at {first.pointer or '/'}: {breach_reason(first)}"
+        return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=first.pointer or None, subject=PROJECT)
+    data = canonical_json(wire)
     return checks_too_large(CHECKS_FILE, data) or data
 
 
@@ -2037,30 +2608,327 @@ def _late_change(stopped: Finding | None, before: Finding | None, built: _Rows) 
 
 
 def _late_withdrawn(
-    job: Job, built: _Rows, results: tuple[CheckResult, ...], changed: Finding | None
+    job: Job,
+    built: _Rows,
+    checked: tuple[tuple[CheckResult, ...], _Present],
+    changed: Finding | None,
 ) -> tuple[CheckResult, ...] | Finding:
-    """``results``, or, when the recheck after ``checks.json`` found an output ``changed`` (PR #1271 delta review,
-    P0), each ``motion.hold`` result unknown with ``build.output_changed`` and no ``measured``, and ``checks.json``
-    rewritten to match, so neither it nor the build's own checks hold a motion pass from a scene the build no longer
-    vouches for. The build has withheld its receipt by then, so no receipt names the first bytes; a kill before the
-    rewrite leaves them, with no receipt. ``build.path_refused`` when the rewrite can't be made."""
-    if changed is None or not built.motion:
+    """The ``checked`` results, or, when the recheck after ``checks.json`` found an output removed or replaced, or
+    ``changed`` names one (PR #1271 delta review, P0), each result judged from a file it found so, but a failure or a
+    declared exemption (:func:`_late_result`), unknown with
+    ``build.output_changed`` and no ``measured`` (:func:`_judged_from`, bead bhn-802iz), ``outputs_present`` as
+    ``present`` gives it again with each planned role found so counted as missing (PR #1406 delta review, P0), and
+    ``checks.json`` rewritten to match, so none of them holds a pass from files the build no longer vouches for. The
+    build has withheld its receipt by then, so no receipt names the first bytes. The report the build published
+    (bead bhn-vuawl) is retired first, whole, then rendered again, and only then is the corrected ``checks.json``
+    written, with ``outputs_present`` following what is on disk: a report file that wasn't put again counts as
+    missing and a file that was carries its new digest (PR #1489 delta review, P0). A kill before the rewrite leaves
+    the first ``checks.json`` and no report. ``build.path_refused`` when a rewrite can't be made, or the refusal of
+    a report that can't be rendered again, after ``checks.json`` says so."""
+    results, present = checked
+    lost = _late_lost(built, changed)
+    found = results
+    if lost:
+        judged = _judged_from(built, results, frozenset(lost))
+        found = tuple(
+            _late_result(each, judged.get((each.check, each.subject), frozenset()), lost) for each in results
+        )
+    rewrite = _late_rewrite(built, found)
+    outcome = None if rewrite is None else _late_documents(built, rewrite)
+    gone = () if rewrite is None else sorted(set(rewrite[1]).difference(outcome.published if outcome else ()))
+    fresh = outcome.published if outcome is not None else {}
+    found = _with_present(found, present((gone, fresh)))
+    if found == results:
         return results
-    why = (
-        f"{changed.path} was removed or replaced after the build measured it, so nothing the motion cases ran "
-        "over is credited"
-    )
-    found = tuple(_withdrawn(each, why) if each.check == motion.CHECK else each for each in results)
     data = _checks_bytes(job, found, built.declared)
     if isinstance(data, Finding):
         return data
     written = replace_in_job(job, CHECKS_FILE, data)
-    return written if isinstance(written, Finding) else found
+    if isinstance(written, Finding):
+        return written
+    return outcome.error if outcome is not None and outcome.error is not None else found
+
+
+_Rewritten = tuple[Sequence[str], Mapping[str, tuple[str, int]]]
+_Present = Callable[[_Rewritten], CheckResult | None]
+"""``outputs_present`` as the late recheck leaves it, given the report roles the rewrite took away and didn't put
+again, and the sha256 and size of each it put: None when it is as measured."""
+
+
+def _with_present(results: tuple[CheckResult, ...], present: CheckResult | None) -> tuple[CheckResult, ...]:
+    """``results`` with ``present`` in place of the ``outputs_present`` they hold, when there is one."""
+    if present is None:
+        return results
+    key = (present.check, present.subject)
+    return tuple(present if (each.check, each.subject) == key else each for each in results)
+
+
+def _late_present(
+    built: _Rows,
+    expected: ExpectedSet,
+    plan: Sequence[PlannedOutput],
+    measured: Sequence[Measured],
+    rewritten: _Rewritten = ((), {}),
+) -> CheckResult | None:
+    """``outputs_present`` from ``measured`` with each planned role the late recheck found removed or replaced, and
+    each of the ``gone`` report roles the rewrite took away and didn't put again, counted as missing, as ``expected``
+    settles it, each role in ``fresh`` with the sha256 and size it was put again with, or None when none of them
+    changes it."""
+    gone, new = rewritten
+    changed = _lost_roles(built).union(gone)
+    taken = measured[: len(plan)]
+    roles = {each.output.role for each in taken}
+    if not changed.intersection(roles) and not set(new).intersection(roles):
+        return None
+    lost = [_late_measured(each, changed, new) for each in taken]
+    present = outputs_present(plan, None, built.process.unplanned, measured=lost)
+    key = (present.check, present.subject)
+    return next(
+        (each for each in match(expected, [present]).results if (each.check, each.subject) == key), None
+    )
+
+
+def _late_measured(each: Measured, changed: frozenset[str], fresh: Mapping[str, tuple[str, int]]) -> Measured:
+    """``each`` as the late recheck leaves it: not found when its role is in ``changed``, with the digest and size
+    it was put again with when it is in ``fresh``."""
+    role = each.output.role
+    if role in changed:
+        return Measured(each.output, None)
+    if role in fresh and each.found is not None:
+        digest, size = fresh[role]
+        return replace(each, found={**each.found, "sha256": digest, "size": size})
+    return each
+
+
+def _late_lost(built: _Rows, changed: Finding | None) -> tuple[str, ...]:
+    """The role of each file the late recheck found removed or replaced, the one ``changed`` names first, such as a
+    file of the assembly a build due no receipt rechecked on its own: what a withdrawal names."""
+    first = () if changed is None or changed.path is None else (changed.path,)
+    return (*first, *sorted(_lost_roles(built).difference(first)))
+
+
+def _judged_from(
+    built: _Rows, results: Sequence[CheckResult], lost: frozenset[str]
+) -> dict[tuple[str, str], frozenset[str]]:
+    """The files among ``lost`` each result was judged from, by its check and subject (bead bhn-802iz), the one map
+    every late withdrawal reads. A core result's are every file of each part it was judged from (PR #1440 review
+    r1, P0); each ``motion.hold`` result's every one, since its cases ran over the whole scene; a result any process
+    plugin gave, or an FEA result, its part's STEP, manufacturing STEP, features document and reused files
+    (:func:`_part_inputs`), with a print file for ``fdm.print_readback`` (PR #1429 review r1, P0) and a cut file for
+    ``sheet.unfold`` (PR #1466 review r1, P0), so a new plugin's results are withdrawn with its part's; a drawn
+    sheet's and its limits' its PDF and its part's inputs (PR #1406 review r1, P0); ``cad.document``'s the FreeCAD
+    document (PR #1470 review r1, P0); a result of the joint sweep, the mount distances or the tool reach the STEP
+    and GLB of each part its request carried (:func:`_inspected_files`, PR #1489 review r1, P0); a part's
+    ``fdm.print_readback`` on a print plate its plate's 3MF and STEP and its own print files (:func:`_plate_files`,
+    PR #1472 review r1, P0)."""
+    found: dict[tuple[str, str], set[str]] = {}
+    families = (
+        _core_files(built),
+        (((each.check, each.subject), lost) for each in built.motion or ()),
+        _process_files(built),
+        _sheet_files(built, results),
+        _document_files(built, results),
+        _inspected_files(built, results),
+        _plate_files(built, results),
+    )
+    for family in families:
+        for key, roles in family:
+            found.setdefault(key, set()).update(roles)
+    return {key: frozenset(roles & lost) for key, roles in found.items()}
+
+
+def _core_files(built: _Rows) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each core result with the changed files of each part it was judged from."""
+    owned: dict[str, set[str]] = {}
+    for each in _late_owned(built):
+        owned.setdefault(each.subject, set()).add(each.role)
+    for each in built.judged:
+        roles = frozenset(role for pn in each.parts for role in owned.get(pn, ()))
+        yield (each.result.check, each.result.subject), roles
+
+
+def _process_files(built: _Rows) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each result of a process plugin and of the FEA, with its part's inputs and the files it vouches for."""
+    inputs = _part_inputs(built)
+    for each in built.process.results:
+        own = _VOUCHED.get(each.check)
+        roles = inputs.get(each.subject, frozenset())
+        yield (each.check, each.subject), roles | frozenset(own(each.subject) if own is not None else ())
+    for pn, results in (built.fea or {}).items():
+        for each in results:
+            yield (each.check, each.subject), inputs.get(pn, frozenset())
+
+
+_VOUCHED: Mapping[str, Callable[[str], Iterable[str]]] = {
+    PRINT_READBACK: print_roles,
+    SHEET_UNFOLD: cut_roles,
+}
+"""The files a process check vouches for beside its part's inputs, by check: the print files a readback read and
+the cut files an unfold wrote."""
+
+
+def _sheet_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each drawn sheet's result and each of its limits', with its PDF and its part's inputs."""
+    inputs = _part_inputs(built)
+    drawn = {pn for pn in built.sheets.planned if sheet_role(pn) in built.sheets.published}
+    for each in results:
+        pn = _sheet_part(each)
+        if pn in drawn:
+            yield (each.check, each.subject), inputs.get(pn, frozenset()) | {sheet_role(pn)}
+
+
+def _sheet_part(result: CheckResult) -> str | None:
+    """The part a sheet's result or its limits' is of, or None for any other result."""
+    if result.check == LIMIT_CHECK:
+        return result.subject.partition("/")[0]
+    return result.subject if result.check == SHEET_CHECK else None
+
+
+def _document_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """The ``cad.document`` result with the FreeCAD document."""
+    role = built.document_role
+    for each in results:
+        if role is not None and each.check == CAD_DOCUMENT:
+            yield (each.check, each.subject), frozenset({role})
+
+
+def _inspected_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each result of a check a ``kernel/inspect`` request answered, with the STEP and GLB of each part whose
+    verified geometry that request carried, and each file a reused one's part-cache entry gave."""
+    owned: dict[str, set[str]] = {}
+    for files in (built.steps, built.glbs):
+        for pn, (role, _) in files.items():
+            owned.setdefault(pn, set()).add(role)
+    for role, (pn, _) in built.reused.items():
+        owned.setdefault(pn, set()).add(role)
+    for each in results:
+        pns = built.inspected.get(each.check)
+        if pns is not None:
+            yield (each.check, each.subject), frozenset(role for pn in pns for role in owned.get(pn, ()))
+
+
+def _plate_files(
+    built: _Rows, results: Sequence[CheckResult]
+) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
+    """Each ``fdm.print_readback`` of a part on a print plate, a reused part's too, with its plate's 3MF and STEP and
+    its own print files, since its plate is read back against them."""
+    for each in results:
+        plate = built.plates.plate_of.get(each.subject)
+        if each.check == PRINT_READBACK and plate is not None:
+            yield (each.check, each.subject), frozenset((*plate_roles(plate), *print_roles(each.subject)))
+
+
+def _part_inputs(built: _Rows) -> dict[str, frozenset[str]]:
+    """The files each part's checks are judged from, by part number: its STEP, its manufacturing STEP, its features
+    document and each file its part-cache entry gave."""
+    found: dict[str, set[str]] = {}
+    for files in (built.steps, built.manufacture, built.features):
+        for pn, (role, _) in files.items():
+            found.setdefault(pn, set()).add(role)
+    for role, (pn, _) in built.reused.items():
+        found.setdefault(pn, set()).add(role)
+    return {pn: frozenset(roles) for pn, roles in found.items()}
+
+
+def _late_result(result: CheckResult, judged: frozenset[str], lost: Sequence[str]) -> CheckResult:
+    """``result`` withdrawn, naming the first of the ``lost`` files it was ``judged`` from, else as it is; a sheet
+    and its limits read as the sheet stage withdraws them. A failure stays the one it is, with its reason and
+    evidence, and so does a declared exemption: a known failure never becomes a waivable unknown (C-09, PR #1489
+    review r1, P0), and the build's error names the file lost."""
+    role = next((each for each in lost if each in judged), None)
+    result = _late_plate_report(result, judged)
+    if role is None or result.status in _KEPT:
+        return result
+    why = f"{role} was removed or replaced after the build measured it"
+    pn = _sheet_part(result)
+    if result.check == SHEET_CHECK:
+        return uncredited(result.subject, f"{pn}: {why}, so its sheet isn't credited")
+    if pn is not None:
+        return uncredited_limit(result.subject, f"{pn}: {why}")
+    return _withdrawn(result, f"{why}, so nothing judged from it is credited"[:_MESSAGE_MAX])
+
+
+def _late_plate_report(result: CheckResult, judged: frozenset[str]) -> CheckResult:
+    """``result`` with the digests of its print plate's files dropped from its report when it was ``judged`` from one
+    the late recheck lost, a failure's too: no report names bytes the build no longer vouches for."""
+    plate = (result.report or {}).get("plate")
+    if not isinstance(plate, Mapping) or not judged.intersection(plate_roles(str(plate.get("name")))):
+        return result
+    report = {**(result.report or {}), "plate": {**plate, "files": {}}}
+    return result.model_copy(update={"report": report})
+
+
+def _late_rewrite(built: _Rows, results: Sequence[CheckResult]) -> tuple[DocumentInputs, list[str]] | None:
+    """The inputs the report this build published is rendered again from, with the corrected checks, and the roles it
+    is put again at, once the late recheck withdrew a result they hold (bead bhn-vuawl): every file the build
+    published but those the recheck or the measurement found another writer's, the build having no receipt to credit
+    the first bytes. None when nothing they hold changed."""
+    inputs = built.document_inputs
+    if inputs is None or not built.documents.published:
+        return None
+    final = {(each.check, each.subject): each for each in results}
+    checks = [final.get((each.check, each.subject), each) for each in inputs.checks]
+    if checks == list(inputs.checks):
+        return None
+    stopped = built.documents.error
+    foreign = _lost_roles(built) | ({stopped.path} if stopped is not None else set())
+    return replace(inputs, checks=checks), [role for role in built.documents.published if role not in foreign]
+
+
+def _late_documents(built: _Rows, rewrite: tuple[DocumentInputs, list[str]]) -> Documents:
+    """Retire the files at the roles of ``rewrite``, whole, then render the report and the viewer again from its
+    checks and put each file in place of the one published: what was put, and the first refusal, which leaves no
+    file of the old report (:func:`retire_documents`). A role the retirement couldn't remove is not put."""
+    inputs, roles = rewrite
+    retired = retire_documents(built.job, roles)
+    if retired is not None:
+        rewritten = Documents(error=retired, roles=tuple(roles))
+    else:
+        rewritten = republish_documents(built.job, inputs, roles)
+    kept = {role: held for role, held in built.documents.published.items() if role not in roles}
+    built.documents = Documents({**kept, **rewritten.published}, built.documents.error, built.documents.roles)
+    if rewritten.error is None:
+        built.document_inputs = inputs
+    return rewritten
+
+
+def _kept(built: _Rows) -> frozenset[str]:
+    """The part numbers still built or reused after the measurement."""
+    return frozenset(pn for pn, row in built.rows.items() if row.get("state") in DONE)
+
+
+def _lost_roles(built: _Rows) -> frozenset[str]:
+    """The role of each output the late recheck found removed or replaced."""
+    return frozenset(each.role for each in built.late_changed)
+
+
+def _late_owned(built: _Rows) -> list[PlannedOutput]:
+    """Each output the late recheck found removed or replaced that a part owns, but for a sheet's PDF, which is
+    drawn from its part and no evidence of it."""
+    sheets = built.sheets.roles
+    return [each for each in built.late_changed if each.subject in built.rows and each.role not in sheets]
 
 
 def _withdrawn(result: CheckResult, why: str) -> CheckResult:
-    update = {"status": CheckResultStatus.unknown, "reason": OUTPUT_CHANGED, "message": why, "measured": None}
+    """``result`` withdrawn as unknown, with neither its measured value nor the limit it was judged by."""
+    update = {
+        "status": CheckResultStatus.unknown,
+        "reason": OUTPUT_CHANGED,
+        "message": why,
+        "measured": None,
+        "limit": None,
+    }
     return result.model_copy(update=update)
+
+
+_KEPT = frozenset({CheckResultStatus.fail, CheckResultStatus.not_applicable})
+"""The statuses the late recheck never withdraws: a failure, and a declared exemption, neither of them a credit."""
 
 
 def _used(built: _Rows) -> frozenset[str]:
@@ -2107,12 +2975,24 @@ def _credited_process(built: _Rows, measured: Sequence[Measured] | None = None) 
     """The process plugins' results of each part still built, so a part the final measurement failed, such as one
     whose STEP isn't the verified bytes any more, keeps none: its pairs read ``check.not_run``. Given the final
     ``measured`` outputs, a ``fdm.print_readback`` pass counts only while both of its part's print roles hold the
-    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`)."""
+    bytes this build published (:func:`~benchhand_core.process.fdm.readback.held`), and a ``sheet.unfold`` pass
+    only while both of its cut roles do (:func:`~benchhand_core.process.sheet.plugin.held`)."""
     kept = [each for each in built.process.results if built.rows.get(each.subject, {}).get("state") in DONE]
+    done = _kept(built)  # a reused part keeps any failure its plate found on it
     if measured is None:
-        return kept
+        return list(folded(kept, built.plates, parts=done))
     present = {str(each.found["role"]) for each in measured if each.found is not None}
-    return [held(each, present) for each in kept]
+    return list(
+        folded([cut_held(held(each, present), present) for each in kept], built.plates, present, done)
+    )
+
+
+def _credited_core(built: _Rows) -> list[CheckResult]:
+    """The core checks' results, but those judged from a part the final measurement failed, such as one whose STEP
+    isn't the verified bytes any more (``build.output_changed``): each is unknown with that code and no ``measured``."""
+    done = {pn for pn, row in built.rows.items() if row.get("state") in DONE}
+    why = "an output of a part it was judged from isn't the verified file any more, so nothing is credited"
+    return [each.result if each.parts <= done else _withdrawn(each.result, why) for each in built.judged]
 
 
 def _credited_fea(built: _Rows, record: Record) -> list[CheckResult]:
@@ -2154,9 +3034,9 @@ def _output_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
 def _settled(
     call: BuildCall, built: _Rows, measured: tuple[ExpectedSet, Sequence[Measured], bytes]
 ) -> Finding | None:
-    """The receipt of a whole build, or the recheck of the assembly's files of a build that gets none: the error
-    that stopped the receipt, or None. A file of the assembly changed since it was measured withdraws the
-    assembly's credit instead."""
+    """The receipt of a whole build, or the recheck of the assembly's files and the parts' files of a build that gets
+    none: the error that stopped the receipt or names a part's file changed since it was measured, or None. A file
+    of the assembly changed since it was measured withdraws the assembly's credit instead."""
     whole = (
         built.assembly_error is None
         and built.documents.error is None
@@ -2168,7 +3048,7 @@ def _settled(
             built.assembly_error is None
         ):  # no receipt is due, so no recheck ran: the assembly's credit needs its own
             built.assembly_error = _assembly_rechecked(built.job, measured[1], built)
-        return None
+        return _late_rechecked(built.job, measured[1], built)
     stopped = _receipt(call, built.job, measured, built)
     if isinstance(stopped, Finding) and stopped.code == OUTPUT_CHANGED and stopped.path in built.assembled:
         built.assembly_error = stopped  # a file of the assembly changed before the receipt: no credit
@@ -2176,12 +3056,22 @@ def _settled(
     return stopped
 
 
+def _document_check(built: _Rows) -> list[CheckResult]:
+    """The ``cad.document`` result (:func:`~benchhand_core.kernel.document_stage.document_result`) of a build that
+    planned a document or says why it has none; none for a build that asked nothing of it, such as one of some
+    parts, whose pair then reads ``check.not_run``."""
+    if built.document_credited:
+        return [document_result(built.document_role, None)]
+    found = built.document_error or built.document_gap
+    return [] if found is None else [document_result(built.document_role, found)]
+
+
 def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequence[CheckResult]) -> None:
     """Publish the viewer and the report of a build whose assembly is credited, once its files are still the
     verified bytes, before the outputs are measured; the report's checks hold the joint sweep's results. A build
     that sent no assemble stage, of some parts or of a version with no assembly, has neither, and a warning says
     why."""
-    if built.assembly != "built" or built.scene is None or built.product_glb is None:
+    if built.assembly != "built" or built.scene is None or built.scene_glb is None:
         skipped = _skipped(call, built)
         if skipped is not None:
             built.findings.append(skipped)
@@ -2191,11 +3081,23 @@ def _documents(call: BuildCall, built: _Rows, expected: ExpectedSet, swept: Sequ
         built.assembly_error = held
         return
     fea = _made_fea(built)
-    checks = match(expected, [*swept, *_credited_process(built), *fea]).results
+    checks = match(
+        expected,
+        [
+            *swept,
+            *_credited_process(built),
+            *_credited_core(built),
+            *fea,
+            *built.sheets.results.values(),
+            *built.sheets.limit_results.values(),
+            *_document_check(built),
+        ],
+    ).results
     source = _report_source(built)
     inputs = DocumentInputs(
-        built.scene, built.product_glb, checks, source, built.infill, _solves(fea), built.field_images
+        built.scene, built.scene_glb, checks, source, built.infill, _solves(fea), built.field_images
     )
+    built.document_inputs = inputs
     built.documents = publish_documents(built.job, inputs)
 
 
@@ -2229,14 +3131,28 @@ def _skipped(call: BuildCall, built: _Rows) -> Finding | None:
             "it builds some parts, so it sends no assemble stage; build every part to get them",
         )
     elif built.assembly_source == {}:
-        path, why = (
-            ASSEMBLY_FILE,
-            "the version has no assembly, so there is no product GLB to view or BOM to report",
-        )
+        path, why = ASSEMBLY_FILE, _no_assembly(built.pinned.parts)
     else:
         return None
     message = f"the build has no viewer page or report: {why}"
     return warning(DOCUMENTS_SKIPPED, path, message, subject=PROJECT)
+
+
+def _no_assembly(parts: Mapping[str, object]) -> str:
+    """Why a version with no assembly has no viewer or report, and what to add: an ``assembly.toml`` that places each
+    part once, so the build sends an assemble stage and makes the product STEP, the viewer page and the report that
+    every build plans (design-v8.7 §2, Required outputs; bead bhn-uapln). The example id is the part number in lower
+    case with ``-1``: the part number itself in lower case is the id of the part's implicit occurrence, which the
+    kernel refuses as an explicit one."""
+    first = min(parts, default="<PN>")
+    occurrence = f"{first.lower()}-1" if _OCCURRENCE_ID.fullmatch(first.lower()) else "part-1"
+    return (
+        "the version has no assembly, so there is no product STEP, GLB or BOM; add assembly.toml that places each "
+        f'part once, such as [occurrence.{occurrence}] with pn = "{first}", save and build again'
+    )
+
+
+_OCCURRENCE_ID = re.compile(r"[a-z][a-z0-9_-]*")
 
 
 def _assembly_held(built: _Rows) -> Finding | None:
@@ -2258,16 +3174,23 @@ def _assembly_held(built: _Rows) -> Finding | None:
 
 def _changed_documents(measured: Sequence[Measured], built: _Rows) -> None:
     """Stop the build when a document file the measurement found missing or other than the bytes this build
-    published there: no build is credited with a document it didn't write."""
+    published there: no build is credited with a document it didn't write. Each such file leaves the files this
+    build published, so nothing it does later puts a file in its place (PR #1489 review r1, P0)."""
     found = {each.output.role: each.found for each in measured}
-    for role, (sha256, size) in built.documents.published.items():
-        row = found.get(role)
-        if built.documents.error is None and (
-            row is None or (row.get("sha256"), row.get("size")) != (sha256, size)
-        ):
-            message = f"{role} isn't the file the build published any more, so the build has no receipt"
-            changed = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
-            built.documents = Documents(built.documents.published, changed)
+    documents = built.documents
+    changed = [
+        role
+        for role, held in documents.published.items()
+        if (row := found.get(role)) is None or (row.get("sha256"), row.get("size")) != held
+    ]
+    if not changed:
+        return
+    stopped = documents.error
+    if stopped is None:
+        message = f"{changed[0]} isn't the file the build published any more, so the build has no receipt"
+        stopped = error(OUTPUT_CHANGED, changed[0], message, subject=PROJECT)
+    kept = {role: held for role, held in documents.published.items() if role not in changed}
+    built.documents = Documents(kept, stopped, documents.roles)
 
 
 def _changed_fcstd(measured: Sequence[Measured], built: _Rows) -> None:
@@ -2343,11 +3266,30 @@ def _features(built: _Rows) -> tuple[PlannedOutput, ...]:
     return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.features.items()))
 
 
+def _fresh_glbs(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The GLB of each built part, in its kernel's folder, measured with the plan: the part's ``readback`` credits
+    its agreement, so losing it before the receipt withdraws that credit (PR #1440 delta review, P0). A reused
+    part's GLB is one of its entry's files (:func:`_reused_files`)."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.glbs.items()))
+
+
+def _manufacture_steps(built: _Rows) -> tuple[PlannedOutput, ...]:
+    """The manufacturing STEP of each part built in a distinct manufactured state, in its kernel's folder, measured
+    with the plan: its process checks are judged from it, so losing it fails the part, and losing it before the
+    receipt withdraws them."""
+    return tuple(PlannedOutput(role, pn) for pn, (role, _) in sorted(built.manufacture.items()))
+
+
 def _changed_steps(measured: Sequence[Measured], built: _Rows) -> None:
-    """Fail each built part whose STEP or features document the measurement found missing or other than its
-    kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
+    """Fail each built part whose STEP, manufacturing STEP, features document or GLB the measurement found missing
+    or other than its kernel's verified bytes: a part is never built from a STEP that isn't the one its kernel gave."""
     found = {each.output.role: each.found for each in measured}
-    for files, what in ((built.steps, "STEP"), (built.features, "features document")):
+    for files, what in (
+        (built.steps, "STEP"),
+        (built.manufacture, "manufacturing STEP"),
+        (built.features, "features document"),
+        (built.glbs, "GLB"),
+    ):
         for pn, (role, sha256) in sorted(files.items()):
             if built.rows.get(pn, {}).get("state") not in DONE:
                 continue
@@ -2374,13 +3316,21 @@ def _changed_assembly(measured: Sequence[Measured], built: _Rows) -> None:
 
 
 def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...]:
-    """The measurement with each built part's STEP and features document and each file of the assembly that isn't
-    its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
+    """The measurement with each built part's STEP, features document and GLB and each file of the assembly that
+    isn't its verified bytes counted as missing, so ``outputs_present`` never counts a file the kernel didn't give, and
     each document role, the FreeCAD document's among them, counted as missing unless its document is credited and
     it holds the very bytes this build published. So is each process plugin's role and ``print/hints.json``: only
     the bytes this build's run published there count, never a file that was there first, one a refused write left,
     one replaced since, or one at the role of a part that wasn't run."""
-    verified = {role: sha256 for role, sha256 in (*built.steps.values(), *built.features.values())}
+    verified = {
+        role: sha256
+        for role, sha256 in (
+            *built.steps.values(),
+            *built.manufacture.values(),
+            *built.features.values(),
+            *built.glbs.values(),
+        )
+    }
     verified |= built.assembled
     published = dict(built.documents.published) if built.documents_credited else {}
     documents: set[str] = {*DOCUMENT_ROLES, GUIDE_ROLE, ENV_LOCK_ROLE}
@@ -2390,6 +3340,11 @@ def _verified(measured: Sequence[Measured], built: _Rows) -> tuple[Measured, ...
             published[built.document_role] = built.fcstd
     documents |= {each.output.role for each in measured if _plugin_role(each.output)}
     published |= _process_published(built)
+    documents |= built.sheets.roles  # a sheet counts only as the PDF this build painted there
+    published |= built.sheets.published
+    # a plate counts only as the files this build published there
+    documents |= {each.role for each in built.plates.planned}
+    published |= built.plates.published
     if built.lock is not None:
         published[ENV_LOCK_ROLE] = built.lock
     return tuple(
@@ -2444,6 +3399,7 @@ def _receipt(
     finally:
         os.close(root)
     if changed:
+        built.late_changed = tuple(each.output for each in outputs if each.output.role in changed)
         first = next((role for role in changed if role in built.assembled), changed[0])
         message = f"{first} was removed or replaced after the build measured it, so it has no receipt"
         return error(OUTPUT_CHANGED, first, message[:_MESSAGE_MAX], subject=PROJECT)
@@ -2463,16 +3419,9 @@ def _receipt(
 def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
     """``build.output_changed`` when a file of the ``assemble`` stage is no longer the file measured, removed or
     replaced since, or the job's folder can't be opened again; None when each is, or when there is none."""
-    files = [each for each in measured if each.output.role in built.assembled]
-    if not files:
-        return None
-    root = open_job_folder(job)
-    if isinstance(root, Finding):
-        return root
-    try:
-        changed = changed_since(files, root)
-    finally:
-        os.close(root)
+    changed = _changed_late(job, [each for each in measured if each.output.role in built.assembled])
+    if isinstance(changed, Finding):
+        return changed
     if not changed:
         return None
     message = (
@@ -2481,10 +3430,61 @@ def _assembly_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) ->
     return error(OUTPUT_CHANGED, changed[0], message[:_MESSAGE_MAX], subject=PROJECT)
 
 
+def _late_rechecked(job: Job, measured: Sequence[Measured], built: _Rows) -> Finding | None:
+    """The recheck of a build that gets no receipt, of every measured file when it published a sheet, whose credit
+    needs its own (PR #1406 review r1, P0), else of each a part owns (PR #1440 delta review, P0) and of each print
+    plate's, whose parts' readback needs its own (PR #1472 review r1, P0). Each file no
+    longer the one measured goes in ``built.late_changed``, so the sheets, ``outputs_present`` and core results
+    credited from it are withdrawn, and with them the ``cad.document`` pass of an FCStd found so (PR #1470 review r1,
+    P0), whose role is rechecked though no part owns it. ``build.output_changed`` names the first a part owns, so nothing judged from
+    its part is credited; the refusal of the job's folder is returned; else None."""
+    plates = {
+        each.role for each in built.plates.planned
+    }  # project-owned, so no part's: their credit needs this
+    files = [
+        each
+        for each in measured
+        if built.sheets.published
+        or each.output.subject in built.rows
+        or each.output.role == built.document_role
+        or each.output.role in plates
+    ]
+    changed = _changed_late(job, files)
+    if isinstance(changed, Finding):
+        return changed
+    built.late_changed = tuple(each.output for each in files if each.output.role in changed)
+    owned = [each.role for each in _late_owned(built)]
+    if not owned:
+        return None
+    message = (
+        f"{owned[0]} was removed or replaced after the build measured it, so nothing judged from its part is "
+        "credited"
+    )
+    return error(OUTPUT_CHANGED, owned[0], message[:_MESSAGE_MAX], subject=PROJECT)
+
+
+def _changed_late(job: Job, files: Sequence[Measured]) -> list[str] | Finding:
+    """The role of each of ``files`` no longer the file measured, removed or replaced since, below the job's folder
+    opened again, or its refusal. None of them is read again."""
+    if not files:
+        return []
+    root = open_job_folder(job)
+    if isinstance(root, Finding):
+        return root
+    try:
+        return changed_since(files, root)
+    finally:
+        os.close(root)
+
+
 def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInterface]]:
+    """The record the build plans from, its flow and its interfaces. A refused interfaces file is None in the record,
+    so ``features_present`` is expected and never declared inapplicable, and no interface in what the joint and
+    interference requests read."""
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
-    interfaces = loaded.interfaces.model.root if loaded.interfaces.model is not None else {}
-    return Record(parts, loaded.assembly.model), loaded.flow.model, interfaces
+    model = loaded.interfaces.model
+    record = Record(parts, loaded.assembly.model, model.root if model is not None else None)
+    return record, loaded.flow.model, model.root if model is not None else {}
 
 
 def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] | Finding:

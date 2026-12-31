@@ -32,14 +32,7 @@ class BooleanFlag:
     remove_by: date
 
 
-# remove_by is provisional (lead, 2026-12-03).
-FLOW_MIGRATION = BooleanFlag(
-    key="flow-migration", default=False, kind="release", owner="sjors", remove_by=date(2027, 6, 30)
-)
-"""The `flow.migrate` tool, the opt-in move to the hybrid flow profile (spec 001, FR-075). Off until the hybrid
-profile loads outside the tests and the preview's facts are supplied."""
-
-# remove_by is the same as flow-migration's (lead ruling, bhn-1i5p).
+# remove_by is the one the removed flow-migration flag had (lead ruling, bhn-1i5p).
 JOBS_START = BooleanFlag(
     key="jobs-start", default=False, kind="release", owner="srobroek", remove_by=date(2027, 6, 30)
 )
@@ -50,11 +43,12 @@ the other three jobs.* tools aren't gated."""
 KERNEL_TOOLS = BooleanFlag(
     key="kernel-tools", default=False, kind="release", owner="spec 016", remove_by=date(2027, 6, 30)
 )
-"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. Off until
-the end-to-end build of lamp-arm through MCP passes, then removed (spec 016, plan.md, Closing). sdk.describe isn't
-gated."""
+"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. flags.yaml
+ships it on, so an installed ``benchhand mcp`` lists them; the default here is what a flags.yaml that can't be read
+serves, so such a server lists none. Removed with the end-to-end build of lamp-arm through MCP (spec 016, plan.md,
+Closing). sdk.describe isn't gated."""
 
-FLAGS = (FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
+FLAGS = (JOBS_START, KERNEL_TOOLS)
 
 
 @dataclass(frozen=True)

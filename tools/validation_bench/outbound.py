@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-TOOLS = ("jobs.status", "evidence.assess", "selection.assess")
+TOOLS = ("jobs.status", "version.verify", "selection.assess")
 ITERATIONS = 200
 VALID: dict[str, Any] = {
     "status": "ok",

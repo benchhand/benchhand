@@ -73,6 +73,7 @@ __all__ = [
 
 PROCESS_RESULT_UNEXPECTED = "process.result_unexpected"
 PATH_REFUSED = "build.path_refused"
+_ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 
 Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
 Produce = Callable[[Part, OutputRequest], bytes | Finding]
@@ -236,17 +237,28 @@ def _unexpected(plugin: ProcessPlugin, part: Part, found: CheckResult) -> Findin
     return Finding.model_validate(fields)
 
 
+def _folder_of(root: Path, folders: Sequence[str]) -> int | None:
+    """A descriptor of ``folders`` below the build tree ``root``, which is itself opened with no link followed, so a
+    root swapped for a link leads nowhere: the caller closes it. None when a folder on the way is gone."""
+    top = os.open(root, _ROOT)
+    try:
+        return open_folder_below(top, folders, create=True)
+    finally:
+        os.close(top)
+
+
 def _write(root: Path, role: str, data: bytes) -> Finding | None:
-    """Publish ``data`` at ``role`` below the build tree ``root``, contained, whole or not at all: each folder on the
-    way opened from the one above it with no link followed and made when missing, and the file created by a synced
-    temporary renamed with no replace (:func:`~benchhand_core.storage.atomic.write_new_at`). ``build.path_refused``
-    when a folder on the way is a link or no folder, or anything stands at ``role`` already, a link included: nothing
-    is written through it and the role isn't credited."""
+    """Publish ``data`` at ``role`` below the build tree ``root``, contained, whole or not at all: ``root`` opened with
+    no link followed, each folder on the way opened from the one above it with no link followed and made when
+    missing, and the file created by a synced temporary renamed with no replace
+    (:func:`~benchhand_core.storage.atomic.write_new_at`). ``build.path_refused`` when ``root`` or a folder on the
+    way is a link or no folder, or anything stands at ``role`` already, a link included: nothing is written through
+    it and the role isn't credited."""
     *folders, name = role.split("/")
     try:
-        fd = open_folder_below(root, folders, create=True)
-    except LinkedFolderError:
-        return _refused(role, "has a folder on its way that is a link or no folder")
+        fd = _folder_of(root, folders)
+    except (LinkedFolderError, OSError):
+        return _refused(role, "has a root or a folder on its way that is a link, gone or no folder")
     if fd is None:  # made when missing, so only a folder removed meanwhile
         return _refused(role, "has a folder on its way that is gone")
     try:

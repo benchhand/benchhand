@@ -2,29 +2,37 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The live stream. The fixtures hold a recorded build that `?live=replay` plays (fixtures/api/events.json);
-// `&at=<ms>` sets when it starts. Without it no stream is open and the band says so. A replay is no stream either:
-// from the first frame to the last event the band says Replay, never Live.
-//
-// TODO(M6.2a, after bhn-dvcjf.10): open the record server's event stream (GET api/events, Server-Sent Events) once serve lands.
+// The live stream: `GET api/events`, Server-Sent Events of contracts/serve/events (the server polls the record once
+// a second and sends what changed). The band says Live only while the stream is open, and Not connected when the
+// browser gives up on it (the server holds at most eight streams and answers a ninth 503). A message the page can't
+// read as one of the contract's events is not dropped silently: it counts as a `resync`, so the page reads the record
+// again. The browser reconnects by itself with `Last-Event-ID`, and the server sends `resync` when it can't resume.
 
-import { getEvents } from "./adapter/api";
-import type { EventStep } from "./adapter/types";
+import { EVENTS_URL } from "./adapter/api";
+import type { ServeEvent } from "./adapter/contract";
+import { eventBody } from "./adapter/parse";
 import type { Connection } from "./state";
+import { recordUrl } from "./url";
 
-export interface LiveEvent {
-  type: string;
-  data: EventStep["data"];
-}
+/** The event types of the contract, which the server names each message with. */
+const TYPES: readonly ServeEvent["type"][] = [
+  "version.saved",
+  "build.queued",
+  "build.started",
+  "build.finished",
+  "build.attached",
+  "build.failed",
+  "release.composed",
+  "flow.stage_changed",
+  "resync",
+  "feed.degraded",
+];
 
-const params = new URLSearchParams(location.search);
-export const REPLAY = params.get("live") === "replay";
-
-const listeners = new Set<(e: LiveEvent) => void>();
+const listeners = new Set<(e: ServeEvent) => void>();
 const connectionListeners = new Set<(c: Connection) => void>();
-let connection: Connection = REPLAY ? "replay" : "connecting";
+let connection: Connection = "connecting";
 
-export function onEvent(fn: (e: LiveEvent) => void): () => boolean {
+export function onEvent(fn: (e: ServeEvent) => void): () => boolean {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
@@ -37,29 +45,33 @@ function setConnection(next: Connection): void {
   connection = next;
   for (const fn of connectionListeners) fn(next);
 }
-function dispatch(type: string, data: EventStep["data"]): void {
-  for (const fn of listeners) fn({ type, data });
+function dispatch(e: ServeEvent): void {
+  for (const fn of listeners) fn(e);
 }
 
-/** Start the recorded replay, or report that no stream is open. The replay's first event is the version it builds. */
-export async function connect(): Promise<void> {
-  if (!REPLAY) {
+/** One message's data as an event of the contract, or a `resync` when it is not one. */
+function read(data: string): ServeEvent {
+  try {
+    return eventBody(JSON.parse(data), "api/events");
+  } catch {
+    return { type: "resync" };
+  }
+}
+
+/** Open the stream on the page's own origin. A page with no usable URL says Not connected. */
+export function connect(): void {
+  const url = recordUrl(EVENTS_URL);
+  if (!url || typeof EventSource === "undefined") {
     setConnection("closed");
     return;
   }
-  const delay = Number(params.get("at") ?? 1500);
-  const script = (await getEvents()).build;
-  setConnection("replay");
-  setTimeout(() => {
-    setConnection("replaying");
-    for (const step of script) setTimeout(() => dispatch(step.type, step.data), step.at);
-    setTimeout(() => setConnection("replay"), Math.max(0, ...script.map((s) => s.at)) + 50);
-  }, delay);
-}
-
-/** The version the replay builds, so the page can start from the record as it stood before it. */
-export async function replayTarget(): Promise<string | null> {
-  if (!REPLAY) return null;
-  const script = (await getEvents()).build;
-  return script.find((s) => s.type === "glb.released")?.data.version ?? null;
+  const source = new EventSource(url, { withCredentials: false });
+  source.addEventListener("open", () => setConnection("open"));
+  source.addEventListener("error", () =>
+    // The browser retries while it is connecting; it has given up once the stream is closed.
+    setConnection(source.readyState === EventSource.CLOSED ? "closed" : "connecting"),
+  );
+  for (const type of TYPES) {
+    source.addEventListener(type, (m) => dispatch(read((m as MessageEvent<string>).data)));
+  }
 }

@@ -2,7 +2,7 @@
 // Source: contracts/recheck/verify.tsp
 
 /**
- * Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail
+ * Historical: the verdict of recheck.verify, which no surface serves since M5.7b, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail
  */
 export type RecheckVerdict = RecheckVerdict1;
 /**
@@ -146,7 +146,7 @@ export interface RecheckVerdict1 {
  */
 export interface Finding {
   /**
-   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+   * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
    *
    * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
@@ -208,7 +208,7 @@ export interface FindingArgument {
   schema_path: string;
 }
 /**
- * The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict
+ * Historical: the arguments of recheck.verify, which no surface serves since M5.7b (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict
  */
 export interface RecheckVerifyArguments {
   /**

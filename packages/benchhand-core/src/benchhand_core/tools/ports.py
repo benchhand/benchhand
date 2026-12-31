@@ -28,7 +28,8 @@ import contextlib
 import os
 import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -101,7 +102,8 @@ class ProjectSession(Protocol):
     @property
     def v8_layout(self) -> bool:
         """Whether the session binds only a project on the v8 layout, a folder with ``benchhand.toml``
-        (design-v8.7 §1). Its registry then holds only the tools that work there (design-v8.7 §14, M1.7)."""
+        (design-v8.7 §1). ``benchhand mcp``'s registry then holds only the tools that work there (design-v8.7 §14,
+        M1.7); a command's keeps the CLI's own tools as well (``middleware.build.build_chain``; M5.7 slice (f2))."""
         ...
 
 
@@ -132,8 +134,8 @@ class OneShotSession:
     start: ProjectBinding | None
     """The binding the run resolved at start, or None outside a project."""
     on_v8: bool = False
-    """Whether ``start`` is a project on the v8 layout, a folder with ``benchhand.toml`` and no ``design/``, which
-    only a command that serves both layouts binds (``benchhand.cli.edge.V8_COMMANDS``)."""
+    """Whether ``start`` is a project on the v8 layout, a folder with ``benchhand.toml``, which every command binds
+    (``benchhand.cli.edge.resolve_server_project``)."""
 
     def binding(self) -> ProjectBinding | None:
         return self.start
@@ -156,7 +158,7 @@ class OneShotSession:
 
     @property
     def v8_layout(self) -> bool:
-        """``on_v8``: most commands resolve their project by ``design/``, the old layout."""
+        """``on_v8``: a command binds only a v8 project, so it is False only outside a project."""
         return self.on_v8
 
 
@@ -174,6 +176,18 @@ class _Offer:
     recorded: Callable[[Path], BoundProject | None]
     source: str
     answer: int
+
+
+@dataclass
+class _Admission:
+    """The binding one call of a server was admitted under (``ServerSession.admitted``): what every read of the
+    session's ``binding`` in that call gives, changed only by that call's own bind."""
+
+    session: ServerSession = field(repr=False)
+    binding: ProjectBinding | None
+
+
+_ADMITTED: ContextVar[_Admission | None] = ContextVar("benchhand_admitted_binding", default=None)
 
 
 class ServerSession:
@@ -202,8 +216,30 @@ class ServerSession:
         """The number of the root discovery's latest answer, an offer or a withdrawal."""
 
     def binding(self) -> ProjectBinding | None:
+        """``ProjectSession.binding``; in a call held by ``admitted``, the binding it was admitted under."""
+        admission = self._admission()
+        if admission is not None:
+            return admission.binding
         with self._lock:
             return self._binding
+
+    @contextlib.contextmanager
+    def admitted(self) -> Iterator[ProjectBinding | None]:
+        """Hold the binding in force now as the one call's snapshot for the block: each read of ``binding`` in it gives
+        that binding, so a call that a root discovery overtakes runs on the project it was admitted on throughout,
+        and never mixes it with the one bound meanwhile (spec 014, FR-040). The call's own ``bind`` changes it. The
+        block's context alone holds it: the root discovery and the job thread read the binding in force."""
+        with self._lock:
+            binding = self._binding
+        token = _ADMITTED.set(_Admission(self, binding))
+        try:
+            yield binding
+        finally:
+            _ADMITTED.reset(token)
+
+    def _admission(self) -> _Admission | None:
+        admission = _ADMITTED.get()
+        return admission if admission is not None and admission.session is self else None
 
     def settle_with(self, settle: Callable[[Path], Settled]) -> None:
         """Have each binding after start read its folder's settings first with ``settle``, which gives the findings
@@ -255,7 +291,10 @@ class ServerSession:
                 raise BindRefused(self._binding)
             elif self._binding.project is None and project is not None:
                 self._binding = replace(self._binding, project=project)
-            return self._binding
+            bound = self._binding
+        if (admission := self._admission()) is not None:
+            admission.binding = bound  # the call's own bind is part of its snapshot
+        return bound
 
     def accepts(self, folder: Path) -> bool:
         with self._lock:

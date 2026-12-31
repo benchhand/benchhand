@@ -41,7 +41,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import pydantic
 from benchhand_contracts import Envelope
@@ -57,10 +57,10 @@ from benchhand_contracts.models.flow.guide_schema import (
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
+from benchhand_contracts.models.project.flow_schema import FlowStagePhase
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
-from benchhand_core.flow.items import RecordItem
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
@@ -83,6 +83,18 @@ __all__ = [
     "guide",
     "render_fragment",
 ]
+
+ItemKind = Literal["part", "concept_variant"]
+
+
+@dataclass(frozen=True)
+class RecordItem:
+    """One item of the record that a unit can name: a part by its part number, or a concept variant by its
+    candidate id."""
+
+    kind: ItemKind
+    name: str
+
 
 FLOW_GUIDE = "flow.guide"
 LEAD = "lead"
@@ -183,6 +195,8 @@ class FlowState:
     """The stage the project's own flow is at when the shipped flow holds no stage of that id, such as
     ``prototype``; ``stage`` is then the shipped stage whose guide fragment stands in. None when ``stage`` is the
     project's stage itself."""
+    phase: FlowStagePhase | None = None
+    """The phase of the stage the project is at, as the flow in force gives it; None when no flow loaded."""
 
     @property
     def current(self) -> str:
@@ -318,6 +332,7 @@ def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowStat
         tools=tools,
         open_gates=view.open_gates,
         flow_stage=state.flow_stage,
+        phase=state.phase,
         conditions=None if state.conditions is None else list(state.conditions),
         fidelity=state.fidelity,
     )

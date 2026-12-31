@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pygit2
 import pytest
@@ -31,10 +32,20 @@ from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT
 from kernel.test_attach import _attached, _build
+from kernel.test_build_lock import Launching
 from project.save_support import World, saved, world
 from pydantic import ValidationError
 
 _STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
+_VOLUMES = {"LMP-0001": 246457.0, "LMP-0004": 48819.0}
+"""The volume in mm³ the stand-in kernel's record gives each lamp part with a ``mass_target_g``: at PETG's 1.27 g/cm³
+313 g and 62 g, their targets, so ``mass_target`` passes and the gate view lists only what the lamp's own record leaves
+unsettled."""
+
+
+def _volume(pn: str, record: dict[str, Any]) -> None:
+    if pn in _VOLUMES:
+        record["metrics"]["volume_mm3"] = _VOLUMES[pn]
 
 
 def _built(
@@ -45,7 +56,7 @@ def _built(
     if edit is not None:
         edit(project.folder)
     version = saved(project.save("the lamp")).version
-    _attached(project, _build(project, version))
+    _attached(project, _build(project, version, Launching(tamper=_volume)))
     return project, version
 
 
@@ -154,6 +165,27 @@ def test_a_stale_digest_is_refused_and_writes_nothing(lamp: tuple[World, str]) -
     assert _refs(project) == {}
 
 
+def _no_features_present(folder: Path) -> None:
+    flow = folder / "flow.toml"
+    text = flow.read_text()
+    assert '  "features_present",\n' in text
+    flow.write_text(text.replace('  "features_present",\n', "", 1))
+
+
+def test_a_build_list_that_leaves_features_present_out_needs_its_waiver_to_release(tmp_path: Path) -> None:
+    """Review r1 of PR #1440: the lamp's interface ends name features, so leaving ``features_present`` out of
+    ``[build].checks`` records it ``unknown`` with ``check.excluded``, and the release needs a waiver for it."""
+    project, version = _built(tmp_path, _no_features_present)
+    prepared = _prepared(project, version)
+    waivable = {(pair.check, pair.subject): pair for pair in prepared.view.waivable}
+
+    assert waivable[("features_present", "project")].reasons == ["check.excluded"]
+    left_out = [each for each in _waivers(prepared) if each.check != "features_present"]
+    found = approve(project.open(), _approval(prepared, waivers=left_out))
+    assert _code(found) == "release.blocked"
+    assert isinstance(found, Finding) and "(features_present, project)" in found.message
+
+
 def test_a_waivable_pair_no_waiver_names_blocks_the_release(lamp: tuple[World, str]) -> None:
     project, version = lamp
     prepared = _prepared(project, version)
@@ -243,12 +275,14 @@ _OWN_FLOW = """
 [[stages]]
 id = "concept"
 title = "Concept"
+phase = "design"
 guides = {}
 outputs = []
 
 [[stages]]
 id = "layout"
 title = "Layout"
+phase = "design"
 guides = {}
 outputs = []
 

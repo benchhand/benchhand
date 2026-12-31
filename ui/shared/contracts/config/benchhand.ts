@@ -30,7 +30,6 @@ export interface BenchhandConfig {
   flow?: FlowSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
-  record?: RecordSettings;
   evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
@@ -204,19 +203,6 @@ export interface AssemblySettings {
   max_depth?: number;
 }
 /**
- * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
- */
-export interface RecordSettings {
-  /**
-   * The most characters of a quote a finding shows (spec 007, FR-040)
-   */
-  quote_max_chars?: number;
-  /**
-   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-   */
-  yaml_max_bytes?: number;
-}
-/**
  * The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
  */
 export interface EvidenceSettings {
@@ -285,7 +271,7 @@ export interface EnvelopeSettings {
   handle_max_rows?: number;
 }
 /**
- * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+ * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit
  */
 export interface ServerSettings {
   /**
@@ -293,11 +279,11 @@ export interface ServerSettings {
    */
   max_request_bytes?: number;
   /**
-   * The most calls that run at once (spec 014, FR-039)
+   * The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
    */
   max_in_flight_calls?: number;
   /**
-   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
    */
   max_waiting_calls?: number;
   /**
@@ -334,6 +320,14 @@ export interface KernelSettings {
    * The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
    */
   build_workers?: number;
+  /**
+   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+   */
+  diff_time_budget_s?: number;
+  /**
+   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+   */
+  diff_reply_headroom_s?: number;
   /**
    * The most source files of one part's build request: each file below the part's folder and `lib/`, which its kernel reads, checks and copies. A part over it is refused before dispatch with build.sources_too_large. The default is what a 1 MiB kernel worker frame holds at about 256 bytes of path and sha256 for each file; the ceiling is the protocol's 10,000 (bead bhn-unu8x)
    */
@@ -623,19 +617,6 @@ export interface AssemblySettings1 {
   max_depth?: number;
 }
 /**
- * The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
- */
-export interface RecordSettings1 {
-  /**
-   * The most characters of a quote a finding shows (spec 007, FR-040)
-   */
-  quote_max_chars?: number;
-  /**
-   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-   */
-  yaml_max_bytes?: number;
-}
-/**
  * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
  */
 export interface EvidenceSettings1 {
@@ -670,11 +651,11 @@ export interface ServerSettings1 {
    */
   max_request_bytes?: number;
   /**
-   * The most calls that run at once (spec 014, FR-039)
+   * The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
    */
   max_in_flight_calls?: number;
   /**
-   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
    */
   max_waiting_calls?: number;
   /**

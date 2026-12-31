@@ -56,9 +56,12 @@ from benchhand_core.jobs.paths import RECEIPT_FILE
 from benchhand_core.kernel.attach import ATTACH_STOPPED, FAILED, attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
+from benchhand_core.kernel.drift_base import drift_of
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.jobs import parent_start
+from benchhand_core.kernel.plate_stage import Plates
 from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.sheet_stage import Sheets
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -69,6 +72,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.process.sheet import SheetPlugin
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error
@@ -156,8 +160,11 @@ class _Building:
             kernel=arguments.kernel,
             settle=work.settle,
             document=kernel,
-            processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel),
+            processes=Processes(ProcessRegistry.of(FdmPlugin(), SheetPlugin()), kernel),
             dynamics=kernel,
+            drift=drift_of(self._opened, kernel, work.cancel.is_set),
+            sheets=Sheets(kernel),
+            plates=Plates(kernel),
         )
         return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
 

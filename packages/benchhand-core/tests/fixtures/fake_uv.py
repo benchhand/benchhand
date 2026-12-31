@@ -14,8 +14,9 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
 - ``FAKE_UV_HOLD``: the command runs the real one, then sleeps for a minute; with ``FAKE_UV_NOISE`` too it runs
   nothing, and sleeps once it has written its noise;
 - ``FAKE_UV_SLOW``: the command sleeps ``FAKE_UV_SLOW_SECONDS`` before it runs the real one;
-- ``FAKE_UV_ARGV``: a file that gets, for each command, one JSON line with its arguments and the text of each
-  argument that names a regular file at that moment, so a test sees what a temporary file held;
+- ``FAKE_UV_ARGV``: a file that gets, for each command, one JSON line with its arguments, the text of each
+  argument that names a regular file at that moment, so a test sees what a temporary file held, and its ``UV_*``
+  variables;
 - ``FAKE_UV_PYTHON_MARK``: a file that stands for a managed CPython: while it is absent, ``python find`` ends
   with uv's status 2 and message for no matching interpreter, and ``python install`` creates it and ends with
   status 0, running nothing; once it exists, ``python find`` runs the real one. With ``FAKE_UV_NOISE`` and
@@ -61,7 +62,8 @@ def record_arguments() -> None:
             with open(argument, encoding="utf-8", errors="replace") as handle:
                 files[argument] = handle.read(1 << 20)
     with open(os.environ["FAKE_UV_ARGV"], "a", encoding="utf-8") as log:
-        log.write(json.dumps({"arguments": ARGUMENTS, "files": files}) + "\n")
+        uv = {name: value for name, value in os.environ.items() if name.startswith("UV_")}
+        log.write(json.dumps({"arguments": ARGUMENTS, "files": files, "uv": uv}) + "\n")
 
 
 def noise() -> None:

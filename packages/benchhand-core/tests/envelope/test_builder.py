@@ -328,20 +328,31 @@ def test_pending_follow_up_never_waits_on_the_user() -> None:
 
 
 def test_needs_user_gives_the_chat_steps() -> None:
-    """FR-013: a next action that needs the user gives the chat steps for that call."""
-    decide = EnvelopeNextAction(
-        tool="flow.record_decision", reason="the gate needs a decision", needs_user=True
-    )
+    """FR-013: a next action that needs the user gives the chat steps for that call. A tool that records the user's
+    own answer takes a quote and a channel, so the steps ask for them."""
+    decide = EnvelopeNextAction(tool="release.approve", reason="the release needs approval", needs_user=True)
     envelope = build(
         ResultParts(status=REFUSED, reason="the gate needs the user", next_actions=[GUIDE, decide])
     )
     assert envelope.guidance is not None
     chat = envelope.guidance
-    assert "The next action flow.record_decision needs the user" in chat
+    assert "The next action release.approve needs the user" in chat
     assert "ask them in the chat" in chat
     assert "their words quoted as they gave them" in chat
-    assert "Then call flow.record_decision with their reply" in chat
+    assert "Then call release.approve with their reply" in chat
     assert chat.endswith("and the channel chat.")
+
+
+def test_chat_steps_name_no_argument_the_tool_does_not_take() -> None:
+    """Bead bhn-l0t6a: ``project.open`` takes no reply and no channel, so its steps ask for neither."""
+    create = EnvelopeNextAction(
+        tool="project.open", arguments={"folder": "/p", "init": True}, reason="create it", needs_user=True
+    )
+    envelope = build(ResultParts(status=REFUSED, reason="no project", next_actions=[create]))
+    assert envelope.guidance is not None
+    assert envelope.guidance.endswith("Then call project.open.")
+    assert "reply" not in envelope.guidance
+    assert "channel" not in envelope.guidance
 
 
 def test_no_needs_user_gives_no_chat_steps() -> None:

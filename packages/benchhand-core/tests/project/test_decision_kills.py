@@ -23,7 +23,6 @@ import re
 import shutil
 import signal
 import stat
-import time
 import traceback
 from pathlib import Path
 from typing import Any
@@ -42,6 +41,7 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import atomic
 from git_support import git, plain_git, repository, snapshot
 from git_support import refs as listed_refs
+from pause_support import wait_until_ready
 
 from .decision_support import Inputs, Project, codes, server
 from .decision_support import open_project as open_through_chain
@@ -50,7 +50,6 @@ from .plan_support import copy, intent_exists, site_at
 
 pytestmark = pytest.mark.usefixtures(plain_git.__name__)
 
-_WAIT_SECONDS = 20.0
 PINS = "decisions/DR-003-press-fit-pivot-pins.md"
 SHOULDER = "decisions/DR-003-pins-with-a-shoulder.md"
 BUSHINGS = "decisions/DR-004-bushings.md"
@@ -101,15 +100,11 @@ class Child:
     def wait(self, point: str | None = None) -> None:
         """Wait until the child reaches ``point``, the first point armed by default."""
         point = point or self.point
-        ready = signal_file(self.pauses, point, "ready")
-        deadline = time.monotonic() + _WAIT_SECONDS
-        while not ready.exists():
-            done, _ = os.waitpid(self.pid, os.WNOHANG)
-            if done:
-                raise AssertionError(f"the child left before {point}: {self._outcome.read_text()}")
-            if time.monotonic() > deadline:
-                raise AssertionError(f"the child never reached {point}")
-            time.sleep(0.002)
+        wait_until_ready(
+            signal_file(self.pauses, point, "ready"),
+            lambda: bool(os.waitpid(self.pid, os.WNOHANG)[0]),
+            lambda: f"the child left before {point}: {self._outcome.read_text()}",
+        )
 
     def release(self, point: str) -> None:
         signal_file(self.pauses, point, "go").write_bytes(b"")

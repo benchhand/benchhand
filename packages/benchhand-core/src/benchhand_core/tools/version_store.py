@@ -54,40 +54,28 @@ from benchhand_core.project.open import Opened, handle_site, inspect_project, re
 from benchhand_core.project.plan import ABORT, interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
-from benchhand_core.project.suggest import semver_core
 from benchhand_core.project.version_diff import (
     WORKING,
-    MachineChange,
     VersionsDiff,
-    VersionSide,
     Working,
+    diff_payload,
     diff_versions,
     read_working,
 )
+from benchhand_core.project.version_list import list_versions
 from benchhand_core.project.versions import (
-    ElsewhereTag,
-    ProjectVersions,
-    VersionTag,
     read_manifest,
-    saved_versions,
 )
-from benchhand_core.record.finding import error, warning
+from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
-    "LISTED_CAP",
-    "LIST_CAPPED",
-    "TAG_DAMAGED",
     "version_diff_body",
     "version_list_body",
     "version_restore_body",
     "version_save_body",
 ]
 
-TAG_DAMAGED = "version.tag_damaged"
-LIST_CAPPED = "version.list_capped"
-LISTED_CAP = 10_000
-"""The most versions ``version.list`` returns, as its contract's ``versions`` holds them: the newest."""
 ARGUMENT_INVALID = "chain.validation.argument_invalid"
 INTERRUPTED = "write.interrupted"
 ABORTED = "restore.aborted"
@@ -201,80 +189,10 @@ def version_list_body() -> ToolBody:
         site = _site(call)
         if not isinstance(site, PlanSite):
             return site
-        repo = site.store.repo
-        saved = saved_versions(repo, site.project_id, site.project_path)
-        findings = [_damaged(tag) for tag in sorted(saved.elsewhere, key=lambda each: each.name)]
-        listed, left_out = _newest(repo, sorted(saved.tags, key=_semver_order), findings)
-        if left_out:
-            findings.append(_capped(left_out))
-        previous = ProjectVersions(saved.tags, ()).previous()
-        payload = {"versions": listed, "previous": None if previous is None else previous.version}
-        return _ok(payload, findings)
+        listed = list_versions(site.store.repo, site.project_id, site.project_path)
+        return _ok({"versions": listed.versions, "previous": listed.previous}, listed.findings)
 
     return body
-
-
-def _newest(
-    repo: pygit2.Repository, tags: Sequence[VersionTag], findings: list[Finding]
-) -> tuple[list[dict[str, Any]], int]:
-    """The entries of the newest :data:`LISTED_CAP` readable versions of ``tags``, in semver order, and how many
-    readable versions older than them are left out. Each version whose manifest can't be read adds its warning to
-    ``findings``; past the cap no manifest is read."""
-    listed: list[dict[str, Any]] = []
-    for index in range(len(tags) - 1, -1, -1):
-        if len(listed) == LISTED_CAP:
-            return listed[::-1], index + 1
-        entry = _listed(repo, tags[index])
-        if entry is None:
-            findings.append(_unreadable(tags[index]))
-        else:
-            listed.append(entry)
-    return listed[::-1], 0
-
-
-def _capped(left_out: int) -> Finding:
-    message = (
-        f"the project has more saved versions than the {LISTED_CAP:,} version.list returns, so it lists the newest "
-        f"{LISTED_CAP:,} and leaves out the {left_out:,} older tags"
-    )
-    return warning(LIST_CAPPED, _PROJECT, message)
-
-
-def _semver_order(tag: VersionTag) -> tuple[tuple[int, int, int], int, str]:
-    """Semver precedence for the versions a save writes: by core, a pre-release below its release."""
-    return semver_core(tag.version) or (-1, -1, -1), 0 if "-" in tag.version else 1, tag.version
-
-
-def _listed(repo: pygit2.Repository, tag: VersionTag) -> dict[str, Any] | None:
-    manifest = None if tag.commit is None else read_manifest(repo, tag.commit, tag.folder)
-    if manifest is None:
-        return None
-    entry: dict[str, Any] = {
-        "version": tag.version,
-        "tag": tag.name,
-        "version_commit": str(tag.commit),
-        "previous": None if manifest.previous is None else manifest.previous.version,
-        "message": manifest.message,
-        "author": manifest.author.value,
-        "created_at": manifest.created_at,
-    }
-    if manifest.bump is not None:
-        entry["bump"] = manifest.bump.model_dump(mode="json", exclude_none=True)
-    return entry
-
-
-def _damaged(tag: ElsewhereTag) -> Finding:
-    if tag.damaged:
-        why = f"its version holds no manifest of this project's version in {tag.folder}, as a save writes one"
-    else:
-        why = "its tag records no folder and its version holds no manifest in the project's folder"
-    message = f"the tag {tag.name} names this project and {why}, so it isn't listed"
-    return warning(TAG_DAMAGED, _PROJECT, message, subject=tag.name)
-
-
-def _unreadable(tag: VersionTag) -> Finding:
-    message = f"the manifest of the tag {tag.name} couldn't be read as a save writes it, so it isn't listed"
-    return warning(TAG_DAMAGED, _PROJECT, message, subject=tag.name)
 
 
 # --- version.diff -------------------------------------------------------------------------------------------------
@@ -297,7 +215,7 @@ def version_diff_body(directory: Directory) -> ToolBody:
         diff = _live_diff(opened, site, names, directory) if WORKING in names else _diff(site, names, None)
         if isinstance(diff, Finding):
             return _error([diff])
-        return _ok(_diff_payload(diff), diff.findings)
+        return _ok(diff_payload(diff), diff.findings)
 
     return body
 
@@ -333,58 +251,6 @@ def _unsettled(site: PlanSite) -> Finding | None:
     as an error: the folder is mid-plan, and nothing in it is either side of the plan."""
     pending = interrupted(site)
     return None if pending is None else pending.model_copy(update={"severity": Severity.error})
-
-
-def _dumped(reasons: Sequence[Any]) -> list[dict[str, Any]]:
-    return [reason.model_dump(mode="json", exclude_none=True) for reason in reasons]
-
-
-def _diff_payload(diff: VersionsDiff) -> dict[str, Any]:
-    return {
-        "from": _side(diff.first),
-        "to": _side(diff.second),
-        "changes": [
-            _change(
-                {"kind": change.kind, "key": change.key, "field": change.field, "index": change.index},
-                change.op,
-                change.before,
-                change.after,
-                change.reasons,
-            )
-            for change in diff.entities.changes
-        ],
-        "machines": [_machine(change) for change in diff.machines],
-        "reasons": _dumped(diff.reasons),
-        "bump": None if diff.bump is None else diff.bump.value,
-    }
-
-
-def _side(side: VersionSide) -> dict[str, Any]:
-    """One side: its name and, for a saved version, its commit; ``@working`` is no commit."""
-    named: dict[str, Any] = {"version": side.version}
-    if side.commit is not None:
-        named["version_commit"] = str(side.commit)
-    return named
-
-
-def _machine(change: MachineChange) -> dict[str, Any]:
-    named = {"process": change.process, "field": change.field}
-    return _change(named, change.op, change.before, change.after, change.reasons)
-
-
-def _change(
-    named: dict[str, Any], op: str, before: Any, after: Any, reasons: Sequence[Any]
-) -> dict[str, Any]:
-    """One change: what it names, its op, the value each side holds, left out on the side that holds none, and its
-    reasons."""
-    entry = {name: value for name, value in named.items() if value is not None}
-    entry["op"] = op
-    if op != "added":
-        entry["before"] = before
-    if op != "removed":
-        entry["after"] = after
-    entry["reasons"] = _dumped(reasons)
-    return entry
 
 
 # --- version.restore ----------------------------------------------------------------------------------------------

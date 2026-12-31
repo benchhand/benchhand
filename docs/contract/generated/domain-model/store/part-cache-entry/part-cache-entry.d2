@@ -20,6 +20,7 @@ direction: right
     "made_by": "PartCacheMadeBy" { constraint: "req" }
     "at": "UtcTimestamp" { constraint: "req" }
     "analyses": "analysis[0..64]"
+    "process_sha256": "Sha256"
   }
   "store_part_cache_entry__PartCacheOutput": {
     class: owned

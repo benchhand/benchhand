@@ -218,6 +218,16 @@ def parse_resolved_set(text: str, *, default_index: str) -> tuple[ResolvedDistri
     return tuple(resolved[key] for key in sorted(resolved))
 
 
+def names_index(text: str) -> bool:
+    """Whether the lock ``text``, one ``parse_resolved_set`` reads, names its own ``--index-url``: else the index uv
+    is configured with is its default (``sources.py``)."""
+    return any(
+        _INDEX_OPTIONS[_split_option(line)[0]] == "index"
+        for line in _logical_lines(text)
+        if line.startswith("-")
+    )
+
+
 def lock_missing_for_builtin(manifest: ProviderManifest) -> bool:
     """True for a `uv` manifest without a lock. Every built-in `uv` provider must ship one (FR-034); a third-party
     provider may go without, so this is the CI check over the built-in manifests only."""

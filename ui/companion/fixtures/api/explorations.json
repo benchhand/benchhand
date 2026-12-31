@@ -1,0 +1,16 @@
+{
+  "version": "0.6.0",
+  "explorations": [
+    {
+      "id": "EX-001",
+      "path": "explorations/EX-001-latch-catch",
+      "file": {
+        "id": "EX-001",
+        "title": "Latch catch",
+        "question": "How does the hook hold the lid?"
+      },
+      "rounds": 1,
+      "first_version": "0.1.0"
+    }
+  ]
+}

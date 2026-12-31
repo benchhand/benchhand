@@ -217,3 +217,15 @@ def test_a_draft_missing_an_fr_037_field_is_refused(tmp_path: Path) -> None:
     for field in sorted(FR_037):
         with pytest.raises(ValidationError):
             document_of([{key: value for key, value in finding.items() if key != field}])
+
+
+def test_an_open_class_two_targets_reached_replays_each_input_under_its_case_s_target(tmp_path: Path) -> None:
+    f2 = a_failure(case_id="F2/part")
+    f3 = a_failure(case_id="F3/decision", target="F3", input={"id": "DR-001"}, seed=1)
+    drafts = drafts_of(tmp_path / "a", f2) + drafts_of(tmp_path / "b", f3)
+    (finding,) = build_findings(drafts, TAG, "rc9")
+    folder = tmp_path / "open"
+
+    assert open_reproducer_files([document_of([finding])], folder) == 2
+    assert [item.case_id for item in load_reproducers(folder, "F2")] == ["F2/part"]
+    assert [item.case_id for item in load_reproducers(folder, "F3")] == ["F3/decision"]

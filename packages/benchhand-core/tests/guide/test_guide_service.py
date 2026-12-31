@@ -68,6 +68,10 @@ OPEN_GATE = {
     Stage.design_freeze: "design_freeze",
     Stage.release: "release",
 }
+LIVE_CHECK = "model.build"
+"""The check of the fixture states: a tool an agent may call on a v8 project, with a note in tools.md."""
+RETIRED_TOOL = "record.add_part"
+"""A tool with a note in tools.md that no v8 project dispatches, so the guide lists no note for it."""
 # The catalogue names of the checks a profile answer turns off (contracts/record/product.tsp, product_profile).
 FEA_CHECKS = frozenset({"fea.static"})
 STACK_UP_CHECKS = frozenset({"fits.stackup"})
@@ -141,7 +145,7 @@ def stage_state(stage: Stage, **changes: Any) -> FlowState:
         "stage": stage,
         "gates": read_gate_states([GateRecord(gate, "open"), GateRecord("ground_done", "approved")]),
         "next_actions": [action("flow.advance", {"gate": gate}, needs_user=True), action("record.read")],
-        "checks": ["record.validate"],
+        "checks": [LIVE_CHECK],
     }
     return FlowState(**(fields | changes))
 
@@ -244,7 +248,7 @@ def test_every_stage_and_role(stage: Stage, role: str) -> None:
     names = [tool["tool"] for tool in payload["tools"]]
     listed = listed_by_fragment(payload["steps"])
     assert listed, "every shipped fragment lists its tools"
-    assert names == list(dict.fromkeys(["record.validate", *listed, "flow.advance", "record.read"]))
+    assert names == list(dict.fromkeys([LIVE_CHECK, *listed, "flow.advance", "record.read"]))
     assert payload["open_gates"] == [{"gate": OPEN_GATE[stage], "state": "open"}]
     assert result.envelope.next_actions[0] == state.next_actions[0]
 
@@ -254,7 +258,7 @@ def test_tool_order_for_one_role() -> None:
         tool["tool"]
         for tool in call(stage_state(Stage.concept), role="cad-concept-designer").payload["tools"]
     ]
-    assert names == ["record.validate", "record.read", "flow.advance"]
+    assert names == [LIVE_CHECK, "record.read", "flow.advance"]
 
 
 def test_role_without_fragment_gets_lead() -> None:
@@ -307,7 +311,7 @@ def test_profile_and_policy_suppress_checks() -> None:
     off = checks_turned_off(profile, policy_off=frozenset({"recheck.verify"}))
     state = stage_state(
         Stage.analysis,
-        checks=["record.validate", "fea.static", "fits.stackup", "recheck.verify"],
+        checks=[LIVE_CHECK, "fea.static", "fits.stackup", "recheck.verify"],
         checks_off=off,
         next_actions=[
             action("fea.static"),
@@ -322,8 +326,20 @@ def test_profile_and_policy_suppress_checks() -> None:
     for check in ("fea.static", "fits.stackup", "recheck.verify"):
         assert check not in tools
         assert check not in called
-    assert "record.validate" in tools
+    assert LIVE_CHECK in tools
     assert called == ["flow.advance"]
+
+
+def test_a_tool_no_v8_project_dispatches_gets_no_note_though_tools_md_holds_one() -> None:
+    """The guide lists a tool with its note only when an agent may call it: a check, a listed tool or a next
+    action's tool that the v8 registry doesn't dispatch is left out, never recommended."""
+    assert f"\n## {RETIRED_TOOL}\n" in TOOL_NOTES
+    state = stage_state(Stage.parts, checks=[RETIRED_TOOL, LIVE_CHECK], next_actions=[action(RETIRED_TOOL)])
+
+    tools = [tool["tool"] for tool in call(state).payload["tools"]]
+
+    assert RETIRED_TOOL not in tools
+    assert LIVE_CHECK in tools
 
 
 def test_no_project() -> None:
@@ -478,7 +494,7 @@ def test_empty_tool_note_is_a_coded_error(tmp_path: Path) -> None:
     package = copy_of_shipped_data(tmp_path)
     notes = package / "flow" / "data" / "guides" / "tools.md"
     emptied = re.sub(
-        r"(## record\.validate\n)\n.*?(?=\n## )",
+        r"(## model\.build\n)\n.*?(?=\n## )",
         r"\1",
         notes.read_text(encoding="utf-8"),
         count=1,

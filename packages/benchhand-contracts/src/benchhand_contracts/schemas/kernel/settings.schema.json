@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/kernel/settings.schema.json",
   "title": "benchhand kernel settings, provisional",
-  "description": "Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 16 times its default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate",
+  "description": "Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -13,6 +13,18 @@
       "type": "integer",
       "minimum": 1,
       "default": 4
+    },
+    "diff_time_budget_s": {
+      "description": "The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 30
+    },
+    "diff_reply_headroom_s": {
+      "description": "The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)",
+      "type": "integer",
+      "minimum": 1,
+      "default": 5
     },
     "source_max_files": {
       "description": "The most source files of one part's build request: each file below the part's folder and `lib/`, which its kernel reads, checks and copies. A part over it is refused before dispatch with build.sources_too_large. The default is what a 1 MiB kernel worker frame holds at about 256 bytes of path and sha256 for each file; the ceiling is the protocol's 10,000 (bead bhn-unu8x)",
@@ -31,6 +43,8 @@
     {},
     {
       "build_workers": 8,
+      "diff_time_budget_s": 60,
+      "diff_reply_headroom_s": 10,
       "source_max_files": 2048,
       "source_max_bytes": 134217728
     }

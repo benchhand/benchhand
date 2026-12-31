@@ -20,31 +20,24 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.record.store import VERIFICATION_COLUMNS
+from benchhand_contracts.models.record.verification_row_schema import VerificationRow
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
-from release_eval.boundary import (
-    CallCell,
-    ProjectCopies,
-    RecordCell,
-    call_bounded,
-    read_fails_closed,
-    record_fails_closed,
-    refused_with,
-    schema_refusal,
-)
+from release_eval.boundary import CallCell, ProjectCopies, call_bounded, refused_with, schema_refusal
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.fuzz import FuzzCell, FuzzRun, argument_strategies, gap_report, schema_examples
 from release_eval.mutate import contract_examples, csv_problems, document_text
 from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
 from release_eval.runner import Breach, ContainedRun
 
-TOOL = "recheck.verify"
+TOOL = "record.validate"
+VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in VerificationRow.model_fields.items())
+"""verification.csv's columns by header name, from its row contract."""
 ENVELOPE_EXAMPLES = json.loads(
     (files("benchhand_contracts") / "examples" / "envelope" / "envelope.examples.json").read_text()
 )["cases"][0]["valid"]
 ERROR_ENVELOPE = next(example for example in ENVELOPE_EXAMPLES if example["status"] == "error")
-"""The published error envelope: one ``record.version_unsupported`` finding."""
+"""The published error envelope: the ``record.schema`` findings of a text that breaks its file's contract."""
 ERROR_CODE = ERROR_ENVELOPE["findings"][0]["code"]
 CRASH = (
     b"Traceback (most recent call last):\n  File \"/x/benchhand_core/a.py\", line 1, in f\nKeyError: 'k'\n"
@@ -82,7 +75,7 @@ def copies(tmp_path: Path) -> ProjectCopies:
 def call_cell(caller: Any, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
     deadline = overrides.get("deadline")
     check = CallCell(
-        "F1/recheck.verify/valid",
+        "F1/record.validate/valid",
         TOOL,
         caller,
         copies,
@@ -94,8 +87,8 @@ def call_cell(caller: Any, copies: ProjectCopies, **overrides: Any) -> FuzzCell:
     )
     return FuzzCell(
         "F1",
-        "F1/recheck.verify/valid",
-        BudgetCounter().cell("F1/recheck.verify/valid", 25),
+        "F1/record.validate/valid",
+        BudgetCounter().cell("F1/record.validate/valid", 25),
         check.check,
         lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
         seed=0,
@@ -199,53 +192,6 @@ def test_a_csv_file_is_judged_by_the_record_s_own_decoder_and_its_row_contracts(
     )
 
 
-def test_a_refused_document_needs_an_error_finding_on_that_document() -> None:
-    elsewhere = [{"severity": "error", "path": "design/bom.csv", "code": "bom.unknown_part"}]
-    on_it = [{"severity": "error", "path": "design/product.yaml", "code": "record.schema"}]
-
-    assert record_fails_closed(elsewhere, ["a problem"], "design/product.yaml").outcome is Outcome.failed
-    assert record_fails_closed(on_it, ["a problem"], "design/product.yaml").outcome is Outcome.passed
-    assert record_fails_closed(elsewhere, [], "design/product.yaml").outcome is Outcome.passed
-
-
-def test_the_read_tool_never_passes_a_refused_document() -> None:
-    passing = {"status": "ok", "payload": {"status": "pass"}, "findings": []}
-    failing = {"status": "ok", "payload": {"status": "fail"}, "findings": []}
-
-    assert read_fails_closed(passing, ["a problem"], "design/product.yaml").outcome is Outcome.failed
-    assert read_fails_closed(failing, ["a problem"], "design/product.yaml").outcome is Outcome.passed
-    assert read_fails_closed(passing, [], "design/product.yaml").outcome is Outcome.passed
-    assert read_fails_closed(None, ["a problem"], "design/product.yaml").outcome is Outcome.incomplete
-
-
-@dataclass
-class ScriptedReader:
-    """Record validation's findings and the read tool's reply, the twin's read crashing."""
-
-    reads: int = 0
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        return clean_run(), []
-
-    def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
-    ) -> tuple[ContainedRun, Any]:
-        self.reads += 1
-        return clean_run(CRASH if project.name == "twin" else b""), ERROR_ENVELOPE
-
-
-def test_the_f2_twin_read_is_judged_for_a_crash(copies: ProjectCopies) -> None:
-    reader = ScriptedReader()
-    cell = RecordCell(
-        "F2/product", "design/product.yaml", "product", False, reader, copies, declared_limit(TOOL, None), ()
-    )
-
-    judged = cell.check(contract_examples("product")[0], 0)
-
-    assert reader.reads == 2
-    assert (judged.failure.oracle if judged.failure else None) == "O1"
-
-
 # An unresolvable schema (research R1)
 
 
@@ -318,7 +264,7 @@ def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
     cell.generate(st.just({}))
 
     written = cell.finish(tmp_path / "round")
-    run = FuzzRun("F1", frozenset({"F1/recheck.verify/valid"}), lambda _case: call_cell(TwinCrash(), copies))
+    run = FuzzRun("F1", frozenset({"F1/record.validate/valid"}), lambda _case: call_cell(TwinCrash(), copies))
     run.replay([tmp_path / "round" / "corpus"])
 
     reproducer = json.loads(written[0].read_text())["reproducers"][0]
@@ -327,7 +273,7 @@ def test_a_planted_twin_crash_is_saved_with_its_twin_and_fails_on_replay(
         True,
         {"count": 1, "reproduced": True},
     )
-    replayed = run.cell("F1/recheck.verify/valid").budget
+    replayed = run.cell("F1/record.validate/valid").budget
     assert (replayed.replayed, replayed.replay_failed) == (1, 1)
 
 
@@ -410,7 +356,7 @@ def test_a_crash_seen_before_the_cap_cut_the_twin_is_saved_with_its_draft(
     reproducer = json.loads(written[0].read_text())
     assert reproducer["signature"] == {"oracle": "O1", "cause": "KeyError", "site": "benchhand_core/a.py:f"}
     assert reproducer["reproducers"] == [
-        {"case_id": "F1/recheck.verify/valid", "input": {}, "seed": 0, "twin": True, "reruns": None}
+        {"case_id": "F1/record.validate/valid", "input": {}, "seed": 0, "twin": True, "reruns": None}
     ]
     report = cell.budget.report()
     assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)

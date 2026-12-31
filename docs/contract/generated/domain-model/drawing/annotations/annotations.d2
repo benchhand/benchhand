@@ -22,7 +22,7 @@ direction: right
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
     "operation": "enum" { constraint: "req" }
-    "features": "SheetSlug[1..2]" { constraint: "req" }
+    "features": "SheetSlug[1..1024]" { constraint: "req" }
     "value_mm": "number" { constraint: "req" }
     "basic": "boolean" { constraint: "req" }
     "text": "string" { constraint: "req" }
@@ -32,7 +32,7 @@ direction: right
     label: "AnnotationFrame  «type»"
     shape: sql_table
     "id": "SheetSlug" { constraint: "req" }
-    "characteristic": "enum position|flatness" { constraint: "req" }
+    "characteristic": "enum position|flatness|circular_runout|perpendicularity|coa…" { constraint: "req" }
     "feature": "SheetSlug" { constraint: "req" }
     "zone_mm": "number" { constraint: "req" }
     "zone": "string" { constraint: "req" }

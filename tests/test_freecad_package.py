@@ -103,7 +103,7 @@ def test_the_root_workspace_lists_providers_freecad_and_leaves_the_own_project_p
     package = next(entry for entry in locked["package"] if entry["name"] == "benchhand-freecad")  # type: ignore[union-attr]
     assert package["source"] == {"editable": "providers/freecad"}
     assert package["dependencies"] == [{"name": "benchhand-provider"}]
-    assert (REPO / "providers" / "sheet-flatmat" / "pyproject.toml").is_file()
+    assert (REPO / "providers" / "flatmat" / "pyproject.toml").is_file()
     assert all(entry["name"] != "benchhand-flatmat" for entry in locked["package"])  # type: ignore[union-attr]
     assert (REPO / "providers" / "topopt-scikit" / "pyproject.toml").is_file()
     assert all(entry["name"] != "benchhand-topopt-scikit" for entry in locked["package"])  # type: ignore[union-attr]
@@ -206,7 +206,7 @@ def test_spec_010s_built_in_discovery_lists_the_manifest_and_imports_nothing_of_
         "found = discover(load_config(paths))\n"
         "print(json.dumps({'providers': [p.name for p in found.providers], 'findings': [f.code for f in found.findings],\n"
         "  'kinds': [k.value for p in found.providers for k in p.manifest.kinds],\n"
-        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD', "
+        "  'imported': [m for m in ('benchhand_cad_app_freecad', 'benchhand_flatmat', 'flatmat', 'FreeCAD', "
         "'benchhand_kernel') if m in sys.modules]}))\n"
     )
     done = subprocess.run(
@@ -550,7 +550,7 @@ def test_discovery_from_installed_wheels_lists_the_manifest_without_importing_th
         "  [k.value for k in provider.manifest.kinds],\n"
         "  provider.manifest.environment.kind, provider.manifest.needs.freecad, provider.manifest.resident,\n"
         "  [c.name for c in provider.cli], [f.code for f in found.findings],\n"
-        "  sorted(m for m in ('benchhand_cad_app_freecad', 'benchhand_sheet_flatmat', 'flatmat', 'FreeCAD')\n"
+        "  sorted(m for m in ('benchhand_cad_app_freecad', 'benchhand_flatmat', 'flatmat', 'FreeCAD')\n"
         "  if m in sys.modules)]))\n"
     )
     out = _run(python, "-c", script, REPO, tmp_path, cwd=tmp_path, env=env)

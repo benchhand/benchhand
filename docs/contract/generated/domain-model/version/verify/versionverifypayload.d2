@@ -1,0 +1,52 @@
+...@../../classes
+direction: right
+
+"aggregate__version_verify__VersionVerifyPayload": {
+  class: aggregate
+  label: "VersionVerifyPayload"
+  "version_verify__VersionVerifyPayload": {
+    class: owned
+    label: "VersionVerifyPayload  «type»"
+    shape: sql_table
+    "bundles": "verified_bundle[1..*]"
+    "version": "ManifestSemver"
+    "version_commit": "CommitId"
+    "checks": "verify_check[0..8]"
+    "zip": "verify_zip"
+    "untagged": "zip_name[0..10000]"
+    "findings": "finding[]" { constraint: "req" }
+  }
+  "version_verify__verified_bundle": {
+    class: owned
+    label: "verified_bundle  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "verdict": "bundle_verdict = pass|not_assessed|fail" { constraint: "req" }
+  }
+  "version_verify__verify_check": {
+    class: owned
+    label: "verify_check  «type»"
+    shape: sql_table
+    "check": "verify_check_id" { constraint: "req" }
+    "verdict": "verify_verdict = pass|warn|not_assessed|fail" { constraint: "req" }
+  }
+  "version_verify__verify_zip": {
+    class: owned
+    label: "verify_zip  «type»"
+    shape: sql_table
+    "name": "zip_name" { constraint: "req" }
+    "sha256": "string" { constraint: "req" }
+    "present": "boolean" { constraint: "req" }
+    "recomposed": "enum equal|encoder_differs"
+  }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+
+"aggregate__version_verify__VersionVerifyPayload"."version_verify__VersionVerifyPayload"."bundles" -> "aggregate__version_verify__VersionVerifyPayload"."version_verify__verified_bundle": "bundles [0..*]" { class: composition }
+"aggregate__version_verify__VersionVerifyPayload"."version_verify__VersionVerifyPayload"."checks" -> "aggregate__version_verify__VersionVerifyPayload"."version_verify__verify_check": "checks [0..8]" { class: composition }
+"aggregate__version_verify__VersionVerifyPayload"."version_verify__VersionVerifyPayload"."zip" -> "aggregate__version_verify__VersionVerifyPayload"."version_verify__verify_zip": "zip [0..1]" { class: composition }
+"aggregate__version_verify__VersionVerifyPayload"."version_verify__VersionVerifyPayload"."findings" -> "stub__common_finding": "findings [0..*]" { class: association }

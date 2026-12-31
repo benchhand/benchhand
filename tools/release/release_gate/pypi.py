@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
-from .dist import _normalise, sdist_metadata, wheel_metadata, workspace_packages
+from .dist import _normalise, platform_wheels_problem, sdist_metadata, wheel_metadata, workspace_packages
 
 PROJECTS: dict[str, Path] = {
     "benchhand": Path("packages/benchhand"),
@@ -46,7 +46,7 @@ PROJECTS: dict[str, Path] = {
     "benchhand-kernel": Path("providers/kernel"),
     "benchhand-freecad": Path("providers/freecad"),
     "benchhand-celcheck": Path("tools/celcheck"),
-    "benchhand-flatmat": Path("providers/sheet-flatmat"),
+    "benchhand-flatmat": Path("providers/flatmat"),
     "benchhand-solver-calculix": Path("providers/solver-calculix"),
     "benchhand-topopt-scikit": Path("providers/topopt-scikit"),
     # M6.9b: the owner registered it on PyPI on 2026-12-25.
@@ -57,6 +57,22 @@ the folder its package is built from. A file of any other project would fail at 
 went up, so ``check_pypi`` refuses it first."""
 
 WORKSPACE, OWN, BUILD_ONLY, NONE = "workspace", "own", "build-only", "none"
+WHEEL_PLATFORMS: dict[str, dict[str, str]] = {
+    "benchhand-celcheck": {
+        "linux-x86_64": "manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64",
+        "linux-aarch64": "manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64",
+        "macosx-13.0-arm64": "macosx_13_0_arm64",
+    },
+}
+"""The projects of their own that ship one wheel per platform, each with its platforms in
+``sysconfig.get_platform()``'s form and the platform tag of each one's wheel: benchhand's Linux on x86-64 and arm64,
+and macOS on Apple silicon from 13.0, the oldest the pinned Go's binaries run on. A build of one (release.yml's build
+job, ``published.build_project``) makes its sdist, then one wheel per platform with WHEEL_PLATFORM_ENV set to it,
+which tools/celcheck/hatch_build.py cross-compiles for and tags (tests/test_celcheck_build_hook.py holds its tags to
+these). check-dist, check-published and the complete check-pypi need exactly these wheels
+(``dist.platform_wheels_problem``). Every other project builds one wheel on the building host."""
+WHEEL_PLATFORM_ENV = "BENCHHAND_WHEEL_PLATFORM"
+"""The variable that picks the platform of a WHEEL_PLATFORMS project's wheel (tools/celcheck/hatch_build.py)."""
 BUILD_ONLY_KEY = ("tool", "benchhand", "release", "build-only")
 """The key of a project's ``pyproject.toml`` that keeps it out of a release while CI builds it: its value says why.
 A project that has it is kind BUILD_ONLY, so the tag builds, which select kind OWN, never build it, ``check_pypi``
@@ -159,16 +175,23 @@ def _artifact_problems(artifact: Artifact, expected: dict[str, Source], version:
     return [] if artifact.version == want else [f"{name}: version {artifact.version}, not {want}"]
 
 
-def _missing(sources: list[Source], seen: dict[str, list[str]]) -> list[str]:
-    """What a complete upload lacks: each project needs one sdist and at least one wheel."""
+def _missing(sources: list[Source], seen: dict[str, list[Artifact]]) -> list[str]:
+    """What a complete upload lacks: each project needs one sdist and at least one wheel, a project of
+    WHEEL_PLATFORMS exactly one wheel for each of its platforms."""
     problems = []
     for source in sources:
-        kinds = seen.get(source.project, [])
-        if kinds.count("sdist") == 1 and "wheel" in kinds:
-            continue
+        artifacts = seen.get(source.project, [])
+        kinds = [artifact.kind for artifact in artifacts]
         reason = f": no package on this tree, {source.why}" if source.kind == NONE else ""
         if source.kind == BUILD_ONLY:
             reason = f": build-only on this tree, {source.why}"
+        if source.project in WHEEL_PLATFORMS:
+            names = [artifact.path.name for artifact in artifacts]
+            if problem := platform_wheels_problem(source.project, names, WHEEL_PLATFORMS[source.project]):
+                problems.append(f"{problem}{reason}")
+            continue
+        if kinds.count("sdist") == 1 and "wheel" in kinds:
+            continue
         problems.append(f"{source.project}: expected one sdist and a wheel, found {sorted(kinds)}{reason}")
     return problems
 
@@ -184,7 +207,7 @@ def check_pypi(dist: Path, version: str, root: Path, *, complete: bool = False) 
     sources = inventory(root)
     expected = {source.project: source for source in sources}
     problems: list[str] = []
-    seen: dict[str, list[str]] = {}
+    seen: dict[str, list[Artifact]] = {}
     for path in files:
         try:
             artifact = read_artifact(path)
@@ -192,7 +215,7 @@ def check_pypi(dist: Path, version: str, root: Path, *, complete: bool = False) 
             problems.append(str(err))
             continue
         problems += _artifact_problems(artifact, expected, version)
-        seen.setdefault(artifact.project, []).append(artifact.kind)
+        seen.setdefault(artifact.project, []).append(artifact)
     return problems + (_missing(sources, seen) if complete else [])
 
 
@@ -220,24 +243,65 @@ def _held(answer: object, what: str) -> dict[str, str]:
     return held
 
 
-def json_api(base: str = JSON_API) -> Fetch:
-    """A Fetch that asks PyPI's JSON API at `base`, bounded in time and size. Raises RuntimeError when the
-    question can't be answered, so a failed request never reads as "nothing there"."""
+_NOT_FOUND = {"message": "Not Found"}
+"""PyPI's own answer to a project or version it lacks, as JSON. A mistyped route or base answers 404 in another form
+(an HTML page, or a server's own text), which is never "PyPI lacks that version"."""
+
+
+def _get(url: str) -> tuple[int, bytes]:
+    """The status (200 or 404) and the body, capped, of a GET. Raises RuntimeError for any other status, a request
+    that fails, or a body over the cap."""
+    request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310 - https or a test's
+    try:
+        with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as answer:  # noqa: S310
+            status, body = answer.status, answer.read(FETCH_CAP + 1)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise RuntimeError(f"{url}: HTTP {err.code}") from err
+        status, body = 404, err.read(FETCH_CAP + 1)
+    except (urllib.error.URLError, OSError) as err:
+        raise RuntimeError(f"{url}: {err}") from err
+    if len(body) > FETCH_CAP:
+        raise RuntimeError(f"{url}: the answer is over {FETCH_CAP} bytes")
+    return status, body
+
+
+def _says_not_found(body: bytes) -> bool:
+    try:
+        return json.loads(body) == _NOT_FOUND
+    except ValueError:
+        return False
+
+
+def _project_answers(url: str) -> bool:
+    """Whether the project route `url` is PyPI's answer: the project's own JSON, or PyPI's "Not Found" for a project
+    with no release yet (it answers that for a registered project that has no file too)."""
+    status, body = _get(url)
+    if status == 404:
+        return _says_not_found(body)
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return False
+    return isinstance(document, dict) and isinstance(document.get("info"), dict)
+
+
+def json_api(base: str | None = None) -> Fetch:
+    """A Fetch that asks PyPI's JSON API at `base` (JSON_API when None), bounded in time and size. Raises
+    RuntimeError when the question can't be answered, so a failed request never reads as "nothing there". A 404 for
+    the version means "nothing there" only when PyPI itself said so, and its route for the project answers too; a
+    base that is wrong answers 404 to every route and so fails."""
+    base = base or JSON_API
 
     def fetch(project: str, version: str) -> dict[str, str] | None:
         url = f"{base}/{project}/{version}/json"
-        request = urllib.request.Request(url, headers={"Accept": "application/json"})  # noqa: S310 - https or a test's
-        try:
-            with urllib.request.urlopen(request, timeout=FETCH_TIMEOUT_S) as answer:  # noqa: S310
-                body = answer.read(FETCH_CAP + 1)
-        except urllib.error.HTTPError as err:
-            if err.code == 404:
-                return None
-            raise RuntimeError(f"{url}: HTTP {err.code}") from err
-        except (urllib.error.URLError, OSError) as err:
-            raise RuntimeError(f"{url}: {err}") from err
-        if len(body) > FETCH_CAP:
-            raise RuntimeError(f"{url}: the answer is over {FETCH_CAP} bytes")
+        status, body = _get(url)
+        if status == 404:
+            if not (_says_not_found(body) and _project_answers(f"{base}/{project}/json")):
+                raise RuntimeError(
+                    f"{url}: HTTP 404 that is not PyPI's answer for a missing version; is {base} PyPI's JSON API?"
+                )
+            return None
         try:
             return _held(json.loads(body), url)
         except (ValueError, UnicodeDecodeError) as err:

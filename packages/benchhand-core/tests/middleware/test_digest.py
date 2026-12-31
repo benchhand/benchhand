@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The digests of spec 011 (research R5, FR-049): the RFC 8785 test vectors, the arguments digest that leaves
-out the idempotency key field, and the streamed file sha256."""
+out the idempotency key field, the streamed file sha256 and the sorted-key JSON digest of the kernel's keys."""
 
 from __future__ import annotations
 
@@ -11,11 +11,17 @@ import hashlib
 import io
 import json
 import struct
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 import pytest
-from benchhand_core.middleware.digest import arguments_digest, canonical_json, canonical_sha256, file_sha256
+from benchhand_core.middleware.digest import (
+    arguments_digest,
+    canonical_json,
+    canonical_sha256,
+    file_sha256,
+    sorted_json_sha256,
+)
 from pydantic import JsonValue
 from rfc8785 import CanonicalizationError
 
@@ -299,3 +305,13 @@ class TestFileSha256OfAHandle:
         assert file_sha256(handle) == sha256_hex(b"def")
         assert handle.tell() == 6
         assert not handle.closed
+
+
+def test_the_sorted_json_digest_keeps_the_value_the_record_evidence_digest_gave() -> None:
+    # Recorded with record.evidence.fingerprints.digest before M5.7 slice (e) deleted it: sorted keys, raw UTF-8,
+    # -0.0 and a big integer as json writes them, and a path written as its str.
+    value = {"key": "part", "b": [1, 2.5, True, None], "a": {"z": "é—ü", "y": PurePosixPath("build/p.step")}}
+    value |= {"n": -0.0, "big": 10**20}
+    assert sorted_json_sha256(value) == "ce587f2baba60560682f3cd3881c44ce48a2bce115a6c59f66ece29a78cb55d0"
+    with pytest.raises(ValueError):
+        sorted_json_sha256({"x": float("nan")})

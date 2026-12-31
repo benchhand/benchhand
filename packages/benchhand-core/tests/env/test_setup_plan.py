@@ -14,13 +14,14 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
-from api.wheel_support import FakeUv
+from api.wheel_support import FakeUv, lock_for
 from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep
 from benchhand_core.env.providers import ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import (
@@ -650,7 +651,7 @@ def test_digest_made_with_the_file_system_identity_is_refused(machine: Machine, 
 
     assert outcome.refusal == PLAN_CHANGED
     assert [finding.action for finding in outcome.findings] == [
-        "Review the new plan, then run benchhand setup again."
+        "Review the new plan, then run benchhand setup --project ~/projects/lamp again."
     ]
     assert outcome.result.plan_sha256 != old.plan_sha256
     assert source.runs == []
@@ -781,9 +782,9 @@ def test_a_host_with_uv_plans_no_uv_step(machine: Machine, tmp_path: Path) -> No
 
 def test_the_installed_sources_plan_no_system_libraries_or_browser_step() -> None:
     """Design-v8.7 section 13 (``env/``) drops the Chromium and Debian setup step: the sources of ``env.setup`` are
-    the storage, uv, FreeCAD download and solver sources, so no plan holds a step whose run always fails."""
+    the uv, FreeCAD download and solver sources, so no plan holds a step whose run always fails. The old layout's
+    storage source went in M5.7 slice (f2)."""
     assert [source.name for source in installed_sources()] == [
-        "record.storage",
         "uv.install",
         FREECAD_DOWNLOAD_STEP,
         "solver.binaries",
@@ -809,7 +810,7 @@ def test_a_root_that_cant_be_resolved_is_refused_before_any_source(machine: Mach
 
 
 def environment_source(live: Session) -> ProviderEnvironmentSource:
-    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
     return ProviderEnvironmentSource(live.host, warm, live.cache)
 
 
@@ -842,9 +843,12 @@ def test_environment_step_plans_and_builds_a_missing_environment(
     live.host.close()
 
 
-def test_environment_step_is_skipped_for_the_freecad_provider_when_freecad_is_declined(
+def test_environment_step_plans_nothing_for_a_freecad_provider_the_warm_up_cant_build(
     machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:
+    """A ``freecad`` provider's environment is built when it starts, under the FreeCAD found then, so a warm-up builds
+    nothing for it and a step for it could only fail: setup plans none, whether FreeCAD is downloaded or not, and
+    still builds the ``uv`` provider's (bhn-vlrmb)."""
     live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT, "gamma": FREECAD_WITH_FILES})
     download = machine.source("freecad", machine.freecad_download())
     planner = SetupPlanner([download, environment_source(live)], machine.home)
@@ -853,22 +857,14 @@ def test_environment_step_is_skipped_for_the_freecad_provider_when_freecad_is_de
     assert {item.id: item.needs_freecad for item in reviewed.result.steps} == {
         FREECAD_DOWNLOAD_STEP: False,
         "provider.environment.beta": False,
-        "provider.environment.gamma": True,
     }
 
-    applied = approve(planner, machine.root, reviewed, "prompt")
+    applied = approve(planner, machine.root, reviewed, "yes")
 
-    assert states(applied) == {
-        FREECAD_DOWNLOAD_STEP: "skipped",
-        "provider.environment.beta": "done",
-        "provider.environment.gamma": "skipped",
-    }
-    gamma = next(item for item in applied.result.steps if item.id == "provider.environment.gamma")
-    assert gamma.skip_reason == "It needs FreeCAD, and the download was declined."
+    assert states(applied) == {FREECAD_DOWNLOAD_STEP: "done", "provider.environment.beta": "done"}
     assert live.warmer.state("gamma").warm_up == "missing"
     assert live.warmer.state("beta").warm_up == "finished"
     assert live.requested == ["beta"]
-    assert FREECAD_DECLINED in [finding.code for finding in applied.findings]
     live.host.close()
 
 
@@ -965,7 +961,7 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
         tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
     )
     context = SetupContext(machine.root.resolve(), machine.home)
-    warm = warm_provider(live.host.discover, live.warmer, live.host.check_inputs)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
 
     def warm_then_edit(name: str, wait_s: float) -> bool:
         ended = warm(name, wait_s)
@@ -979,6 +975,51 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
 
     assert outcome == StepFailed(CHANGED, RESTART_FIX)
     assert live.requested == ["beta"]
+
+
+# --- PR #1572 r1 P0: a lock changed during the warm-up is never credited, and the next preview plans the build -----
+
+LOCK_SETUP_FIX = (
+    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
+    "benchhand setup again."
+)
+LOCK_EDITS = pytest.mark.parametrize(
+    "edit",
+    [lambda lock: lock.write_text(lock.read_text() + "# edited\n"), lambda lock: lock.unlink()],
+    ids=["lock edited", "lock removed"],
+)
+
+
+@LOCK_EDITS
+def test_environment_step_a_lock_changed_during_the_warm_up_is_never_reported_done(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any
+) -> None:
+    """The warm-up builds from the lock bytes it opened; the user changes the lock while it builds. The build ends
+    ready, but setup fails the step with the lock's finding, and the next preview plans the build again rather than
+    an empty plan, as the next launch would refuse the current lock."""
+    text = lock_for(wheels, "1.0")
+    locked = f'{UV_ENVIRONMENT}\n\n[environment.lock]\npath = "requirements.txt"\nsha256 = "{hashlib.sha256(text.encode()).hexdigest()}"'
+    live = session(tmp_path, wheels, fake_uv, {"beta": locked})
+    lock = live.user / "beta" / "requirements.txt"
+    lock.write_text(text)
+    context = SetupContext(machine.root.resolve(), machine.home)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
+
+    def warm_then_edit(name: str, wait_s: float) -> bool:
+        ended = warm(name, wait_s)
+        edit(lock)
+        return ended
+
+    source = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache)
+    (planned,) = source.plan(context)
+    outcome = source.run(planned, context)
+
+    assert outcome == StepFailed("infra.provider.environment_failed", LOCK_SETUP_FIX)
+    assert live.warmer.state("beta").availability == "ready"  # the opened bytes did build
+    again = SetupPlanner([source], machine.home).plan(machine.root)
+    assert again.refusal is None
+    assert states(again) == {"provider.environment.beta": "planned"}
+    live.host.close()
 
 
 # --- r1 P2: a step that reuses another provider's warm-up still warms its own --------------------------------------

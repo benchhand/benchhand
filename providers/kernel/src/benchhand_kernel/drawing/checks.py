@@ -12,16 +12,25 @@ features are, and the painted list decides whether it is there and attached.
   line across a view or a detail's circle; anything outside the frame or on the title block; views closer than 5 mm.
 - **The extension lines**: a 1 mm gap, a 2 mm overshoot, square, across the painted dimension line, off the outline.
 - **The frame attachment**: a frame on a feature of size beneath that feature's size dimension and on its shoulder,
-  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge.
+  or, beneath a detail's diameter, under its dimension line where its extension lines end, with no leader of its own; a frame on a surface on its own leader to the surface's edge, and a runout frame on its
+  own one leader whose arrow ends on its feature's own rim.
 - **The title block**: no placeholder, no claim of approval, a scale every view is drawn at, every value in its cell.
 - **The section checks** (``sectioncheck``): ``section.no_material``, ``section.hatch`` and ``section.plane_marked``
   on each section view's cut faces and painted marks; the four checks above read the section's primitives too.
 - **Reconciliation [C-21]**: each ``[drawing]`` dimension painted on its own features with its value, its
   dimension line and its two arrows on its extension lines, its basic box when it is basic, and for a diameter or
   radius a leader that ends with its arrow where a view draws the feature's circle and sees the feature's own rim at
-  that tip (not another feature's rim on the same circle) and a shoulder under its value;
+  that tip (not another feature's rim on the same circle) and a shoulder under its value, or for a diameter drawn
+  across the outline in a section its two extension lines leaving its feature's own wall there, one on each side of
+  the axis (``View.walls``), never a coaxial bore's; a radius with ``count``
+  reads its number of features, as 2x R3, and a radius with ``centre`` has each coordinate of its arc's centre from
+  its datum's plane painted as a dimension of its own;
   each tolerance frame with its characteristic's symbol, its zone and its datums, every compartment stroke for
-  stroke, on its feature; each datum indicator on its plane, with its stem to its frame; the centre lines of each
+  stroke, on its feature (a runout frame's own leader ending, under its arrow, on the feature's own rim); each datum
+  indicator on its plane (in a section, on a segment of the plane's own trace), or for an axis datum on exactly one
+  painted diameter, its own feature's: hanging from its shoulder, or, across the outline in a section, its base on
+  one extension line where the dimension line meets it and its apex beyond that end, in line with the dimension line
+  (ISO 5459), with its stem to its frame; the centre lines of each
   feature of size; the general texture, its symbol stroke for stroke, the notes, the edges' indication, and the title
   block's values as the request and the record give them. One left out, dropped or moved is
   ``drawing.characteristic_missing``. The marks whose strokes the sheet derives (a frame's compartments, a centre
@@ -30,37 +39,78 @@ features are, and the painted list decides whether it is there and attached.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from typing import Any
 
-from benchhand_kernel.drawing import detail, detail_checks, lint
-from benchhand_kernel.drawing.annotations import ToleranceFrame
+from benchhand_kernel.drawing import detail, detail_checks, lint, reference
+from benchhand_kernel.drawing.annotations import (
+    FLAG_REACH_MM,
+    PROFILE,
+    RUNOUT,
+    Datum,
+    Dimension,
+    ProfileFrame,
+    ToleranceFrame,
+    centre_id,
+    centred,
+    flag_number,
+    measured_features,
+    requested_datums,
+    requested_frame,
+    stated_tolerance,
+)
 from benchhand_kernel.drawing.detail import DetailView, holds
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
     ON_GEOMETRY_MM,
+    centre_owner,
     extension_findings,
+    from_arc_centre,
     leader_findings,
     leader_tip,
     leaders,
+    on_drawn_circle,
+    on_view,
 )
-from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
-from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_line, distance_to_segment
+from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, DrawingRefused, Finding
+from benchhand_kernel.drawing.fits import TEXTURE_OPEN_NOTE
+from benchhand_kernel.drawing.frame import feature_of
+from benchhand_kernel.drawing.general import MODEL_NOTE, is_model_note
+from benchhand_kernel.drawing.geometry import (
+    JOIN_GAP_MM,
+    Box,
+    Point,
+    Segment,
+    distance_to_line,
+    distance_to_segment,
+    runs,
+    segment_hits_box,
+)
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
+    CENTRE_OVERSHOOT_MM,
+    DOT_MM,
     FRAME_HEIGHT_MM,
+    OUTWARD,
     along_view,
+    axis_length,
     centre_lines,
     edge_on,
+    keeps_axis,
+    length_walls,
     on_own_rim,
     plane_edge,
     sees_rim,
     symbol,
     tolerance_frame,
+    wall_sides,
 )
 from benchhand_kernel.drawing.marks import texture_corner, texture_symbol
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
+    FeaturePoint,
     Line,
     PlacedDimension,
     PlacedFrame,
@@ -69,6 +119,7 @@ from benchhand_kernel.drawing.primitives import (
     Rect,
     Text,
 )
+from benchhand_kernel.drawing.profile import PROFILE_NOTE, profile_tolerances, record_frame
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
 from benchhand_kernel.drawing.sectioncheck import check_sections
 from benchhand_kernel.drawing.sheet import Sheet, item
@@ -119,9 +170,8 @@ def lint_overlaps(sheet: Sheet) -> list[Finding]:
 def check_extension_lines(sheet: Sheet) -> list[Finding]:
     """Each linear dimension's painted extension lines against its painted dimension line (spike bhn-x2k3s,
     defect b)."""
-    return [
-        f for d in sheet.dimensions for f in extension_findings(d, sheet.views[d.view], sheet.annotations)
-    ]
+    drawn = {view.plan.id: view for view in sheet.drawn_views}  # a section view holds a linear dimension too
+    return [f for d in sheet.dimensions for f in extension_findings(d, drawn[d.view], sheet.annotations)]
 
 
 def _painted_frame(painted: Sequence[Primitive], frame_id: str) -> Box | None:
@@ -145,6 +195,23 @@ def _shoulder_beneath(painted: Sequence[Primitive], size_id: str, frame: Box) ->
         and max(s.a.x, s.b.x) >= frame.x1
         for s in leaders(painted, size_id)
     )
+
+
+def _own_leader_findings(sheet: Sheet, frame: PlacedFrame) -> list[Finding]:
+    """A frame with its own leader: on a plane, to the surface's edge; on an axis feature, as a runout frame is, one
+    leader whose arrow ends on the feature's own rim in a view along its axis."""
+    feature = sheet.features[frame.feature]
+    if not isinstance(feature, AxisFeature):
+        return leader_findings(frame, sheet.views[frame.view], sheet.annotations)
+    name = f"tolerance {frame.id}"
+    if frame.attached_to is not None or len(leaders(sheet.annotations, frame.id)) != 1:
+        return [Finding("frame.leader", f"{name}: a frame on a surface needs its own leader to the surface")]
+    if not _leader_reaches(sheet, frame.id, feature):
+        return [Finding("frame.leader_target", f"{name}: the leader does not end on {feature.id}'s rim")]
+    if not _joined_runout_leader(sheet, frame.id, feature):
+        message = f"{name}: the leader does not join the frame to {feature.id}'s rim"
+        return [Finding("frame.leader_target", message)]
+    return []
 
 
 def _size_frame_findings(
@@ -193,7 +260,7 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
     stacks: dict[str, float] = {}
     for frame in sorted(sheet.frames, key=lambda f: (f.attached_to or "", (boxes[f.id] or f.box).y0)):
         if not frame.of_size:
-            findings += leader_findings(frame, sheet.views[frame.view], painted)
+            findings += _own_leader_findings(sheet, frame)
             continue
         key = frame.attached_to or ""
         size = dimensions.get(key)
@@ -244,17 +311,32 @@ def _owned(painted: Sequence[Primitive], owner: str, kind: type, role: str) -> l
 
 
 def _plane_segments(view: View, feature: PlaneFeature) -> list[Segment]:
+    """The plane's own edge in ``view``: in a section, the segments of its own trace, not the span across them."""
+    trace = view.trace(feature.id)
+    if trace is not None:
+        return list(trace)
     points = sorted(plane_edge(view, feature), key=lambda p: (p.x, p.y))
     return [Segment(points[0], points[-1])] if points else []
 
 
-def _leaves(start: Point, view: View, feature: Feature) -> bool:
-    """Whether an extension line starting at ``start`` leaves ``feature``, as seen in ``view``, with its gap."""
+def _leaves(
+    extension: Segment, view: View, feature: Feature, painted: Sequence[Primitive], arc: bool
+) -> bool:
+    """Whether ``extension`` leaves ``feature``, as seen in ``view``, with its gap: an axis's full circle the view
+    draws, or the centre mark of an arc the view draws as an arc (``from_arc_centre``). With ``arc``, the centre of
+    an arc that a radius locates, only the arc's own drawn rim and its centre mark attach it, even where a full
+    circle of another feature lies on its circle."""
+    start = extension.a
     if isinstance(feature, AxisFeature):
         if not along_view(view, feature):
             return False
         centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
-        return abs((start - centre).length() - radius - EXTENSION_GAP_MM) <= EXTENSION_TOLERANCE_MM
+        if abs((start - centre).length() - radius - EXTENSION_GAP_MM) > EXTENSION_TOLERANCE_MM:
+            return False
+        fp = FeaturePoint(centre, radius, feature.id, arc)
+        if not arc and on_view(centre, radius, view):
+            return True
+        return from_arc_centre(extension, fp, view, painted)
     if not edge_on(view, feature):
         return False
     gap = min((distance_to_segment(start, s) for s in _plane_segments(view, feature)), default=float("inf"))
@@ -280,20 +362,51 @@ def _leader_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
     return False
 
 
-def _on_its_features(
-    sheet: Sheet, owner: str, features: Sequence[str], operation: str, detail: str | None = None
-) -> bool:
+def _joined_runout_leader(sheet: Sheet, owner: str, feature: Feature) -> bool:
+    """Whether the owner's one painted leader joins its painted frame, at one end, to the feature's own rim, at the
+    other, where its arrow stands: the frame, the leader and the arrow on the proven rim are one connected mark. A
+    leader that ends on the rim but starts off the frame, or starts on the frame and ends off the rim, joins nothing.
+    The attachment check and the reconciliation both ask it."""
+    box = _painted_frame(sheet.annotations, owner)
+    if box is None or not isinstance(feature, AxisFeature):
+        return False
+    arrows = _owned(sheet.annotations, owner, Polygon, "arrow")
+    for view in sheet.views.values():
+        if not sees_rim(view, feature):
+            continue
+        centre, radius = view.to_sheet(feature.point), feature.radius * view.scale
+        for segment in leaders(sheet.annotations, owner):
+            for tip, tail in ((segment.a, segment.b), (segment.b, segment.a)):
+                if (
+                    abs((tip - centre).length() - radius) <= ON_GEOMETRY_MM
+                    and on_drawn_circle(tip, centre, radius, view)
+                    and on_own_rim(view, feature, tip)
+                    and _on_outline(tail, box)
+                    and any((arrow.points[0] - tip).length() <= ON_GEOMETRY_MM for arrow in arrows)
+                ):
+                    return True
+    return False
+
+
+def _on_its_features(sheet: Sheet, owner: str, features: Sequence[str], measured: Dimension) -> bool:
     """Whether the dimension's painted lines reach each of its own features in one view: an extension line leaving
     each, or for a diameter or radius a leader that ends on the feature's drawn circle, or for a detail's diameter
-    the extension lines at the two ends of the circle in its detail view."""
-    if detail is not None:
-        return detail_checks.diameter_reaches(sheet, owner, detail, features[0])
-    if operation in {"diameter", "radius"}:
+    the extension lines at the two ends of the circle in its detail view. A coordinate of a radius's arc centre
+    leaves the arc only by its own drawn rim and centre mark (``_leaves``)."""
+    if measured.detail is not None:
+        return detail_checks.diameter_reaches(sheet, owner, measured.detail, features[0])
+    if measured.operation in {"diameter", "radius"}:
         return _leader_reaches(sheet, owner, sheet.features[features[0]])
-    starts = [line.segment.a for line in _owned(sheet.annotations, owner, Line, "extension")]
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
     return any(
-        all(any(_leaves(start, view, sheet.features[name]) for start in starts) for name in features)
-        for view in sheet.views.values()
+        all(
+            any(
+                _leaves(extension, view, sheet.features[name], sheet.annotations, name == measured.arc)
+                for extension in extensions
+            )
+            for name in features
+        )
+        for view in sheet.drawn_views
     )
 
 
@@ -311,24 +424,31 @@ def _drawn_as_dimension(sheet: Sheet, owner: str, operation: str) -> str | None:
     return None
 
 
+def _from_start(tip: Point, extension: Segment) -> bool:
+    """Whether ``tip`` lies on the extension's line at or past its start: on the painted run, or past its end, which
+    the overshoot refuses."""
+    u = (extension.b - extension.a).unit()
+    reach = (tip.x - extension.a.x) * u.x + (tip.y - extension.a.y) * u.y
+    return distance_to_line(tip, extension) <= ON_GEOMETRY_MM and reach >= -ON_GEOMETRY_MM
+
+
 def _arrows_on_extensions(sheet: Sheet, owner: str, arrows: Sequence[Polygon]) -> bool:
-    """Whether each arrow's tip is on the painted dimension line where the line of a painted extension line crosses
-    it, the two on two different extension lines. How far each extension line runs is the extension check's."""
+    """Whether each arrow is a filled triangle of nonzero area (``_spans_area``) whose tip is on the painted dimension
+    line where it meets a painted extension line, never before that line's start, where the marks would leave a gap,
+    the two tips apart and on two different extension lines. How far each extension line runs is the extension
+    check's."""
     level = _owned(sheet.annotations, owner, Line, "dimension")[0].segment
     extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
     met = []
     for arrow in arrows:
         tip = arrow.points[0]
+        if not arrow.filled or len(arrow.points) != 3 or not _spans_area(tuple(arrow.points)):
+            return False
         if distance_to_segment(tip, level) > ON_GEOMETRY_MM:
             return False
-        met.append(
-            {
-                i
-                for i, s in enumerate(extensions)
-                if s.length() > 0 and distance_to_line(tip, s) <= ON_GEOMETRY_MM
-            }
-        )
-    return all(met) and len(met[0] | met[1]) >= 2
+        met.append({i for i, s in enumerate(extensions) if s.length() > 0 and _from_start(tip, s)})
+    tips_apart = (arrows[0].points[0] - arrows[1].points[0]).length() > ON_GEOMETRY_MM
+    return tips_apart and all(met) and len(met[0] | met[1]) >= 2
 
 
 def _shouldered(sheet: Sheet, owner: str, value: Text) -> bool:
@@ -355,32 +475,171 @@ def _boxed(sheet: Sheet, owner: str, value: Text) -> bool:
     )
 
 
-def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str]) -> str | None:
-    measured = next(d for d in sheet.model.dimensions if d.id == request_id)
+def _painted_across(sheet: Sheet, owner: str, measured: Dimension) -> bool:
+    """Whether an ordinary view's diameter is painted across an outline, with a dimension line and no leader, as a
+    section draws it: then it is held to its feature's own wall in a section (``_across_reaches``)."""
+    return (
+        measured.operation == "diameter"
+        and measured.detail is None
+        and bool(_owned(sheet.annotations, owner, Line, "dimension"))
+        and not leaders(sheet.annotations, owner)
+    )
+
+
+def _leaves_wall(extension: Segment, side: Sequence[Segment]) -> bool:
+    """Whether ``extension`` leaves one side of the feature's own wall: it lies on the line of one of the side's
+    segments and starts the extension gap beyond that segment's end, running away from it."""
+    for segment in side:
+        if segment.length() <= 0 or distance_to_line(extension.a, segment) > ON_GEOMETRY_MM:
+            continue
+        if distance_to_line(extension.b, segment) > ON_GEOMETRY_MM:
+            continue
+        gap = distance_to_segment(extension.a, segment)
+        if (
+            abs(gap - EXTENSION_GAP_MM) <= EXTENSION_TOLERANCE_MM
+            and distance_to_segment(extension.b, segment) > gap
+        ):
+            return True
+    return False
+
+
+def _across_reaches(sheet: Sheet, owner: str, feature: Feature) -> bool:
+    """Whether a diameter painted across the outline stands on its feature's own wall in one section: two painted
+    extension lines, each leaving one side of the wall the section proves (``wall_sides``), the feature's own cylinder
+    faces cut in the kept side, so no coaxial bore's wall stands for it."""
+    if not isinstance(feature, AxisFeature):
+        return False
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    if len(extensions) != 2:
+        return False
+    for section in sheet.sections:
+        sides = wall_sides(section.view, feature)
+        if sides is None:
+            continue
+        first, second = sides
+        if any(
+            _leaves_wall(a, first) and _leaves_wall(b, second)
+            for a, b in (tuple(extensions), tuple(reversed(extensions)))
+        ):
+            return True
+    return False
+
+
+def _one_dimension(sheet: Sheet, request_id: str, features: Sequence[str], stated: str = "") -> str | None:
+    measured = next((d for d in sheet.model.dimensions if d.id == request_id), None)
+    if measured is None:
+        return "the annotation model holds no such dimension"
     values = _owned(sheet.annotations, request_id, Text, "value")
-    if [t.text for t in values] != [measured.text]:
-        texts = [t.text for t in values]
-        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
-    drawn_as = "distance" if measured.detail else measured.operation  # a detail's diameter is drawn across
+    wrong = _value_findings(values, measured, stated)
+    if wrong is not None:
+        return wrong
+    across = _painted_across(sheet, request_id, measured)
+    drawn_as = (
+        "distance" if measured.detail or across else measured.operation
+    )  # a detail's diameter is drawn across
     lacking = _drawn_as_dimension(sheet, request_id, drawn_as)
     if lacking is not None:
         return f"the sheet paints {lacking} for {measured.text}"
     if measured.basic and not _boxed(sheet, request_id, values[0]):
         return f"the sheet paints its basic value {measured.text} without its box"
-    leader = measured.operation in {"diameter", "radius"} and not measured.detail
+    leader = measured.operation in {"diameter", "radius"} and not measured.detail and not across
     if leader and not _shouldered(sheet, request_id, values[0]):
         return f"the sheet paints no shoulder under its value {measured.text}"
-    if not _on_its_features(sheet, request_id, features, measured.operation, measured.detail):
+    if across and not _across_reaches(sheet, request_id, sheet.features[features[0]]):
+        return f"its painted extension lines don't leave {features[0]}'s own wall in a section"
+    return None if across else _reaches(sheet, request_id, features, measured)
+
+
+def _value_findings(values: Sequence[Text], measured: Dimension, stated: str) -> str | None:
+    """What the painted ``values`` lack: the model's one value, and after it the tolerance the record ``stated``."""
+    if [t.text for t in values] != [measured.text]:
+        texts = [t.text for t in values]
+        return f"the sheet paints {texts or 'no value'}, not its value {measured.text}"
+    if stated and not measured.text.endswith(f" {stated}"):
+        return f"the sheet paints {measured.text} without its stated tolerance {stated}"
+    return None
+
+
+def _reaches(sheet: Sheet, request_id: str, features: Sequence[str], measured: Dimension) -> str | None:
+    """What a dimension drawn on extension lines or a leader doesn't reach of its features, or None: a length of a
+    bore or shaft the ends of its own wall in a section (``_length_reaches``), any other its features
+    (``_on_its_features``)."""
+    axis = axis_length(measured, sheet.features)
+    if axis is not None:
+        if not _length_reaches(sheet, request_id, axis):
+            return f"its painted extension lines don't leave the ends of {axis.id}'s own wall in a section"
+        return None
+    if not _on_its_features(sheet, request_id, features, measured):
         return f"its painted lines don't reach {', '.join(features)}"
     return None
 
 
+def _length_reaches(sheet: Sheet, owner: str, feature: AxisFeature) -> bool:
+    """Whether a length of a bore or shaft stands on its own wall in one section: two painted extension lines, each
+    leaving one end of one side of the feature's own wall there (``length_walls``), the extension gap beyond it, or
+    beyond the far end of the outline that runs on from it, and running square to the axis, away from it, on the
+    wall end's own line, the two on two different ends."""
+    extensions = [line.segment for line in _owned(sheet.annotations, owner, Line, "extension")]
+    for view in sheet.drawn_views:
+        for side, walls, reach in length_walls(view, feature):
+            outward = OUTWARD[side]
+            met = [
+                {i for i, e in enumerate(extensions) if _leaves_end(e, (wall, far), outward, view.scale)}
+                for wall, far in zip(walls, reach, strict=True)
+            ]
+            if all(met) and len(met[0] | met[1]) >= 2:
+                return True
+    return False
+
+
+def _leaves_end(extension: Segment, end: tuple[Point, Point], outward: Point, scale: float) -> bool:
+    """Whether ``extension`` starts the extension gap along ``outward`` from where the wall end's extension line
+    leaves, the end itself or the far end of the outline that runs on from it (``outline_reach``), both of ``end``,
+    and runs that way on the wall end's own line, the line through the end itself along ``outward``. Both its ends
+    lie on that line to model-space precision (``JOIN_GAP_MM`` times the view's ``scale``), as the placer paints it,
+    not merely within the sampled edges' 0.01 mm: a line slid 0.008 mm sideways leaves no end of the wall (PR #1537
+    delta review, P0). The outline may lie that precision off the line too, and the line is the wall end's, not the
+    outline's far end's, so the precision is spent once: an outline 0.75 of it off and an extension line another 0.75
+    of it beyond leave no end of the wall (PR #1537 delta review 2, P0)."""
+    wall, far = end
+    start = far + outward.scaled(EXTENSION_GAP_MM)
+    run = extension.b - extension.a
+    along = run.x * outward.x + run.y * outward.y
+    line = Segment(wall, wall + outward)
+    return (
+        (extension.a - start).length() <= EXTENSION_TOLERANCE_MM
+        and along > 0
+        and all(distance_to_line(p, line) <= JOIN_GAP_MM * scale for p in (extension.a, extension.b))
+    )
+
+
+def _requested(sheet: Sheet) -> list[tuple[str, tuple[str, ...], str]]:
+    """Each dimension the record asks for, by id with the features its painted lines must reach and the tolerance
+    it states: every ``[drawing]`` dimension, measured between its features as ``measured_features`` gives them (a
+    location from its origin plane, a thickness from a bore's floor), and for a radius with ``centre`` each
+    coordinate of its arc's centre, from the datum's plane to the arc."""
+    declared = {label: datum.feature for label, datum in (sheet.record.datum_features or {}).items()}
+    requested = []
+    for request in sheet.record.dimensions or ():
+        try:
+            features = measured_features(request, sheet.record, sheet.features)
+            stated = stated_tolerance(request)
+        except DrawingRefused:  # the annotation model refused it too, so it holds no such dimension
+            features, stated = tuple(request.features), ""
+        requested.append((request.id, features, stated))
+        requested += [
+            (centre_id(request.id, label), (declared[label], request.features[0]), "")
+            for label in request.centre or ()
+        ]
+    return requested
+
+
 def _dimension_findings(sheet: Sheet) -> list[Finding]:
     findings = []
-    for request in sheet.record.dimensions or ():
-        missing = _one_dimension(sheet, request.id, request.features)
+    for request_id, features, stated in _requested(sheet):
+        missing = _one_dimension(sheet, request_id, features, stated)
         if missing is not None:
-            findings.append(Finding(CHARACTERISTIC_MISSING, f"dimension {request.id}: {missing}"))
+            findings.append(Finding(CHARACTERISTIC_MISSING, f"dimension {request_id}: {missing}"))
     return findings
 
 
@@ -409,14 +668,14 @@ def _compartments_painted(sheet: Sheet, frame: ToleranceFrame, box: Box) -> bool
     return _strokes(painted) == _strokes(expected)
 
 
-def _frame_on_size(sheet: Sheet, box: Box, feature: str) -> bool:
-    """Whether a frame sits beneath the painted value of a diameter of ``feature``."""
-    sizes = [d.id for d in sheet.model.dimensions if d.operation == "diameter" and d.features == (feature,)]
-    for size in sizes:
-        value = _value_box(sheet.annotations, size)
-        if value is not None and abs(value.x0 - box.x0) <= 0.5 and value.y1 <= box.y0 + ON_GEOMETRY_MM:
-            return True
-    return False
+def _frame_on_size(sheet: Sheet, box: Box, placed: PlacedFrame) -> bool:
+    """Whether a frame is placed with a diameter of its own feature and sits beneath that diameter's painted value.
+    How far beneath, the frame-attachment check holds to the painted stack (``check_frame_attachment``)."""
+    sizes = {d.id for d in sheet.dimensions if d.operation == "diameter" and d.features == (placed.feature,)}
+    if not placed.of_size or placed.attached_to not in sizes:
+        return False
+    value = _value_box(sheet.annotations, placed.attached_to)
+    return value is not None and abs(value.x0 - box.x0) <= 0.5 and value.y1 <= box.y0 + ON_GEOMETRY_MM
 
 
 def _frame_on_surface(sheet: Sheet, owner: str, feature: PlaneFeature) -> bool:
@@ -433,52 +692,301 @@ def _frame_on_surface(sheet: Sheet, owner: str, feature: PlaneFeature) -> bool:
     )
 
 
-def _tolerance_findings(sheet: Sheet) -> list[Finding]:
-    frames = {f.id: f for f in sheet.model.frames}
-    findings = []
-    for tolerance in sheet.record.geometric_tolerances or ():
-        frame = frames[tolerance.id]
-        box = _painted_frame(sheet.annotations, tolerance.id)
-        expected = [frame.zone, *frame.datums]
-        if box is None or _frame_texts(sheet, tolerance.id, box) != expected:
-            message = f"tolerance {tolerance.id}: the sheet paints no frame reading {' | '.join(expected)}"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        if not _symbol_painted(sheet, tolerance.id, frame.characteristic, box):
-            message = f"tolerance {tolerance.id}: its frame doesn't paint the {frame.characteristic} symbol"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        if not _compartments_painted(sheet, frame, box):
-            message = f"tolerance {tolerance.id}: its frame doesn't paint every compartment's strokes"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-            continue
-        feature = sheet.features[frame.feature]
-        if isinstance(feature, AxisFeature):
-            placed = _frame_on_size(sheet, box, frame.feature)
-        else:
-            placed = _frame_on_surface(sheet, tolerance.id, feature)
-        if not placed:
-            message = f"tolerance {tolerance.id}: its painted frame isn't on {frame.feature}"
-            findings.append(Finding(CHARACTERISTIC_MISSING, message))
-    return findings
+def _frame_message(sheet: Sheet, frame: ToleranceFrame) -> str | None:
+    """Why the record's frame isn't painted and placed once, as the record states it, on its own feature, or None."""
+    box = _painted_frame(sheet.annotations, frame.id)
+    expected = [frame.zone, *frame.datums]
+    if box is None or _frame_texts(sheet, frame.id, box) != expected:
+        return f"the sheet paints no frame reading {' | '.join(expected)}"
+    if not _symbol_painted(sheet, frame.id, frame.characteristic, box):
+        return f"its frame doesn't paint the {frame.characteristic} symbol"
+    if not _compartments_painted(sheet, frame, box):
+        return "its frame doesn't paint every compartment's strokes"
+    placements = [f for f in sheet.frames if f.id == frame.id]
+    if len(placements) != 1:
+        return f"the sheet places {len(placements)} frames for it, not one"
+    (placed,) = placements
+    feature = sheet.features[frame.feature]
+    if placed.feature != frame.feature:
+        on = False
+    elif frame.characteristic in RUNOUT:
+        on = _joined_runout_leader(sheet, frame.id, feature)
+    elif isinstance(feature, AxisFeature):
+        on = _frame_on_size(sheet, box, placed)
+    else:
+        on = _frame_on_surface(sheet, frame.id, feature)
+    return None if on else f"its painted frame isn't on {frame.feature}"
 
 
-def _datum_on_plane(sheet: Sheet, owner: str, feature: Feature) -> bool:
-    """Whether a datum's filled triangle stands with its base on the plane's edge in a view that shows it edge-on."""
-    if not isinstance(feature, PlaneFeature):
-        return False
-    triangles = [
-        p for p in _owned(sheet.annotations, owner, Polygon, "datum") if p.filled and len(p.points) == 3
-    ]
-    return any(
-        edge_on(view, feature)
-        and any(
-            distance_to_segment((t.points[0] + t.points[1]).scaled(0.5), s) <= ON_GEOMETRY_MM
-            for t in triangles
-            for s in _plane_segments(view, feature)
+def _unrequested_frames(sheet: Sheet, frames: Sequence[ToleranceFrame]) -> list[Finding]:
+    """A painted or placed frame, or a datum indicator, that the record doesn't ask for: each owner of a painted frame
+    outline or symbol, and each placement, is a requested frame, a declared datum's indicator or a referenced note's
+    flag (``NoteFlag.owner``)."""
+    asked = {f.id for f in frames} | {f"datum_{d.label}" for d in requested_datums(sheet.record)}
+    asked |= {f"note_flag_{note}" for note, _, _ in _expected_flags(sheet)}
+    painted = {p.owner for p in sheet.annotations if p.role in {"frame", "symbol"}}
+    placed = {f.id for f in sheet.frames}
+    return [
+        Finding(
+            CHARACTERISTIC_MISSING,
+            f"frame {owner}: the sheet paints or places a frame the record doesn't ask for",
         )
-        for view in sheet.views.values()
+        for owner in sorted((painted | placed) - asked)
+    ]
+
+
+def _value(item: object) -> str:
+    return str(getattr(item, "value", item))
+
+
+DOT_AREA_MIN_MM2 = 0.5 * math.pi * DOT_MM**2
+"""The least area a surface dot encloses: half the nominal dot's disc, so a polygon of points that all coincide, or
+that lie on one line, which a fill with no stroke leaves invisible, is no dot (``layout.surface_dot``)."""
+
+
+def _area(points: Sequence[Point]) -> float:
+    """The area a closed polygon encloses (the shoelace formula)."""
+    pairs = zip(points, (*points[1:], points[0]), strict=True)
+    return abs(sum(a.x * b.y - b.x * a.y for a, b in pairs)) / 2
+
+
+def _dotted(sheet: Sheet, owner: str, tip: Point) -> bool:
+    """Whether the owner paints exactly one dot, a filled terminator that encloses at least ``DOT_AREA_MIN_MM2`` and
+    no wider than the nominal dot, and it is centred on ``tip``."""
+    dots = [p for p in _owned(sheet.annotations, owner, Polygon, "arrow") if p.filled]
+    if len(dots) != 1 or _area(dots[0].points) < DOT_AREA_MIN_MM2:
+        return False
+    xs, ys = [q.x for q in dots[0].points], [q.y for q in dots[0].points]
+    centre = Point(sum(xs) / len(xs), sum(ys) / len(ys))
+    return (centre - tip).length() <= ON_GEOMETRY_MM and max(xs) - min(xs) <= 2 * DOT_MM + ON_GEOMETRY_MM
+
+
+def _on_surface(sheet: Sheet, profile: ProfileFrame, tip: Point) -> bool:
+    """Whether ``tip`` is a point of the frame's surface that a view the sheet draws sees: one of the points the
+    annotation model holds as that view's, each a witness point the resolved surface holds on its own faces."""
+    surface = sheet.surfaces.get(profile.frame.feature)
+    if surface is None or surface.id != profile.frame.feature:
+        return False
+    return any(
+        (sheet.views[view].to_sheet(point) - tip).length() <= ON_GEOMETRY_MM
+        for view in profile.views
+        if view in sheet.views
+        for point in profile.anchors(view)
+        if point in surface.witnesses
     )
+
+
+def _profile_leader(sheet: Sheet, profile: ProfileFrame, box: Box) -> str | None:
+    """Why the frame's own leader doesn't join it to its surface (ruling D6), or None: one leader, one end on the
+    frame's outline, the other on a point of the surface a view sees, with the one dot there."""
+    own = leaders(sheet.annotations, profile.owner)
+    if len(own) != 1:
+        return f"it paints {len(own)} leaders of its own, not one"
+    ends = [(a, b) for a, b in ((own[0].a, own[0].b), (own[0].b, own[0].a)) if _on_outline(a, box)]
+    if not ends:
+        return "its leader doesn't start on the frame"
+    if not any(_on_surface(sheet, profile, tip) for _, tip in ends):
+        return f"its leader doesn't end on a point of {profile.frame.feature} that a view sees"
+    if not any(_dotted(sheet, profile.owner, tip) for _, tip in ends):
+        return "its leader doesn't end with one dot on the surface"
+    return None
+
+
+def _profile_message(sheet: Sheet, tolerance: Any, name: str) -> str | None:
+    """Why the record's profile tolerance isn't painted on its surface ``name``, or None: the frame the record asks
+    for (``profile.record_frame``), its texts, symbol and strokes, and its own leader to that surface."""
+    expected = record_frame(tolerance, name)
+    where = f"tolerance {tolerance.id}: its frame on {name}"
+    profile = next((p for p in sheet.model.profiles if p.owner == expected.id), None)
+    if profile is None or (profile.tolerance, profile.frame.feature) != (tolerance.id, name):
+        return f"{where}: the annotation model holds no frame of it on {name}"
+    box = _painted_frame(sheet.annotations, expected.id)
+    texts = [expected.zone, *expected.datums]
+    if box is None or _frame_texts(sheet, expected.id, box) != texts:
+        return f"{where}: the sheet paints no frame reading {' | '.join(texts)}"
+    if not _symbol_painted(sheet, expected.id, PROFILE, box) or not _compartments_painted(
+        sheet, expected, box
+    ):
+        return f"{where}: its frame doesn't paint the {PROFILE} symbol and every compartment's strokes"
+    why = _profile_leader(sheet, profile, box)
+    return None if why is None else f"{where}: {why}"
+
+
+def _profile_note_holds(sheet: Sheet) -> bool:
+    """Whether the sheet paints the profile note exactly once among its notes, whoever owns it, as a record note of
+    its text may stand for it, when the record has a profile tolerance; and no generated copy when it has none."""
+    visible = [
+        p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
+    ]
+    if not profile_tolerances(sheet.record):
+        return not _texts(sheet, "profile", "note")
+    return visible.count(PROFILE_NOTE) == 1
+
+
+def _profile_findings(sheet: Sheet) -> list[Finding]:
+    """Each record profile tolerance's frame on each surface it controls, and the note that the model is their true
+    profile (ruling D6)."""
+    messages = [
+        _profile_message(sheet, tolerance, name)
+        for tolerance in profile_tolerances(sheet.record)
+        for name in tolerance.features
+    ]
+    if not _profile_note_holds(sheet):
+        messages.append(
+            f"profiles: the sheet doesn't paint the note {PROFILE_NOTE!r} exactly once, and only then"
+        )
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
+def _framed_once(sheet: Sheet) -> list[Any]:
+    """The record's tolerances that paint one frame each: all but a profile's, which paints one on each surface it
+    controls (``_profile_findings``)."""
+    return [t for t in sheet.record.geometric_tolerances or () if _value(t.characteristic) != PROFILE]
+
+
+def _tolerance_findings(sheet: Sheet) -> list[Finding]:
+    """Each frame the record asks for, held to the record, not to the model that drew it: its symbol, zone and datum
+    letters, painted and placed once on its own feature; and no frame the record doesn't ask for, a profile's frame
+    on each of its surfaces among those it does (``_profile_findings``)."""
+    frames = [requested_frame(t) for t in _framed_once(sheet)]
+    findings = []
+    for frame in frames:
+        message = _frame_message(sheet, frame)
+        if message is not None:
+            findings.append(Finding(CHARACTERISTIC_MISSING, f"tolerance {frame.id}: {message}"))
+    profiles = [record_frame(t, name) for t in profile_tolerances(sheet.record) for name in t.features]
+    return findings + _unrequested_frames(sheet, [*frames, *profiles])
+
+
+DATUM_ALTITUDE_MM = ON_GEOMETRY_MM
+"""The least a datum triangle's smallest altitude may be: below it the three corners are one point or one line, and
+nothing filled is painted."""
+
+
+def _spans_area(corners: tuple[Point, ...]) -> bool:
+    """Whether three corners are distinct and span a triangle whose smallest altitude exceeds
+    ``DATUM_ALTITUDE_MM``."""
+    a, b, c = corners
+    sides = [(b - a).length(), (c - b).length(), (a - c).length()]
+    if min(sides) <= DATUM_ALTITUDE_MM:
+        return False
+    twice_area = abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y))
+    return twice_area / max(sides) > DATUM_ALTITUDE_MM
+
+
+def _triangles(sheet: Sheet, owner: str) -> list[Polygon]:
+    """The owner's painted datum polygons that are a filled triangle with three distinct corners of non-zero area."""
+    return [
+        p
+        for p in _owned(sheet.annotations, owner, Polygon, "datum")
+        if p.filled and len(p.points) == 3 and _spans_area(tuple(p.points))
+    ]
+
+
+def _base_on_edge(view: View, feature: PlaneFeature, triangle: Polygon) -> bool:
+    """Whether the triangle's base stands on the plane's own edge in ``view``: in a section both corners of the base
+    on one continuous run of the plane's own trace, so no part of it overhangs a gap; in a view of the whole part the
+    middle of the base on the line of the plane's projected corners."""
+    trace = view.trace(feature.id)
+    if trace is None:
+        base = (triangle.points[0] + triangle.points[1]).scaled(0.5)
+        return any(distance_to_segment(base, s) <= ON_GEOMETRY_MM for s in _plane_segments(view, feature))
+    corners = triangle.points[:2]
+    return any(
+        all(distance_to_segment(corner, run) <= ON_GEOMETRY_MM for corner in corners)
+        for run in runs(trace, ON_GEOMETRY_MM)
+    )
+
+
+def _on_plane(sheet: Sheet, owner: str, feature: Feature) -> list[Polygon]:
+    """The owner's filled triangles that stand with their base on the plane's edge in a view that shows it
+    edge-on (``_base_on_edge``)."""
+    if not isinstance(feature, PlaneFeature):
+        return []
+    return [
+        t
+        for t in _triangles(sheet, owner)
+        if any(
+            edge_on(view, feature) and _base_on_edge(view, feature, t)
+            for view in sheet.drawn_views  # a section draws a plane's edge on its own trace
+        )
+    ]
+
+
+def _hangs_from(sheet: Sheet, triangle: Polygon, size: str) -> bool:
+    """Whether the triangle hangs below the shoulder of the diameter ``size``, both corners of its base on that
+    painted shoulder (ISO 5459: the indicator of a derived axis goes with its feature's size)."""
+    shoulders = [s for s in leaders(sheet.annotations, size) if abs(s.a.y - s.b.y) <= ON_GEOMETRY_MM]
+    return any(
+        all(distance_to_segment(corner, s) <= ON_GEOMETRY_MM for corner in triangle.points[:2])
+        and triangle.points[2].y > s.a.y + ON_GEOMETRY_MM
+        for s in shoulders
+    )
+
+
+def _arrow_inside(sheet: Sheet, size: Dimension, end: Point, other: Point) -> bool:
+    """Whether the diameter's one painted arrow at ``end`` of its dimension line lies inside the dimension span, its
+    two back corners toward ``other``, so a datum beyond that end stands clear of it (ISO 129-1)."""
+    run = end - other
+    at_end = [
+        arrow
+        for arrow in _owned(sheet.annotations, size.id, Polygon, "arrow")
+        if len(arrow.points) == 3 and (arrow.points[0] - end).length() <= ON_GEOMETRY_MM
+    ]
+    return len(at_end) == 1 and all(
+        (corner - end).x * run.x + (corner - end).y * run.y < -ON_GEOMETRY_MM * run.length()
+        for corner in at_end[0].points[1:]
+    )
+
+
+def _in_line(sheet: Sheet, triangle: Polygon, size: Dimension) -> bool:
+    """Whether the triangle stands in line with the dimension line of the diameter ``size`` painted across the
+    outline (``_painted_across``; ISO 5459, ISO 129-1): both corners of its base on one of its two painted extension
+    lines, the base's middle at an end of its one painted dimension line, and its apex on that line's run beyond that
+    end, away from the other end, with the arrow at that end inside the span (``_arrow_inside``), so it stands beyond
+    the arrow and on no other dimension's line."""
+    if not _painted_across(sheet, size.id, size):
+        return False
+    lines = [line.segment for line in _owned(sheet.annotations, size.id, Line, "dimension")]
+    extensions = [line.segment for line in _owned(sheet.annotations, size.id, Line, "extension")]
+    if len(lines) != 1 or len(extensions) != 2:
+        return False
+    dim_line, (a, b, apex) = lines[0], triangle.points
+    middle = (a + b).scaled(0.5)
+    on_extension = any(
+        all(distance_to_segment(corner, e) <= ON_GEOMETRY_MM for corner in (a, b)) for e in extensions
+    )
+    for end, other in ((dim_line.a, dim_line.b), (dim_line.b, dim_line.a)):
+        run = end - other
+        beyond = (apex - end).x * run.x + (apex - end).y * run.y
+        if (
+            on_extension
+            and (middle - end).length() <= ON_GEOMETRY_MM
+            and distance_to_line(apex, dim_line) <= ON_GEOMETRY_MM
+            and beyond > ON_GEOMETRY_MM * run.length()
+            and _arrow_inside(sheet, size, end, other)
+        ):
+            return True
+    return False
+
+
+def _on_size(sheet: Sheet, owner: str, feature: str) -> list[Polygon]:
+    """The owner's one filled triangle that stands on exactly one painted diameter, and that diameter its feature's:
+    hanging below the diameter's shoulder (``_hangs_from``), or in line with its dimension line across the outline in
+    a section (``_in_line``). Empty when it stands on none, on another feature's, or on two, or when the owner paints
+    more than one: each datum drawn is on one feature and one dimension line."""
+    triangles = _triangles(sheet, owner)
+    if len(triangles) != 1:
+        return []
+    sizes = [d for d in sheet.model.dimensions if d.operation == "diameter" and d.detail is None]
+    found = [
+        size
+        for size in sizes
+        if _hangs_from(sheet, triangles[0], size.id) or _in_line(sheet, triangles[0], size)
+    ]
+    if len(found) != 1 or found[0].features != (feature,):
+        return []
+    return triangles
 
 
 def _on_outline(point: Point, box: Box) -> bool:
@@ -487,37 +995,44 @@ def _on_outline(point: Point, box: Box) -> bool:
     ).contains(Box(point.x, point.y, point.x, point.y))
 
 
-def _stemmed(sheet: Sheet, owner: str, box: Box) -> bool:
-    """Whether a datum's stem runs from its triangle's apex to its frame."""
-    apexes = [p.points[2] for p in _owned(sheet.annotations, owner, Polygon, "datum") if len(p.points) == 3]
+def _stemmed(sheet: Sheet, owner: str, box: Box, triangles: Sequence[Polygon]) -> bool:
+    """Whether a datum's stem runs from the apex of one of its attached triangles to its frame."""
     return any(
-        (stem.a - apex).length() <= ON_GEOMETRY_MM and _on_outline(stem.b, box)
+        (stem.a - triangle.points[2]).length() <= ON_GEOMETRY_MM and _on_outline(stem.b, box)
         for stem in leaders(sheet.annotations, owner)
-        for apex in apexes
+        for triangle in triangles
     )
 
 
-def _datum_message(sheet: Sheet, label: str, feature: str) -> str | None:
+def _datum_message(sheet: Sheet, datum: Datum) -> str | None:
+    label, feature = datum.label, datum.feature
     owner = f"datum_{label}"
     box = _painted_frame(sheet.annotations, owner)
     texts = [t.text for t in _owned(sheet.annotations, owner, Text, "value") if box and box.contains(t.box)]
-    if box is None or texts != [label] or not _datum_on_plane(sheet, owner, sheet.features[feature]):
+    if datum.role == "axis":
+        attached = _on_size(sheet, owner, feature)
+    else:
+        attached = _on_plane(sheet, owner, sheet.features[feature])
+    if box is None or texts != [label] or not attached:
         return f"datum {label}: the sheet paints no indicator {label} on {feature}"
-    if not _stemmed(sheet, owner, box):
+    if not _stemmed(sheet, owner, box, attached):
         return f"datum {label}: its indicator has no stem from its triangle to its frame"
     return None
 
 
 def _datum_findings(sheet: Sheet) -> list[Finding]:
-    messages = (_datum_message(sheet, datum.label, datum.feature) for datum in sheet.model.datums)
+    """Each datum the record declares, so each one a frame refers to, painted on its feature: the record, not the
+    model that drew the sheet, says which indicators it holds."""
+    messages = (_datum_message(sheet, datum) for datum in requested_datums(sheet.record))
     return [Finding(CHARACTERISTIC_MISSING, message) for message in messages if message is not None]
 
 
 def _centre_findings(sheet: Sheet) -> list[Finding]:
-    """The centre lines of each feature of size, an axis with a diameter or a frame, in every view that holds it
-    (a detail view holds the features inside its circle), stroke for stroke."""
-    sized = {d.features[0] for d in sheet.model.dimensions if d.operation == "diameter"}
-    sized |= {f.feature for f in sheet.model.frames}
+    """The centre lines of each feature of size, an axis with a diameter or a frame, and of each arc whose centre a
+    radius locates, in every view that holds it (a detail view holds the features inside its circle), stroke for
+    stroke; and in a section, only where its kept side proves the feature's own wall (``keeps_axis``), there in the
+    section that holds the feature's diameter across the outline."""
+    sized = centred(sheet.model)
     painted = {repr(item(p)) for p in sheet.annotations if p.role == "centre"}
     findings = []
     for name in sorted(sized):
@@ -528,11 +1043,63 @@ def _centre_findings(sheet: Sheet) -> list[Finding]:
             if holds(view, feature) and not {repr(item(p)) for p in centre_lines(view, feature)} <= painted:
                 message = f"feature {name}: the sheet paints no centre line of it in view {view_id}"
                 findings.append(Finding(CHARACTERISTIC_MISSING, message))
+        findings += _section_centre_findings(sheet, feature, painted)
     return findings
+
+
+def _section_centre_findings(sheet: Sheet, feature: AxisFeature, painted: set[str]) -> list[Finding]:
+    """A section's centre lines of the feature: none where its kept side doesn't prove the feature's own wall, and
+    all of them in a section that holds the feature's diameter across the outline."""
+    across = {
+        d.view
+        for d in sheet.dimensions
+        if d.operation == "diameter" and d.features == (feature.id,) and d.dimension_line is not None
+    }
+    findings = []
+    for section in sheet.sections:
+        strokes = {repr(item(p)) for p in centre_lines(section.view, feature)}
+        if not keeps_axis(section.view, feature) and _stray_centre(sheet, section.view, feature):
+            message = (
+                f"feature {feature.id}: the sheet paints a centre line of it in section {section.id}, whose kept "
+                "side doesn't hold its own wall"
+            )
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+        elif section.id in across and not strokes <= painted:
+            message = f"feature {feature.id}: the sheet paints no centre line of it in section {section.id}"
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    return findings
+
+
+def _stray_centre(sheet: Sheet, view: View, feature: AxisFeature) -> bool:
+    """Whether the sheet paints, in ``view``, any stroke of the feature's centre line, whole or in part: a painted
+    centre line owned by the feature that lies on the line of one the placer would draw there (within
+    ``ON_GEOMETRY_MM``) and reaches into the view's box, grown by the overshoot. Its length doesn't matter."""
+    reach = view.box.grown(CENTRE_OVERSHOOT_MM + ON_GEOMETRY_MM)
+    would_be = [p.segment for p in centre_lines(view, feature) if isinstance(p, Line)]
+    return any(
+        distance_to_line(stroke.a, expected) <= ON_GEOMETRY_MM
+        and distance_to_line(stroke.b, expected) <= ON_GEOMETRY_MM
+        and segment_hits_box(stroke, reach)
+        for stroke in (p.segment for p in _owned(sheet.annotations, centre_owner(feature.id), Line, "centre"))
+        for expected in would_be
+    )
 
 
 def _texts(sheet: Sheet, owner: str, role: str) -> list[str]:
     return [t.text for t in _owned(sheet.annotations, owner, Text, role)]
+
+
+def _model_note_holds(sheet: Sheet) -> bool:
+    """Whether the sheet paints the model note as its features need: when the model defines any, its text exactly once
+    among every note it paints, whoever owns it, as a record note of that text may stand for it; and otherwise no
+    generated copy. Counting the generated notes alone would pass a sheet that shows the text twice."""
+    generated = [text.partition(". ")[2] for text in _texts(sheet, "model", "note")]
+    if not sheet.model.model_defined:
+        return not generated
+    visible = [
+        p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
+    ]
+    return sum(is_model_note(text) for text in visible) == 1 and set(generated) <= {MODEL_NOTE}
 
 
 def _note_findings(sheet: Sheet) -> list[Finding]:
@@ -556,6 +1123,13 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
     if model.edges is not None and edges != [model.edges.text]:
         message = f"edges: the sheet doesn't paint {model.edges.text!r}"
         findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    if not _model_note_holds(sheet):
+        message = f"general sizes: the sheet doesn't paint the model note {MODEL_NOTE!r} exactly once, and only then"
+        findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    texture = [text.partition(". ")[2] for text in _texts(sheet, "texture", "note")]
+    if model.texture_open is not None and texture != [TEXTURE_OPEN_NOTE]:
+        message = f"surface_texture: open: the sheet doesn't paint the general note {TEXTURE_OPEN_NOTE!r}"
+        findings.append(Finding(CHARACTERISTIC_MISSING, message))
     return findings
 
 
@@ -572,15 +1146,76 @@ def _field_findings(sheet: Sheet) -> list[Finding]:
     ]
 
 
+def _expected_flags(sheet: Sheet) -> list[tuple[int, str, str]]:
+    """The flag each record note with a ``reference`` asks for, as its 1-based position, the number the notes list
+    paints it at and the feature it names (a datum label by its feature): from the record, so a flag the model and
+    the painted list both lose is still missed."""
+    record = sheet.record
+    return [
+        (index + 1, flag_number(index), feature_of(note.reference, record))
+        for index, note in enumerate(record.notes or ())
+        if note.reference is not None
+    ]
+
+
+def _flag_painted(sheet: Sheet, owner: str, number: str) -> str | None:
+    """Why the flag isn't one frame holding ``number`` inside it, or None."""
+    frames = _owned(sheet.annotations, owner, Rect, "frame")
+    texts = _owned(sheet.annotations, owner, Text, "note")
+    if [t.text for t in texts] != [number] or len(frames) != 1:
+        return f"the sheet paints no one frame holding {number} for it"
+    if not frames[0].box.grown(ON_GEOMETRY_MM).contains(texts[0].box):
+        return f"its number {number} stands outside its frame"
+    return None
+
+
+def _flag_message(sheet: Sheet, note: int, number: str, feature: str) -> str | None:
+    """Why the record note's flag isn't painted as ruling D4 asks: the number the notes list paints the note at, once,
+    inside one square frame, whose centre stands within ``FLAG_REACH_MM`` of a point of the feature that a view the
+    sheet draws sees."""
+    where = f"note {note}: flag"
+    listed = _texts(sheet, "notes", "note")
+    text = sheet.model.notes[note - 1] if note <= len(sheet.model.notes) else None
+    painted, _, said = listed[note].partition(". ") if note < len(listed) else ("", "", "")
+    if text is None or said != text or painted != number:
+        return f"{where}: the notes list doesn't paint the note as {number}"
+    flag = next((f for f in sheet.model.flags if f.note == note), None)
+    if flag is None or (flag.number, flag.feature) != (number, feature):
+        return f"{where}: the annotation model holds no flag {number} by {feature} for its reference"
+    why = _flag_painted(sheet, flag.owner, number)
+    if why is not None:
+        return f"{where}: {why}"
+    box = _owned(sheet.annotations, flag.owner, Rect, "frame")[0].box
+    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    near = (
+        (at - sheet.views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
+        for view in flag.views
+        if view in sheet.views
+        for point in flag.anchors(view)
+    )
+    if not any(near):
+        return (
+            f"{where}: it stands farther than {FLAG_REACH_MM:g} mm from every point of {feature} a view sees"
+        )
+    return None
+
+
+def _flag_findings(sheet: Sheet) -> list[Finding]:
+    messages = (_flag_message(sheet, *expected) for expected in _expected_flags(sheet))
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
 def reconcile(sheet: Sheet) -> list[Finding]:
     """Each ``[drawing]`` requirement in the painted list, on its own feature, with its value and its tolerance; the
     findings of each one that isn't."""
     return (
         _dimension_findings(sheet)
         + _tolerance_findings(sheet)
+        + _profile_findings(sheet)
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)
+        + _flag_findings(sheet)
         + _field_findings(sheet)
     )
 
@@ -594,4 +1229,19 @@ def check_sheet(sheet: Sheet) -> list[Finding]:
         + detail_checks.check_details(sheet)
         + reconcile(sheet)
         + check_sections(sheet)
+        + _reference_findings(sheet)
     )
+
+
+def _reference_findings(sheet: Sheet) -> list[Finding]:
+    """Each rear view out of its projected place lettered with its reference arrow (``reference``), its letter taken
+    by no other view of the sheet."""
+    findings = reference.check_reference(detail.ordinary(sheet.views), sheet.references, sheet.annotations)
+    shared = set(sheet.shared_letters())
+    return findings + [
+        Finding(
+            CHARACTERISTIC_MISSING, f"view {r.view}: its letter {r.letter} names another view of the sheet"
+        )
+        for r in sheet.references
+        if r.letter in shared
+    ]

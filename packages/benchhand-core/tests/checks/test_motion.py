@@ -31,7 +31,15 @@ from benchhand_contracts.models.project.requirements_schema import RequirementsF
 from benchhand_contracts.models.provider.protocol_schema import DynamicsHoldOutput
 from benchhand_core.checks.expected import CheckRegistry, Record, expected_set
 from benchhand_core.checks.matching import match
-from benchhand_core.checks.motion import DynamicsHold, hold_input, hold_of, hold_results, moving, unsendable
+from benchhand_core.checks.motion import (
+    DynamicsHold,
+    estimated_results,
+    hold_input,
+    hold_of,
+    hold_results,
+    moving,
+    unsendable,
+)
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.kernel.scene import Built, Instance, load_scene
 from benchhand_core.project.assembly import load_assembly
@@ -276,6 +284,84 @@ def test_a_drift_no_requirement_limits_is_unknown_with_its_measurement_kept() ->
     found = hold_results(case(), assembly().joint or {}, INSTANCES, None, hold)
 
     assert [verdict(each) for each in found] == [("unknown", "limit.missing", 0.5, "deg")]
+
+
+CHECK_RESULT = "https://benchhand.dev/contracts/process/check-result.schema.json"
+
+
+def drift_requirements(*limits: dict[str, Any]) -> RequirementsFile:
+    """One drift requirement on SUBJECT for each of ``limits``, a mapping with no limit for {}."""
+    return RequirementsFile.model_validate(
+        {
+            f"REQ-{number:03d}": {
+                "text": "The plate stays open.",
+                "priority": "must",
+                "quantity": "drift",
+                "verified_by": [{"check": "motion.hold", "subject": SUBJECT}],
+                **({"limit": limit} if limit else {}),
+            }
+            for number, limit in enumerate(limits, 1)
+        }
+    )
+
+
+def typed_limit(result: CheckResult) -> Any:
+    document = result.model_dump(mode="json", exclude_none=True)
+    assert violations(CHECK_RESULT, document) == []
+    return document.get("limit")
+
+
+@pytest.mark.parametrize(
+    ("drift", "limit", "status", "typed"),
+    [
+        (0.5, {"max": 1, "unit": "deg"}, "pass", {"comparison": "at_most", "value": 1.0, "unit": "deg"}),
+        (2.0, {"max": 1, "unit": "deg"}, "fail", {"comparison": "at_most", "value": 1.0, "unit": "deg"}),
+        (0.5, {"min": 1, "unit": "deg"}, "fail", {"comparison": "at_least", "value": 1.0, "unit": "deg"}),
+        (
+            0.5,
+            {"min": 0, "max": 0.01, "unit": "rad"},
+            "pass",
+            {"comparison": "within", "lower": 0.0, "upper": 0.01, "unit": "rad"},
+        ),
+        (0.5, {"max": 1, "unit": "mm"}, "unknown", None),  # a unit that can't bound a revolute drift
+    ],
+)
+def test_motion_hold_types_the_limit_of_the_one_drift_requirement_it_was_judged_by(
+    drift: float, limit: dict[str, Any], status: str, typed: dict[str, Any] | None
+) -> None:
+    hold = DynamicsHold("dynamics-stub", hold_of_output(drift))
+
+    found = results(case(), hold, wanted=drift_requirements(limit))[SUBJECT]
+
+    assert found.status.value == status
+    assert typed_limit(found) == ({"quantity": "drift", **typed} if typed is not None else None)
+
+
+def test_motion_hold_types_no_limit_when_several_requirements_or_none_bound_its_subject() -> None:
+    """Two limits have no one bound to show beside the drift, so each stays its requirement's."""
+    hold = DynamicsHold("dynamics-stub", hold_of_output(0.5))
+    several = drift_requirements({"max": 1, "unit": "deg"}, {"max": 2, "unit": "deg"})
+
+    assert [
+        (each.status.value, typed_limit(each)) for each in results(case(), hold, wanted=several).values()
+    ] == [("pass", None)]
+    unlimited = results(case(), hold, wanted=drift_requirements({}))[SUBJECT]
+    assert (unlimited.status.value, typed_limit(unlimited)) == ("unknown", None)
+
+
+def test_an_estimated_mass_keeps_the_typed_limit_beside_the_drift_it_withholds() -> None:
+    hold = DynamicsHold("dynamics-stub", hold_of_output(0.5))
+    judged = list(results(case(), hold).values())
+
+    found = estimated_results(judged, None, ["LMP-0002"])
+
+    assert [(each.status.value, each.reason, typed_limit(each)) for each in found] == [
+        (
+            "unknown",
+            "motion.mass_estimated",
+            {"quantity": "drift", "comparison": "at_most", "value": 1.0, "unit": "deg"},
+        )
+    ]
 
 
 def hold_of_output(value: float) -> DynamicsHoldOutput:

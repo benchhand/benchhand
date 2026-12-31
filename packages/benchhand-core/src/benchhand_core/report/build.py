@@ -20,7 +20,11 @@ fixed joint, in the order the build matched them, which is the record's joint or
 joint of the record refuses the report. Only when the record has no joint is the result on ``project`` the placeholder
 of the listed check; a fixed joint named ``project`` keeps its joint. Each matched ``mount`` result is listed as the
 report's mount of its fixed joint, with its message as the report line (M4.22). The assembly's operations are the report's
-steps, in sequence (:mod:`~benchhand_core.report.steps`; M4.10). Any part the roll-up names without a revision, a
+steps, in sequence (:mod:`~benchhand_core.report.steps`; M4.10), each with its matched ``assembly.tool_reach`` result (M6.7b).
+Each made part of the sheet process gets a sheet entry (M4.16): its matched ``sheet.*`` results, each with what a release
+needs of it ("waiver required" for ``warn`` and ``unknown``, never the waiver, which only ``manifest.json`` holds
+[C-53]), and from their reports the flat pattern of a ``sheet.unfold`` pass, the K with its row, convention and
+source, and the bend order flatmat proposes with what its model leaves out. Any part the roll-up names without a revision, a
 load-case id a part holds twice, an expected FEA pair with no matched result, a solver report of no expected case or
 two of one, or any file that doesn't load, refuses the report."""
 
@@ -33,7 +37,7 @@ from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartSourcingStatus, PartSupply
@@ -46,6 +50,8 @@ from benchhand_contracts.models.report.report_schema import (
     ReportIdentity,
     ReportInfill,
     ReportMount,
+    ReportReleaseNeed,
+    ReportSheetPart,
     ReportSourcing,
     ReportSupply,
     ReportSweep,
@@ -53,10 +59,14 @@ from benchhand_contracts.models.report.report_schema import (
 )
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.manifest_schema import PartRevision
+from pydantic import ValidationError
 
 from benchhand_core.checks.expected import PROJECT, SWEEP_SIDES, load_case_subject, made_parts
+from benchhand_core.kernel.document_stage import CAD_DOCUMENT
 from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.scene import BomLine, Built
+from benchhand_core.process.sheet import checks as sheet
+from benchhand_core.process.sheet.plugin import CHECKS as SHEET_CHECKS
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.checks.designation import designation_problem
 from benchhand_core.project.checks.loaded import RECORD_MISSING
@@ -64,6 +74,7 @@ from benchhand_core.project.identity import Identity, Known, read_identity
 from benchhand_core.project.load import Loaded, load_part
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.record.finding import error
+from benchhand_core.release.checks import PASSING, WAIVABLE
 from benchhand_core.report.steps import report_steps
 
 __all__ = ["BuildOutcome", "ReportRefusedError", "ReportSource", "build_report"]
@@ -74,6 +85,9 @@ STRENGTH = "fea.strength"
 STIFFNESS = "fea.stiffness"
 JOINT_SWEEP = "joint_sweep"
 MOUNT = "mount"
+TOOL_REACH = "assembly.tool_reach"
+SHEET = "sheet"
+_ORDER = ("order", "steps", "unchecked", "nodes", "leaves_out")
 
 
 class ReportRefusedError(ValueError):
@@ -128,6 +142,7 @@ def build_report(
     pns = sorted(set(revisions) | {each.pn for each in built.instances} | {line.pn for line in built.bom})
     pinned = source if isinstance(source, ReportSource) else _read_source(source, pns)
     parts = _parts(pinned, pns)
+    document = _document(outcome.checks)
     return BuildReport.model_validate(
         {
             "format": FORMAT,
@@ -142,9 +157,76 @@ def build_report(
             "sweeps": _sweeps(pinned.assembly, outcome.checks),
             "mounts": _mounts(pinned.assembly, outcome.checks),
             "infill": _infill(outcome.infill, parts),
-            "steps": report_steps(_operated(pinned.assembly)),
+            "steps": report_steps(_operated(pinned.assembly), _reaches(outcome.checks)),
+            "sheet": _sheets(parts, outcome.checks),
+            **({} if document is None else {"document": document}),
         }
     )
+
+
+def _sheets(parts: Mapping[str, PartFile], checks: Iterable[CheckResult]) -> list[ReportSheetPart]:
+    """The sheet section: each made part of the sheet process, by part number, with its matched sheet results."""
+    results = {(each.check, each.subject): each for each in checks if each.check in SHEET_CHECKS}
+    return [
+        _sheet(pn, [results[(check, pn)] for check in SHEET_CHECKS if (check, pn) in results])
+        for pn, part in made_parts(parts)
+        if part.process == SHEET
+    ]
+
+
+def _need(result: CheckResult) -> ReportReleaseNeed:
+    """What a release needs of ``result``'s pair: the release gate's own rule (O11). The report names no waiver, which
+    only the release's ``manifest.json`` holds [C-53]."""
+    if result.status in PASSING:
+        return ReportReleaseNeed.no_waiver_needed
+    if result.status in WAIVABLE:
+        return ReportReleaseNeed.waiver_required
+    return ReportReleaseNeed.no_waiver_clears_it
+
+
+def _sheet(pn: str, results: Sequence[CheckResult]) -> ReportSheetPart:
+    """One sheet part's entry, from its results' reports: the flat pattern of a ``sheet.unfold`` pass, the K that
+    ``sheet.k_factor`` judged, and the order ``sheet.bend_sequence`` holds when flatmat proposed one. A report that
+    doesn't fit the contract refuses the report."""
+    by = {each.check: each for each in results}
+    fields: dict[str, object] = {
+        "part": pn,
+        "checks": [{"result": each, "release": _need(each)} for each in results],
+    }
+    unfold, k, order = by.get(sheet.UNFOLD), by.get(sheet.K_FACTOR), by.get(sheet.BEND_SEQUENCE)
+    if unfold is not None and unfold.status is CheckResultStatus.pass_ and unfold.report:
+        fields["flat"] = unfold.report
+    if k is not None and k.report and "row" in k.report:
+        fields["k"] = k.report
+    proposed = _proposed(order)
+    if proposed is not None:
+        fields["order"] = proposed
+    try:
+        return ReportSheetPart.model_validate(fields)
+    except ValidationError as refused:
+        why = refused.errors()[0]["msg"]
+        raise ReportRefusedError(f"the sheet results of {pn} don't fit the report: {why}") from None
+
+
+def _proposed(result: CheckResult | None) -> dict[str, object] | None:
+    """The bend order of a ``sheet.bend_sequence`` result that holds one flatmat proposed, else None: an order cut
+    short or blocked by a collision is no proposal."""
+    if result is None or result.reason != sheet.SEQUENCE_UNPROVEN or not result.report:
+        return None
+    if "order" not in result.report:
+        return None
+    return {name: result.report.get(name) for name in _ORDER}
+
+
+def _document(checks: Iterable[CheckResult]) -> CheckResult | None:
+    """The matched ``cad.document`` result of the project (M4.21), or None when the build asked nothing of a
+    document: the report says, from its message, what the readback does and doesn't cover."""
+    return next((each for each in checks if each.check == CAD_DOCUMENT and each.subject == PROJECT), None)
+
+
+def _reaches(checks: Iterable[CheckResult]) -> dict[str, CheckResult]:
+    """The matched ``assembly.tool_reach`` result of each step, by its id."""
+    return {each.subject: each for each in checks if each.check == TOOL_REACH}
 
 
 def _image(pn: str, case: str, images: Mapping[str, tuple[bytes, Sequence[str]]]) -> ReportFieldImage | None:

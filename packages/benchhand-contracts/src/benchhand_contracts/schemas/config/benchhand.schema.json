@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.25.0",
+  "x-version": "0.27.1",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -24,10 +24,6 @@
       "description": "The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21)",
       "$ref": "#/$defs/AssemblySettings"
     },
-    "record": {
-      "description": "The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)",
-      "$ref": "#/$defs/RecordSettings"
-    },
     "evidence": {
       "description": "The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)",
       "$ref": "#/$defs/EvidenceSettings"
@@ -45,7 +41,7 @@
       "$ref": "../envelope/envelope.schema.json#/$defs/EnvelopeSettings"
     },
     "server": {
-      "description": "The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)",
+      "description": "The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit",
       "$ref": "#/$defs/ServerSettings"
     },
     "freecad": {
@@ -106,9 +102,6 @@
         "max_issues": 50,
         "excerpt_max_chars": 400
       },
-      "record": {
-        "quote_max_chars": 200
-      },
       "audit": {
         "retention_days": 60
       },
@@ -121,6 +114,7 @@
       },
       "kernel": {
         "build_workers": 8,
+        "diff_time_budget_s": 60,
         "source_max_files": 2048
       }
     }
@@ -279,25 +273,6 @@
         }
       }
     },
-    "RecordSettings": {
-      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "quote_max_chars": {
-          "description": "The most characters of a quote a finding shows (spec 007, FR-040)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 120
-        },
-        "yaml_max_bytes": {
-          "description": "The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)",
-          "type": "integer",
-          "minimum": 1024,
-          "default": 1048576
-        }
-      }
-    },
     "EvidenceSettings": {
       "description": "The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
       "type": "object",
@@ -348,13 +323,13 @@
           "default": 2097152
         },
         "max_in_flight_calls": {
-          "description": "The most calls that run at once (spec 014, FR-039)",
+          "description": "The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time",
           "type": "integer",
           "minimum": 1,
           "default": 8
         },
         "max_waiting_calls": {
-          "description": "The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)",
+          "description": "The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it",
           "type": "integer",
           "minimum": 0,
           "default": 64

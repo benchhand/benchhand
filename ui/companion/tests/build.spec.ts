@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { buildInto, root, scratchDir } from "./site";
@@ -53,17 +54,50 @@ test("a build into a directory that holds files refuses and leaves them in place
   }
 });
 
-test("the bundle carries the full licence notices of three.js and fflate", async () => {
+test("a build with validators that are not those of the current contracts fails, and writes no bundle", async () => {
+  const out = await scratchDir();
+  const stale = await scratchDir();
+  try {
+    // The set an older checkout left behind: its stamp is the digest of other inputs.
+    await writeFile(path.join(stale, ".inputs.sha256"), "a digest of other inputs\n");
+    await expect(buildInto(out, { BENCHHAND_VALIDATORS_DIR: stale })).rejects.toThrow(/validators are stale/);
+    expect(await readdir(out)).not.toContain("app.js");
+  } finally {
+    await rm(out, { recursive: true, force: true });
+    await rm(stale, { recursive: true, force: true });
+  }
+});
+
+test("the bundle carries the full licence notices of three.js, fflate, Ajv and fast-deep-equal", async () => {
   const dir = await scratchDir();
   try {
     await buildInto(dir);
     const bundle = await readFile(path.join(dir, "app.js"), "utf8");
     const banner = bundle.slice(0, bundle.indexOf("*/"));
-    for (const pkg of ["three", "fflate"]) {
-      const notice = (await readFile(path.join(root, "node_modules", pkg, "LICENSE"), "utf8")).trim();
+    // three.js is ui/viewer's copy, the one the repository carries. Ajv is ui/shared's: the generated validators
+    // import its runtime helpers, and ajv/dist/runtime/equal.js pulls in fast-deep-equal, which sits beside Ajv.
+    const ajv = path.join(root, "../shared/node_modules/ajv");
+    const fastDeepEqual = path.dirname(
+      createRequire(path.join(await realpath(ajv), "package.json")).resolve("fast-deep-equal/package.json"),
+    );
+    for (const folder of [
+      path.join(root, "../viewer/node_modules/three"),
+      path.join(root, "node_modules/fflate"),
+      ajv,
+      fastDeepEqual,
+    ]) {
+      const notice = (await readFile(path.join(folder, "LICENSE"), "utf8")).trim();
+      expect(notice).toContain("Permission is hereby granted");
       expect(banner).toContain(notice);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the bundle is the one three.js of ui/viewer: the package declares none of its own", async () => {
+  const manifest = JSON.parse(await readFile(path.join(root, "package.json"), "utf8")) as Record<string, unknown>;
+  for (const field of ["dependencies", "devDependencies"]) {
+    expect(Object.keys((manifest[field] ?? {}) as object)).not.toContain("three");
   }
 });

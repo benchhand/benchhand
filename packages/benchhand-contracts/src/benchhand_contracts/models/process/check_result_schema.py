@@ -42,6 +42,16 @@ class CheckResultBasis(Enum):
     generic = "generic"
 
 
+class CheckResultComparison(Enum):
+    """
+    How measured stands to the limit for the check to clear it: at_least value, at_most value, or within lower to upper
+    """
+
+    at_least = "at_least"
+    at_most = "at_most"
+    within = "within"
+
+
 class CheckResultMeasured(ContractModel):
     """
     The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)
@@ -56,12 +66,48 @@ class CheckResultMeasured(ContractModel):
     The quantity's name, as a requirement's quantity names it, such as mass
     """
     value: float
+    """
+    The value as a float, as the report shows it
+    """
+    exact: Annotated[str | None, Field(max_length=2048, pattern="^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$")] = None
+    """
+    The value exactly, as a fraction in lowest terms, numerator/denominator, or an integer, such as 17/16: a limit is compared with it when it is present. It rounds to value
+    """
+    unit: quantity_schema.Units
+
+
+class CheckResultLimit(ContractModel):
+    """
+    The limit the check compared its measured value with, in the quantity measured names: at least or at most value, or within lower to upper, both included. Only a check that judges measured against a limit sets it, and the status is the check's: the limit is what the report shows beside measured, never a second verdict. It names one unit of the closed list, and a value and a limit are compared in their dimension's canonical unit (design-v8.8 §M6.1)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    quantity: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    The quantity the limit bounds, the one measured names, such as mass or wall_thickness
+    """
+    comparison: CheckResultComparison
+    value: float | None = None
+    """
+    The bound of at_least or at_most
+    """
+    lower: float | None = None
+    """
+    The low end of within, included
+    """
+    upper: float | None = None
+    """
+    The high end of within, included
+    """
     unit: quantity_schema.Units
 
 
 class CheckResult(ContractModel):
     """
-    Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)
+    Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
     """
 
     model_config = ConfigDict(
@@ -85,6 +131,7 @@ class CheckResult(ContractModel):
     The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable
     """
     measured: CheckResultMeasured | None = None
+    limit: CheckResultLimit | None = None
     message: Annotated[str, Field(min_length=1)]
     """
     What the report shows for this result

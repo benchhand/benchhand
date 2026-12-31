@@ -24,7 +24,7 @@ from xml.etree import ElementTree
 import pytest
 from provider_driver import provider
 from repo_support import CHECKOUT
-from test_drawing import SUITE, Built, _build, _ref, draw, refusal
+from test_drawing import SUITE, Built, _build, _ref, _staged, draw, refusal
 from test_drawing import TITLE as TITLE_BLOCK
 
 if SUITE != "build123d":
@@ -37,11 +37,11 @@ import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks, detail, detail_checks, detail_draw  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
-from benchhand_kernel.drawing.compose import compose  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
 from benchhand_kernel.drawing.detail import DetailView  # noqa: E402
 from benchhand_kernel.drawing.findings import DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
-from benchhand_kernel.drawing.layout import LeaderPlace, diameter_with_frames  # noqa: E402
+from benchhand_kernel.drawing.layout import LeaderPlace, OnSize, diameter_with_frames  # noqa: E402
 from benchhand_kernel.drawing.primitives import Circle, Line, Polygon, Text  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet  # noqa: E402
@@ -68,7 +68,7 @@ def _compose(built: Built, table: dict[str, Any]) -> Sheet:
         ProjectPartDrawing.model_validate(table),
         ProjectProductDrawing.model_validate(DEFAULTS),
     )
-    return compose(shape, entry, record, defaults, TITLE)
+    return compose(shape, entry, Asked(record, defaults), TITLE)
 
 
 @pytest.fixture(scope="module")
@@ -361,7 +361,7 @@ def test_a_view_id_that_two_views_share_is_refused_with_no_sheet(
     brk_0001: Built, tmp_path: Path, renamed: dict[str, str], message: str
 ) -> None:
     result = draw(tmp_path, "BRK-0001", brk_0001, _with_views(**renamed), defaults=DEFAULTS)
-    assert refusal(result) == [("drawing.unsupported", message)]
+    assert refusal(result) == [("drawing.table_invalid", message)]
 
 
 def test_a_detail_id_longer_than_the_sheet_s_ids_is_refused_before_the_sheet_is_drawn(
@@ -454,6 +454,32 @@ def test_a_frame_on_a_feature_whose_only_diameter_is_in_its_detail_goes_beneath_
     assert frame["box"]["y0"] > value["box"]["y1"]
     detail_view = next(v for v in result["output"]["values"]["sheet"]["views"] if v["id"] == "detail_hole")
     assert detail_view["box"]["x0"] <= frame["box"]["x0"] <= detail_view["box"]["x1"]
+
+
+def test_a_refusal_of_a_detail_diameter_no_place_takes_names_each_frame_beneath_it(brk_0001: Built) -> None:
+    """The hole's only diameter is its detail's, so its position frames hang beneath it there. With the hole's detail
+    stacked above the bend's and ten frames, the stack runs into the bend's detail at every tier, so no place takes
+    the diameter: the refusal names each frame beside it (PR #1667 review r1, P2; bead bhn-002ws)."""
+    views = sorted(TABLE["views"], key=lambda v: v["id"] == "detail_bend")  # the hole's detail first
+    position = next(t for t in TABLE["geometric_tolerances"] if t["id"] == "hole_position")
+    frames = [position | {"id": f"hole_position_{n}"} for n in range(10)]
+    table = {
+        **TABLE,
+        "views": views,
+        "dimensions": [d for d in TABLE["dimensions"] if d["id"] != "hole_diameter"],
+        "geometric_tolerances": frames,
+    }
+    assert _refused(brk_0001, table) == [
+        ("drawing.layout_unplaced", "dimension hole_diameter_detail: no placement passes the overlap lint"),
+        *(
+            (
+                "drawing.layout_unplaced",
+                f"tolerance hole_position_{n}: its frame is drawn with dimension hole_diameter_detail, which has "
+                "no place",
+            )
+            for n in range(10)
+        ),
+    ]
 
 
 BLOCK = """
@@ -708,7 +734,7 @@ def _leader_at(sheet: Sheet, owner: str, place: LeaderPlace) -> Sheet:
     [dimension] = [d for d in sheet.model.dimensions if d.id == owner]
     feature = sheet.features[dimension.features[0]]
     assert isinstance(feature, AxisFeature)
-    drawn = diameter_with_frames(dimension, place, sheet.views[place.view], feature, []).primitives
+    drawn = diameter_with_frames(dimension, place, sheet.views[place.view], feature, OnSize()).primitives
     return _tampered(sheet, annotations=[p for p in sheet.annotations if p.owner != owner] + drawn)
 
 
@@ -918,7 +944,8 @@ LEAST_MESSAGE_BYTES = 65536  # provider/protocol's least maxMessageBytes
 
 def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp_path: Path) -> None:
     # a plate with a hole in a detail and a pocket of 400 sides, whose sheet fits the default limit, not the least
-    built = _build(tmp_path / "build", PLATE)
+    (tmp_path / "project").mkdir()
+    built = _staged(_build(tmp_path / "build", PLATE), tmp_path / "project")
     table = _block_table([{"id": "detail_hole", "kind": "detail", "feature": "hole", "scale": "5:1"}], [])
     del table["dimensions"]
     request = {
@@ -930,9 +957,8 @@ def test_a_reply_past_the_negotiated_message_limit_is_refused_as_over_budget(tmp
         "defaults": DEFAULTS,
         "title_block": TITLE_BLOCK,
     }
-    (tmp_path / "project").mkdir()
     (tmp_path / "tmp").mkdir()
-    with provider(tmp_path / "project", tmp_path / "tmp", limit=LEAST_MESSAGE_BYTES) as host:
+    with provider(tmp_path, tmp_path / "tmp", limit=LEAST_MESSAGE_BYTES) as host:
         assert host.initialized.result["limits"]["maxMessageBytes"] == LEAST_MESSAGE_BYTES
         result = host.inspect(tmp_path / "out", request).result
     [(code, message)] = refusal(result)

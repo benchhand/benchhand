@@ -9,7 +9,8 @@ reproducer of the committed corpus ``tests/fuzz/corpus/<target>/*.json`` for the
 findings of earlier rounds. Then it generates its budget. A failing example is recorded and the cell goes on, so
 a first failure doesn't end its budget. When the budget is spent, each new crash class's first input is shrunk,
 and the shrunk input is written with the run's seed to the round's scratch corpus,
-``<round>/corpus/<target>/<class>.json``, with its finding draft at ``<round>/findings/<class>.json``. The committed
+``<round>/corpus/<target>/<class>.json``, beside the reproducers other cells of the target already wrote there, with
+the cell's finding draft at ``<round>/findings/<class>.<cell>.json``. The committed
 corpus is only ever read: a reproducer gets a corpus path only when its reviewed fix promotes it there (FR-030,
 SEC-008).
 
@@ -28,6 +29,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -41,6 +43,7 @@ from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
 from release_eval.budget import Cap, CellBudget, ExampleSource, TargetCap, observed_all
+from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
@@ -76,9 +79,13 @@ class WorkerReply:
 
 
 class DebugWorker:
-    """The debug-entry worker on ``lane``, started on first use and again after a crash or a breach (R2)."""
+    """The debug-entry worker on ``lane``, started on first use and again after a crash or a breach (R2). With
+    ``v8``, every project request runs on ``benchhand mcp``'s edge over a v8 project (``debug_worker.py``)."""
 
-    def __init__(self, lane: Lane, placement: Placement, limits: ChildLimits, user_config: Path) -> None:
+    def __init__(
+        self, lane: Lane, placement: Placement, limits: ChildLimits, user_config: Path, *, v8: bool = False
+    ) -> None:
+        self._v8 = v8
         self._lane = lane
         self._placement = placement
         self._limits = limits
@@ -91,6 +98,8 @@ class DebugWorker:
             self._child = None
 
     def request(self, request: Mapping[str, Any], deadline_seconds: float) -> WorkerReply:
+        if self._v8 and "project" in request:
+            request = {**request, "v8": True}
         child = self._child
         if child is None or child.process.poll() is not None:
             self.close()
@@ -132,11 +141,6 @@ class DebugWorker:
         """``call`` with F8's editor ``save``, which the worker writes at its ordering's point (research R10)."""
         request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments, "save": save}
         return self.request(request, deadline_seconds)
-
-    def validate_findings(self, project: Path, deadline_seconds: float) -> tuple[ContainedRun, Any]:
-        """Record validation's findings on ``project``, None when no reply came."""
-        reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
-        return reply.run, (reply.message or {}).get("findings")
 
     def cel_check(
         self,
@@ -194,20 +198,84 @@ class StdioCaller:
             session.__exit__(None, None, None)
         self._sessions.clear()
 
+    def close_project(self, project: Path) -> None:
+        """End the server of ``project``, which a cell that is done with it needn't keep: a server is some 250 MB, so
+        the servers of all of a round's cells would not fit a hosted runner. A later call on ``project`` starts a new
+        one. Nothing happens when none runs."""
+        session = self._sessions.pop(project, None)
+        if session is not None:
+            session.__exit__(None, None, None)
+
+    def call_envelope_once(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """``call_envelope`` on a server that serves this call alone: it ends after the call, whatever the call
+        gave."""
+        try:
+            return self.call_envelope(project, tool, arguments, deadline_seconds)
+        finally:
+            self.close_project(project)
+
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """The tool's envelope within ``deadline_seconds`` of the call, a new server's start and ``initialize``
+        included. One absolute deadline, set when the call begins, bounds the start, the request and the reply, so
+        a reply taken after it is a deadline breach however late the request went out. The run reports the whole
+        call's deadline and time, so a cut at the cell's cap is told from one at the call's limit, and it holds the
+        evidence of the start with the call's. A server that ends, is cut or answers ``initialize`` with an error
+        leaves no session behind and gets no tool call, and a deadline that passes during the start sends nothing."""
+        started = time.monotonic()
+        until = started + deadline_seconds
+        decoded = json.loads(arguments)
         session = self._sessions.get(project)
+        opened: ContainedRun | None = None
+        fresh = session is None
         if session is None:
-            argv = stdio_server_argv(self._benchhand, project)
-            session = self._sessions[project] = McpStdioSession(
-                self._lane, argv, self._placement, self._limits
+            session = McpStdioSession(
+                self._lane, stdio_server_argv(self._benchhand, project), self._placement, self._limits
             )
-            session.initialize()
-        reply = session.call_tool(tool, json.loads(arguments), deadline_seconds)
+            try:
+                reply = session.initialize(deadline_seconds, until=until)
+            except BaseException:
+                session.__exit__(None, None, None)
+                raise
+            opened = reply.run
+            if opened.breach is not None or opened.returncode is not None or not reply.succeeded:
+                session.__exit__(None, None, None)
+                return _whole(opened, started, deadline_seconds), None
+        if time.monotonic() >= until:
+            if fresh:
+                session.__exit__(None, None, None)
+            unsent = ContainedRun.unsent(deadline_seconds, 0.0)
+            return _whole(unsent, started, deadline_seconds, opened), None
+        if fresh:
+            self._sessions[project] = session
+        reply = session.call_tool(tool, decoded, until - time.monotonic(), until=until)
         if reply.run.breach is not None or reply.run.returncode is not None:
-            self._sessions.pop(project).__exit__(None, None, None)
-        return reply.run, reply.envelope
+            self._sessions.pop(project, None)
+            session.__exit__(None, None, None)
+        return _whole(reply.run, started, deadline_seconds, opened), reply.envelope
+
+
+def _whole(
+    run: ContainedRun, started: float, deadline_seconds: float, opened: ContainedRun | None = None
+) -> ContainedRun:
+    """``run`` as the whole call's: its deadline and the time since ``started``. With ``opened``, the run of the
+    server's start, the evidence of both: the first breach, the peak memory, the output of both, and a call
+    monitored only when both phases were."""
+    if opened is not None:
+        run = dataclasses.replace(
+            run,
+            breach=opened.breach or run.breach,
+            peak_rss_bytes=max(opened.peak_rss_bytes, run.peak_rss_bytes),
+            stderr=opened.stderr + run.stderr,
+            dropped_bytes=opened.dropped_bytes + run.dropped_bytes,
+            monitored=opened.monitored and run.monitored,
+        )
+    return dataclasses.replace(
+        run, deadline_seconds=deadline_seconds, elapsed_seconds=time.monotonic() - started
+    )
 
 
 def exception_type(stderr: bytes) -> str | None:
@@ -230,6 +298,9 @@ class Judged:
     results: Mapping[OracleId, OracleResult]
     failure: Failure | None = None
     detail: str = ""
+    dispatched: bool = True
+    """The example reached the code under test. False only for one the harness never sent (``not_dispatched``),
+    which a cell that skips undispatched examples leaves out; a sent call whose evidence is missing is dispatched."""
 
 
 @dataclass(frozen=True)
@@ -274,7 +345,10 @@ def not_dispatched(detail: str) -> Judged:
     as incomplete. Such as a probe that would resolve outside the scratch folder (FR-048), or a call with no time
     left of its cap."""
     return Judged(
-        {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId}, None, detail
+        {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId},
+        None,
+        detail,
+        dispatched=False,
     )
 
 
@@ -310,12 +384,12 @@ class Halt:
 
 
 class BudgetCounted(Exception):
-    """Raised in the generation loop of a cell that skips unobserved examples once its count reached its budget."""
+    """Raised in the generation loop of a skipping cell once the examples it kept reached its budget."""
 
 
 SKIP_ALLOWANCE = 2
-"""A cell that skips unobserved examples draws up to this many times its budget, so it can leave as many out as it
-counts; one that still lacks its count then is unspent, which fails it."""
+"""A skipping cell draws up to this many times its budget, so it can leave as many out as it counts; one that
+still lacks its count then is unspent, which fails it."""
 
 
 @dataclass
@@ -341,14 +415,29 @@ class FuzzCell:
     skip_unobserved: bool = False
     """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
     and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
-    leaves the cell unspent. A failure the example showed is kept."""
+    leaves the cell unspent. A failure the example showed is kept. Such a cell's example index, which sets the O6
+    sample, is the count of examples kept so far, so a skipped draw takes no sample slot."""
+    skip_undispatched: bool = False
+    """A generated example the harness never sent, such as a draw that can't become a file, is skipped like
+    ``skip_unobserved``'s; one that was sent and came back with evidence missing is ``incomplete``, so it blocks a
+    clean cell (FR-028, FR-034). Generation goes on until the examples kept, counted or incomplete, reach the
+    budget."""
+
+    @property
+    def _kept(self) -> int:
+        """The generated examples not skipped: a skipping cell's example index and its count toward its budget."""
+        return self.generated - self.budget.skipped
+
+    @property
+    def _skipping(self) -> bool:
+        return self.skip_unobserved or self.skip_undispatched
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
         """Judge ``value``. A result that stops the target trips the target's ``halt`` as soon as the example is
         judged, before the cap is looked at: a generated example's cell then ends its generation, and so does every
         other cell's, with the rest of the budget unspent. Nothing runs once the target has stopped."""
         if self.halt is not None and self.halt.tripped:
-            self.budget.capped = True
+            self.budget.capped = self.budget.halted = True
             raise TargetStopped
         return self._judge(value, source, twin)
 
@@ -364,7 +453,7 @@ class FuzzCell:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
         reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
         if source is ExampleSource.generated:
-            index = self.generated
+            index = self._kept
         else:
             index = 0 if twin else 1
         judged = self.check(value, index)
@@ -382,6 +471,8 @@ class FuzzCell:
         """Record a generated example: unspent when the cap cut it short, which ends generation; skipped when the
         cell skips unobserved examples; else counted. An example that stopped the target ends generation once it
         is recorded, also when the cap passed during it."""
+        if stopped:
+            self.budget.halted = True
         if self._cut_by_cap(index, judged):
             self.budget.capped = True
             self.sources.append(ExampleSource.skipped)
@@ -407,6 +498,8 @@ class FuzzCell:
             self.failures.append((failure, judged.detail))
 
     def _skipped(self, index: int, judged: Judged) -> bool:
+        if self.skip_undispatched and not judged.dispatched:
+            return True
         return self.skip_unobserved and not observed_all(self.applicable(index), judged.results)
 
     def _cut_by_cap(self, index: int, judged: Judged) -> bool:
@@ -420,7 +513,7 @@ class FuzzCell:
         is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first,
         which ends the drawing."""
 
-        draws = self.budget.budget * (SKIP_ALLOWANCE if self.skip_unobserved else 1)
+        draws = self.budget.budget * (SKIP_ALLOWANCE if self._skipping else 1)
 
         @settings(max_examples=draws, phases=[Phase.generate], database=None)
         @seed(self.seed)
@@ -429,7 +522,7 @@ class FuzzCell:
             if self.deadline is not None and self.deadline.passed:
                 self.budget.capped = True
                 raise CapReached
-            if self.skip_unobserved and self.budget.counted >= self.budget.budget:
+            if self._skipping and self._kept >= self.budget.budget:
                 raise BudgetCounted
             self.run(value, ExampleSource.generated)
 
@@ -516,9 +609,16 @@ def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Pat
     return round_dir
 
 
+def draft_name(digest: str, cell: str) -> str:
+    """The file name of one cell's draft of one crash class: a class that several cells reach keeps a draft per
+    cell."""
+    return f"{digest}.{re.sub(r'[^A-Za-z0-9.-]+', '_', cell)}.json"
+
+
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:
-    """The finding draft of one crash class, beside its reproducer file, for the lead's triage (FR-037, FR-038):
-    its class, signature, severity, target, cell, what broke, and the reproducer itself, input and seed."""
+    """The finding draft of one crash class from one cell, beside its reproducer file, for the lead's triage (FR-037,
+    FR-038): its class, signature, severity, target, cell, what broke, and the reproducer itself, input and seed.
+    Each cell writes its own, so a class two cells reach keeps both."""
     document = json.loads(reproducer.read_text(encoding="utf-8"))
     draft = {
         "class": document["class"],
@@ -530,7 +630,7 @@ def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: st
         "reproducer_file": reproducer.relative_to(round_dir).as_posix(),
         "reproducers": document["reproducers"],
     }
-    path = round_dir / "findings" / f"{document['class']}.json"
+    path = round_dir / "findings" / draft_name(document["class"], cell)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(draft, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path
@@ -572,8 +672,16 @@ class FuzzRun:
     cells: dict[str, FuzzCell] = field(default_factory=dict)
     halt: Halt | None = None
     cap: TargetCap | None = None
+    unavailable: Callable[[str], str | None] | None = None
+    """Why a cell can't run in this session, None when it can: the rule that generation skips the cell by, so a
+    reproducer for such a cell is never replayed as a clean pass."""
+    release: Callable[[str], None] | None = None
+    """Ends what the cell ``case`` holds, called after each reproducer of the cell replays, whatever it gave, as
+    generation does when the cell is done. A later reproducer of the cell makes what it needs again."""
     stopped: list[Reproducer] = field(default_factory=list, init=False)
     """The reproducers left unreplayed because the target had stopped."""
+    unreplayable: dict[str, str] = field(default_factory=dict, init=False)
+    """The cells whose reproducers were left unreplayed because the cell can't run here, with why."""
     _replay_started: bool = field(default=False, init=False, repr=False)
 
     def cell(self, case_id: str) -> FuzzCell:
@@ -597,10 +705,18 @@ class FuzzRun:
             unmatched = sorted({item.case_id for item in reproducers} - self.case_ids)
             if unmatched:
                 raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
-            if reproducers:
+            runnable = [item for item in reproducers if not self._skipped(item)]
+            if runnable:
                 with self._charged():
-                    replayed.extend(self._replay_each(reproducers))
+                    replayed.extend(self._replay_each(runnable))
         return replayed
+
+    def _skipped(self, item: Reproducer) -> bool:
+        """Note ``item`` as unreplayable when its cell can't run in this session."""
+        reason = self.unavailable(item.case_id) if self.unavailable is not None else None
+        if reason is not None:
+            self.unreplayable[item.case_id] = reason
+        return reason is not None
 
     def _charged(self) -> contextlib.AbstractContextManager[None]:
         """Charge the target's cap for what runs inside, starting it afresh the first time."""
@@ -619,15 +735,22 @@ class FuzzRun:
             except TargetStopped:
                 self.stopped.append(item)
                 continue
+            finally:
+                if self.release is not None:
+                    self.release(item.case_id)
             replayed.append(item)
         return replayed
 
 
-def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
+def replay_targets(
+    runs: Iterable[FuzzRun], roots: Iterable[Path], retired: Mapping[str, str] = RETIRED_TARGETS
+) -> dict[str, dict[str, Any]]:
     """Replay each of ``roots`` for every target in turn, so the committed corpus replays for every cell of every
     target before the open findings' reproducers. Gives the budget line of each cell whose replay failed or left
-    an oracle unobserved, and of each target that stopped with reproducers left unreplayed."""
-    runs = list(runs)
+    an oracle unobserved, and of each target that left reproducers unreplayed: it stopped, a cell can't run here,
+    or the target is one of ``retired``, which has no run, so its saved reproducers are named unreplayed with the
+    retirement's reason and never pass as replayed (FR-030)."""
+    runs, roots = list(runs), list(roots)
     for root in roots:
         for run in runs:
             run.replay([root])
@@ -638,13 +761,33 @@ def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, 
         if not cell.budget.passed
     }
     for run in runs:
-        if run.stopped:
-            detail = run.halt.detail if run.halt is not None else None
-            problems[run.target] = {
-                "stopped": detail,
-                "unreplayed": sorted({item.case_id for item in run.stopped}),
-            }
+        if run.stopped or run.unreplayable:
+            problems[run.target] = _unreplayed(run)
+    problems.update(retired_reproducers(roots, retired))
     return problems
+
+
+def retired_reproducers(roots: Iterable[Path], retired: Mapping[str, str]) -> dict[str, dict[str, Any]]:
+    """The budget line of each target of ``retired`` that has reproducers under any of ``roots``: the cases left
+    unreplayed and why the target is retired. A retired target has no run, so nothing replays its inputs."""
+    found: dict[str, dict[str, Any]] = {}
+    for target, reason in sorted(retired.items()):
+        cases = sorted({item.case_id for root in roots for item in load_reproducers(root, target)})
+        if cases:
+            found[target] = {"unreplayed": cases, "retired": reason}
+    return found
+
+
+def _unreplayed(run: FuzzRun) -> dict[str, Any]:
+    """The budget line of a target that left reproducers unreplayed: it stopped, or a cell can't run here."""
+    cases = {item.case_id for item in run.stopped} | set(run.unreplayable)
+    found: dict[str, Any] = {}
+    if run.stopped:
+        found["stopped"] = run.halt.detail if run.halt is not None else None
+    found["unreplayed"] = sorted(cases)
+    if run.unreplayable:
+        found["unavailable"] = dict(sorted(run.unreplayable.items()))
+    return found
 
 
 def replay_roots(environ: Mapping[str, str], corpus: Path = CORPUS) -> list[Path]:

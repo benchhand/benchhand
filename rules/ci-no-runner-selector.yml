@@ -1,0 +1,22 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# ci-workflows v2.0.0 has no runner selector: a public repository runs every job on ubuntu-latest, with no
+# `runs-on` choice made by a job of ours. Nothing under .github/ names the retired selector workflow, its jobs, its
+# secrets or its pool labels (bhn-h378s). The rule replaced `test_no_job_selects_a_runner`.
+id: ci-no-runner-selector
+language: yaml
+severity: error
+message: The runner selector is retired; every job runs hosted, with no selector job, secret or pool label.
+note: ci-workflows v2.0.0 dropped the runner selector. Keep the job on its own `runs-on` (or none) and read no pool variable.
+files:
+  - .github/**/*.yml
+  - .github/**/*.yaml
+rule:
+  any:
+    - kind: plain_scalar
+    - kind: double_quote_scalar
+    - kind: single_quote_scalar
+    - kind: block_scalar
+  regex: select-runner|POOL_|RUNNER_SELECT_APP_KEY|pool-x86|runs-on-light|runs-on-heavy|^["']?select-light["']?$|^["']?select-tests-[0-9]+["']?$

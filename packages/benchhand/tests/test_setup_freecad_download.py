@@ -393,6 +393,7 @@ def test_no_consent_no_bytes(
     served = Served()
     download = FreecadDownloadSource(machine, versions=listing(), transport=served)
     monkeypatch.setattr(env_tools, "installed_sources", lambda: (download, others))
+    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())  # no provider build
 
     with pytest.raises(SystemExit) as refused:
         main(["setup", "--json"])
@@ -508,6 +509,7 @@ def test_setup_download_stamp(
     served = Served(lambda: iter([IMAGE]))
     download = FreecadDownloadSource(machine, transport=served)  # the shipped list, whose digest IMAGE isn't
     monkeypatch.setattr(env_tools, "installed_sources", lambda: (download,))
+    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())  # no provider build
 
     with pytest.raises(SystemExit) as left:
         main(["setup", "--yes", "--json"])
@@ -647,6 +649,7 @@ def test_setup_refuses_when_the_bundle_pin_changes_between_calls(
     independent = Independent(others.effects, lambda: setattr(manifest, "current", changed))
     sources = (FreecadDownloadSource(host, transport=Served()), SolverSource(host), independent)
     monkeypatch.setattr(env_tools, "installed_sources", lambda: sources)
+    monkeypatch.setattr(env_tools, "_provider_sources", lambda inputs, report: ())  # no provider build
     reviewed = SetupPlanner(sources, None).plan(project).result
     assert [step.id for step in reviewed.steps] == ["double.independent"]  # the bundle's tools are credited
     manifest.current = shipped_bytes()

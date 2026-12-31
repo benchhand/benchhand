@@ -2,6 +2,21 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## The prototype layout's storage is gone (0.3.0)
+
+0.3.0 opens only a v8 project, a folder with `benchhand.toml`, whose git repository is its version store. Every command refuses a folder that holds `design/` or `.benchhand/sealed/` with `project.old_layout`, and writes nothing there. The code that read that layout went in M5.7 slice (f): the record store and its journal, the sealed bundles, the object store, staging and the state database.
+
+- **Nothing reads the old machine files.** 0.3.0 neither reads nor deletes `.benchhand/state.sqlite`, `.benchhand/sealed/`, `.benchhand/objects/`, `.benchhand/staging/` or `.benchhand/record-txn/`. Keep a copy of a prototype project for as long as you need it, and run it with the release that wrote it.
+- **No upgrade path.** No importer ships: start the design again in a new folder ([J03](../../journeys/J03-prototype-layout/journey.md)).
+- **The notes below** about the record transaction, the project lock `.benchhand/lock` and legacy flow state apply only to a release before 0.3.0. Their codes `record.busy` and `record.transaction_unrecoverable` are gone.
+
+## The result-handle cache (0.3.0)
+
+The handle cache is now `.benchhand/cache/handles.sqlite`, inside the project. It is a disposable cache: delete it and nothing but a replay hint is lost.
+
+- **`BENCHHAND_STATE_DIR` no longer moves it.** The variable relocates the logs of calls with no project only. Earlier builds kept the handle rows in the relocated state database, so with the variable set no handle database was written inside the project. Now one is.
+- **Handles from before the upgrade read as `handle_unknown`.** The new cache doesn't read the handle rows of `.benchhand/state.sqlite` or of the relocated state database, and doesn't delete them. A call that gave `handle_expired` before can give `handle_unknown` now, and points to `flow.guide`. No saved record is touched.
+
 ## Legacy flow state (security cut S26)
 
 The settler for legacy flow state is deleted. A build after `rc/v0.3.0-rc.3` doesn't read `.benchhand/flow/commits/`, doesn't settle anything, and refuses an interrupted settle's journal entry as `record.transaction_unrecoverable`.

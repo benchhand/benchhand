@@ -20,6 +20,18 @@ class ResyncEvent(ContractModel):
     type: Literal["resync"]
 
 
+class FeedDegradedEvent(ContractModel):
+    """
+    The feed can't read the project's version tags or build refs, so it tells no tag or ref event until it reads them again: the client shows no live updates, shows no build as running, and reads every route again; resync ends it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    type: Literal["feed.degraded"]
+
+
 class VersionSavedEvent(ContractModel):
     """
     A named save made a version: its tag points at its version commit
@@ -117,7 +129,7 @@ class BuildFinishedEvent(ContractModel):
 
 class BuildAttachedEvent(ContractModel):
     """
-    A finished build was attached as the version's kept build, <P>/builds/<V>
+    A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read
     """
 
     model_config = ConfigDict(
@@ -162,7 +174,7 @@ class BuildFailedEvent(ContractModel):
     """
     reason: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]
     """
-    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
+    A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema
     """
 
 
@@ -221,6 +233,7 @@ class ServeEvent(
         | ReleaseComposedEvent
         | FlowStageChangedEvent
         | ResyncEvent
+        | FeedDegradedEvent
     ]
 ):
     root: Annotated[
@@ -232,7 +245,8 @@ class ServeEvent(
         | BuildFailedEvent
         | ReleaseComposedEvent
         | FlowStageChangedEvent
-        | ResyncEvent,
+        | ResyncEvent
+        | FeedDegradedEvent,
         Field(
             discriminator="type",
             examples=[
@@ -259,6 +273,7 @@ class ServeEvent(
                 {"type": "release.composed", "version": "0.2.0", "tag": "release/v0.2.0"},
                 {"type": "flow.stage_changed", "from": "concept", "to": "develop"},
                 {"type": "resync"},
+                {"type": "feed.degraded"},
             ],
             title="ServeEvent",
         ),

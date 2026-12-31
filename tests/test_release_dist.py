@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 import release_gate.dist as release_gate_dist
 from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
-from benchhand_core.freecad.workspace import INSTALLED_PROVIDERS, uv_lock_with_wheelhouse_wheels
+from benchhand_core.freecad.workspace import INSTALLED_PROVIDERS, uv_lock_with_release_wheels
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 from contracts_gen.breaking import last_release_tag
 from release_gate.cli import main as release_gate
@@ -482,7 +482,7 @@ def test_the_stamped_artifacts_carry_one_freecad_version_and_the_lock_pins_the_b
 def test_the_stamped_release_builds_each_own_provider_and_its_lock_pins_the_built_wheels(
     tmp_path: Path,
 ) -> None:
-    """The release's own steps on a copy of the checkout, as release-candidate.yml runs them: stamp, ``uv build`` of
+    """The release's own steps on a copy of the checkout, as release.yml's build job runs them: stamp, ``uv build`` of
     benchhand-core and the two packages the providers need, and of each folder of ``OWN_PROVIDERS`` by path. The dist
     check takes each provider's distribution at its own version, and the built benchhand-core wheel's lock of each
     pins each built wheel by its sha256."""
@@ -633,6 +633,64 @@ def test_an_unpinned_workspace_dependency_fails(dist: Path) -> None:
     _wheel(dist, "benchhand", "0.3.0rc1", ["benchhand-core", "pyyaml>=6.0"])
     assert check_dist(dist, "0.3.0rc1", PACKAGES) == [
         "benchhand-0.3.0rc1-py3-none-any.whl: 'benchhand-core' is not pinned to ==0.3.0rc1"
+    ]
+
+
+CELCHECK_PIN = "benchhand-celcheck=={}; (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64')"
+
+
+def _with_celcheck(dist: Path, pin: str) -> dict[str, str]:
+    """`dist` with benchhand requiring benchhand-celcheck as `pin` says, and the tool's wheel and sdist at 0.1.0."""
+    _wheel(dist, "benchhand", "0.3.0rc1", ["benchhand-core==0.3.0rc1", "pyyaml>=6.0", pin])
+    _wheel(dist, "benchhand-celcheck", "0.1.0", [])
+    _sdist(dist, "benchhand-celcheck", "0.1.0")
+    return {"benchhand-celcheck": "0.1.0"}
+
+
+def test_a_celcheck_pin_at_the_tools_own_version_with_its_marker_passes(dist: Path) -> None:
+    own = _with_celcheck(dist, CELCHECK_PIN.format("0.1.0"))
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == []
+
+
+@pytest.mark.parametrize(
+    "pin", ["benchhand-celcheck", "benchhand-celcheck>=0.1.0", "benchhand-celcheck==0.0.9"]
+)
+def test_a_celcheck_pin_that_isnt_the_tools_own_version_fails(dist: Path, pin: str) -> None:
+    requirement = f"{pin}; sys_platform == 'linux'"
+    own = _with_celcheck(dist, requirement)
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.1.0"
+    ]
+
+
+def test_a_direct_reference_to_celcheck_isnt_the_pin(dist: Path) -> None:
+    """``name @ url`` names the project too: a split at the specifier characters alone read it as another project."""
+    requirement = "benchhand-celcheck@ https://example.invalid/tool.whl"
+    own = _with_celcheck(dist, requirement)
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, own) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.1.0"
+    ]
+
+
+def test_a_marker_on_a_workspace_pin_fails(dist: Path) -> None:
+    """Only the tool of its own, whose wheel ships on some platforms, may be conditional: benchhand-core is needed
+    everywhere."""
+    requirement = "benchhand-core==0.3.0rc1; sys_platform == 'linux'"
+    _wheel(dist, "benchhand", "0.3.0rc1", [requirement, "pyyaml>=6.0"])
+    assert check_dist(dist, "0.3.0rc1", PACKAGES, {}) == [
+        f"benchhand-0.3.0rc1-py3-none-any.whl: {requirement!r} is not pinned to ==0.3.0rc1"
+    ]
+
+
+def test_stamping_leaves_the_celcheck_pin_at_the_tools_own_version() -> None:
+    text = PYPROJECT.replace(
+        '  "benchhand-core",\n', f'  "benchhand-core",\n  "{CELCHECK_PIN.format("0.1.0")}",\n'
+    )
+    stamped = stamp_text(text, "0.3.0rc1", PACKAGES)
+    assert tomllib.loads(stamped)["project"]["dependencies"] == [
+        "benchhand-core==0.3.0rc1",
+        CELCHECK_PIN.format("0.1.0"),
+        "pyyaml>=6.0",
     ]
 
 
@@ -843,7 +901,7 @@ def test_the_kernel_dist_check_names_a_placeholder_pin_wrapped_onto_a_continuati
     ]
     builder = EnvironmentBuilder("/nonexistent/uv", tmp_path / "cache")
     with pytest.raises(EnvironmentBuildFailure, match="on a line of its own"):
-        uv_lock_with_wheelhouse_wheels(
+        uv_lock_with_release_wheels(
             builder,
             lock,
             hashlib.sha256(lock.encode()).hexdigest(),

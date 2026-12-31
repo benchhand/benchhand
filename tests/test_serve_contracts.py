@@ -42,6 +42,8 @@ ROUTES = {
     "serve/bom": "GET /api/bom",
     "serve/files": "GET /api/files/<V>",
     "serve/diff": "GET /api/diff/<A>-<B>",
+    "serve/explorations": "GET /api/explorations",
+    "serve/exploration": "GET /api/explorations/<EX>",
     "serve/events": "GET /api/events (text/event-stream)",
     "serve/error": "any /api/ route, status 400, 404, 405, 500 or 503",
 }
@@ -55,6 +57,7 @@ EVENT_TYPES = [
     "release.composed",
     "flow.stage_changed",
     "resync",
+    "feed.degraded",
 ]
 
 
@@ -85,9 +88,11 @@ def test_every_route_body_has_a_contract_that_names_its_route() -> None:
 
 
 def test_the_generated_docs_index_lists_each_route() -> None:
-    index = render_index(list(_serve_contracts().values()))
+    contracts = _serve_contracts()
+    index = render_index(list(contracts.values()))
     for stem, route in ROUTES.items():
-        assert f"]({stem}.md): `contracts/{stem}.tsp`, version `0.1.0`, route `{route}`" in index
+        version = contracts[stem].schema["x-version"]
+        assert f"]({stem}.md): `contracts/{stem}.tsp`, version `{version}`, route `{route}`" in index
 
 
 def test_the_examples_validate_in_python_and_in_ajv_and_the_fixtures_are_refused_by_both() -> None:

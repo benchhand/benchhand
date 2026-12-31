@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/version.verify.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.0"
+    "version": "0.9.3"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
-    "version": "0.2.0"
+    "version": "0.3.1"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -178,7 +178,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "2.0.0",
+      "x-version": "2.0.1",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -319,12 +319,13 @@
       },
       "examples": [
         {
-          "code": "record.version_unsupported",
+          "code": "record.schema",
           "severity": "error",
-          "path": "design/product.yaml",
-          "pointer": "/record_version",
-          "message": "record_version 2 is not supported; this release reads record_version 3",
-          "action": "Use the benchhand release that wrote this record; nothing was changed."
+          "path": "parts/LMP-0004/part.toml",
+          "pointer": "/supply",
+          "line": 2,
+          "column": 1,
+          "message": "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)"
         },
         {
           "code": "bom.unknown_part",
@@ -409,7 +410,7 @@
       }
     },
     "common.finding.FindingCode": {
-      "description": "A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported",
+      "description": "A finding's stable code, which names its rule: lowercase words joined by dots, such as record.schema",
       "type": "string",
       "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$"
     },
@@ -1145,6 +1146,16 @@
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
+    "store.manifest.CommitId": {
+      "description": "A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+    },
+    "store.manifest.ManifestSemver": {
+      "description": "A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+    },
     "tool.descriptor.ToolName": {
       "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",
       "type": "string",
@@ -1154,7 +1165,7 @@
       "title": "benchhand provenance stamp, provisional",
       "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached",
       "x-status": "provisional",
-      "x-version": "0.4.0",
+      "x-version": "0.4.1",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1224,27 +1235,50 @@
       ],
       "examples": [
         {
-          "tool": "version.seal",
+          "tool": "record.read",
           "benchhand_version": "0.3.0",
           "contracts": {
             "input": {
-              "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-              "version": "0.1.0"
+              "id": "https://benchhand.dev/contracts/record/read.schema.json",
+              "version": "0.5.1"
             },
             "payload": {
-              "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-              "version": "0.1.0"
+              "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+              "version": "0.5.1"
             }
           },
-          "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+          "arguments_sha256": "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
           "inputs": [
             {
-              "path": "design/parts/LMP-0001/part.yaml",
-              "sha256": "9b1e4c7a2d5f8036b9e2a4c7d1f5b8e3a6c9d2f4b7e1a5c8d3f6b9e2a4c7d1f5"
+              "path": "parts/LMP-0001/part.toml",
+              "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36"
+            }
+          ],
+          "providers": [],
+          "cached": false
+        },
+        {
+          "tool": "model.build",
+          "benchhand_version": "0.3.0",
+          "contracts": {
+            "input": {
+              "id": "https://benchhand.dev/contracts/model/build.schema.json",
+              "version": "0.4.0"
+            },
+            "payload": {
+              "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+              "version": "0.4.0"
+            }
+          },
+          "arguments_sha256": "3b208d911ab59b2d8b3d6191d94df66b5bfb49ef2d3ac30523d6f14e7fb683cf",
+          "inputs": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "f9522ff5df039d19cd60885a88a659d1c5e614c363f1716714b6e2444087bd03"
             },
             {
-              "path": "design/product.yaml",
-              "sha256": "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6"
+              "path": "parts/LMP-0001/part.toml",
+              "sha256": "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36"
             },
             {
               "root": "user-config",
@@ -1380,24 +1414,51 @@
       }
     },
     "version.verify.VersionVerifyPayload": {
-      "description": "What version.verify found: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, such as a version.label_collision or the version.seal_incomplete of a version whose label claim is missing, are tool rules, not schema rules",
+      "description": "What version.verify found. On the old layout: each bundle it verified, with its verdict, and every finding. That bundles come by version, the version's own bundle first and then its check bundles in path order, that a bundle's verdict follows from its findings, and that the findings hold those of every bundle and those of no bundle, are tool rules, not schema rules (the old layout's version.label_collision and version.seal_incomplete are historical: no tool emits them since M5.7 slice f3). On a v8 project: the version, its commit, each check that applies with its verdict, the release's zip when a release tag names the version, the zips of exports/ that no release tag names, and every finding. That a payload holds the old layout's bundles or the v8 keys version, version_commit, checks and untagged, never both, is a tool rule",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "bundles",
         "findings"
       ],
       "properties": {
         "bundles": {
-          "description": "Each bundle verified, at least the version's own",
+          "description": "The old layout: each bundle verified, at least the version's own",
           "type": "array",
           "minItems": 1,
           "items": {
             "$ref": "#/$defs/version.verify.verified_bundle"
           }
         },
+        "version": {
+          "description": "A v8 project: the version verified",
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        },
+        "version_commit": {
+          "description": "A v8 project: the commit its version tag names",
+          "$ref": "#/$defs/store.manifest.CommitId"
+        },
+        "checks": {
+          "description": "A v8 project: each check that applies, in this order: manifest and machines always, build and reuse when the version has a kept build ref, release_tag, zip and entries when a release tag names it, and recompose when the call asked for it and a release tag names it. That a check's verdict follows from its findings is a tool rule",
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/version.verify.verify_check"
+          }
+        },
+        "zip": {
+          "description": "A v8 project: the release's zip, when a release tag names the version",
+          "$ref": "#/$defs/version.verify.verify_zip"
+        },
+        "untagged": {
+          "description": "A v8 project: each regular file of exports/ named as this project's zips are, <project>-<tag>-<sha8>.zip, that no release tag names, such as a zip an older approval composed (design-v8.7 §5 Release), in name order",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/version.verify.zip_name"
+          }
+        },
         "findings": {
-          "description": "Every finding, in spec 008's order; empty when every bundle passes",
+          "description": "Every finding, in spec 008's order; empty when every bundle or check passes",
           "type": "array",
           "items": {
             "$ref": "#/$defs/common.finding"
@@ -1405,6 +1466,63 @@
         }
       },
       "examples": [
+        {
+          "version": "0.1.0",
+          "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+          "checks": [
+            {
+              "check": "manifest",
+              "verdict": "pass"
+            },
+            {
+              "check": "machines",
+              "verdict": "pass"
+            },
+            {
+              "check": "build",
+              "verdict": "pass"
+            },
+            {
+              "check": "reuse",
+              "verdict": "pass"
+            },
+            {
+              "check": "release_tag",
+              "verdict": "pass"
+            },
+            {
+              "check": "zip",
+              "verdict": "pass"
+            },
+            {
+              "check": "entries",
+              "verdict": "pass"
+            },
+            {
+              "check": "recompose",
+              "verdict": "warn"
+            }
+          ],
+          "zip": {
+            "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+            "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+            "present": true,
+            "recomposed": "encoder_differs"
+          },
+          "untagged": [
+            "lamp-fdm-v0.1.0-0b7c41aa.zip"
+          ],
+          "findings": [
+            {
+              "code": "zip.encoder_differs",
+              "severity": "warning",
+              "subject": "0.1.0",
+              "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+              "message": "The zip composed again holds every entry its manifest lists, and its deflate bytes differ from the issued zip's.",
+              "action": "Nothing to fix: the issued zip and its entries are verified; another zlib gave other deflate bytes."
+            }
+          ]
+        },
         {
           "bundles": [
             {
@@ -1419,39 +1537,59 @@
           "findings": []
         },
         {
-          "bundles": [
+          "version": "0.1.0",
+          "version_commit": "1e31bd6c0e3f5a1b2c4d6e8f0a1b3c5d7e9f1a2b",
+          "checks": [
             {
-              "path": ".benchhand/sealed/versions/v4",
+              "check": "manifest",
+              "verdict": "pass"
+            },
+            {
+              "check": "machines",
+              "verdict": "pass"
+            },
+            {
+              "check": "build",
+              "verdict": "pass"
+            },
+            {
+              "check": "reuse",
+              "verdict": "pass"
+            },
+            {
+              "check": "release_tag",
+              "verdict": "pass"
+            },
+            {
+              "check": "zip",
               "verdict": "fail"
             },
             {
-              "path": ".benchhand/sealed/versions/v5",
+              "check": "entries",
               "verdict": "not_assessed"
             }
           ],
+          "zip": {
+            "name": "lamp-fdm-v0.1.0-54d17ce0.zip",
+            "sha256": "54d17ce0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c",
+            "present": true
+          },
+          "untagged": [],
           "findings": [
             {
-              "code": "version.file_changed",
+              "code": "zip.changed",
               "severity": "error",
-              "subject": ".benchhand/sealed/versions/v4",
-              "path": ".benchhand/sealed/versions/v4/build/metrics.json",
-              "message": "build/metrics.json changed after it was sealed.",
-              "action": "Restore the bundle from a copy or a Git checkout."
-            },
-            {
-              "code": "version.bytes_absent",
-              "severity": "info",
-              "subject": ".benchhand/sealed/versions/v5",
-              "path": ".benchhand/sealed/versions/v5/build/arm.step",
-              "message": "build/arm.step is a binary this clone doesn't hold, so it wasn't assessed.",
-              "action": "Fetch the binaries, or build the version again."
+              "subject": "0.1.0",
+              "path": "exports/lamp-fdm-v0.1.0-54d17ce0.zip",
+              "message": "The zip in exports/ isn't the bytes of the release tag's zip_sha256.",
+              "action": "Restore the zip from the copy that was issued, or compose the release again."
             }
           ]
         }
       ]
     },
     "version.verify.bundle_verdict": {
-      "description": "A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone (version.bytes_absent), so that binary wasn't assessed; fail, any other finding on the bundle, version.symlink among them when the bundle folder is reached through a link",
+      "description": "A bundle's verdict: pass, every listed file was hashed and matched and nothing unlisted stands in it; not_assessed, its text matched but the storage choice keeps a listed binary's bytes out of the clone, so that binary wasn't assessed; fail, any other finding on the bundle",
       "enum": [
         "pass",
         "not_assessed",
@@ -1476,6 +1614,79 @@
           "$ref": "#/$defs/version.verify.bundle_verdict"
         }
       }
+    },
+    "version.verify.verify_check": {
+      "description": "One check of a v8 version and its verdict: pass; warn, such as zip.encoder_differs; not_assessed, when what it reads isn't in this clone, such as an issued zip that isn't in exports/; or fail, when a finding of error severity is its",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "verdict"
+      ],
+      "properties": {
+        "check": {
+          "$ref": "#/$defs/version.verify.verify_check_id"
+        },
+        "verdict": {
+          "$ref": "#/$defs/version.verify.verify_verdict"
+        }
+      }
+    },
+    "version.verify.verify_check_id": {
+      "description": "What a v8 check verifies. manifest: the version tree's source, inputs and entity documents against its manifest. machines: each machine snapshot against the sha256 its manifest records. build: the kept build's identity and each output against its receipt. reuse: each receipt part row's key recomputed from the version tree and the row's key document. release_tag: the release tag targets the kept build and holds an approval of this version and build. zip: the issued zip in exports/ against the tag's zip_sha256, and its manifest.json against the approval. entries: each payload entry, in the kept build and the version tree and in the issued zip, against the manifest. recompose: the zip composed again against the issued one",
+      "enum": [
+        "manifest",
+        "machines",
+        "build",
+        "reuse",
+        "release_tag",
+        "zip",
+        "entries",
+        "recompose"
+      ]
+    },
+    "version.verify.verify_verdict": {
+      "description": "A v8 check's verdict",
+      "enum": [
+        "pass",
+        "warn",
+        "not_assessed",
+        "fail"
+      ]
+    },
+    "version.verify.verify_zip": {
+      "description": "The release's zip as its release tag names it: its name in exports/, its sha256, whether this clone's exports/ holds a regular file of that name, and, when the call asked to recompose, the outcome: equal, the same bytes, or encoder_differs, every entry equal and only the deflate bytes differ (a warning). A recomposition that can't run, or whose entries differ, has no recomposed, and its check says why",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sha256",
+        "present"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/version.verify.zip_name"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "recomposed": {
+          "enum": [
+            "equal",
+            "encoder_differs"
+          ]
+        }
+      }
+    },
+    "version.verify.zip_name": {
+      "description": "A file name of exports/: one path segment ending in .zip, with no slash, backslash or NUL",
+      "type": "string",
+      "maxLength": 255,
+      "pattern": "^[^/\\\\\\u0000]+\\.zip$"
     }
   }
 }

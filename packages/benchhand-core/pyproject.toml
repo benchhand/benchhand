@@ -62,8 +62,6 @@ DEP003 = [
 # in a copy with mutmut 3.10.0 and with `CI=true`, as the caller's runner has it:
 #   test_codes, test_findings_catalogue  parse every source file of the package: the rewritten copy is ten times
 #                                        larger and their scan outlasts the test timeout
-#   storage/test_layout                  calls every method of ProjectLayout, mutant variants included
-#   storage/test_publication             its fault injection reads the unmutated call order
 #   viewer/test_viewer                   needs Chrome and `pnpm install` in ui/, which the caller's `setup` does not
 #                                        run; under CI the module fails instead of skipping
 #   api/provider_discovery/, env/test_doctor, freecad/test_freecad_workspace, middleware/test_build and test_ports
@@ -74,8 +72,6 @@ pytest_add_cli_args_test_selection = [
   "tests",
   "--ignore=tests/test_codes.py",
   "--ignore=tests/flow/test_findings_catalogue.py",
-  "--ignore=tests/storage/test_layout.py",
-  "--ignore=tests/storage/test_publication.py",
   "--ignore=tests/api/provider_discovery",
   "--ignore=tests/env/test_doctor.py",
   "--ignore=tests/freecad/test_freecad_workspace.py",

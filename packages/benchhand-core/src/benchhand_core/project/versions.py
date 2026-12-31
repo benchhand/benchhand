@@ -39,7 +39,9 @@ past its cap or that isn't what a save writes is read as damaged, never as the s
 lightweight facts of each tag are kept: each manifest is judged and dropped, and only the baseline of the version a
 save follows is read whole. The entity documents of one version are capped in number and in bytes, and the save
 writes none past either cap (:data:`DOCUMENTS_BYTES_CAP`). A version is parsed by the suggester's parser, which
-checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`.
+checks its length first. The ``<P>/deleted/`` tombstones are read by :mod:`~benchhand_core.project.tombstones`;
+both readers here skip an own tag whose tag object a tombstone holds (:func:`tombstoned`), so a deleted version is
+hidden even when a fetch brings its tag object back, and a tag of the same name with another object stays visible.
 The ``<P>/retired/`` tag objects and the remote tags of the last fetch (M6) aren't written by anything yet; their
 producers must add their reads to the taken-name check before they are enabled."""
 
@@ -47,19 +49,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 import pygit2
 from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
+from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.project.manifest import ENTITIES_DIR, MANIFEST_FILE, PreviousVersion
-from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP
+from benchhand_core.project.refs import TAG_MESSAGE_CAP, TAG_OBJECT_CAP, tombstone_ref
 from benchhand_core.project.suggest import DOCUMENT_CAP_BYTES, Baseline, semver_core
 
 __all__ = [
@@ -72,6 +75,7 @@ __all__ = [
     "ElsewhereTag",
     "ProjectVersions",
     "SavedVersions",
+    "TooManyVersions",
     "VersionTag",
     "baseline_of",
     "documents_past_caps",
@@ -81,12 +85,19 @@ __all__ = [
     "read_manifest",
     "saved_versions",
     "semver_core",
+    "TOMBSTONE_CAP",
+    "tombstone_at",
+    "tombstone_key_matches",
+    "tombstoned",
     "tree_prefix",
 ]
 
 TAGS = "refs/tags/"
 _MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
 _TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
+_TOMBSTONE_SCHEMA = "https://benchhand.dev/contracts/store/tombstone.schema.json"
+TOMBSTONE_CAP = 64 * 1024
+"""Bytes of a tombstone read: it holds a few short fields."""
 MANIFEST_CAP = 16 * 1024 * 1024
 """Bytes of a manifest read, and written: it lists every source file's sha256."""
 DOCUMENTS_CAP = 100_000
@@ -112,14 +123,22 @@ def documents_past_caps(documents: Mapping[str, bytes]) -> tuple[str, int, int, 
     return None
 
 
-def object_header(repo: pygit2.Repository, oid: object) -> tuple[pygit2.enums.ObjectType | None, int]:
+def object_header(
+    repo: pygit2.Repository, oid: object, *, strict: bool = False
+) -> tuple[pygit2.enums.ObjectType | None, int]:
     """The type and size of the object ``oid``, read from its header without its bytes; ``(None, 0)`` when the
-    repository doesn't hold it."""
+    repository doesn't hold it, or when libgit2 can't read its header. A ``strict`` read raises that
+    :class:`pygit2.GitError` instead, for a recheck that must tell an object it couldn't read from one that isn't
+    there."""
     if not isinstance(oid, pygit2.Oid):
         return None, 0
     try:
         kind, size = repo.odb.read_header(oid)
-    except (KeyError, pygit2.GitError):
+    except KeyError:
+        return None, 0
+    except pygit2.GitError:
+        if strict:
+            raise
         return None, 0
     return kind, size
 
@@ -171,6 +190,8 @@ def project_versions(
     foreign: list[VersionTag] = []
     for name in _tag_names(repo, prefix):
         tag = _read_tag(repo, name, prefix, project_id, project_path)
+        if tag.owned and tombstoned(repo, project_id, tag.target):
+            continue
         (own if tag.owned or tag.damaged else foreign).append(tag)
     return ProjectVersions(tuple(own), tuple(foreign))
 
@@ -183,7 +204,9 @@ class ElsewhereTag:
     is a version saved from a folder no record names, whose line a save can't follow. Any other is ``damaged``:
     the folder its message records holds no manifest (``missing`` too) or one that isn't this project's version, and
     ``other`` is the project that manifest names when that is another one. A damaged tag is no evidence that a save
-    of its ``op_id`` published anything: a save never writes one."""
+    of its ``op_id`` published anything: a save never writes one. ``commit`` is the commit it peels to, if any. One
+    that is ``misnamed`` holds a manifest of this project whose version its name doesn't end in, and is listed in
+    :attr:`SavedVersions.misnamed`."""
 
     name: str
     target: pygit2.Oid
@@ -192,15 +215,19 @@ class ElsewhereTag:
     other: str | None = None
     damaged: bool = False
     missing: bool = False
+    commit: pygit2.Oid | None = None
+    misnamed: bool = False
 
 
 @dataclass(frozen=True)
 class SavedVersions:
-    """The tags this project's saves wrote, under any prefix, the prefixes they hold, and the tags of this project
-    saved from another folder."""
+    """The tags this project's saves wrote, under any prefix, the prefixes they hold, the tags of this project
+    saved from another folder, and ``misnamed``: each tag whose message names this project and whose commit holds a
+    manifest of it whose version the tag's name doesn't end in, such as another name of one of its versions."""
 
     tags: tuple[VersionTag, ...]
     elsewhere: tuple[ElsewhereTag, ...] = ()
+    misnamed: tuple[ElsewhereTag, ...] = ()
 
     def with_op_id(self, op_id: str) -> VersionTag | None:
         """This project's version whose tag carries ``op_id``."""
@@ -212,50 +239,89 @@ class SavedVersions:
         return frozenset(tag.name[: len(tag.name) - len(tag.version)] for tag in self.tags)
 
 
-def saved_versions(repo: pygit2.Repository, project_id: str, project_path: str) -> SavedVersions:
+def saved_versions(
+    repo: pygit2.Repository,
+    project_id: str,
+    project_path: str,
+    refs: Iterable[str] | None = None,
+    most: int | None = None,
+) -> SavedVersions:
     """Every tag of the repository that a save of the project ``project_id`` wrote: an annotated tag whose message
     names the project, peeling to a commit that holds the project's manifest of the version the tag's name ends in,
     in the folder the message records (:func:`_folder`). The prefix doesn't matter, so neither does an edit of it,
     and the folder doesn't either, so neither does a rename of it. A tag whose message names the project and whose
     commit holds no manifest of the project, of that folder, there is an :class:`ElsewhereTag`; one that holds it
-    under another name, such as ``git tag stable v0.1.0`` makes, is neither. Each manifest is read, judged and
-    dropped in turn."""
+    under a name that doesn't end in its version, such as ``git tag stable v0.1.0`` makes, is neither, and is listed
+    in ``misnamed``. Each manifest is read, judged and dropped in turn.
+
+    ``refs``, the names of refs a caller already read, limits the read to those under ``refs/tags/``: no second walk
+    of the repository. ``most`` limits the tags whose message names the project: :class:`TooManyVersions` before the
+    first manifest is read when there are more."""
+    named = [
+        (name.removeprefix(TAGS), target, message)
+        for name, target in _tag_targets(repo, refs)
+        if "/" not in name.removeprefix(TAGS)
+        and (message := _tag_message(repo, target)) is not None
+        and message.project_id == project_id
+        and not tombstoned(repo, project_id, target)
+    ]
+    if most is not None and len(named) > most:
+        raise TooManyVersions(f"more than {most} tags of the project {project_id}")
     found: list[VersionTag] = []
     elsewhere: list[ElsewhereTag] = []
-    for ref in repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS):
-        name = ref.name.removeprefix(TAGS)
-        target = ref.resolve().target
-        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
-        message = None if "/" in name else _tag_message(repo, target)
-        if message is None or message.project_id != project_id:
-            continue
+    misnamed: list[ElsewhereTag] = []
+    for name, target, message in named:
         tag = _saved_tag(repo, name, target, message, project_path)
         if isinstance(tag, VersionTag):
             found.append(tag)
-        elif tag is not None:
-            elsewhere.append(tag)
-    return SavedVersions(tuple(found), tuple(elsewhere))
+        else:
+            (misnamed if tag.misnamed else elsewhere).append(tag)
+    return SavedVersions(tuple(found), tuple(elsewhere), tuple(misnamed))
+
+
+class TooManyVersions(ValueError):
+    """The repository holds more tags of the project than the caller reads."""
+
+
+def _tag_targets(repo: pygit2.Repository, refs: Iterable[str] | None) -> Iterator[tuple[str, pygit2.Oid]]:
+    """The full name and the object of each tag ref: of the whole repository, or of those of ``refs`` that are tags
+    and still there."""
+    if refs is None:
+        found = list(repo.references.iterator(pygit2.enums.ReferenceFilter.TAGS))
+    else:
+        found = [
+            ref for name in refs if name.startswith(TAGS) and (ref := repo.references.get(name)) is not None
+        ]
+    for ref in found:
+        target = ref.resolve().target
+        assert isinstance(target, pygit2.Oid)  # a resolved ref names an object
+        yield ref.name, target
 
 
 def _saved_tag(
     repo: pygit2.Repository, name: str, target: pygit2.Oid, message: VersionTagMessage, project_path: str
-) -> VersionTag | ElsewhereTag | None:
+) -> VersionTag | ElsewhereTag:
     """The tag ``name``, whose message names its project, judged by the manifest in the folder it records: a version
-    that project's save wrote, an :class:`ElsewhereTag`, or None for another name of one of its versions."""
+    that project's save wrote, or an :class:`ElsewhereTag`, ``misnamed`` for a name that doesn't end in the version
+    of a manifest of this project, such as another name of one of its versions."""
     commit = _peeled(repo, target)
     folder = _folder(message, project_path)
     document = None if commit is None else _manifest_document(repo, commit, folder)
     if document is _MISSING:
         # a folder the message records holds the manifest of every version a save wrote there
         recorded = message.project_path is not None
-        return ElsewhereTag(name, target, message.op_id, folder, damaged=recorded, missing=True)
+        return ElsewhereTag(
+            name, target, message.op_id, folder, damaged=recorded, missing=True, commit=commit
+        )
     manifest = _valid_manifest(document)
     if manifest is not None and manifest.project_id != message.project_id:
-        return ElsewhereTag(name, target, message.op_id, folder, manifest.project_id, damaged=True)
+        return ElsewhereTag(
+            name, target, message.op_id, folder, manifest.project_id, damaged=True, commit=commit
+        )
     if manifest is None or manifest.project != folder:
-        return ElsewhereTag(name, target, message.op_id, folder, damaged=True)
+        return ElsewhereTag(name, target, message.op_id, folder, damaged=True, commit=commit)
     if not name.endswith(manifest.version):
-        return None
+        return ElsewhereTag(name, target, message.op_id, folder, misnamed=True, commit=commit)
     return VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder)
 
 
@@ -271,6 +337,44 @@ def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str 
             if name != tag and name not in own:
                 return name
     return None
+
+
+def tombstoned(repo: pygit2.Repository, project_id: str, target: pygit2.Oid) -> bool:
+    """Whether a tombstone of the project ``project_id`` holds the tag object ``target``: a deleted version, which
+    every reader hides, even when a fetch brought the same object back (design-v8.7 §5 Delete). Only a tombstone that
+    :func:`tombstone_at` reads counts, so a ref under ``target``'s key that names another object's tombstone, or no
+    tombstone, hides nothing; the open reports it."""
+    return tombstone_at(repo, project_id, target) is not None
+
+
+def tombstone_at(repo: pygit2.Repository, project_id: str, tag_object: pygit2.Oid) -> TombstoneRecord | None:
+    """The tombstone that the ref ``<P>/deleted/<tag_object>`` of the project ``project_id`` names: a blob of at most
+    :data:`TOMBSTONE_CAP` bytes that passes ``store/tombstone`` and whose ``tag_object`` is ``tag_object``. None when
+    the ref is gone, or names anything else, such as another version's tombstone copied under this key."""
+    name = tombstone_ref(project_id, tag_object)
+    reference = repo.references.get(name)
+    try:
+        target = None if reference is None else reference.resolve().target
+    except (KeyError, pygit2.GitError):
+        return None
+    kind, size = object_header(repo, target)
+    if kind != pygit2.enums.ObjectType.BLOB or size > TOMBSTONE_CAP or not isinstance(target, pygit2.Oid):
+        return None
+    try:
+        document = json.loads(repo[target].peel(pygit2.Blob).data)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(document, dict) or violations(_TOMBSTONE_SCHEMA, document):
+        return None
+    record = TombstoneRecord.model_validate(document)
+    return record if tombstone_key_matches(project_id, name, record) else None
+
+
+def tombstone_key_matches(project_id: str, name: str, record: TombstoneRecord) -> bool:
+    """Whether ``record`` is the tombstone of the tag object that its ref ``name`` is keyed by: ``name`` is exactly
+    ``<P>/deleted/<record.tag_object>`` of the project ``project_id``, the one ref every reader consults for that
+    object, never another ref below ``<P>/deleted/`` whose last segment is the same."""
+    return name == tombstone_ref(project_id, record.tag_object)
 
 
 def _tag_names(repo: pygit2.Repository, prefix: str) -> Iterator[str]:

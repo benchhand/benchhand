@@ -50,11 +50,11 @@ fork origin field. Both are contract additions, specified with part sourcing.
 
 ## Supplier STEP files
 
-**Warning: don't commit a supplier's STEP file to a public repository unless the supplier's terms allow redistribution.** Many supplier sites forbid it, and many state no terms at all. A file in `design/` is in git, so committing it republishes it. A restricted vendor file stays out of a public repository.
+**Warning: don't commit a supplier's STEP file to a public repository unless the supplier's terms allow redistribution.** Many supplier sites forbid it, and many state no terms at all. A file of the project folder is in git, so committing it republishes it. A restricted vendor file stays out of a public repository.
 
-**Ignoring the file is not enough.** A seal copies all of `design/` into `.benchhand/sealed/versions/<V>/record/` whatever `.gitignore` says (`storage/seal.py`), and the managed ignores make that copy eligible for commit. So a `*.step` line in `.gitignore` followed by a seal and a commit still publishes the file. For a restricted or unverified file:
+**Ignoring the file is not enough.** A save captures every path the project names, a part's STEP file included, whatever `.gitignore` says, and warns with `save.source_ignored` (`project/capture.py`). The version commit then holds the file. So a `*.step` line in `.gitignore` followed by a save still publishes the file. For a restricted or unverified file:
 
-- keep its bytes outside `design/` and out of commits;
+- keep its bytes outside the project folder and out of commits;
 - record its URL, access date and sha256 without an `artifact` (`contracts/record/part.tsp`, `bought_step`);
 - don't publish a snapshot that already contains the file.
 

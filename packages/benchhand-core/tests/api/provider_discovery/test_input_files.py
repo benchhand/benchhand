@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,7 @@ from middleware.conftest import encoded, no_argument_schemas, tool_descriptor
 
 from .support import (
     ENTRY,
+    UV,
     WAIT_SECONDS,
     AbsentFreeCAD,
     codes,
@@ -234,6 +236,31 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
 
 
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_manifest_replaced_by_a_fifo_after_discovery_is_refused_and_never_opened(
+    tmp_path: Path, site: Path
+) -> None:
+    """PR #1549 review, P1: the input check opened the manifest before any cap applied, so a FIFO put at its path,
+    which discovery's target comparison still matches, held the MCP call forever. It reads a regular file only."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    manifest = tmp_path / "user" / "beta" / "benchhand-provider.toml"
+    manifest.unlink()
+    os.mkfifo(manifest)
+    outcome: list[ProviderFailure | None] = []
+    checker = threading.Thread(target=lambda: outcome.append(host.check_inputs()), daemon=True)
+    checker.start()
+    checker.join(5)
+    blocked = checker.is_alive()
+    if blocked:  # a check that opens the FIFO waits here: release it so the test ends
+        os.close(os.open(manifest, os.O_RDWR))
+        checker.join(5)
+    assert not blocked, "the input check blocked on the FIFO"
+    assert outcome
+    assert outcome[0] is not None
+    assert outcome[0].code == "infra.provider.manifest_changed"
+
+
 WRITTEN_ID = "01J9Z3K4M5N6P7Q8R9S0T1V2W3"
 
 
@@ -290,6 +317,58 @@ def test_a_write_whose_bytes_resolve_with_an_out_of_range_limit_is_not_adopted(
     project = tmp_path / "project" / "benchhand.toml"
     start = sha_of(project)
     project.write_text(project.read_text() + "\n[freecad]\naddon_fetch_timeout_s = 0\n")
+
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
+
+    assert adopted is False
+    refused = host.check_inputs()
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_lock_edited_after_an_adopted_write_is_refused_as_a_failed_environment_not_as_changed_settings(
+    tmp_path: Path, site: Path
+) -> None:
+    """PR #1611 review r1 (P2): a lock isn't a settings file, so the host taking the project's ``benchhand.toml``
+    write leaves the lock's check as it was. A lock edited after the take holds bytes other than its manifest's
+    sha256, so the provider's environment isn't built from it: ``infra.provider.environment_failed``, while the
+    settings check passes."""
+    user = install_synthetic_providers(tmp_path, site)
+    lock = tmp_path / "user" / "beta" / "locks" / "requirements.txt"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("synthpkg==1.0 --hash=sha256:" + "a" * 64 + "\n")
+    locked = f'{UV}\nlock = {{ path = "locks/requirements.txt", sha256 = "{sha_of(lock)}" }}'
+    write_manifest(tmp_path / "user" / "beta", "beta", environment=locked)
+    (tmp_path / "project" / "benchhand.toml").write_text(selecting("alpha", "beta", "gamma"))
+    host = host_of(tmp_path, site, user, input_roots=roots_of(tmp_path, site))
+    host.discover()
+    project = tmp_path / "project" / "benchhand.toml"
+    start = sha_of(project)
+    project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + project.read_text())
+    adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
+    before = host.check_locks(["beta"])
+    lock.write_text(lock.read_text() + "# edited\n")
+
+    refused = host.check_locks(["beta"])
+
+    assert adopted is True
+    assert before is None
+    assert host.check_inputs() is None
+    assert refused is not None and refused.code == "infra.provider.environment_failed"
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_settings_edit_before_the_write_is_not_adopted_and_stays_refused_until_a_restart(
+    tmp_path: Path, site: Path
+) -> None:
+    """PR #1611 review r1 (P2): an editor changes ``benchhand.toml`` after the host read it and before the move reads
+    it, with a note that changes no setting. The move starts from bytes the host never held, so its write isn't the
+    one change and the host takes nothing."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    project = tmp_path / "project" / "benchhand.toml"
+    project.write_text(project.read_text() + "\n# a note an editor added\n")
+    start = sha_of(project)
+    project.write_text(f'[project]\nid = "{WRITTEN_ID}"\n\n' + project.read_text())
 
     adopted = host.adopt_settings(load(tmp_path), start=start, installed=sha_of(project))
 

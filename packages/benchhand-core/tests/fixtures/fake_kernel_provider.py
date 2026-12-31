@@ -11,13 +11,16 @@ and a model with its build item) whose model metadata, says ``<format> of <pn>``
 ``api.kernel_support.mesh_bytes`` builds the same files apart from it, so a test compares the published bytes. A
 ``mass_props`` of a tool works until the host cancels it. A build job's process plugins (M3.7e) get a whole answer:
 an ``inspect``, ``wall_thickness`` or ``mass_props`` whose ``outDir`` is in the job's ``process/`` folder measures each
-part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
+part it names at ``MEASURED_BOX``, with a sampled wall of ``WALL_MM`` and a mass from the part's density, and so does an ``inspect`` in
+its ``plates/`` folder (M6.6a); an export's ``plates`` each get two files, ``<format> of <name>``, and a readback
+that passes. A ``kernel/build`` of the ``parts`` stage passes each part: it writes
 the part's STEP, whose text is ``STEP of <pn>``, its GLB, features and build record at the request's destinations
 and lists each under its role, except a part whose parameters hold ``fail = true``, which fails with
 ``kernel.model_failed`` (design-v8.7 §5 Build; M3.7). Each build record holds the part's ``parameters`` as they
 arrived, so a test reads their JSON types. An ``assemble`` stage reads each geometry file once and fails with
 ``kernel.geometry_mismatch`` unless its sha256 is the one named, then writes each model's four files, whose text is
-``<output> of <model>``, at the request's destinations and lists each under its role. It reads no other geometry:
+``<output> of <model>``, and a scene GLB of the scene tree it was sent, each occurrence marked
+(``viewer/glb_support.py``), at the request's destinations and lists each under its role. It reads no other geometry:
 what a test checks is that the request reached it as the host built it. The provider's name is its first argument,
 ``kernel-build123d`` when it has none.
 Its second argument, when given, is a way its ``kernel/build`` reply is wrong, for the host's checks of it:
@@ -61,6 +64,9 @@ from benchhand_provider import (
     Provider,
     ProviderOptions,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the host's tests, for viewer.glb_support
+from viewer.glb_support import leaves_of, pack, scene_document  # noqa: E402
 
 KERNEL = {"name": "build123d", "version": "0.13.0"}
 MEASURED_BOX = [0.0, 0.0, 0.0, 10.0, 10.0, 15.0]
@@ -196,7 +202,9 @@ def _part_values(asked: dict[str, Any]) -> list[dict[str, Any]]:
 def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
     operation = params.input["operation"]
-    if operation in {"inspect", "wall_thickness", "mass_props"} and "process" in Path(ctx.out_dir).parts:
+    folders = Path(ctx.out_dir).parts
+    measured = "process" in folders or (operation == "inspect" and "plates" in folders)
+    if operation in {"inspect", "wall_thickness", "mass_props"} and measured:
         output = {"operation": operation, "kernel": KERNEL, "values": {"parts": _part_values(params.input)}}
         return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=[], output=output)
     if operation == "mass_props":  # works until it is cancelled: the host's call budget ends it
@@ -243,8 +251,26 @@ def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
             }
         )
         checks.append({"pn": output["pn"], "format": output["format"], "closed": True, "outward": True})
-    result = {"kernel": KERNEL, "files": files, "checks": checks}
+    result: dict[str, Any] = {"kernel": KERNEL, "files": files, "checks": checks}
+    if params.input.get("plates"):
+        result["plates"] = [_plate(plate, ctx, artifacts) for plate in params.input["plates"]]
     return HookResultBase(coverage=Coverage(status=Status.pass_), artifacts=artifacts, output=result)
+
+
+def _plate(plate: dict[str, Any], ctx: Context, artifacts: list[Any]) -> dict[str, Any]:
+    """A plate's two files, whose text is ``<format> of <name>``, written and listed, and a readback that passes."""
+    files = []
+    for output in plate["outputs"]:
+        data = f"{output['format']} of {plate['name']}".encode()
+        name = Path(output["path"]).relative_to(ctx.out_dir).as_posix()
+        artifacts.append(
+            ctx.write_artifact(name, data, f"model/{output['format']}", f"plate-{output['format']}")
+        )
+        digest = hashlib.sha256(data).hexdigest()
+        files.append(
+            {"format": output["format"], "path": output["path"], "sha256": digest, "bytes": len(data)}
+        )
+    return {"name": plate["name"], "files": files, "readback": {"status": "pass", "failures": []}}
 
 
 def topopt_features(pn: str) -> bytes:
@@ -356,14 +382,18 @@ _ASSEMBLE_COVERAGE = {
 }
 
 
-def assembled_text(key: str, model: str) -> bytes:
-    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text, and for the product GLB
-    a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that text, so the build
-    renders its viewer page. With ``assemble-short-bin`` the GLB's binary chunk declares more bytes than it holds,
-    its outer length still the file's own."""
+def assembled_text(key: str, model: str, tree: dict[str, Any]) -> bytes:
+    """The file the ``assemble`` stage writes for the output ``key`` of ``model``: fixed text; for the scene GLB the
+    GLB of the scene tree of ``tree``, each occurrence and joint marked as the kernel marks it, so the build renders its
+    viewer page from it; and for the product GLB a whole GLB 2.0 file of one triangle, read from its binary chunk, whose JSON names that
+    text. With ``assemble-short-bin`` each GLB's binary chunk declares more bytes than it holds, its outer length
+    still the file's own."""
     text = f"{key} of {model}\n"
-    if key != "productGlb":
+    if key not in ("productGlb", "sceneGlb"):
         return text.encode()
+    if key == "sceneGlb":
+        document, blob = scene_document(leaves_of(tree["scene"]), tree.get("joints", ()))
+        return pack(document, blob, declared=len(blob) + 64 if WRONG == "assemble-short-bin" else None)
     blob = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
     document = {
         "asset": {"version": "2.0"},
@@ -402,10 +432,11 @@ def assemble(stage: dict[str, Any], ctx: Context) -> HookResultBase:
                 reason = f"kernel.geometry_mismatch: {part['pn']}'s {kind} isn't the bytes named"
                 return HookResultBase(coverage=Coverage(status=Status.fail, reason=reason), artifacts=[])
     models, artifacts = [], []
+    trees = {tree["model"]: tree for tree in stage["trees"]}
     for outputs in stage["outputs"]:
         files = []
         for key, role, media in _ASSEMBLED:
-            data = assembled_text(key, outputs["model"])
+            data = assembled_text(key, outputs["model"], trees[outputs["model"]])
             written = (
                 b"replaced " + data if key == "productStep" and WRONG == "assemble-stale-sha256" else data
             )

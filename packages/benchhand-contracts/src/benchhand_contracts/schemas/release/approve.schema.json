@@ -4,7 +4,7 @@
   "title": "benchhand release.approve arguments, provisional",
   "description": "Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.1.1",
   "type": "object",
   "additionalProperties": false,
   "required": [

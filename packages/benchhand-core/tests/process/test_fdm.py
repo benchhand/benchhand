@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import violations
 from benchhand_contracts.models.common.quantity_schema import Quantity, Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
@@ -310,6 +311,52 @@ def test_a_calibrated_min_feature_fails_a_0_42_mm_wall_where_the_machine_alone_o
     assert (failed.status.value, failed.basis.value if failed.basis else None) == ("fail", "calibrated")
     warned = one(tmp_path, part_file(), measured(wall=thin(0.42)))["fdm.min_feature"]
     assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
+
+
+CHECK_RESULT = "https://benchhand.dev/contracts/process/check-result.schema.json"
+
+
+def typed(found: CheckResult) -> tuple[Any, Any]:
+    """``found``'s measured value and limit as checks.json writes them, after the published schema accepts it."""
+    document = found.model_dump(mode="json", exclude_none=True)
+    assert violations(CHECK_RESULT, document) == []
+    return document.get("measured"), document.get("limit")
+
+
+@pytest.mark.parametrize(
+    ("wall_mm", "calibrated", "status", "limit_mm"),
+    [
+        (0.3, None, "fail", 0.4),  # under one nozzle
+        (0.42, None, "warn", 0.8),  # under two nozzles
+        (0.42, 0.45, "fail", 0.45),  # under the calibrated min_feature_mm
+        (2.4, None, "unknown", 0.8),  # clears both, and a sample still bounds nothing
+    ],
+)
+def test_fdm_min_feature_types_the_sampled_minimum_and_the_wall_limit_it_was_judged_by(
+    tmp_path: Path, wall_mm: float, calibrated: float | None, status: str, limit_mm: float
+) -> None:
+    """bhn-5p7ka: measured is the sampled minimum, and limit is the one the wall is under, else the last it cleared."""
+    using = machine(calibrated={"min_feature_mm": calibrated}) if calibrated is not None else None
+    found = one(tmp_path, part_file(), measured(wall=thin(wall_mm)), using)["fdm.min_feature"]
+
+    assert found.status.value == status
+    assert typed(found) == (
+        {"quantity": "wall_thickness", "value": wall_mm, "unit": "mm"},
+        {"quantity": "wall_thickness", "comparison": "at_least", "value": limit_mm, "unit": "mm"},
+    )
+
+
+def test_an_indeterminate_wall_or_one_with_no_limit_gives_fdm_min_feature_no_typed_limit(
+    tmp_path: Path,
+) -> None:
+    wall = {"status": "indeterminate", "sampled_min_mm": 0.3, "samples": 500, "coverage": 0.97}
+    indeterminate = one(tmp_path, part_file(), measured(wall=wall))["fdm.min_feature"]
+    assert (indeterminate.status.value, typed(indeterminate)) == ("unknown", (None, None))
+
+    nozzles = machine(nozzle_mm=[0.4, 0.6])  # no hint picks one, and no calibration gives a limit
+    unlimited = one(tmp_path / "nozzles", part_file(), measured(wall=thin(0.3)), nozzles)["fdm.min_feature"]
+    assert (unlimited.status.value, unlimited.reason) == ("unknown", "limit.missing")
+    assert typed(unlimited) == ({"quantity": "wall_thickness", "value": 0.3, "unit": "mm"}, None)
 
 
 def listed(sampled_min_mm: float, *thickness_mm: float) -> dict[str, Any]:
@@ -692,6 +739,16 @@ def test_mass_target_reports_the_nominal_solid_mass_and_says_an_infill_part_is_a
     )
     solid = part_file(infill_pct=100).model_copy(update={"mass_target_g": 60.0})
     assert "upper bound" not in mass_target(PN, solid, 58.2, 10).message
+
+
+def test_mass_target_types_the_band_it_judged_the_mass_by_and_gives_none_without_a_tolerance() -> None:
+    file = part_file(infill_pct=100).model_copy(update={"mass_target_g": 60.0})
+    band = {"quantity": "mass", "comparison": "within", "lower": 54.0, "upper": 66.0, "unit": "g"}
+    for mass_g, status in ((58.2, "pass"), (70.0, "fail")):
+        found = mass_target(PN, file, mass_g, 10)
+        assert (found.status.value, typed(found)[1]) == (status, band)
+    unjudged = mass_target(PN, file, 58.2, None)
+    assert (unjudged.status.value, unjudged.reason, typed(unjudged)[1]) == ("unknown", "limit.missing", None)
 
 
 def test_mass_target_fails_outside_its_tolerance_and_is_unknown_without_a_mass_or_a_tolerance() -> None:

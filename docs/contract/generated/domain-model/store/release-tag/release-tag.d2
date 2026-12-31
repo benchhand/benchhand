@@ -1,0 +1,30 @@
+...@../../classes
+direction: right
+
+"aggregate__store_release_tag": {
+  class: aggregate
+  label: "release-tag"
+  "store_release_tag": {
+    class: document
+    label: "release-tag  «document»"
+    shape: sql_table
+    "format": "const benchhand.release-tag/1" { constraint: "req" }
+    "approval": "approval" { constraint: "req" }
+    "zip": "ReleaseZip" { constraint: "req" }
+  }
+  "store_release_tag__ReleaseZip": {
+    class: owned
+    label: "ReleaseZip  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+"stub__store_approval": {
+  class: stub
+  label: "approval\n(store/approval)"
+  link: "../approval/approval.svg"
+}
+
+"aggregate__store_release_tag"."store_release_tag"."approval" -> "stub__store_approval": "approval [1]" { class: association }
+"aggregate__store_release_tag"."store_release_tag"."zip" -> "aggregate__store_release_tag"."store_release_tag__ReleaseZip": "zip [1]" { class: composition }

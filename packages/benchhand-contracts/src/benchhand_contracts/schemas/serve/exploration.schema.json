@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/serve/exploration.schema.json",
+  "title": "ServeExploration",
+  "description": "Provisional: the body of GET /api/explorations/<EX>, one exploration of a saved version's tree and each of its rounds, by number. An id the version holds no exploration of is serve/error's 404. The object is closed",
+  "x-route": "GET /api/explorations/<EX>",
+  "x-status": "provisional",
+  "x-version": "0.2.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "exploration",
+    "rounds"
+  ],
+  "properties": {
+    "version": {
+      "description": "The saved version whose tree the exploration was read from",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "exploration": {
+      "$ref": "explorations.schema.json#/$defs/ServeExplorationEntry"
+    },
+    "rounds": {
+      "description": "Each round, by number, at most 99",
+      "type": "array",
+      "maxItems": 99,
+      "items": {
+        "$ref": "explorations.schema.json#/$defs/ServeRound"
+      }
+    }
+  },
+  "examples": [
+    {
+      "version": "0.2.0",
+      "exploration": {
+        "id": "EX-001",
+        "path": "explorations/EX-001-harness-anchor",
+        "file": {
+          "id": "EX-001",
+          "title": "Harness anchor",
+          "scale": 5
+        },
+        "rounds": 1,
+        "first_version": "0.1.0"
+      },
+      "rounds": [
+        {
+          "path": "explorations/EX-001-harness-anchor/round-01.toml",
+          "round": {
+            "round": 1,
+            "title": "First ideas",
+            "date": "2026-12-24",
+            "decision": "DR-001",
+            "criteria": [
+              {
+                "id": "stiffness",
+                "label": "Stiffness",
+                "weight": 2
+              }
+            ],
+            "concepts": [
+              {
+                "id": "clamp",
+                "label": "Clamp",
+                "scores": {
+                  "stiffness": 4
+                },
+                "status": "chosen",
+                "reason": "Stiffest"
+              }
+            ]
+          },
+          "decision_status": "proposed",
+          "fate_shown": false,
+          "concepts": [
+            {
+              "id": "clamp",
+              "fate": null,
+              "total": {
+                "percent": 80,
+                "scored": 1,
+                "of": 1
+              },
+              "incomplete": false,
+              "sketch": null
+            }
+          ],
+          "first_version": "0.2.0"
+        }
+      ]
+    }
+  ]
+}

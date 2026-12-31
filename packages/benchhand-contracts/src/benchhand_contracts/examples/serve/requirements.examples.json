@@ -34,6 +34,13 @@
                       "value": 60,
                       "unit": "g"
                     },
+                    "limit": {
+                      "quantity": "mass",
+                      "comparison": "within",
+                      "lower": 54,
+                      "upper": 66,
+                      "unit": "g"
+                    },
                     "message": "60 g, within 10 % of the 60 g target"
                   }
                 }
@@ -128,6 +135,13 @@
                       "value": 60,
                       "unit": "g"
                     },
+                    "limit": {
+                      "quantity": "mass",
+                      "comparison": "within",
+                      "lower": 54,
+                      "upper": 66,
+                      "unit": "g"
+                    },
                     "message": "60 g, within 10 % of the 60 g target"
                   }
                 }
@@ -172,6 +186,13 @@
                     "measured": {
                       "quantity": "mass",
                       "value": 60,
+                      "unit": "g"
+                    },
+                    "limit": {
+                      "quantity": "mass",
+                      "comparison": "within",
+                      "lower": 54,
+                      "upper": 66,
                       "unit": "g"
                     },
                     "message": "60 g, within 10 % of the 60 g target"
@@ -261,6 +282,13 @@
                         "value": 60,
                         "unit": "g"
                       },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
+                        "unit": "g"
+                      },
                       "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
@@ -320,6 +348,13 @@
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
+                        "unit": "g"
+                      },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
                         "unit": "g"
                       },
                       "message": "60 g, within 10 % of the 60 g target"
@@ -382,6 +417,13 @@
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
+                        "unit": "g"
+                      },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
                         "unit": "g"
                       },
                       "message": "60 g, within 10 % of the 60 g target"
@@ -482,6 +524,13 @@
                         "value": 60,
                         "unit": "g"
                       },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
+                        "unit": "g"
+                      },
                       "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
@@ -526,6 +575,13 @@
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
+                        "unit": "g"
+                      },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
                         "unit": "g"
                       },
                       "message": "60 g, within 10 % of the 60 g target"
@@ -623,6 +679,13 @@
                         "value": 60,
                         "unit": "g"
                       },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
+                        "unit": "g"
+                      },
                       "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
@@ -667,6 +730,13 @@
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
+                        "unit": "g"
+                      },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
                         "unit": "g"
                       },
                       "message": "60 g, within 10 % of the 60 g target"
@@ -765,6 +835,13 @@
                         "value": 60,
                         "unit": "g"
                       },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
+                        "unit": "g"
+                      },
                       "message": "60 g, within 10 % of the 60 g target"
                     }
                   }
@@ -809,6 +886,13 @@
                       "measured": {
                         "quantity": "mass",
                         "value": 60,
+                        "unit": "g"
+                      },
+                      "limit": {
+                        "quantity": "mass",
+                        "comparison": "within",
+                        "lower": 54,
+                        "upper": 66,
                         "unit": "g"
                       },
                       "message": "60 g, within 10 % of the 60 g target"

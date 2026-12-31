@@ -18,8 +18,9 @@ after the client's ``initialized`` (on 2026-07-28, after its first request). A t
 past the deadline, so it never binds the working directory ahead of a root. Two roots that hold a record, neither
 the working directory, bind nothing: ``project.open`` names the project then. Only ``file:`` roots of this host
 count, with no authority or ``localhost`` (:func:`file_root`). A candidate holds a record when its
-``benchhand.toml``, with links resolved, is a regular file inside the resolved folder (FR-055,
-``resolve_server_project``); that file isn't read. A root selects the project folder and nothing else: no client
+``benchhand.toml``, with links resolved, is a regular file inside the resolved folder and the folder holds neither
+``design/`` nor ``.benchhand/sealed/``, the prototype's layout (FR-055, ``resolve_server_project``; M5.7 slice
+(f2)), so a mixed-layout folder never binds; that file isn't read. A root selects the project folder and nothing else: no client
 value sets a named root (FR-018).
 
 A binding the discovery makes while a ``project.open`` of another folder holds the session waits for that open

@@ -52,16 +52,36 @@ stages ran, through :func:`~benchhand_core.process.run.run_processes`:
   resolved material, the machine and the part's infill suggestion, when the analysis gave one
   (:meth:`~benchhand_core.process.fdm.plugin.FdmPlugin.hints_row`), published create-only, its sha256 and size kept
   as the print files' are. The build publishes it after the static analysis, which the suggestion reads.
+- **Cut files.** The sheet plugin's two rounds of ``cad-app/unfold`` (:mod:`~benchhand_core.process.sheet.unfold`) go
+  to ``sheet-flatmat``, each in a new folder ``process/<pn>/<n>/``, over the build's own copy of the part's verified
+  STEP, ``process/<pn>/<pn>.step``, outside every provider's folder: the STEP its kernel wrote, read once within
+  ``sheet-flatmat``'s cap and published create-only only when its sha256 is the verified one, else
+  ``build.process_unrun`` and no unfold is sent. The DXF is
+  written there as ``<pn>.dxf``. The plugin's measurement is the hook's result as it reads it: its coverage and its
+  output, which the host checked (:mod:`~benchhand_core.providers.unfold`). A request the host didn't send for an
+  outdated provider is ``unknown`` with ``sheet.provider_outdated``, so the plugin says so; any other call that gave
+  no result gives the plugin nothing for that key. The plugin's ``cut/<PN>.dxf`` is the DXF of the unfold its
+  request names by the measurement's key, kept only from a ``pass`` that lists it as the verified ``dxf`` artifact
+  at its destination, and the receipt names ``sheet-flatmat`` as its producer; ``cut/<PN>.bends.json`` is the
+  plugin's own document. A ``sheet.unfold`` pass counts only while both cut roles hold the bytes the run published
+  (:func:`~benchhand_core.process.sheet.plugin.held`).
 
-A part reused from the part cache isn't run: its entry holds its print files with the kernel's results, and the
-build publishes them from it (:mod:`~benchhand_core.kernel.reuse`), but its process checks read ``check.not_run``.
+A part reused from the part cache is run through its plugin again, over what its entry gave, the lookup having
+verified each file by its sha256 (:func:`rerun_stage`): the measurements the build that stored it ran for the plugin
+(``process.json``, ``store/part-cache-process``), which :func:`run_stage` gives each part it ran
+(``ProcessRun.measured``), and its print files, which the build published from the entry
+(:mod:`~benchhand_core.kernel.reuse`). A measurement counts only for the request this build asks, density included,
+and the print pair's readback only while the files it names by sha256 are the ones the entry gave; a measurement the
+entry lacks, or holds for another request, is ``build.process_unrun`` naming why, and the checks that need it read
+``unknown``, never a pass. No kernel sees a reused part.
 Nothing here judges a check: the plugins do."""
 
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -76,6 +96,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
 )
 from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot
+from benchhand_contracts.models.store.part_cache_process_schema import PartCacheMeasurement, PartCacheProcess
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks.expected import PROJECT, Parts
@@ -84,20 +105,32 @@ from benchhand_core.kernel.assemble_stage import PartFiles
 from benchhand_core.kernel.build_stage import REPLY_INVALID, provider_of
 from benchhand_core.kernel.exporting import not_kept, role_of
 from benchhand_core.kernel.link import KernelReply
+from benchhand_core.kernel.part_cache import PROCESS_FORMAT
 from benchhand_core.kernel.replies import answer_export, answer_inspect
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, parse_snapshot, read_snapshot_bytes
 from benchhand_core.process.fdm.hints import hints_document
 from benchhand_core.process.fdm.plugin import FdmPlugin
-from benchhand_core.process.fdm.readback import PRINT_FORMATS, export_rotation, held
+from benchhand_core.process.fdm.readback import (
+    PRINT_FORMATS,
+    PRINT_MEASURE,
+    export_rotation,
+    held,
+    print_roles,
+)
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry, resolved_material
 from benchhand_core.process.run import BuildContext, DispatchPlan, run_processes
+from benchhand_core.process.sheet.plugin import held as cut_held
+from benchhand_core.process.sheet.unfold import OPERATION as UNFOLD_OPERATION
+from benchhand_core.process.sheet.unfold import PROVIDER as SHEET_PROVIDER
 from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, publish_in_job
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.providers.calls import FAIL, PASS, HookOutcome, failed
+from benchhand_core.providers.calls import FAIL, PASS, UNKNOWN, HookOutcome, failed
+from benchhand_core.providers.unfold import PROVIDER_OUTDATED
 from benchhand_core.record.finding import error, warning
+from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "PRINT_KERNEL",
@@ -106,10 +139,14 @@ __all__ = [
     "ProcessKernel",
     "ProcessRun",
     "Processes",
+    "ReusedProcess",
     "StageInputs",
+    "joined",
     "publish_hints",
+    "rerun_stage",
     "resolved_machines",
     "resolved_materials",
+    "resolved_snapshots",
     "run_stage",
 ]
 
@@ -118,6 +155,8 @@ PROCESS_OUT = "process"
 PROCESS_UNRUN = "build.process_unrun"
 _INSPECT_HOOK = "kernel/inspect"
 _EXPORT_HOOK = "kernel/export"
+_UNFOLD_HOOK = "cad-app/unfold"
+_DXF = "dxf"
 _EXPORT = "export"
 _FDM = "fdm"
 _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"})
@@ -125,6 +164,8 @@ _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"}
 _INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
 _EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
 _MESSAGE_MAX = 4000
+_UNFOLD_STEP_MAX = 256 * 1024**2
+"""The most bytes of a STEP copied for an unfold: ``sheet-flatmat``'s own cap on the STEP it reads."""
 PRINT_KERNEL = KernelName.build123d
 """The kernel whose provider exports and reads back the print files: the only environment with lib3mf and trimesh."""
 
@@ -196,6 +237,20 @@ class ProcessRun:
     launched: Mapping[str, str | None] = field(default_factory=dict)
     """The digest of the environment key each part's print pair was exported in, by part number, None when the host
     reported none: a part's entry stores its print files only under that key."""
+    measured: Mapping[str, PartCacheProcess] = field(default_factory=dict)
+    """The measurements the kernel gave each part's plugin, by part number, each with the request it answered: a
+    part's entry stores them as its ``process.json``."""
+
+
+@dataclass(frozen=True)
+class ReusedProcess:
+    """What a part reused from the part cache is run through its plugin again over: its ``entry``, as the receipt
+    names it, the ``process`` measurements the entry holds, None when it holds none, and the bytes of each print file
+    the build published from it, by role. The lookup verified each by its sha256."""
+
+    entry: str
+    process: PartCacheProcess | None
+    printed: Mapping[str, bytes] = field(default_factory=dict)
 
 
 def resolved_materials(
@@ -220,7 +275,15 @@ def resolved_machines(
     machine of the plugin's model under the published schema. A ``build.process_unrun`` warning for each snapshot that
     doesn't read so, or that the manifest lists and the source lacks: the plugin then gets no machine, so the checks
     that need one read unknown."""
-    machines: dict[str, BaseModel] = {}
+    snapshots, findings = resolved_snapshots(registry, source, saved)
+    return {key: snapshot.machine for key, snapshot in snapshots.items()}, findings
+
+
+def resolved_snapshots(
+    registry: ProcessRegistry, source: Path, saved: Mapping[str, str]
+) -> tuple[dict[str, MachineSnapshot], list[Finding]]:
+    """Each plugin's machine snapshot, the machine with its id, as :func:`resolved_machines` reads it."""
+    machines: dict[str, MachineSnapshot] = {}
     findings: list[Finding] = []
     for key, plugin in sorted(registry.plugins.items()):
         path = f"{SNAPSHOT_DIR}/{key}.json"
@@ -234,7 +297,7 @@ def resolved_machines(
             findings.append(warning(PROCESS_UNRUN, path, message[:_MESSAGE_MAX], subject=PROJECT))
             continue
         if snapshot is not None and isinstance(snapshot.machine, plugin.machine_model):
-            machines[key] = snapshot.machine
+            machines[key] = snapshot
     return machines, findings
 
 
@@ -268,14 +331,136 @@ def run_stage(
     )
     producers = {role: name for role, name in stage.producers.items() if role in run.published}
     findings = _once((*stage.findings, *run.findings))
-    results = tuple(held(each, run.published) for each in run.results)
+    results = tuple(cut_held(held(each, run.published), run.published) for each in run.results)
     data = {
         role: kept[role]
         for role, (sha256, _) in run.published.items()
         if role in kept and hashlib.sha256(kept[role]).hexdigest() == sha256
     }
     launched = {pn: pair.launched for pn, pair in stage.pairs.items()}
-    return ProcessRun(results, run.unplanned, producers, findings, dict(run.published), data, launched)
+    plugins = {part.pn: plugin.id for plugin, part in processes.registry.served(parts)}
+    measured = {pn: found for pn, rows in stage.kept.items() if (found := _cached(pn, plugins.get(pn), rows))}
+    return ProcessRun(
+        results, run.unplanned, producers, findings, dict(run.published), data, launched, measured
+    )
+
+
+def _cached(pn: str, plugin: str | None, rows: Sequence[dict[str, Any]]) -> PartCacheProcess | None:
+    """The measurements of ``pn`` that its entry stores, None when no plugin ran it or they don't fit the
+    contract: its entry then holds none, and a build that reuses it judges nothing from them."""
+    if plugin is None:
+        return None
+    try:
+        return PartCacheProcess.model_validate(
+            {"format": PROCESS_FORMAT, "pn": pn, "plugin": plugin, "measurements": rows}
+        )
+    except ValidationError:
+        return None
+
+
+def _described(request: MeasureRequest, density: float | None) -> dict[str, Any]:
+    """The request a measurement answers, with no path, as JSON: its operation, its arguments and, for
+    ``mass_props``, the part's density, which the key doesn't cover. A cached measurement counts only for this."""
+    found: dict[str, Any] = {"operation": request.operation, "arguments": dict(request.arguments)}
+    if request.operation == "mass_props" and density is not None:
+        found["density_g_cm3"] = density
+    return json.loads(json.dumps(found, allow_nan=False))
+
+
+def rerun_stage(
+    registry: ProcessRegistry,
+    parts: Parts,
+    plan: DispatchPlan,
+    given: StageInputs,
+    reused: Mapping[str, ReusedProcess],
+) -> ProcessRun:
+    """Run each served part of ``parts``, each reused from the part cache, through its plugin again, with the
+    resolved materials and machines ``given``, over what its entry gave in ``reused``: no kernel sees it, and no
+    file is written, as its print files are published already. Its results are this build's."""
+    replay = _Replay(reused, given.densities)
+    context = BuildContext(replay.measure, replay.produce, given.machines, given.materials)
+    run = run_processes(registry, parts, context, Path(), plan, publish=replay.publish)
+    results = tuple(cut_held(held(each, run.published), run.published) for each in run.results)
+    return ProcessRun(results, run.unplanned, findings=_once((*replay.findings, *run.findings)))
+
+
+def joined(first: ProcessRun, then: ProcessRun) -> ProcessRun:
+    """``first`` with the results, unplanned outputs and findings of ``then``, a run of other parts."""
+    return replace(
+        first,
+        results=(*first.results, *then.results),
+        unplanned=(*first.unplanned, *then.unplanned),
+        findings=(*first.findings, *then.findings),
+    )
+
+
+@dataclass
+class _Replay:
+    """The build's side of a reused part's run: its measurements from its entry, and its print files as the build
+    published them from it."""
+
+    reused: Mapping[str, ReusedProcess]
+    densities: Mapping[str, float]
+    findings: list[Finding] = field(default_factory=list)
+
+    def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
+        found: dict[str, Any] = {}
+        for request in requests:
+            entry = self._measured(part.pn, request)
+            if isinstance(entry, Finding):
+                self.findings.append(entry)
+            else:
+                found[request.key] = entry
+        return found
+
+    def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:
+        data = self.reused[part.pn].printed.get(request.role)
+        if data is None:
+            return _unrun(part.pn, f"the output {request.role} isn't a file its entry gave")
+        return data
+
+    def publish(self, role: str, data: bytes) -> Finding | None:
+        """None for the bytes the build published at ``role`` from a reused part's entry: they are there already."""
+        if any(each.printed.get(role) == data for each in self.reused.values()):
+            return None
+        message = f"{role} isn't a file a reused part's entry gave, so nothing is written there"
+        return error(PATH_REFUSED, role, message, subject=PROJECT)
+
+    def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
+        """The entry's measurement of ``request``, or the finding that says why it has none that counts."""
+        reused = self.reused[pn]
+        what = f"{pn} was reused from {reused.entry}, whose entry holds"
+        rows = reused.process.measurements if reused.process is not None else ()
+        row = next((each for each in rows if each.key == request.key), None)
+        if reused.process is None:
+            return _unrun(pn, f"{what} no measurements of its process plugin")
+        if row is None:
+            return _unrun(pn, f"{what} no {request.key} measurement ({request.operation})")
+        if _typed(row.request) != _typed(_described(request, self.densities.get(pn))):
+            return _unrun(
+                pn, f"{what} its {request.key} measurement for another request than this build asks"
+            )
+        if request.key == PRINT_MEASURE and not _same_files(row, reused.printed, pn):
+            return _unrun(pn, f"{what} a print readback of other files than the ones it gave")
+        return dict(row.value)
+
+
+def _typed(value: Any) -> str:
+    """``value`` as JSON that keeps each value's type, so ``false`` isn't ``0`` and ``1`` isn't ``1.0``, as they are
+    to Python's ``==``."""
+    return json.dumps(value, sort_keys=True, allow_nan=False)
+
+
+def _same_files(row: PartCacheMeasurement, printed: Mapping[str, bytes], pn: str) -> bool:
+    """Whether the print readback ``row`` names, by sha256, exactly the print files the entry gave."""
+    files = row.value.get("files")
+    roles = dict(zip(PRINT_FORMATS, print_roles(pn), strict=True))
+    if not isinstance(files, Mapping) or set(files) != set(roles):
+        return False
+    return all(
+        roles[fmt] in printed and hashlib.sha256(printed[roles[fmt]]).hexdigest() == files[fmt]
+        for fmt in roles
+    )
 
 
 def _once(findings: Sequence[Finding]) -> tuple[Finding, ...]:
@@ -347,6 +532,12 @@ class _Stage:
     producers: dict[str, str] = field(default_factory=dict)
     folders: dict[str, int] = field(default_factory=dict)
     pairs: dict[str, _Pair] = field(default_factory=dict)
+    kept: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """Each measurement the kernel gave, by part number, with the request it answered, as its entry stores it."""
+    dxfs: dict[tuple[str, str], bytes] = field(default_factory=dict)
+    """The verified DXF of each passing unfold, by part number and the measurement's key."""
+    copies: dict[str, Path | Finding] = field(default_factory=dict)
+    """The build's copy of each sheet part's verified STEP its unfolds read, or why there is none, by part number."""
 
     def measure(self, part: Part, requests: Sequence[MeasureRequest]) -> PartMeasurements:
         found: dict[str, Any] = {}
@@ -356,10 +547,15 @@ class _Stage:
                 self.findings.append(entry)
             elif entry is not None:
                 found[request.key] = entry
+                asked = _described(request, self.given.densities.get(part.pn))
+                row = {"key": request.key, "request": asked, "value": entry}
+                self.kept.setdefault(part.pn, []).append(row)
         return found
 
     def produce(self, part: Part, request: OutputRequest) -> bytes | Finding:
         """The kept bytes of the format ``request`` asks for from the part's exported pair, or why there are none."""
+        if request.provider == SHEET_PROVIDER:
+            return self._cut(part.pn, request)
         pair = self.pairs.get(part.pn)
         fmt = str(request.arguments.get("format"))
         if (
@@ -377,6 +573,45 @@ class _Stage:
         if isinstance(data, bytes):
             self.producers[request.role] = pair.provider
         return data
+
+    def _cut(self, pn: str, request: OutputRequest) -> bytes | Finding:
+        """The verified DXF of the unfold ``request`` names by its measurement's key, or why there is none."""
+        asked = request.arguments
+        data = None
+        if request.operation == UNFOLD_OPERATION and asked.get("artifact") == _DXF:
+            data = self.dxfs.get((pn, str(asked.get("measurement"))))
+        if data is None:
+            return _unrun(pn, f"the output {request.role} isn't the verified DXF of an unfold the build ran")
+        self.producers[request.role] = SHEET_PROVIDER
+        return data
+
+    def _unfolded(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding:
+        """One ``cad-app/unfold`` request on ``sheet-flatmat`` of the build's own copy of the part's verified STEP,
+        with its DXF written in a new folder: the result as the sheet plugin reads it, with the DXF kept from a pass,
+        or why there is none."""
+        step = self._step_copy(pn)
+        if isinstance(step, Finding):
+            return step
+        folder = self._folder(pn)
+        if isinstance(folder, Finding):
+            return folder
+        asked = {**request.arguments, "step": str(step), _DXF: str(folder / f"{pn}.dxf")}
+        outcome = self.kernel.request(SHEET_PROVIDER, folder, asked, _UNFOLD_HOOK)
+        found, dxf = _unfold_result(pn, request.key, outcome)
+        if dxf is not None:
+            self.dxfs[(pn, request.key)] = dxf
+        return found
+
+    def _step_copy(self, pn: str) -> Path | Finding:
+        """The build's copy of the part's verified STEP that each of its unfolds reads, ``process/<pn>/<pn>.step``,
+        outside every provider's folder: the STEP its kernel wrote, read once within :data:`_UNFOLD_STEP_MAX`
+        and published create-only only when its sha256 is the verified one, so no unfold reads other bytes. Made
+        once for the part; why there is none, for every round, when the read or the digest doesn't hold."""
+        made = self.copies.get(pn)
+        if made is None:
+            made = _verified_copy(self.job, pn, self.given.geometry[pn][1])
+            self.copies[pn] = made
+        return made
 
     def _folder(self, pn: str) -> Path | Finding:
         """A new folder for the next request of ``pn``: ``process/<pn>/<n>/``."""
@@ -396,6 +631,8 @@ class _Stage:
     def _measured(self, pn: str, request: MeasureRequest) -> dict[str, Any] | Finding | None:
         """The part's one entry of the reply to ``request``, or the finding that says why there is none; None for a
         print pair that isn't both kept, whose files' findings are their roles'."""
+        if request.provider == SHEET_PROVIDER and request.operation == UNFOLD_OPERATION:
+            return self._unfolded(pn, request)
         if request.provider is None and request.operation == _EXPORT:
             return self._paired(pn, request)
         if request.provider is not None or request.operation not in _MEASURED:
@@ -489,6 +726,52 @@ class _Stage:
 def _unrun(pn: str, why: str) -> Finding:
     message = f"{why}, so the plugin's checks that need it read unknown"
     return error(PROCESS_UNRUN, PROCESS_OUT, message[:_MESSAGE_MAX], subject=pn)
+
+
+def _verified_copy(job: Job, pn: str, files: PartFiles) -> Path | Finding:
+    """``process/<pn>/<pn>.step``, published create-only from one bounded read of ``files.step`` whose sha256 is
+    ``files.step_sha256``; ``build.process_unrun`` when the read fails or its bytes aren't the verified STEP, and
+    the refusal of the publish."""
+    try:
+        data = read_regular(files.step, _UNFOLD_STEP_MAX)
+    except OSError as refused:
+        return _unrun(pn, f"the verified STEP of {pn} can't be read for its unfold: {refused}")
+    if hashlib.sha256(data).hexdigest() != files.step_sha256:
+        return _unrun(
+            pn, f"{files.step.name} isn't the verified STEP its kernel gave any more, so it isn't unfolded"
+        )
+    role = f"{PROCESS_OUT}/{pn}/{pn}.step"
+    try:
+        return publish_in_job(job, role, data)
+    except FileExistsError:
+        return _unrun(pn, f"{role} already holds an entry, so the STEP isn't copied there to be unfolded")
+
+
+def _unfold_result(
+    pn: str, key: str, outcome: HookOutcome | ProviderFailure
+) -> tuple[dict[str, Any] | Finding, bytes | None]:
+    """An unfold's result as the sheet plugin reads it, ``{"coverage", "output"?}``, and the DXF of a pass that
+    lists it as its verified ``dxf`` artifact at ``<pn>.dxf``, else None. A request the host didn't send to an
+    outdated provider is unknown with ``sheet.provider_outdated``; any other failed call is the finding that says
+    why it gave nothing."""
+    hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
+    failure = hooked.failure
+    if failure is not None and failure.code == PROVIDER_OUTDATED:
+        return {"coverage": {"status": UNKNOWN, "reason": PROVIDER_OUTDATED}}, None
+    if failure is not None:
+        why = f"the measurement {key}, cad-app/unfold of {SHEET_PROVIDER}, gave no result: {failure.message}"
+        return _unrun(pn, why), None
+    coverage: dict[str, Any] = {"status": hooked.coverage}
+    if hooked.reason:
+        coverage["reason"] = hooked.reason
+    found: dict[str, Any] = {"coverage": coverage}
+    output = (hooked.result or {}).get("output")
+    if output is not None:
+        found["output"] = output
+    dxf = next(
+        (each.data for each in hooked.artifacts if (each.name, each.role) == (f"{pn}.dxf", _DXF)), None
+    )
+    return found, dxf if hooked.coverage == PASS else None
 
 
 def _failure_only(pn: str, readback: list[Any]) -> list[Any] | None:

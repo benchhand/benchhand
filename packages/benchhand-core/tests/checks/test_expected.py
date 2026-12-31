@@ -12,6 +12,8 @@ from __future__ import annotations
 from benchhand_contracts.models.project.assembly_schema import ProjectJointType, ProjectMount
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 from benchhand_core.checks.expected import CheckRegistry, ExpectedSet, Record, expected_set, names
+from benchhand_core.checks.matching import match
+from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.project.load import PART, judge
 from checks_support import EXAMPLE_BUILD, build_list, fdm_registry, flow, lamp_flow, lamp_record
 from pydantic import ConfigDict
@@ -24,6 +26,27 @@ SWEEP = [
     ("joint_sweep", "j-008"),
     ("joint_sweep", "j-009"),
 ]
+INTERFERENCE = [
+    ("no_interference", pair)
+    for pair in (
+        "base+base-bushing",
+        "base+upper-link",
+        "base+head",
+        "base+head-bushing",
+        "base+head-insert",
+        "base-bushing+upper-link",
+        "base-bushing+head",
+        "base-bushing+head-bushing",
+        "base-bushing+head-insert",
+        "upper-link+head",
+        "upper-link+head-bushing",
+        "upper-link+head-insert",
+        "head+head-bushing",
+        "head+head-insert",
+        "head-bushing+head-insert",
+    )
+]
+"""Each pair of the lamp's six placed occurrences, in scene order: no_interference is expected once per pair."""
 APPLICABLE = [
     ("readback", "LMP-0001"),
     ("readback", "LMP-0004"),
@@ -37,8 +60,10 @@ APPLICABLE = [
     # Deferred checks the lamp's assembly makes applicable: the revolute j-003 and its fixed neighbours, and six placed
     # parts (§2).
     *SWEEP,
-    ("no_interference", "project"),
-    # Deferred checks the design declares applicable to every build (§§2, 22).
+    *INTERFERENCE,
+    # features_present, as the lamp's interface ends name features (§2 Features).
+    ("features_present", "project"),
+    # Checks the design declares applicable to every build (§§2, 22): cad.document is a core check (M4.21).
     ("cad.document", "project"),
     ("save_checks", "project"),
     ("build_checks", "project"),
@@ -117,22 +142,19 @@ def test_an_entry_that_names_no_registry_check_adds_no_pair() -> None:
 
 
 def test_lamp_fdm_s_flow_expects_each_deferred_check_it_lists_as_not_built_and_each_sweep_side() -> None:
+    """lamp-fdm has no load case and no ``[drawing]`` table, so its listed ``fea.*`` and ``drawing.sheet`` pairs are
+    declared inapplicable, not ``not_built``."""
     expected = expected_set(fdm_registry(), lamp_record(), lamp_flow())
     deferred = sorted(pair.key for pair in expected.pairs if pair.gap == "not_built")
     on_project = (
         "features_present",
-        "no_interference",
-        "drawing.sheet",
-        "fea.strength",
-        "fea.stiffness",
-        "cad.document",
         "save_checks",
         "build_checks",
         "requirements_met",
         "drift_accepted",
         "machine_resolved",
     )
-    assert deferred == sorted([*SWEEP[:2], *((check, "project") for check in on_project)])
+    assert deferred == sorted([*SWEEP[:2], *INTERFERENCE, *((check, "project") for check in on_project)])
     assert excluded(expected) == []
 
 
@@ -297,7 +319,7 @@ def test_the_fea_beam_fixture_s_load_case_makes_strength_and_stiffness_expected_
 
 def test_the_lamp_s_load_case_makes_strength_and_stiffness_expected_on_the_base_plate_alone() -> None:
     """lamp-fdm-fea's one load case of LMP-0001 gives the two pairs on ``LMP-0001/head`` (M3.18). lamp-fdm has no load
-    case: its flow list's ``fea.*`` names the two on the project alone, as it did, so M4.5 and M4.6 don't change."""
+    case: its flow list's ``fea.*`` names the two on the project alone, declared inapplicable with ``fea.no_load_case``."""
     record = lamp_record(LAMP_FDM_FEA)
     assert {pn: [each.id for each in part.load_case or []] for pn, part in record.parts.items()} == {
         "LMP-0001": ["head"],
@@ -348,18 +370,34 @@ def test_a_part_the_build_doesn_t_make_expects_no_fea_pair_for_its_load_case() -
     assert fea(expected) == []
 
 
-def test_a_list_naming_fea_on_a_record_with_no_load_case_expects_each_once_on_the_project() -> None:
+def test_a_list_naming_fea_on_a_record_with_no_load_case_declares_each_inapplicable_on_the_project() -> None:
+    """FEA is per load case (design-v8.7 §2, §6), so a project none of whose made parts declares one has nothing to
+    analyse: the pair a list adds is declared inapplicable with ``fea.no_load_case``, never dispatched, and reads
+    ``not_applicable``, also in a build that ran FEA, never ``check.not_run``. Unlisted, it has no pair at all."""
     lamp = lamp_record()
 
     expected = expected_set(fdm_registry(), lamp, build_list("fea.*"))
 
-    assert [(pair.key, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")] == [
-        (("fea.strength", "project"), "not_built"),
-        (("fea.stiffness", "project"), "not_built"),
+    assert [
+        (pair.key, pair.inapplicable, pair.gap) for pair in expected.pairs if pair.check.startswith("fea.")
+    ] == [
+        (("fea.strength", "project"), "fea.no_load_case", None),
+        (("fea.stiffness", "project"), "fea.no_load_case", None),
     ]
+    assert fea(ExpectedSet(expected.to_dispatch)) == []
+    ran = expected.built("fea.strength").built("fea.stiffness")
+    assert [
+        (each.check, each.status.value, each.reason)
+        for each in match(ran, []).results
+        if each.check.startswith("fea.")
+    ] == [
+        ("fea.strength", "not_applicable", "fea.no_load_case"),
+        ("fea.stiffness", "not_applicable", "fea.no_load_case"),
+    ]
+    assert fea(expected_set(fdm_registry(), lamp, build_list())) == []
 
 
-def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_fea_pair() -> None:
+def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_on_it_and_no_fea_pair() -> None:
     lamp = lamp_record()
     drawn = LaterPart.model_validate(
         {**lamp.parts["LMP-0001"].model_dump(by_alias=True, exclude_none=True), "drawing": {"type": "detail"}}
@@ -367,8 +405,29 @@ def test_a_made_part_with_a_drawing_table_makes_drawing_sheet_applicable_and_no_
     found = keys(
         expected_set(fdm_registry(), Record({**lamp.parts, "LMP-0001": drawn}, lamp.assembly), build_list())
     )
-    assert ("drawing.sheet", "project") in found
+    assert [key for key in found if key[0] == "drawing.sheet"] == [("drawing.sheet", "LMP-0001")]
     assert [key for key in found if key[0].startswith("fea.")] == []
+
+
+def test_a_list_naming_drawing_sheet_on_a_record_with_no_drawing_table_declares_it_inapplicable_on_the_project() -> (
+    None
+):
+    """A sheet is drawn per made part with a ``[drawing]`` table (design-v8.7 §10), so a record with none has no sheet
+    to draw: the pair a list adds is declared inapplicable with ``drawing.no_sheet`` and reads ``not_applicable``,
+    never ``check.not_built``, which a release would ask to waive (M4.R, on the owner's gate-test record)."""
+    lamp = lamp_record()
+
+    expected = expected_set(fdm_registry(), lamp, build_list("drawing.sheet"))
+
+    assert [
+        (pair.key, pair.inapplicable, pair.gap) for pair in expected.pairs if pair.check == "drawing.sheet"
+    ] == [(("drawing.sheet", "project"), "drawing.no_sheet", None)]
+    assert [pair.key for pair in expected.to_dispatch if pair.check == "drawing.sheet"] == []
+    assert [
+        (each.status.value, each.reason)
+        for each in match(expected, []).results
+        if each.check == "drawing.sheet"
+    ] == [("not_applicable", "drawing.no_sheet")]
 
 
 def test_a_family_wildcard_names_its_process_checks_and_never_a_bare_id() -> None:
@@ -391,6 +450,7 @@ def test_no_deferred_or_unsupported_pair_is_dispatched() -> None:
     expected = expected_set(CheckRegistry(), lamp_record(), lamp_flow())
     assert all(pair.gap is None for pair in expected.to_dispatch)
     assert sorted(pair.key for pair in expected.to_dispatch) == [
+        ("cad.document", "project"),
         ("mass_target", "LMP-0001"),
         ("mass_target", "LMP-0004"),
         ("outputs_present", "project"),
@@ -406,3 +466,15 @@ def test_only_pairs_a_list_names_and_the_registry_does_not_declare_inapplicable_
         ("readback", "LMP-0001"),
         ("readback", "LMP-0004"),
     ]
+
+
+def test_the_lists_an_init_writes_leave_no_applicable_check_of_the_lamp_excluded() -> None:
+    """Bead bhn-uapln: a project with no flow.toml has every applicable check ``check.excluded``, outputs_present
+    among them, so its build is never attached. The shipped lists that ``project.open(init=true)`` writes name every
+    check the registry expects of the lamp, so none is excluded and outputs_present is dispatched."""
+    without = expected_set(fdm_registry(), lamp_record(), None)
+    shipped = expected_set(fdm_registry(), lamp_record(), flow(shipped_lists().decode()))
+
+    assert ("outputs_present", "project") in {pair.key for pair in without.pairs if pair.excluded}
+    assert [pair.key for pair in shipped.pairs if pair.excluded] == []
+    assert ("outputs_present", "project") in {pair.key for pair in shipped.to_dispatch}

@@ -118,8 +118,12 @@ def empty_finding(relative: str) -> Finding:
 
 def too_large_finding(relative: str, cap: int = TOML_CAP_BYTES) -> Finding:
     """``record.too_large`` for the project file ``relative``: it is past ``cap`` bytes."""
-    message = f"{relative} is past the limit of {cap:,} bytes for a project file"
-    return error("record.too_large", relative, message)
+    return error("record.too_large", relative, too_large_message(relative, cap))
+
+
+def too_large_message(relative: str, cap: int = TOML_CAP_BYTES) -> str:
+    """What ``record.too_large`` says of the project file ``relative``."""
+    return f"{relative} is past the limit of {cap:,} bytes for a project file"
 
 
 def decode(relative: str, data: bytes) -> str | Finding:

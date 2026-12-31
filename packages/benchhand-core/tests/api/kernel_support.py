@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What the kernel tool tests share (spec 016): a lamp-arm project with a sealed version or a staged build whose STEP
+"""What the kernel tool tests share (spec 016): a lamp-arm project with a staged build whose STEP
 files hold their own volume, and a fake kernel provider behind the link of ``benchhand_core.kernel.link``.
 
 The fake answers as the real provider does for the request it is sent: the volume of a part is the number in its STEP
@@ -15,7 +15,6 @@ from __future__ import annotations
 import hashlib
 import io
 import itertools
-import shutil
 import struct
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
@@ -23,36 +22,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import pytest
+from benchhand_contracts.models.provider.protocol_schema import ExportTree, ExportTreeLeaf, ExportTreeNode
 from benchhand_core.kernel.link import KernelReply
-from benchhand_core.middleware import CallState
+from benchhand_core.kernel.versions import Declaration, PartFiles, Preflight, ResolvedVersion, SceneTree
+from benchhand_core.middleware import CallState, Envelope
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
-from benchhand_core.storage.hashing import snapshot as record_snapshot
-from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.staging import BuildWriter
-from flow.conftest import copy_lamp_arm
-from record.evidence.conftest import BUILD_DIGEST, seal, sha256
-from record.evidence.conftest import snapshot as seal_snapshot
 
 PARTS = ("LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004")
 VOLUMES = {"LMP-0001": 1000.0, "LMP-0002": 2000.0, "LMP-0003": 3000.0, "LMP-0004": 4000.0}
 DENSITY = 1.27
 """The density of the lamp-arm's one material profile in the test's record, in g/cm3."""
 KERNEL = {"name": "build123d", "version": "0.13.0"}
-MATERIALS = "design/manufacturing/materials.yaml"
-_DENSITY_YAML = """    properties:
-      - name: density
-        value:
-          status: known
-          value: {{value: {density}, units: g_cm3}}
-          sources: [{{kind: user, reference: a stated figure, origin: the owner}}]
-          basis: user_declared
-        conditions:
-          test_standard: {{status: not_applicable, reason: a bulk property}}
-          temperature: {{status: not_applicable, reason: a bulk property}}
-          conditioning: unknown
-"""
 
 
 _ONE_TRIANGLE = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
@@ -105,121 +86,104 @@ def step_bytes(volume: float) -> bytes:
     return f"volume={volume}\n".encode()
 
 
-def set_density(root: Path, density: float) -> None:
-    """The record's one material profile, with a density property of ``density`` g/cm3."""
-    path = root / MATERIALS
-    head = path.read_text(encoding="utf-8").split("    properties:")[0]
-    path.write_text(head + _DENSITY_YAML.format(density=density), encoding="utf-8")
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def set_colour(root: Path, pn: str, colour: str) -> None:
-    """The print colour of part ``pn``, in its intent."""
-    path = root / f"design/parts/{pn}/part.yaml"
-    text = path.read_text(encoding="utf-8")
-    key = "  material_profile: petg"
-    assert key in text, "the part's intent names no petg material profile"
-    path.write_text(text.replace(key, f'{key}\n  color: "{colour}"', 1), encoding="utf-8")
+SAVED = "0.1.0"
+"""The saved version the built files stand for."""
+JOB = "build-00FIXED"
+"""The build job whose job directory holds the built files, as ``built_version`` names a ``{staged: job}``."""
+OCCURRENCES = {
+    "base": "LMP-0001",
+    "link": "LMP-0002",
+    "arm": "LMP-0003",
+    "head": "LMP-0004",
+    "ring": "LMP-0011",
+}
+"""The occurrences of the version's scene tree and their parts. ``ring``'s part, LMP-0011, has no built geometry."""
+HEAD_PLACEMENT = [1.0, 0.0, 0.0, 160.0, 0.0, 1.0, 0.0, -11.005, 0.0, 0.0, 1.0, 40.0, 0.0, 0.0, 0.0, 1.0]
+"""Where the scene tree places ``head``, a translation, row-major."""
+_IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 
 
-def lamp_arm(tmp_path: Path, factory: pytest.TempPathFactory) -> Path:
-    """A project root: the lamp-arm record with a density on its material and a colour on LMP-0001."""
-    root = copy_lamp_arm(tmp_path, factory)
-    set_density(root, DENSITY)
-    set_colour(root, "LMP-0001", "#336699")
-    return root
+def declared(pn: str, process: str = "fdm") -> Declaration:
+    """What the record says of ``pn``: a PETG part of the lamp's density, blue for LMP-0001 and no colour for the rest."""
+    return Declaration("#336699" if pn == "LMP-0001" else None, "PETG", DENSITY, process)
 
 
-def publish(
-    root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUMES, *, binaries: bool = False
-) -> Path:
-    """Seal ``label`` of the record at ``root`` under ``.benchhand/sealed/versions/``: the record snapshot, and each
-    made part's STEP, GLB and record under ``build/parts/``, which its manifest entry lists. With ``binaries`` the
-    manifest lists each STEP and GLB as a binary a clone may lack. Returns the folder."""
-    folder = root / ".benchhand" / "sealed" / "versions" / label
-    seal_snapshot(root / "design", root / ".benchhand" / "sealed", label)
-    parts: dict[str, dict[str, Any]] = {}
-    for model in sorted((root / "design" / "parts").glob("*/model.py")):
-        pn = model.parent.name
-        outputs = (
-            [f"parts/{pn}.{suffix}" for suffix in ("step", "glb", "build.json")] if pn in volumes else []
+def _scene() -> ExportTree:
+    leaves: list[ExportTreeNode | ExportTreeLeaf] = [
+        ExportTreeLeaf(
+            occurrence=name, pn=pn, placement=HEAD_PLACEMENT if name == "head" else _IDENTITY, role=None
         )
-        for output in outputs:
-            target = folder / "build" / output
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(
-                step_bytes(volumes[pn]) if output.endswith(".step") else f"{output}\n".encode()
-            )
-        parts[pn] = {"source_sha256": sha256(model), "rev": "X1", "outputs": outputs}
-    seal(
-        folder,
-        version=label,
-        kind="versions",
-        path=f".benchhand/sealed/versions/{label}",
-        build_digest=BUILD_DIGEST,
-        carried=[],
-        parts=parts,
-        **({"binaries": _binaries(parts)} if binaries else {}),
-    )
-    return folder
-
-
-def _binaries(parts: Mapping[str, Mapping[str, Any]]) -> list[str]:
-    return sorted(
-        f"build/{output}"
-        for part in parts.values()
-        for output in part["outputs"]
-        if output.endswith((".step", ".glb"))
-    )
-
-
-def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> None:
-    """A complete staged build of job ``job_id``: each part's STEP, GLB and record, and the sha256 of the record files
-    the build read, which are the assembly, every part's ``part.yaml`` and the material profiles."""
-    writer = BuildWriter.start(ProjectLayout(root), job_id)
-    rows: dict[str, Any] = {}
-    for pn, volume in volumes.items():
-        names = {
-            f"parts/{pn}.step": step_bytes(volume),
-            f"parts/{pn}.glb": b"glb",
-            f"parts/{pn}.build.json": b"{}",
-        }
-        for name, data in names.items():
-            writer.write_output(name, data)
-        rows[pn] = {"source_sha256": "0" * 64, "rev": "X1", "outputs": sorted(names)}
-    every_part = sorted(path.parent.name for path in (root / "design" / "parts").glob("*/part.yaml"))
-    keys = [
-        "assembly.yaml",
-        *(f"parts/{pn}/part.yaml" for pn in every_part),
-        "manufacturing/materials.yaml",
+        for name, pn in OCCURRENCES.items()
     ]
-    inputs = {key: sha256(root / "design" / key) for key in keys}
-    from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart  # noqa: PLC0415
-
-    writer.complete(inputs, {pn: VersionPart.model_validate(row) for pn, row in rows.items()})
+    node = ExportTreeNode(key="lamp", label="lamp", hidden=False, children=leaves)
+    return ExportTree(model="lamp", product=node, scene=node)
 
 
-RING = {"LMP-0011": 500.0}
-"""The volume of the retaining ring, the one part whose occurrences the assembly places away from the origin. A build
-that holds its geometry puts its placements in an interference's request."""
+def resolved_version(
+    root: Path,
+    key: str,
+    job_id: str = JOB,
+    volumes: Mapping[str, float] = VOLUMES,
+    declarations: Mapping[str, Declaration] | None = None,
+) -> ResolvedVersion:
+    """A version as ``built_version`` resolves one: the files of the build job ``job_id``, written below ``root`` as
+    the build leaves them (``step/<pn>.step`` and ``kernel/cadquery/parts/<pn>/part.glb``) with the sha256 of each,
+    each STEP holding its volume; the export folder of ``key``; and the scene tree ``OCCURRENCES`` places."""
+    folder = root / ".benchhand" / "tmp" / f"job-{job_id}"
+    geometry: dict[str, PartFiles] = {}
+    for pn, volume in volumes.items():
+        step = folder / "step" / f"{pn}.step"
+        glb = folder / "kernel" / "cadquery" / "parts" / pn / "part.glb"
+        for path, data in ((step, step_bytes(volume)), (glb, b"glb")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        geometry[pn] = PartFiles(pn, step, sha256(step), glb, sha256(glb))
+    held = declarations if declarations is not None else {pn: declared(pn) for pn in volumes}
+    return ResolvedVersion(
+        key,
+        root / ".benchhand" / "exports" / key,
+        geometry,
+        held,
+        SceneTree(_scene()),
+        hashed_bytes=3 * len(geometry),
+    )
 
 
-def move_occurrence(root: Path) -> None:
-    """Move the ring occurrence ``ring-elbow`` of the working assembly 5 mm along z, which changes its placement."""
-    path = root / "design" / "assembly.yaml"
-    text = path.read_text(encoding="utf-8")
-    placed = "translation_mm: [160, -11.005, 40]"
-    assert text.count(placed) == 1, "the assembly doesn't place ring-elbow once at [160, -11.005, 40]"
-    path.write_text(text.replace(placed, "translation_mm: [160, -11.005, 45]"), encoding="utf-8")
+@dataclass
+class FixedReader:
+    """A ``VersionReader`` over versions written from known files: ``{name: version}``, a saved name by itself and a
+    build job as ``{staged: job}``. ``asked`` holds each ``(selector, parts)`` it was asked for."""
+
+    versions: Mapping[str, ResolvedVersion]
+    asked: list[tuple[str | Mapping[str, str], Sequence[str] | None]] = field(default_factory=list)
+
+    def __call__(
+        self,
+        call: CallState,
+        selector: str | Mapping[str, str],
+        preflight: Preflight | None = None,
+        parts: Sequence[str] | None = None,
+    ) -> ResolvedVersion | Envelope:
+        self.asked.append((selector, None if parts is None else list(parts)))
+        return self.versions[selector if isinstance(selector, str) else selector["staged"]]
 
 
-def set_process(root: Path, pn: str, process: str) -> None:
-    """The primary process of part ``pn``."""
-    path = root / f"design/parts/{pn}/part.yaml"
-    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-    found = [index for index, line in enumerate(lines) if line.startswith("process: ")]
-    assert len(found) == 1, "the part holds no single process line"
-    lines[found[0]] = f"process: {process}\n"
-    path.write_text("".join(lines), encoding="utf-8")
+def fixed_reader(
+    root: Path,
+    declarations: Mapping[str, Declaration] | None = None,
+    builds: Mapping[str, Mapping[str, float]] | None = None,
+) -> FixedReader:
+    """The reader of the project at ``root``: the saved version ``SAVED``, built by the job ``JOB`` from ``VOLUMES``,
+    and the job itself; and each job of ``builds`` with its own volumes."""
+    found = {JOB: resolved_version(root, JOB, JOB, VOLUMES, declarations)}
+    found[SAVED] = resolved_version(root, SAVED, JOB, VOLUMES, declarations)
+    for job_id, volumes in (builds or {}).items():
+        found[job_id] = resolved_version(root, job_id, job_id, volumes)
+    return FixedReader(found)
 
 
 def tree_digest(root: Path, *folders: str) -> dict[str, str]:
@@ -370,28 +334,21 @@ class FakeKernel:
         return self._reply("pass", output_value, tuple(artifacts))
 
 
-def copy_of(root: Path, destination: Path) -> Path:
-    """A copy of the project at ``root``, for a test that compares what a call does to it."""
-    return Path(shutil.copytree(root, destination))
-
-
 __all__ = [
     "DENSITY",
+    "HEAD_PLACEMENT",
+    "JOB",
+    "OCCURRENCES",
     "PARTS",
-    "RING",
+    "SAVED",
     "VOLUMES",
     "FakeKernel",
-    "copy_of",
-    "lamp_arm",
+    "FixedReader",
+    "declared",
+    "fixed_reader",
     "mesh_bytes",
-    "move_occurrence",
     "package_of",
-    "publish",
-    "record_snapshot",
-    "set_colour",
-    "set_density",
-    "set_process",
-    "stage",
+    "resolved_version",
     "step_bytes",
     "tree_digest",
 ]

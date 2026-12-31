@@ -8,7 +8,8 @@ Each scope the host packages is its own expression cell, and the mutated rule li
 scopes, their variables and their output types come from the packaged scope declarations, and the bases of the
 rule-list cell are benchhand's own shipped lists with their bundles, so no shape is written here (FR-029). The
 debug-entry worker checks each expression through ``CelHost.check`` and judges each project rule list through
-``cel.bundle.load_bundle``, outside this process (``release_eval.cel_fuzz``).
+``cel.bundle.load_bundle``, outside this process (``release_eval.cel_fuzz``). It is ``v8_worker``, and each rule list
+lies in a copy of the session's v8 seed (``v8_seed_project``), so F4 runs on the layout the server serves.
 
 Where the published contract gives a scope example activations (``rule_list.dispatch`` and
 ``rule_list.fidelity``), expressions that read its variables there are evaluated by ``CelHost.eval`` and must give
@@ -74,8 +75,8 @@ KNOWN = {
 
 
 @pytest.fixture
-def copies(tmp_path: Path, seed_project: Path) -> ProjectCopies:
-    return ProjectCopies.plant(tmp_path, seed_project)
+def copies(tmp_path: Path, v8_seed_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, v8_seed_project)
 
 
 def test_every_packaged_scope_is_a_cell_of_its_own() -> None:
@@ -100,18 +101,18 @@ def test_every_packaged_scope_is_a_cell_of_its_own() -> None:
 
 @pytest.mark.parametrize("scope", SCOPES.values(), ids=list(SCOPES))
 def test_each_scope_s_valid_seed_expression_is_accepted_with_the_slot_s_output_type(
-    scope: Scope, debug_worker: DebugWorker
+    scope: Scope, v8_worker: DebugWorker
 ) -> None:
     seeds = {"bool": "true", "string": '"a"', "list(string)": '["a"]'}
 
-    _, reply = debug_worker.cel_check(scope.name, seeds[scope.output_type], 60.0)
+    _, reply = v8_worker.cel_check(scope.name, seeds[scope.output_type], 60.0)
 
     assert reply == {"accepted": True, "output_type": scope.output_type, "issues": []}
 
 
 @pytest.mark.parametrize("scope", SCOPES.values(), ids=list(SCOPES))
 def test_each_scope_s_invalid_variant_expression_is_refused_with_a_named_issue(
-    scope: Scope, debug_worker: DebugWorker
+    scope: Scope, v8_worker: DebugWorker
 ) -> None:
     undeclared = {
         "bool": "zz_undeclared == 1",
@@ -119,7 +120,7 @@ def test_each_scope_s_invalid_variant_expression_is_refused_with_a_named_issue(
         "list(string)": "[zz_undeclared]",
     }
 
-    _, reply = debug_worker.cel_check(scope.name, undeclared[scope.output_type], 60.0)
+    _, reply = v8_worker.cel_check(scope.name, undeclared[scope.output_type], 60.0)
 
     assert reply is not None
     assert (reply["accepted"], [issue["code"] for issue in reply["issues"]]) == (False, [CELCHECK_ISSUE])
@@ -145,7 +146,7 @@ def test_the_scopes_f4_evaluates_are_those_whose_contract_gives_example_activati
 
 @pytest.mark.parametrize("scope", EVALUATED.values(), ids=list(EVALUATED))
 def test_each_expression_that_reads_a_contract_example_activation_gives_its_known_result(
-    scope: Scope, debug_worker: DebugWorker
+    scope: Scope, v8_worker: DebugWorker
 ) -> None:
     reads = [
         (activation, read) for activation in scope.activations for read in known_reads(scope, activation)
@@ -154,7 +155,7 @@ def test_each_expression_that_reads_a_contract_example_activation_gives_its_know
 
     for activation, (path, value) in reads:
         expression, result = seed_evaluation(scope, path, value)
-        _, reply = debug_worker.cel_check(scope.name, expression, 60.0, activation)
+        _, reply = v8_worker.cel_check(scope.name, expression, 60.0, activation)
 
         assert reply is not None
         assert (reply["accepted"], reply.get("evaluation")) == (
@@ -170,13 +171,13 @@ def place(copies: ProjectCopies, base: RuleListBase, text: str, bundle: Any) -> 
 
 @pytest.mark.parametrize("kind", sorted(BASES))
 def test_each_shipped_rule_list_with_its_bundle_is_accepted_and_gives_its_known_results(
-    kind: str, debug_worker: DebugWorker, copies: ProjectCopies
+    kind: str, v8_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     base = BASES[kind]
     place(copies, base, base.text, base.bundle)
     known = KNOWN.get(kind, [])
 
-    _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0, [item.activation for item in known])
+    _, reply = v8_worker.rule_list(copies.work, kind, base.file, 60.0, [item.activation for item in known])
 
     evaluations = [{"value": item.result, "unknown": None, "refused": []} for item in known]
     assert reply == {"accepted": True, "findings": [], "evaluations": evaluations}
@@ -209,14 +210,14 @@ BUNDLE_EDITS = _bundle_edits()
 @pytest.mark.parametrize("edit", sorted(BUNDLE_EDITS))
 @pytest.mark.parametrize("kind", sorted(BASES))
 def test_a_bundle_its_contract_takes_but_whose_hashes_or_identity_differ_is_refused(
-    kind: str, edit: str, debug_worker: DebugWorker, copies: ProjectCopies
+    kind: str, edit: str, v8_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     base = BASES[kind]
     bundle = copy.deepcopy(base.bundle)
     BUNDLE_EDITS[edit](bundle)
     place(copies, base, base.text, bundle)
 
-    _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0)
+    _, reply = v8_worker.rule_list(copies.work, kind, base.file, 60.0)
 
     assert expectation({"kind": kind, "list": base.text, "bundle": json.dumps(bundle)}, base) == "refuse"
     assert reply is not None
@@ -226,12 +227,12 @@ def test_a_bundle_its_contract_takes_but_whose_hashes_or_identity_differ_is_refu
 
 @pytest.mark.parametrize("kind", sorted(BASES))
 def test_a_rule_list_whose_text_changed_is_refused_as_not_the_one_its_bundle_names(
-    kind: str, debug_worker: DebugWorker, copies: ProjectCopies
+    kind: str, v8_worker: DebugWorker, copies: ProjectCopies
 ) -> None:
     base = BASES[kind]
     place(copies, base, base.text + "\n# edited\n", base.bundle)
 
-    _, reply = debug_worker.rule_list(copies.work, kind, base.file, 60.0)
+    _, reply = v8_worker.rule_list(copies.work, kind, base.file, 60.0)
 
     assert reply is not None
     assert (reply["accepted"], [finding["code"] for finding in reply["findings"]]) == (
@@ -253,8 +254,8 @@ class CelContext:
 
 
 def build_f04_run(
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
     context: CelContext,
 ) -> FuzzRun:
@@ -264,14 +265,14 @@ def build_f04_run(
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 
     def make(case: str) -> FuzzCell:
-        project = ProjectCopies.plant(tmp_path_factory.mktemp("f04-cell"), seed_project)
+        project = ProjectCopies.plant(tmp_path_factory.mktemp("f04-cell"), v8_seed_project)
         if case == RULE_LISTS_CELL:
             kind = "rule_list_or_bundle"
-            check = RuleListCell(case, debug_worker, BASES, project, LIMIT, known=KNOWN).check
+            check = RuleListCell(case, v8_worker, BASES, project, LIMIT, known=KNOWN).check
         else:
             kind = "expression"
             check = ExpressionCell(
-                case, SCOPES[case.removeprefix("F4/expression/")], debug_worker, project, LIMIT
+                case, SCOPES[case.removeprefix("F4/expression/")], v8_worker, project, LIMIT
             ).check
         return FuzzCell(
             target="F4",
@@ -289,14 +290,14 @@ def build_f04_run(
 @pytest.fixture(scope="session")
 def f04_run(
     request: pytest.FixtureRequest,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> FuzzRun:
     """Every F4 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
     return build_f04_run(
-        debug_worker,
-        seed_project,
+        v8_worker,
+        v8_seed_project,
         tmp_path_factory,
         CelContext(
             request.getfixturevalue("fuzz_budget"),
@@ -336,15 +337,15 @@ def test_f04_rule_list_and_bundle_cell(f04_run: FuzzRun, round_dir: Path) -> Non
 def test_a_cell_spends_its_whole_budget_however_long_the_run_has_taken(
     cell_id: str,
     monkeypatch: pytest.MonkeyPatch,
-    debug_worker: DebugWorker,
-    seed_project: Path,
+    v8_worker: DebugWorker,
+    v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
 ) -> None:
     """Guards the budget of a cell that runs late in a long target: no shared wall-clock cap may cut it short."""
     monkeypatch.setitem(PROFILE_EXAMPLES, "ci", 3)
     monkeypatch.setenv("HYPOTHESIS_PROFILE", "ci")
     context = CelContext(BudgetCounter(), 0, Halt())
-    run = build_f04_run(debug_worker, seed_project, tmp_path_factory, context)
+    run = build_f04_run(v8_worker, v8_seed_project, tmp_path_factory, context)
     start = time.monotonic()
     monkeypatch.setattr(budget, "time", SimpleNamespace(monotonic=lambda: start + 2 * 60 * 60))
     cell = run.cell(cell_id)

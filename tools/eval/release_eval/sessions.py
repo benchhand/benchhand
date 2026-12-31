@@ -57,6 +57,11 @@ class McpReply:
         content = result.get("structuredContent") if isinstance(result, dict) else None
         return content if isinstance(content, dict) else None
 
+    @property
+    def succeeded(self) -> bool:
+        """A reply that carries a result: a JSON-RPC error, or no whole reply, doesn't."""
+        return self.message is not None and "result" in self.message
+
 
 class McpStdioSession:
     """One stdio server on one project copy, started on ``lane``. ``with`` reaps it."""
@@ -73,11 +78,16 @@ class McpStdioSession:
     ) -> None:
         self._child.reap()
 
-    def _send(self, method: str, params: dict[str, Any], deadline_seconds: float) -> McpReply:
+    def _send(
+        self, method: str, params: dict[str, Any], deadline_seconds: float, until: float | None = None
+    ) -> McpReply:
         request_id = next(self._ids)
         request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         run = self._child.request(
-            json.dumps(request).encode(), deadline_seconds, accept=lambda line: _is_reply_to(line, request_id)
+            json.dumps(request).encode(),
+            deadline_seconds,
+            accept=lambda line: _is_reply_to(line, request_id),
+            until=until,
         )
         try:
             message = json.loads(run.stdout) if run.stdout else None
@@ -85,10 +95,14 @@ class McpStdioSession:
             message = None
         return McpReply(run, message if isinstance(message, dict) else None)
 
-    def initialize(self) -> McpReply:
+    def initialize(
+        self, deadline_seconds: float = INITIALIZE_SECONDS, until: float | None = None
+    ) -> McpReply:
+        """Start the session. A reply with a result is followed by ``notifications/initialized``; an error is not,
+        and the caller judges it by ``succeeded``. ``until`` is the monotonic time of an enclosing deadline."""
         params = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO}
-        reply = self._send("initialize", params, INITIALIZE_SECONDS)
-        if reply.message is not None and "result" in reply.message:
+        reply = self._send("initialize", params, deadline_seconds, until)
+        if reply.succeeded:
             note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             stdin = self._child.process.stdin
             if stdin is not None:
@@ -96,5 +110,7 @@ class McpStdioSession:
                 stdin.flush()
         return reply
 
-    def call_tool(self, name: str, arguments: Any, deadline_seconds: float) -> McpReply:
-        return self._send("tools/call", {"name": name, "arguments": arguments}, deadline_seconds)
+    def call_tool(
+        self, name: str, arguments: Any, deadline_seconds: float, until: float | None = None
+    ) -> McpReply:
+        return self._send("tools/call", {"name": name, "arguments": arguments}, deadline_seconds, until)

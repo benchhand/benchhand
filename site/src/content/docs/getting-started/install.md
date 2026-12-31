@@ -8,12 +8,41 @@ sidebar:
 benchhand is an MCP server.
 Your agent host starts it from its MCP configuration, so registering benchhand with the host is the whole install.
 
+To have your agent do the install, paste the prompt on [Install with an agent](/getting-started/agent-install/) into a fresh session.
+The steps below are for doing it by hand.
+
 ## Requirements
 
 - [uv](https://docs.astral.sh/uv/), which fetches and runs benchhand.
 - An agent host. benchhand is tested and supported on seven: Claude Code CLI, Claude Desktop, Codex CLI, the Codex and ChatGPT desktop app, OpenCode, Kiro CLI and Pi.
   Other MCP hosts work through the fallbacks, without a guarantee ([Agent hosts](/concepts/clients/hosts/)).
 - A supported FreeCAD, which benchhand can download for you, or a container runtime if you use the container instead.
+
+## Supported platforms
+
+benchhand 0.3.0 installs from wheels alone on these platforms, with CPython 3.12, 3.13 or 3.14:
+
+| Platform | Minimum | CPython |
+|---|---|---|
+| Linux on x86-64, with glibc | glibc 2.28 | 3.12 to 3.14 |
+| Linux on arm64, with glibc | glibc 2.28 | 3.12 to 3.14 |
+| macOS on Apple silicon | macOS 13 | 3.12 to 3.14 |
+| Windows on x64 | not checked | 3.12 to 3.14 |
+
+Each row is a wheel-only resolve of benchhand and its locked runtime dependencies at that platform and CPython version.
+The minimum is the oldest of uv's targets that resolves: uv names `manylinux_2_17` and `manylinux_2_28` and nothing between, and its macOS target is 13.
+On Linux, `cel-expr-python==0.1.4`, which `benchhand-core` pins, publishes wheels only from glibc 2.26 (arm64) and 2.27 (x86-64), and on arm64 `jsonschema-rs` needs 2.28, so glibc 2.17 resolves nothing.
+CPython 3.15 resolves on none of them: `cel-expr-python` has no wheel for it.
+
+0.3.0 doesn't install on these, because a locked dependency publishes no wheel for them:
+
+- Linux on musl, such as Alpine, on either architecture: `cel-expr-python` publishes no `musllinux` wheel, and no sdist.
+- Intel Macs: `cryptography` has no wheel for macOS on x86-64.
+- Windows on arm64: `cel-expr-python` has no wheel for it.
+
+Windows on x64 installs, but the CEL compile tool doesn't.
+`benchhand-celcheck`, a separate distribution, has wheels for Linux on x86-64 and arm64 and for macOS on Apple silicon only.
+Only compiling a project's own rule list needs the tool, and on Windows that fails with `infra.celcheck.missing`.
 
 ## Run benchhand with uvx
 
@@ -55,7 +84,7 @@ For each host, the command writes the MCP registration, a short bootstrap skill,
 |---|---|---|---|---|
 | Claude Code | the plugin's `.mcp.json`, or the project's `.mcp.json` | plugin skill | plugin agents | also installs from the Claude Code plugin marketplace |
 | Claude Desktop | a `.mcpb` bundle that runs `uvx benchhand mcp` | none | none | the bundle asks for the FreeCAD path and whether to use the container |
-| Codex CLI and app | the Codex plugin, or `[mcp_servers.benchhand]` in `config.toml` | plugin skill | `.codex/agents/*.toml` | sets the startup and tool timeouts |
+| Codex CLI and app | the Codex plugin, or `[mcp_servers.benchhand]` in `config.toml` | `.agents/skills` | `.codex/agents/*.toml` | sets the startup and tool timeouts |
 | OpenCode | `mcp.servers.benchhand` in `opencode.json` | `.opencode/skills` | `.opencode/agents` | checks the startup timeout |
 | Kiro CLI | `mcp.json`, and `mcpServers` in the agent profile | `.kiro/skills` | `.kiro/agents` | none |
 | Pi | the benchhand Pi package, or `.pi/mcp.json` | package skill | none | the package's extension adds a gate dialog and opens preview URLs |

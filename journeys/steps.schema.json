@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/tools/journey-steps.schema.json",
+  "title": "benchhand journey steps (journeys/<J>-<slug>/steps.yaml)",
+  "description": "The scripted half of a journey: each step of journey.md, by its id, as the MCP calls the scripted runner makes, their arguments and the oracles that judge them, in the shape of the agent tasks (tools/eval/agent/task.schema.json). A dev-tool format, not a product contract. In an argument, a string that is exactly ${name} is replaced by that binding's value, and ${name} inside a longer string by its text. The runner binds ${project}, the project folder, and ${ulid}, a new ULID for each use; each call's bind adds more.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["journey", "project", "steps"],
+  "properties": {
+    "journey": { "type": "string", "pattern": "^J[0-9]+$" },
+    "project": {
+      "description": "The folder of tests/fixtures/ the run copies into a new git repository, README.md left out.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$"
+    },
+    "after": {
+      "description": "A journey whose steps run first on the same copy, as this journey's precondition. Its bindings stay bound. When one of its steps doesn't pass, every step of this journey is blocked.",
+      "type": "string",
+      "pattern": "^J[0-9]+$"
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    }
+  },
+  "$defs": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "calls"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^S[0-9]+[a-z]?$" },
+        "calls": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/call" } }
+      }
+    },
+    "call": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "arguments", "oracle"],
+      "properties": {
+        "tool": { "type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)+$" },
+        "arguments": { "type": "object" },
+        "request": {
+          "description": "The request fields that tell this call apart from another of the same tool, each as a boolean: a flag the call's arguments hold as true is true, and one it leaves out is false. An agent run's call must meet them; the relay logs these fields and no other argument.",
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z][a-z_]*$" },
+          "additionalProperties": { "type": "boolean" }
+        },
+        "wait_job": {
+          "description": "Before the call, poll jobs.status for the job its job_id argument names until the job is neither queued nor running, for at most this many seconds.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7200
+        },
+        "text_from": {
+          "description": "Set the text argument to a bound text with old replaced by new. old must occur exactly once.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["binding", "old", "new"],
+          "properties": {
+            "binding": { "type": "string", "minLength": 1 },
+            "old": { "type": "string", "minLength": 1 },
+            "new": { "type": "string" }
+          }
+        },
+        "waive_all": {
+          "description": "Set the waivers argument to one waiver of each {check, subject} pair of a bound list, with this reason.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["binding", "reason"],
+          "properties": {
+            "binding": { "type": "string", "minLength": 1 },
+            "reason": { "type": "string", "minLength": 1 }
+          }
+        },
+        "bind": {
+          "description": "Names bound to values of the call's envelope, each by a JSON pointer. A pointer the envelope doesn't hold fails the call.",
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^/.+$" }
+        },
+        "oracle": {
+          "description": "Every check must hold.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/check" }
+        }
+      }
+    },
+    "condition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pointer"],
+      "properties": {
+        "pointer": { "type": "string", "pattern": "^(/.*)?$" },
+        "equals": {},
+        "matches": { "description": "A regular expression the string value must contain a match of.", "type": "string" },
+        "contains": { "description": "Text the value's JSON must hold.", "type": "string", "minLength": 1 },
+        "lacks": { "description": "Text the value's JSON must not hold.", "type": "string", "minLength": 1 },
+        "length": { "description": "The value must be a list of exactly this many items.", "type": "integer", "minimum": 0 },
+        "has": {
+          "description": "The value must be a list with one item that is a mapping holding every key here at the value given, so the keys are matched on the same item.",
+          "type": "object",
+          "minProperties": 1
+        },
+        "lacks_item": {
+          "description": "The value must be a list with no item that is a mapping holding every key here at the value given.",
+          "type": "object",
+          "minProperties": 1
+        },
+        "every_positive": {
+          "description": "The value must be a non-empty list of mappings that each hold every key here as a number above zero.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "event": {
+      "description": "The call's entry in the relay log: its status (ok when none is named, so a call that came back refused, pending or error never passes an oracle that names no status), conditions on its envelope, and a finding it holds or must not hold.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "status": { "enum": ["ok", "refused", "pending", "error"] },
+        "where": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } },
+        "finding": { "$ref": "#/$defs/finding" },
+        "no_finding": { "$ref": "#/$defs/finding" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "names": { "description": "Text the finding holds, such as a file path.", "type": "string", "minLength": 1 }
+      }
+    },
+    "check": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "event": { "$ref": "#/$defs/event" },
+        "record": {
+          "description": "A project file after the call, matched by glob: at least one regular file inside the project meets every condition. TOML, YAML, JSON and Markdown front matter are read as data.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["glob"],
+          "properties": {
+            "glob": { "type": "string", "minLength": 1 },
+            "where": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/condition" } }
+          }
+        },
+        "unchanged": {
+          "description": "A project file that existed before the call and holds the same bytes after it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "description": "The call wrote nothing under .benchhand/, by the changes the relay logged for it: the tree digest leaves that folder out, so a refused call's trace there shows only here.",
+          "const": "untouched"
+        },
+        "tree": {
+          "description": "The project's tree outside .benchhand/ is the same before and after the call, by the digests the relay logged: nothing was written, created or removed.",
+          "const": "unchanged"
+        }
+      }
+    }
+  }
+}

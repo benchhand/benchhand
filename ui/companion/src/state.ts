@@ -27,29 +27,18 @@ function store(key: string, on: boolean): void {
   }
 }
 
-export type PageName = "brief" | "design" | "develop";
 export type Tab = "changes" | "checks" | "parts" | "files";
 export type Mode = "single" | "overlay" | "side";
-/** The live band's state. `open` and `busy` are a live stream's alone; a replay of recorded events is `replay`, and
- * `replaying` while it plays them, so a page with no stream never says it is live. */
-export type Connection = "connecting" | "open" | "busy" | "closed" | "replay" | "replaying";
+/** A page that replaces the workbench under the band: a phase's page, or the flow view. */
+export type Page = "brief" | "design" | "develop" | "flow";
+/** The live band's state: `open` only while the event stream is connected, so a page with no stream never says it
+ * is live. */
+export type Connection = "connecting" | "open" | "closed";
 
-/**
- * The hash holds the page and the hidden parts: `#/design?hide=GHA-0001,GHA-0002`. The page part is `/brief` or
- * `/design`, or nothing for the workbench; `hide` lists the parts the view leaves out.
- */
-export const PAGES: readonly PageName[] = ["brief", "design", "develop"];
-function hashParts(): { page: PageName | null; query: string } {
-  const raw = location.hash.slice(1);
-  const m = raw.match(/^\/([a-z]+)\??(.*)$/);
-  if (!m) return { page: null, query: raw };
-  const name = PAGES.find((p) => p === m[1]);
-  return { page: name ?? null, query: m[2] ?? "" };
-}
-export const readPage = (): PageName | null => hashParts().page;
+/** The hash holds the hidden parts: `#hide=GHA-0001,GHA-0002`, so a shared link opens the same view. */
 export function readHidden(): string[] {
-  const v = new URLSearchParams(hashParts().query).get("hide");
-  return v ? v.split(",").filter(Boolean) : [];
+  const v = new URLSearchParams(location.hash.slice(1)).get("hide");
+  return v ? [...new Set(v.split(",").filter(Boolean))] : [];
 }
 
 export interface State {
@@ -58,19 +47,22 @@ export interface State {
   noCompare: boolean; // the owner chose No comparison: moving between versions keeps it off
   mode: Mode;
   tab: Tab;
-  page: PageName | null; // null for the workbench, or a phase's own page
+  page: Page | null; // the page shown in place of the workbench, or null for the workbench
   selected: string[]; // part numbers, in the order they were selected
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
   labels: boolean; // part labels on the model
-  pending: { version: string; percent: number; step?: string } | null; // while the agent builds
+  pending: { version: string } | null; // while the agent builds
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
   connection: Connection;
+  degraded: boolean; // the server can't read the project's tags or refs: no live updates, no build shown as running
+  stale: string | null; // why the last read of the record failed: what the page holds is no longer current
+  pageError: string | null; // why the open page's last read failed, or null: the band says no Live while it did
 }
 
-/** A change to the state. `versions` announces that the record gained a version; `fromHistory` and `push` steer the history entry. */
-export type Patch = Partial<State> & { fromHistory?: boolean; push?: boolean; versions?: boolean };
+/** A change to the state. `versions` announces that the record gained a version. */
+export type Patch = Partial<State> & { versions?: boolean };
 type Listener = (state: State, patch: Patch) => void;
 const listeners = new Set<Listener>();
 
@@ -80,7 +72,7 @@ export const state: State = {
   noCompare: false,
   mode: "single",
   tab: "changes",
-  page: readPage(),
+  page: null,
   selected: [],
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
@@ -89,40 +81,46 @@ export const state: State = {
   ready: null,
   follow: true,
   connection: "connecting",
+  degraded: false,
+  stale: null,
+  pageError: null,
 };
 
-/** Write the hash from the state. Opening or leaving a page adds a history entry, so Back returns. */
-function writeHash(push: boolean): void {
-  const params = new URLSearchParams(hashParts().query);
+/** Write the hash from the state. */
+function writeHash(): void {
+  const params = new URLSearchParams(location.hash.slice(1));
   if (state.hidden.length) params.set("hide", state.hidden.join(","));
   else params.delete("hide");
-  const query = params.toString().replaceAll("%2C", ",");
-  const hash = state.page ? `/${state.page}${query ? `?${query}` : ""}` : query;
+  const hash = params.toString().replaceAll("%2C", ",");
   const url = `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`;
-  if (url === `${location.pathname}${location.search}${location.hash}`) return;
-  if (push) history.pushState(null, "", url);
-  else history.replaceState(null, "", url);
+  if (url !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(null, "", url);
 }
 
-function writeCompare(): void {
+/** The query holds the view: `?version=0.2.0&compare=0.1.0&mode=overlay&tab=checks`. A value that is the page's
+ * default is left out, so a link to the newest version has no query of its own. */
+function writeQuery(): void {
   const url = new URL(location.href);
-  if (state.noCompare) url.searchParams.set("compare", "none");
-  else if (state.base) url.searchParams.set("compare", state.base);
-  else url.searchParams.delete("compare");
+  const q = url.searchParams;
+  q.set("version", state.version);
+  if (state.noCompare) q.set("compare", "none");
+  else if (state.base) q.set("compare", state.base);
+  else q.delete("compare");
+  if (state.mode !== "single" && state.base) q.set("mode", state.mode);
+  else q.delete("mode");
+  if (state.tab !== "changes") q.set("tab", state.tab);
+  else q.delete("tab");
+  if (state.page) q.set("page", state.page);
+  else q.delete("page");
   if (url.href !== location.href) history.replaceState(null, "", url);
 }
 
 export function set(patch: Patch): void {
-  const { fromHistory, push, versions: _versions, ...values } = patch;
-  const wasPage = state.page;
+  const { versions: _versions, ...values } = patch;
   Object.assign(state, values);
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
-  // Leaving the workbench for a page adds a history entry; moving between pages or back replaces it. Leaving a page
-  // to open something in the workbench (`push`) adds one too, so Back returns to the page.
-  if ("page" in patch && !fromHistory) writeHash(!!push || (!wasPage && !!values.page));
-  else if ("hidden" in patch) writeHash(false);
-  if ("base" in patch || "noCompare" in patch) writeCompare();
+  if ("hidden" in patch) writeHash();
+  if (["version", "base", "noCompare", "mode", "tab", "page"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);
 }
 export function subscribe(fn: Listener): () => void {
@@ -152,9 +150,32 @@ export function withVisibility(pns: string[], show: boolean): string[] {
   return [...next];
 }
 
-/** `?compare=none` or `?compare=v33`: the compare the page opens with. */
-export function readCompare(): { noCompare?: boolean; base?: string } {
-  const v = new URLSearchParams(location.search).get("compare");
-  if (v === "none") return { noCompare: true };
-  return v ? { base: v } : {};
+/** The view the query asks for: `?version=`, `?compare=none` or `?compare=0.1.0`, `?mode=`, `?tab=` and `?page=`. A value that
+ * isn't one of the page's is left out, never guessed. */
+export interface AskedView {
+  version?: string;
+  noCompare?: boolean;
+  base?: string;
+  mode?: Mode;
+  tab?: Tab;
+  page?: Page;
+}
+const MODES: readonly Mode[] = ["single", "overlay", "side"];
+const TAB_NAMES: readonly Tab[] = ["changes", "checks", "parts", "files"];
+const PAGES: readonly Page[] = ["brief", "design", "develop", "flow"];
+export function readCompare(search: string = location.search): AskedView {
+  const q = new URLSearchParams(search);
+  const out: AskedView = {};
+  const version = q.get("version");
+  if (version) out.version = version;
+  const compare = q.get("compare");
+  if (compare === "none") out.noCompare = true;
+  else if (compare) out.base = compare;
+  const mode = MODES.find((m) => m === q.get("mode"));
+  if (mode) out.mode = mode;
+  const tab = TAB_NAMES.find((t) => t === q.get("tab"));
+  if (tab) out.tab = tab;
+  const page = PAGES.find((x) => x === q.get("page"));
+  if (page) out.page = page;
+  return out;
 }

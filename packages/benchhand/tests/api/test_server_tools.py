@@ -73,6 +73,12 @@ class Session:
         assert self.version is not None, "the call doesn't start from the saved project: give it `saved=True`"
         return self.version
 
+    def listed(self) -> dict[str, Any]:
+        """The ``version.list`` entry of the saved version: its tag object is what ``version.delete`` binds to."""
+        found = [each for each in self.ok("version.list", {})["versions"] if each["version"] == self.saved()]
+        assert len(found) == 1, found
+        return found[0]
+
     def decision(self) -> dict[str, Any]:
         return self.ok(
             "record.write_decision",
@@ -157,6 +163,20 @@ def _job(session: Session) -> dict[str, Any]:
 
 
 UNKNOWN = Call(_fixed({"job_id": UNKNOWN_JOB}), "error", ("jobs.unknown_job",))
+
+PLANE = {"origin": [0, 0, 6], "normal": [0, 0, 1]}
+POINT_A = {"point": [0, 0, 0]}
+POINT_B = {"point": [0, 0, 25]}
+
+
+def _model(arguments: Callable[[str], dict[str, Any]]) -> Case:
+    """A kernel tool over a version: on the saved lamp, which no session here builds, it finds no geometry
+    (``kernel.geometry_missing``), and on a version nothing saved it gives ``build.version_unknown``. The arguments are
+    built from the version."""
+    return Case(
+        Call(_saved(arguments), "error", ("kernel.geometry_missing",), saved=True),
+        Call(_fixed(arguments("9.9.9")), "error", ("build.version_unknown",)),
+    )
 
 
 def _approve(session: Session, *, sha256: str | None = None) -> dict[str, Any]:
@@ -246,6 +266,17 @@ CASES: dict[str, Case] = {
         Call(_after(Session.machine, {"id": "h2d"}), "ok", payload={"id": "h2d", "process": "fdm"}),
         Call(_fixed({"id": "nosuch"}), "refused", ("machine.not_found",)),
     ),
+    # The server of these cases has no kernel environment, so the build job ends failed at once, like topopt's.
+    "model.build": Case(
+        Call(_saved(lambda version: {"version": version}), "pending", saved=True), _invalid()
+    ),
+    "model.diff": _model(lambda version: {"a": version, "b": version}),
+    "model.export": _model(lambda version: {"version": version, "formats": ["stl"]}),
+    "model.inspect": _model(lambda version: {"version": version}),
+    "model.interference": _model(lambda version: {"version": version}),
+    "model.mass_props": _model(lambda version: {"version": version}),
+    "model.measure": _model(lambda version: {"version": version, "from": POINT_A, "to": POINT_B}),
+    "model.section": _model(lambda version: {"version": version, "plane": PLANE}),
     "project.open": Case(
         Call(_fixed({}), "ok", payload={"source": "working_directory", "read_only": False}),
         Call(lambda s: {"folder": str(s.folder.parent)}, "refused", ("project.session_bound",)),
@@ -260,13 +291,32 @@ CASES: dict[str, Case] = {
         Call(lambda s: _release(s, s.saved()), "refused", ("release.not_built",), saved=True),
         _invalid({"version": "0.1.0", "view_sha256": "0" * 64, "by": " ", "channel": "chat", "quote": "Yes"}),
     ),
+    # A saved version that nothing approved has no pending release: tests/release (benchhand-core) composes one.
+    "release.compose": Case(
+        Call(lambda s: {"version": s.saved()}, "refused", ("release.not_approved",), saved=True),
+        _invalid({"version": ""}),
+    ),
     "release.prepare": Case(
         Call(lambda s: {"version": s.saved()}, "refused", ("release.not_built",), saved=True),
         Call(_fixed({"version": "9.9.9"}), "refused", ("release.version_unknown",)),
     ),
+    # A saved version that nothing approved has nothing pending: tests/release (benchhand-core) withdraws one.
+    "release.withdraw": Case(
+        Call(
+            lambda s: {"version": s.saved(), "pending_commit": "4" * 40},
+            "error",
+            ("release.not_pending",),
+            saved=True,
+        ),
+        _invalid({"version": "0.1.0", "pending_commit": "not a commit"}),
+    ),
     "record.edit": Case(
         Call(_edit, "ok", present=("path",)),
         Call(lambda s: _edit(s, start="0" * 64), "refused", ("write.conflict",)),
+    ),
+    "record.list": Case(
+        Call(_fixed({}), "ok", present=("files", "complete")),
+        _invalid({"path": PART_FILE}),
     ),
     "record.read": Case(
         Call(_fixed({"path": PART_FILE}), "ok", payload={"path": PART_FILE}, present=("text", "sha256")),
@@ -304,6 +354,17 @@ CASES: dict[str, Case] = {
         Call(_fixed({"handle": "0" * 32}), "refused", ("envelope.handle_unknown",)),
     ),
     "sdk.describe": Case(Call(_fixed({}), "ok", present=("sdk_version", "functions")), _invalid()),
+    # The version the session's last save made is the one its worktree's head names: tests/project (benchhand-core)
+    # deletes an older one.
+    "version.delete": Case(
+        Call(
+            lambda s: {"version": s.saved(), "tag_object": s.listed()["tag_object"]},
+            "error",
+            ("delete.pending",),
+            saved=True,
+        ),
+        _invalid({"version": "0.1.0"}),
+    ),
     "version.diff": Case(
         Call(
             _saved(lambda version: {"from": version, "to": "@working"}),
@@ -318,7 +379,30 @@ CASES: dict[str, Case] = {
             saved=True,
         ),
     ),
+    # Each case runs on a fresh copy, so serve.status and serve.stop find none running: tests/api/test_serve_tools.py
+    # starts, reads and stops one.
+    "serve.start": Case(Call(_fixed({}), "ok", payload={"started": True}, present=("url",)), _invalid()),
+    "serve.status": Case(Call(_fixed({}), "ok", payload={"running": False, "url": None}), _invalid()),
+    "serve.stop": Case(Call(_fixed({}), "ok", payload={"stopped": False}), _invalid()),
     "version.list": Case(Call(_fixed({}), "ok", payload={"versions": [], "previous": None}), _invalid()),
+    # The saved lamp, unbuilt and unreleased: its manifest and machine snapshots are the rows that apply.
+    "version.verify": Case(
+        Call(
+            _saved(lambda version: {"version": version}),
+            "ok",
+            payload={
+                "checks": [
+                    {"check": "manifest", "verdict": "pass"},
+                    {"check": "machines", "verdict": "pass"},
+                ],
+                "untagged": [],
+                "findings": [],
+            },
+            present=("version", "version_commit"),
+            saved=True,
+        ),
+        Call(_fixed({"version": "9.9.9"}), "error", ("verify.version_unknown",), saved=True),
+    ),
     "version.restore": Case(
         Call(_restore, "ok", present=("version",), saved=True),
         Call(lambda _s: {"version": "9.9.9", "op_id": new_ulid()}, "error", ("restore.version_unknown",)),
@@ -447,7 +531,15 @@ def _run(tool: str, call: Call, served: Callable[[Call], Session]) -> None:
     assert [name for name in call.present if name not in payload] == [], payload
 
 
-@pytest.mark.parametrize("tool", v8_view())
+LISTENS = frozenset({"serve.start"})
+"""The tools whose valid call binds a loopback socket, which the default run blocks: serve.start starts a serve."""
+
+
+def _listening(tool: str) -> Any:
+    return pytest.param(tool, marks=pytest.mark.enable_socket) if tool in LISTENS else tool
+
+
+@pytest.mark.parametrize("tool", [_listening(tool) for tool in v8_view()])
 def test_a_valid_call_to_each_tool_gives_the_result_its_contract_names(
     tool: str, served: Callable[[Call], Session]
 ) -> None:

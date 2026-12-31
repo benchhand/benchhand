@@ -100,7 +100,7 @@ class Expected:
     deflection_mm: float
 
 
-class _Unreadable(Exception):
+class Unreadable(Exception):
     """A file the readback doesn't read on, with the sentence that says why."""
 
 
@@ -117,7 +117,7 @@ def oracle_available() -> bool:
     return True
 
 
-def _oracles() -> tuple[Any, Any, Any]:
+def oracles() -> tuple[Any, Any, Any]:
     """lib3mf's module and wrapper, and trimesh; ``ImportError``, ``OSError`` or ``AttributeError`` when one doesn't
     load."""
     import lib3mf  # noqa: PLC0415 - optional: not on Linux arm64
@@ -126,34 +126,32 @@ def _oracles() -> tuple[Any, Any, Any]:
     return lib3mf, lib3mf.get_wrapper(), trimesh
 
 
-def _package_size(package: bytes, limits: Limits) -> None:
+def package_size(package: bytes, limits: Limits) -> None:
     if len(package) > limits.file_bytes:
-        raise _Unreadable(f"the 3MF is {len(package)} bytes, past the readback's {limits.file_bytes}")
+        raise Unreadable(f"the 3MF is {len(package)} bytes, past the readback's {limits.file_bytes}")
     try:
         with zipfile.ZipFile(io.BytesIO(package)) as archive:
             entries = archive.infolist()
     except zipfile.BadZipFile as failure:
-        raise _Unreadable(f"the 3MF isn't a zip archive: {failure}") from None
+        raise Unreadable(f"the 3MF isn't a zip archive: {failure}") from None
     if len(entries) > limits.entries:
-        raise _Unreadable(f"the 3MF holds {len(entries)} entries, past the readback's {limits.entries}")
+        raise Unreadable(f"the 3MF holds {len(entries)} entries, past the readback's {limits.entries}")
     unpacked = sum(each.file_size for each in entries)
     if unpacked > limits.unpacked_bytes:
-        raise _Unreadable(f"the 3MF unpacks to {unpacked} bytes, past the readback's {limits.unpacked_bytes}")
+        raise Unreadable(f"the 3MF unpacks to {unpacked} bytes, past the readback's {limits.unpacked_bytes}")
 
 
-def _build_items(model: Any, limits: Limits) -> list[Any]:
+def build_items(model: Any, limits: Limits) -> list[Any]:
     found = model.GetBuildItems()
     if found.Count() > limits.build_items:
-        raise _Unreadable(
-            f"the 3MF has {found.Count()} build items, past the readback's {limits.build_items}"
-        )
+        raise Unreadable(f"the 3MF has {found.Count()} build items, past the readback's {limits.build_items}")
     items = []
     while found.MoveNext():
         items.append(found.GetCurrent())
     return items
 
 
-def _transform(item: Any) -> Any:
+def transform_of(item: Any) -> Any:
     """The build item's transform as four rows of three, the identity when it has none. It is read whatever
     ``HasObjectTransform`` says, which is false for a transform within lib3mf's own tolerance of the identity."""
     import numpy  # noqa: PLC0415
@@ -182,21 +180,21 @@ def _transform_failure(written: Any, expected: Matrix) -> Failure | None:
     )
 
 
-def _mesh_of(model: Any, item: Any, limits: Limits) -> tuple[Any, Any]:
+def mesh_of(model: Any, item: Any, limits: Limits) -> tuple[Any, Any]:
     import numpy  # noqa: PLC0415
 
     found = model.GetMeshObjectByID(item.GetObjectResourceID())
     triangles, corners = found.GetTriangleCount(), found.GetVertexCount()
     if max(triangles, corners) > limits.triangles:
-        raise _Unreadable(
+        raise Unreadable(
             f"the 3MF's mesh has {triangles} triangles and {corners} corners, past {limits.triangles}"
         )
     vertices = numpy.array([list(each.Coordinates) for each in found.GetVertices()], dtype=float)
     faces = numpy.array([list(each.Indices) for each in found.GetTriangleIndices()], dtype=int)
     if vertices.ndim != 2 or faces.ndim != 2 or len(faces) == 0:
-        raise _Unreadable("the build item's mesh has no triangle")
+        raise Unreadable("the build item's mesh has no triangle")
     if not numpy.isfinite(vertices).all():
-        raise _Unreadable("the build item's mesh has a corner that isn't a finite number")
+        raise Unreadable("the build item's mesh has a corner that isn't a finite number")
     return vertices, faces
 
 
@@ -206,7 +204,7 @@ def _model_checks(model: Any, lib3mf: Any, limits: Limits) -> tuple[list[Failure
     unit = model.GetUnit()
     if unit != lib3mf.ModelUnit.MilliMeter:
         failures.append(("3mf.unit", f"the 3MF's unit is {unit.name}, not the millimetre"))
-    items = _build_items(model, limits)
+    items = build_items(model, limits)
     if len(items) != 1:
         failures.append(("3mf.build_items", f"the 3MF has {len(items)} build items, not one"))
     return failures, items[0] if items else None
@@ -245,16 +243,16 @@ def _volume_failure(vertices: Any, faces: Any, expected: Expected) -> Failure | 
 def _read_model(
     package: bytes, oracles: tuple[Any, Any, Any], limits: Limits
 ) -> tuple[list[Failure], Any, Any]:
-    """The 3MF's unit and build item failures, its one build item and its model; ``_Unreadable`` when it can't be
+    """The 3MF's unit and build item failures, its one build item and its model; ``Unreadable`` when it can't be
     read on."""
     lib3mf, wrapper, _ = oracles
-    _package_size(package, limits)
+    package_size(package, limits)
     model = wrapper.CreateModel()
     try:
         model.QueryReader("3mf").ReadFromBuffer(package)
         failures, item = _model_checks(model, lib3mf, limits)
     except lib3mf.ELib3MFException as failure:
-        raise _Unreadable(f"lib3mf can't read the 3MF: {failure}") from None
+        raise Unreadable(f"lib3mf can't read the 3MF: {failure}") from None
     return failures, item, model
 
 
@@ -268,10 +266,10 @@ def _read_3mf(
         failures, item, model = _read_model(package, oracles, limits)
         if item is None:
             return failures, None
-        vertices, faces = _mesh_of(model, item, limits)
-    except (_Unreadable, oracles[0].ELib3MFException) as failure:
+        vertices, faces = mesh_of(model, item, limits)
+    except (Unreadable, oracles[0].ELib3MFException) as failure:
         return [("3mf.read", f"lib3mf can't read the 3MF's mesh: {failure}")], None
-    written = _transform(item)
+    written = transform_of(item)
     found = [
         _transform_failure(written, expected.rotation),
         _volume_failure(vertices, faces, expected),
@@ -289,19 +287,19 @@ def _stl_corners(stl: bytes, limits: Limits) -> None:
     import numpy  # noqa: PLC0415
 
     if len(stl) > limits.file_bytes:
-        raise _Unreadable(f"the STL is {len(stl)} bytes, past the readback's {limits.file_bytes}")
+        raise Unreadable(f"the STL is {len(stl)} bytes, past the readback's {limits.file_bytes}")
     if len(stl) < STL_HEADER:
-        raise _Unreadable("the STL is shorter than a binary STL's header")
+        raise Unreadable("the STL is shorter than a binary STL's header")
     (count,) = struct.unpack_from("<I", stl, STL_HEADER - 4)
     if count > limits.triangles:
-        raise _Unreadable(f"the STL has {count} triangles, past the readback's {limits.triangles}")
+        raise Unreadable(f"the STL has {count} triangles, past the readback's {limits.triangles}")
     if len(stl) != STL_HEADER + STL_RECORD * count:
-        raise _Unreadable(
+        raise Unreadable(
             f"the STL is {len(stl)} bytes, and a binary STL of {count} triangles is another size"
         )
     records = numpy.frombuffer(stl, dtype=numpy.uint8, offset=STL_HEADER).reshape(count, STL_RECORD)
     if not numpy.isfinite(records[:, 12:48].copy().view("<f4")).all():
-        raise _Unreadable("the STL has a corner that isn't a finite number")
+        raise Unreadable("the STL has a corner that isn't a finite number")
 
 
 def _load_stl(stl: bytes, trimesh: Any, limits: Limits) -> Any:
@@ -309,9 +307,9 @@ def _load_stl(stl: bytes, trimesh: Any, limits: Limits) -> Any:
     try:
         found = trimesh.load(io.BytesIO(stl), file_type="stl", process=False)
     except Exception as failure:  # noqa: BLE001 - any failure to parse bytes is a file trimesh can't read
-        raise _Unreadable(f"trimesh can't read a mesh from the STL: {failure}") from None
+        raise Unreadable(f"trimesh can't read a mesh from the STL: {failure}") from None
     if not isinstance(found, trimesh.Trimesh) or len(found.faces) == 0:
-        raise _Unreadable("trimesh can't read a mesh from the STL")
+        raise Unreadable("trimesh can't read a mesh from the STL")
     found.merge_vertices()
     return found
 
@@ -360,7 +358,7 @@ def _read_stl(
 ) -> list[Failure]:
     try:
         found = _load_stl(stl, trimesh, limits)
-    except _Unreadable as failure:
+    except Unreadable as failure:
         return [("stl.read", str(failure))]
     bodies = _bodies_failure("stl.bodies", _unplaced(found, expected), _faces(found), expected, limits)
     failures = _stl_shape(found) + ([bodies] if bodies is not None else [])
@@ -397,20 +395,36 @@ def _vouch(pair: print_shapes.Pair, deflection_mm: float) -> str | None:
     return None if apart is None else f"the export's own mesh of the STEP fails its comparison: {apart}"
 
 
+def _bounded(references: Sequence[print_shapes.Reference], bounds: Sequence[str | None]) -> list[str | None]:
+    """The doubt ``print_bound`` gives each reference's shell, as the vouch words it, or None where it holds."""
+    if len(bounds) != len(references):
+        return [f"the bound holds {len(bounds)} shells, not the STEP's {len(references)}"] * len(references)
+    held = "the export's own mesh of the STEP can't be held within reach of it everywhere"
+    return [None if bound is None else f"{held}: {bound}" for bound in bounds]
+
+
 def vouched(
     bodies: Sequence[print_bodies.Body],
     references: Sequence[print_shapes.Reference],
     own: tuple[Any, Any],
     deflection_mm: float,
-    limits: Limits = LIMITS,
+    *,
+    bounds: Sequence[str | None],
 ) -> tuple[print_shapes.Reference, ...]:
     """The ``references``, each that the export's own mesh of the STEP (``own``, its corners and faces, unrounded)
     doesn't pass against given the doubt why. A file holds that mesh to the files' precision, so where the mesh
     fails the bare reach, as the mesher can on a small fillet, a correct file could fail too; and where the mesh
-    can't be compared, nothing shows a correct file would pass. Such a shell is ``NotCompared``, never a fail, and
-    never a pass. When the mesh doesn't pair with the shells, or comparing it takes more than the one
-    ``print_shapes.MAX_WORK`` allowance over all the shells, none is vouched."""
-    pieces = print_bodies.mesh_bodies(*own, limits.bodies)
+    can't be compared, nothing shows a correct file would pass. The comparison samples, so the mesh must also lie
+    within the bare reach of its shell at every point, both ways: ``bounds`` holds why it can't be shown to for each
+    shell, or None, from ``print_bound.doubts`` (bhn-iradr). A shell it can't is not compared at all. Such a shell is
+    ``NotCompared``, never a fail, and never a pass. When the mesh doesn't pair with the shells, or comparing it takes
+    more than the one ``print_shapes.MAX_WORK`` allowance over all the shells, none is vouched."""
+    bounded = _bounded(references, bounds)
+    references = [
+        each if bound is None else replace(each, doubt=each.doubt or bound)
+        for each, bound in zip(references, bounded, strict=True)
+    ]
+    pieces = print_bodies.mesh_bodies(*own, LIMITS.bodies)
     if isinstance(pieces, int):
         difference, pairs = f"it holds {pieces} bodies", []
     else:
@@ -421,6 +435,7 @@ def vouched(
     held = {
         shell: print_shapes.Pair(bodies[shell], references[shell], pieces.corners_of(piece))
         for shell, piece in pairs
+        if bounded[shell] is None
     }
     try:
         print_shapes.within_work(list(held.values()))
@@ -445,8 +460,8 @@ def read_back(
     if not oracle_available():
         return missing(pn)
     try:
-        oracles = _oracles()
+        loaded = oracles()
     except (ImportError, OSError, AttributeError):
         return missing(pn)
-    failures, placed = _read_3mf(package, expected, oracles, limits)
-    return _row(pn, failures + _read_stl(stl, placed, expected, oracles[2], limits))
+    failures, placed = _read_3mf(package, expected, loaded, limits)
+    return _row(pn, failures + _read_stl(stl, placed, expected, loaded[2], limits))

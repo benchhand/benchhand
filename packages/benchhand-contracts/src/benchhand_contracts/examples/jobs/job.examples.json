@@ -394,12 +394,30 @@
         },
         {
           "jobId": "9e41b6a2f0c5",
-          "tool": "version.seal",
-          "kind": "version/seal",
+          "tool": "kernel.build_parts",
+          "kind": "kernel/build_parts",
           "arguments": {
-            "idempotency_key": "seal:2026-03-02:01"
+            "parent_job_id": "3f9c1a7b02de",
+            "provider": "kernel-build123d",
+            "params": {
+              "stage": "parts",
+              "parts": [
+                {
+                  "pn": "LMP-0003",
+                  "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                  "kernel": "build123d",
+                  "outputs": {
+                    "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                    "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                    "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                  },
+                  "expectedSolids": 1
+                }
+              ],
+              "workers": 1
+            }
           },
-          "idempotencyKey": "seal:2026-03-02:01",
+          "idempotencyKey": null,
           "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
           "status": "succeeded",
           "host": "workstation",
@@ -415,9 +433,10 @@
           "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
           "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
           "recoveryAction": {
-            "tool": "version.parts",
+            "tool": "model.build",
             "arguments": {
-              "version": "v3"
+              "version": "0.1.0",
+              "idempotency_key": "build:0.1.0:01"
             }
           },
           "exitCode": 0,
@@ -547,12 +566,30 @@
           "mutation": "remove-property",
           "pointer": "/jobId",
           "instance": {
-            "tool": "version.seal",
-            "kind": "version/seal",
+            "tool": "kernel.build_parts",
+            "kind": "kernel/build_parts",
             "arguments": {
-              "idempotency_key": "seal:2026-03-02:01"
+              "parent_job_id": "3f9c1a7b02de",
+              "provider": "kernel-build123d",
+              "params": {
+                "stage": "parts",
+                "parts": [
+                  {
+                    "pn": "LMP-0003",
+                    "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                    "kernel": "build123d",
+                    "outputs": {
+                      "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                      "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                      "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                    },
+                    "expectedSolids": 1
+                  }
+                ],
+                "workers": 1
+              }
             },
-            "idempotencyKey": "seal:2026-03-02:01",
+            "idempotencyKey": null,
             "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
             "status": "succeeded",
             "host": "workstation",
@@ -568,9 +605,10 @@
             "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
             "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
             "recoveryAction": {
-              "tool": "version.parts",
+              "tool": "model.build",
               "arguments": {
-                "version": "v3"
+                "version": "0.1.0",
+                "idempotency_key": "build:0.1.0:01"
               }
             },
             "exitCode": 0,
@@ -586,12 +624,30 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "jobId": "9e41b6a2f0c5",
-            "tool": "version.seal",
-            "kind": "version/seal",
+            "tool": "kernel.build_parts",
+            "kind": "kernel/build_parts",
             "arguments": {
-              "idempotency_key": "seal:2026-03-02:01"
+              "parent_job_id": "3f9c1a7b02de",
+              "provider": "kernel-build123d",
+              "params": {
+                "stage": "parts",
+                "parts": [
+                  {
+                    "pn": "LMP-0003",
+                    "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                    "kernel": "build123d",
+                    "outputs": {
+                      "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                      "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                      "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                    },
+                    "expectedSolids": 1
+                  }
+                ],
+                "workers": 1
+              }
             },
-            "idempotencyKey": "seal:2026-03-02:01",
+            "idempotencyKey": null,
             "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
             "status": "succeeded",
             "host": "workstation",
@@ -607,9 +663,10 @@
             "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
             "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
             "recoveryAction": {
-              "tool": "version.parts",
+              "tool": "model.build",
               "arguments": {
-                "version": "v3"
+                "version": "0.1.0",
+                "idempotency_key": "build:0.1.0:01"
               }
             },
             "exitCode": 0,
@@ -626,12 +683,30 @@
           "pointer": "/jobId",
           "instance": {
             "jobId": 12345,
-            "tool": "version.seal",
-            "kind": "version/seal",
+            "tool": "kernel.build_parts",
+            "kind": "kernel/build_parts",
             "arguments": {
-              "idempotency_key": "seal:2026-03-02:01"
+              "parent_job_id": "3f9c1a7b02de",
+              "provider": "kernel-build123d",
+              "params": {
+                "stage": "parts",
+                "parts": [
+                  {
+                    "pn": "LMP-0003",
+                    "model": "/work/lamp/design/parts/LMP-0003/model.py",
+                    "kernel": "build123d",
+                    "outputs": {
+                      "step": "/work/lamp/out/parts/LMP-0003/part.step",
+                      "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+                      "record": "/work/lamp/out/parts/LMP-0003/build.json"
+                    },
+                    "expectedSolids": 1
+                  }
+                ],
+                "workers": 1
+              }
             },
-            "idempotencyKey": "seal:2026-03-02:01",
+            "idempotencyKey": null,
             "inputsDigest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
             "status": "succeeded",
             "host": "workstation",
@@ -647,9 +722,10 @@
             "resultPath": "/work/lamp/.benchhand/logs/jobs/9e41b6a2f0c5.result.json",
             "resultSha256": "416b739ae9f9f12a539514511587c2697806cfd501961f03dac1f42810bf435a",
             "recoveryAction": {
-              "tool": "version.parts",
+              "tool": "model.build",
               "arguments": {
-                "version": "v3"
+                "version": "0.1.0",
+                "idempotency_key": "build:0.1.0:01"
               }
             },
             "exitCode": 0,

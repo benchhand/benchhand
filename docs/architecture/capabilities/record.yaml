@@ -9,12 +9,17 @@ capabilities:
     layer: core
     container: containers.md:store
     phase: 1
-    status: built
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/store/reading.py#read_record
-      - packages/benchhand-core/src/benchhand_core/record/store/writing.py#save_record
-      - packages/benchhand-core/src/benchhand_core/record/documents.py
+    status: dropped
+    scope: deferred
+    note: The old layout's record store, record/store/, went in M5.7
+      slice (f) (design-v8.7 §13, bead bhn-dvcjf.7.2), with the old
+      storage modules. A v8 project's TOML files are read by the
+      project loaders (project/load.py) and written through
+      record.edit and the decision tools (project/edit.py,
+      project/decision_write.py).
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -53,14 +58,15 @@ capabilities:
     layer: core
     container: containers.md:validate
     phase: 1
-    status: partial
+    status: planned
     scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/validate.py#validate
-    note: The library is on main with no CLI or tool. The reference
-      map keeps part of the prototype's validate.py for later phases,
-      and its SARIF output is homed in Phase 3
-      (skills/cad-record/scripts/sarif.py).
+    note: The old layout's validator, record/validate.py, and the
+      record.validate body went in M5.7 slice (f2) (design-v8.7 §1,
+      bead bhn-dvcjf.7.1); the v8 project checks (project/checks/)
+      judge a project's files.
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -88,14 +94,15 @@ capabilities:
     layer: core
     container: containers.md:migrate
     phase: 1
-    status: built
+    status: dropped
     scope: deferred
-    note: 'The code is kept importable and unexposed (owner 2026-12-21,
-      bhn-g4zs0): the CLI command and the record-migration flag are
-      removed, and the evidence reader no longer upgrades sealed v2
-      snapshots in memory.'
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate
+    note: 'v8 deleted the code in M5.7d (bead bhn-dvcjf.7). The CLI command
+      and the record-migration flag went first (owner 2026-12-21,
+      bhn-g4zs0). The YAML text editor its rules shared moved to
+      record/yaml_edit.py for record/profile/.'
+    source:
+      kind: contract
+      ref: docs/contract/record-migration.md#record-migration-prototype-record-version-2-to-record-version-3
     owner:
       - packages/benchhand-core
       - packages/benchhand
@@ -118,18 +125,16 @@ capabilities:
     layer: core
     container: containers.md:evidence
     phase: 1
-    status: partial
-    scope: baseline
-    evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reading/built.py#read_built_version
-    note: 'Left out: the stage and selection gates (Phase 2), release
-      policy, stamped packets and version acceptance (Phase 4), and
-      producer orchestration, which goes to check-orchestration (reference-map
-      entry skills/cad-record/scripts/evidence.py).
-      The owner decided on 2026-11-28 that a freeze requires
-      evidence_sha256 and is refused when the assessment refuses
-      (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).'
+    status: dropped
+    scope: deferred
+    note: 'v8 deleted the code in M5.7e (bead bhn-dvcjf.7), with
+      record/impact/ and record/selection/: the save checks (M2.7) and
+      the build checks with their expected set (M3.2) replace it, and
+      their tests carry its "unknown is not a pass" and required-output
+      cases.'
+    source:
+      kind: plan
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -358,18 +363,14 @@ capabilities:
     scope: baseline
     evidence:
       - contracts/record/annotations.tsp
-      - packages/benchhand-core/src/benchhand_core/record/rules/annotation_index.py
-      - packages/benchhand-core/src/benchhand_core/record/rules/annotations.py
-      - packages/benchhand-core/tests/record/test_annotations.py
-      - packages/benchhand-core/tests/record/test_annotation_edits.py
     source:
       kind: plan
       ref: docs/design-plan.md#steps-phased
     owner:
       - contracts
       - packages/benchhand-core
-    note: The contract and the validators of authored edits are on main.
-      The validator takes an already derived set. Deriving the set from the
+    note: The contract is on main. The validators of authored edits,
+      which read the old layout's record, went in M5.7 slice (f2). Deriving the set from the
       record, and the drawings, renders, viewer and .FCStd export that read
       it, are not built; spec 005 assigns them to Phase 4
       (specs/005-record-model-extensions/spec.md).
@@ -728,6 +729,19 @@ tools:
     note: The tool behind the record resources, which Claude Desktop
       and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
       clarify Q5), typed record operations spec (bhn-32ac).
+  - name: record.list
+    capability: record-store
+    access: read
+    input: record/list.schema.json
+    output: record/list.schema.json#/$defs/RecordListPayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/record/list.tsp#recordListTool
+    note: Names every file a version.save of the open project would capture, by the save's own walk and rules, with the sha256 of its bytes, in path order, so a host with only MCP tools learns what record.read can read; a binary asset is listed too. A source file it can't digest, such as a link, and a folder it can't list are named by a warning and left out, and complete is true only when nothing was left out and no bound was reached (bead bhn-gwdn1, from bhn-ph5oq F7).
   - name: record.edit
     capability: record-store
     access: write
@@ -897,10 +911,13 @@ tools:
     envelope: sync-or-job
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp#evidenceAssessTool
+      ref: contracts/validation/tools.tsp#EvidenceAssessInput
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      validation/tools 0.3.0 drops its descriptor. A v8 version's checks
+      are its build's.
     replaces:
       - evidence.py check
   - name: evidence.digest
@@ -911,10 +928,12 @@ tools:
     envelope: sync
     gate: none
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp#evidenceDigestTool
+      ref: contracts/validation/tools.tsp#EvidenceDigestInput
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
+      validation/tools 0.3.0 drops its descriptor.
     replaces:
       - evidence.py digest
   - name: version.parts
@@ -937,12 +956,13 @@ tools:
     envelope: sync-or-job
     gate: seal
     phase: 3
-    status: planned
+    status: dropped
     source:
       kind: plan
       ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
-    note: Snapshots the record and the latest build outputs into
-      .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); version/seal
+      0.6.0 drops its descriptor. A v8 project saves a version with
+      version.save.
   - name: version.verify
     capability: version-snapshots
     access: read
@@ -998,6 +1018,21 @@ tools:
       kind: contract
       ref: contracts/version/diff.tsp#versionDiffTool
     note: The entity diff of two saved versions and their machine snapshots, each change with its bump reasons (design-v8.7 §8, M2.11).
+  - name: version.delete
+    capability: version-snapshots
+    access: write
+    input: version/delete.schema.json
+    output: version/delete.schema.json#/$defs/VersionDeletePayload
+    envelope: sync
+    gate: none
+    phase: 3
+    status: planned
+    source:
+      kind: contract
+      ref: contracts/version/delete.tsp#versionDeleteTool
+    note: 'Deletes a saved version and leaves its tombstone, which keeps its
+      name taken and its line edges; open settles a killed delete ref by ref
+      (design-v8.7 §5 Delete, M5.3).'
   - name: version.restore
     capability: version-snapshots
     access: write
@@ -1049,6 +1084,18 @@ cli:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
     note: On a v8 project only; outside a project it refuses with cli.project_required (bead bhn-i04ke).
+  - name: verify
+    capability: version-snapshots
+    status: planned
+    phase: 3
+    mcp:
+      - version.verify
+    access: read
+    role: read-only-adapter
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS
+    note: On a v8 project only; it verifies a saved version, its kept build and its release (bead bhn-hdcaj.7, M4.7).
   - name: parts list
     capability: version-snapshots
     status: proposed

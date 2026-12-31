@@ -5,7 +5,7 @@
   "description": "Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches",
   "x-route": "GET /api/events (text/event-stream)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.3.0",
   "oneOf": [
     {
       "$ref": "#/$defs/VersionSavedEvent"
@@ -33,6 +33,9 @@
     },
     {
       "$ref": "#/$defs/ResyncEvent"
+    },
+    {
+      "$ref": "#/$defs/FeedDegradedEvent"
     }
   ],
   "examples": [
@@ -80,6 +83,9 @@
     },
     {
       "type": "resync"
+    },
+    {
+      "type": "feed.degraded"
     }
   ],
   "$defs": {
@@ -172,7 +178,7 @@
       }
     },
     "BuildAttachedEvent": {
-      "description": "A finished build was attached as the version's kept build, <P>/builds/<V>",
+      "description": "A finished build was attached as the version's kept build, <P>/builds/<V>: whole by its receipt, its commit's parent the version commit, though no output's bytes were read",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -279,6 +285,19 @@
       "properties": {
         "type": {
           "const": "resync"
+        }
+      }
+    },
+    "FeedDegradedEvent": {
+      "description": "The feed can't read the project's version tags or build refs, so it tells no tag or ref event until it reads them again: the client shows no live updates, shows no build as running, and reads every route again; resync ends it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "feed.degraded"
         }
       }
     }

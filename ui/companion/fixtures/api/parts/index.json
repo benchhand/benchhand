@@ -1,39 +1,43 @@
 {
+  "version": "0.6.0",
   "parts": [
     {
-      "PN": "DLT-0001",
+      "pn": "DLT-0001",
       "title": "Base plate",
-      "make_buy": "make"
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
     },
     {
-      "PN": "DLT-0002",
+      "pn": "DLT-0002",
       "title": "Hinge arm",
-      "make_buy": "make"
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
     },
     {
-      "PN": "DLT-0003",
+      "pn": "DLT-0003",
       "title": "Latch hook",
-      "make_buy": "make"
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
     },
     {
-      "PN": "DLT-0004",
+      "pn": "DLT-0004",
       "title": "Cover",
-      "make_buy": "make"
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
     },
     {
-      "PN": "DLT-0101",
-      "title": "M4 screw",
-      "make_buy": "buy"
-    },
-    {
-      "PN": "DLT-0102",
+      "pn": "DLT-0102",
       "title": "Torsion spring",
-      "make_buy": "buy"
+      "supply": "buy"
     },
     {
-      "PN": "DLT-0901",
+      "pn": "DLT-0901",
       "title": "Customer rail",
-      "make_buy": "buy"
+      "supply": "existing"
     }
   ]
 }

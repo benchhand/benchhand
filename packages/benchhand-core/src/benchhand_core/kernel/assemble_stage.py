@@ -38,13 +38,24 @@ from benchhand_contracts.models.provider.protocol_schema import (
     ExportTree,
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
+    KernelDrawSheetInput,
+    KernelInterferenceInput,
     KernelJointSweepInput,
     KernelMountDistanceInput,
     KernelName,
+    KernelToolReachInput,
 )
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, PartsKernel, provider_of
+from benchhand_core.kernel.interference_stage import (
+    INTERFERENCE_HOOK,
+    InterferenceKernel,
+    KernelInterference,
+    interference_of,
+)
 from benchhand_core.kernel.mount_stage import MOUNT_HOOK, KernelMount, MountKernel, mount_of
+from benchhand_core.kernel.reach_stage import REACH_HOOK, KernelReach, ReachKernel, reach_of
+from benchhand_core.kernel.sheet_stage import SHEET_KERNEL, KernelSheet, sheet_of
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, KernelSweep, SweepKernel, sweep_of
 from benchhand_core.providers import ProviderFailure
@@ -108,9 +119,9 @@ class KernelAssembly:
     finding: Finding | None = None
 
 
-class BuildKernel(PartsKernel, SweepKernel, MountKernel, Protocol):
+class BuildKernel(PartsKernel, SweepKernel, MountKernel, InterferenceKernel, ReachKernel, Protocol):
     """The way a build job reaches the kernel providers: ``kernel/build`` for both of its stages, and
-    ``kernel/inspect`` for its joint sweep and its mount distances."""
+    ``kernel/inspect`` for its joint sweep, its mount distances, its interference and its tool reaches."""
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
@@ -122,13 +133,17 @@ class BuildKernel(PartsKernel, SweepKernel, MountKernel, Protocol):
 
 class HostKernel(HostPartsKernel):
     """:class:`BuildKernel` over spec 010's provider host, as :class:`HostPartsKernel` sends a ``parts`` stage, and the
-    build's :class:`~benchhand_core.kernel.document_stage.DocumentExport` through the same host."""
+    build's :class:`~benchhand_core.kernel.document_stage.DocumentExport` and its part sheets'
+    :class:`~benchhand_core.kernel.sheet_stage.SheetKernel` through the same host."""
 
     def export_document(
         self, out_dir: Path, scene: CadAppDocumentExportInput
     ) -> HookOutcome | ProviderFailure:
         asked = scene.model_dump(mode="json", by_alias=True, exclude_none=True)
         return self.request("freecad", out_dir, asked, "cad-app/document-export")
+
+    def unserved(self) -> str | None:
+        return self._host.freecad_unserved("freecad", "cad-app", "document-export")
 
     def build_assemble(
         self, kernel: KernelName, out_dir: Path, stage: KernelBuildAssembleInput
@@ -146,6 +161,32 @@ class HostKernel(HostPartsKernel):
         name = provider_of(kernel)
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
         return mount_of(name, self.request(name, out_dir, asked, MOUNT_HOOK))
+
+    def draw_sheet(self, out_dir: Path, request: KernelDrawSheetInput) -> KernelSheet:
+        name = provider_of(SHEET_KERNEL)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        negotiated: frozenset[str] = frozenset()
+
+        def sendable(features: frozenset[str]) -> Mapping[str, Any]:
+            nonlocal negotiated
+            negotiated = features
+            return asked
+
+        outcome = self._send(name, out_dir, sendable, SWEEP_HOOK)
+        assert outcome is not None  # a stage given whole is always sent
+        return sheet_of(name, outcome, negotiated)
+
+    def interference(
+        self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
+    ) -> KernelInterference:
+        name = provider_of(kernel)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return interference_of(name, self.request(name, out_dir, asked, INTERFERENCE_HOOK))
+
+    def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
+        name = provider_of(kernel)
+        asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
+        return reach_of(name, self.request(name, out_dir, asked, REACH_HOOK))
 
 
 def assembly_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelAssembly:

@@ -5,3 +5,4 @@ import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
 export declare const validateServeDecision: ValidateFunction;
+export declare const validateServeApprovalState: ValidateFunction;

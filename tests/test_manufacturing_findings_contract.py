@@ -8,40 +8,44 @@ sha256, one obligation in that bundle and the owner's decision, and the optional
 obligation it adds to every disposition. That scope names the row, so the disposition needs no finding id; every
 other status still names its finding. The producer bundle is a sealed bundle (spec 003) or a legacy hw/ path.
 That the named row reads unknown needs the bundle, so the schema can't say it. 1.2.0 names producer_bundle and
-finding_status as definitions, so flow/activation's finding facts refer to them."""
+finding_status as definitions, so flow/activation's finding facts refer to them.
+
+The record store that read the file went in M5.7 slice f3 (bead bhn-dvcjf.7.2), and its reader test with it. The
+contract still ships, so these checks stay: an accepted_not_verified disposition is the shipped example's, and each
+part of its scope it lacks is refused by both validators."""
 
 from __future__ import annotations
 
 import json
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import violations
-from benchhand_core.record import documents
-from benchhand_core.record.store import read_document
 
 FINDINGS_ID = "https://benchhand.dev/contracts/record/manufacturing-findings.schema.json"
-REPO = Path(__file__).resolve().parents[1]
 FINDINGS_VALIDATOR = VALIDATORS / "record/manufacturing-findings.validate.js"
 SCHEMA = json.loads(
     files("benchhand_contracts")
     .joinpath("schemas/record/manufacturing-findings.schema.json")
     .read_text(encoding="utf-8")
 )
-SEALED_BUNDLE = ".benchhand/sealed/checks/v3/assembly-access"
-ACCEPTED = {
-    "producer": {"bundle": SEALED_BUNDLE, "manifest_sha256": "b" * 64},
-    "status": "accepted_not_verified",
-    "reason": "no reach model yet",
-    "decision": "DR-020",
-    "version": "v3",
-    "requirement": "REQ-001",
-    "obligation": "assembly.access@op:op-1",
-}
+EXAMPLES = json.loads(
+    files("benchhand_contracts")
+    .joinpath("examples/record/manufacturing-findings.examples.json")
+    .read_text(encoding="utf-8")
+)
+ACCEPTED: dict[str, Any] = next(
+    disposition
+    for case in EXAMPLES["cases"]
+    if case["schema_id"] == FINDINGS_ID
+    for document in case["valid"]
+    for disposition in document["dispositions"]
+    if disposition["status"] == "accepted_not_verified"
+)
+"""The accepted_not_verified disposition of the shipped examples, which names its row by its scope and no finding."""
+SEALED_BUNDLE = ACCEPTED["producer"]["bundle"]
 SCOPE = ("requirement", "version", "obligation", "decision")
 OPEN = {
     "finding": "access_op_1",
@@ -121,9 +125,24 @@ def test_a_producer_bundle_outside_both_forms_is_refused(bundle: str) -> None:
     assert _pointers(_findings(_on_bundle(ACCEPTED, bundle))) == ["/dispositions/0/producer/bundle"]
 
 
+def test_the_shipped_accepted_example_names_its_whole_scope_and_no_finding() -> None:
+    assert {name: name in ACCEPTED for name in (*SCOPE, "finding")} == {
+        **dict.fromkeys(SCOPE, True),
+        "finding": False,
+    }
+
+
 @pytest.mark.parametrize("name", SCOPE)
 def test_an_accepted_not_verified_disposition_without_each_part_of_its_scope_is_refused(name: str) -> None:
     assert _pointers(_findings(_without(name))) == ["/dispositions/0"]
+
+
+@needs_ajv
+def test_the_ajv_validator_refuses_an_accepted_not_verified_disposition_without_each_part_of_its_scope() -> (
+    None
+):
+    instances = [_findings(ACCEPTED), *(_findings(_without(name)) for name in SCOPE)]
+    assert ajv_verdicts(FINDINGS_VALIDATOR, instances) == [True, *(False for _ in SCOPE)]
 
 
 @pytest.mark.parametrize(
@@ -151,22 +170,6 @@ def test_a_scope_value_of_the_wrong_kind_is_refused(name: str, value: str) -> No
 )
 def test_another_status_needs_no_scope(disposition: dict[str, Any]) -> None:
     assert _pointers(_findings(disposition)) == []
-
-
-def test_the_record_store_reads_an_accepted_not_verified_disposition(tmp_path: Path) -> None:
-    spec = documents.manufacturing("findings")
-    path = tmp_path / spec.path
-    path.parent.mkdir(parents=True)
-    path.write_text(yaml.safe_dump(_findings(ACCEPTED)), encoding="utf-8")
-    [disposition] = read_document(tmp_path, spec).dispositions
-    assert disposition.status.value == "accepted_not_verified"
-    assert disposition.finding is None
-    assert disposition.producer.bundle == SEALED_BUNDLE
-    assert (disposition.requirement, disposition.version, disposition.obligation) == (
-        "REQ-001",
-        "v3",
-        "assembly.access@op:op-1",
-    )
 
 
 @needs_ajv

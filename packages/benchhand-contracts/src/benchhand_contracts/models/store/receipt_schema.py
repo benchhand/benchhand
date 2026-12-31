@@ -144,6 +144,10 @@ class ReceiptReusedPart(ContractModel):
     """
     The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs
     """
+    process_sha256: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none
+    """
 
 
 class BuildReceipt(ContractModel):

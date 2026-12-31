@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+JOIN_GAP_MM = 1e-6  # two trace segments are one stretch only if they share an end at model-space precision
 EPSILON_MM = 0.05  # a box shrinks by this before an overlap test, so touching is not overlapping
 
 
@@ -150,6 +152,51 @@ def collinear_overlap(first: Segment, second: Segment, tolerance: float = 0.01) 
     low = max(min(along(first.a), along(first.b)), 0.0)
     high = min(max(along(first.a), along(first.b)), second.length())
     return max(0.0, high - low)
+
+
+def runs(segments: Sequence[Segment], tolerance: float = 0.01) -> list[Segment]:
+    """The continuous stretches ``segments`` make: two that lie within ``tolerance`` of one line and share an end or
+    overlap are one stretch from the farthest end of one to the farthest end of the other. They share an end only at
+    model-space precision (``JOIN_GAP_MM``): any real gap between them, however small, keeps them apart."""
+    found = [s for s in segments if s.length() > 0]
+    while (pair := _first_join(found, tolerance)) is not None:
+        i, j, joined = pair
+        found[i] = joined
+        del found[j]
+    return found
+
+
+def _first_join(found: Sequence[Segment], tolerance: float) -> tuple[int, int, Segment] | None:
+    for i, first in enumerate(found):
+        for j in range(i + 1, len(found)):
+            joined = _joined(first, found[j], tolerance)
+            if joined is not None:
+                return i, j, joined
+    return None
+
+
+def _joined(first: Segment, second: Segment, tolerance: float) -> Segment | None:
+    """The one stretch two segments on one line make where they share an end or overlap, else None. ``tolerance`` is
+    how far off the line a segment may lie; along the line the segments must meet to ``JOIN_GAP_MM``."""
+    if distance_to_line(second.a, first) > tolerance or distance_to_line(second.b, first) > tolerance:
+        return None
+    direction = (first.b - first.a).unit()
+
+    def along(p: Point) -> float:
+        return (p.x - first.a.x) * direction.x + (p.y - first.a.y) * direction.y
+
+    low, high = sorted((along(second.a), along(second.b)))
+    if low > first.length() + JOIN_GAP_MM or high < -JOIN_GAP_MM:
+        return None
+    ends = sorted((first.a, first.b, second.a, second.b), key=along)
+    return Segment(ends[0], ends[-1])
+
+
+def leader_direction(angle_deg: float) -> Point:
+    """The sheet direction of a leader at ``angle_deg``, anticlockwise from the sheet's +x: from the circle's centre
+    through its tip."""
+    angle = math.radians(angle_deg)
+    return Point(math.cos(angle), -math.sin(angle))
 
 
 def distance_to_line(point: Point, segment: Segment) -> float:

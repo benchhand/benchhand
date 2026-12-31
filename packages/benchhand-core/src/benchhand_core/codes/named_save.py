@@ -19,6 +19,7 @@ CODES: Mapping[str, str] = {
     "git.tag_prefix_invalid": "the tag prefix and the version make a tag name git refuses, so no version was made",
     "save.checkout_changed": "a git command rewrote the index or the files while the save captured them, so no version was made; retry once it ends",
     "save.checkout_not_updated": "the version is saved, and the branch, the index or the files weren't updated to it, for the reason the finding names",
+    "save.checks_invalid": "a check result of the save breaks its published contract, such as a limit with no measured value, so no version was made",
     "save.git_busy": "git holds HEAD.lock or index.lock in this worktree, so the save wrote nothing; retry once the git command ends",
     "save.identity_incomplete": "the git identity (the GIT_AUTHOR_* and GIT_COMMITTER_* variables, author.*, committer.* and user.* config) names a name or an email but not both, or one that is blank or unusable, so the save has no identity to sign the version with and no version was made, and it wrote nothing",
     "save.lock_left": "the save couldn't remove its own git lock or pending-save ref, so the next open or mutator removes it",
@@ -32,5 +33,5 @@ CODES: Mapping[str, str] = {
     "save.version_taken": "a tag or a deleted version's tombstone holds the version's name, so no version was made",
     "save.worktree_conflict": "a file the save writes changed meanwhile, so the user's bytes are kept and the index holds the version's",
     "save.write_failed": "an object, ref or lock of the save couldn't be written; published says whether the version tag is in place",
-    "store.sync_failed": "a ref a save, its settlement or a restore wrote or deleted couldn't be synced to disk, so no success is reported; for a save, published says whether the version tag is in place",
+    "store.sync_failed": "a ref a save, its settlement, a restore, a release, a delete or gc wrote or deleted couldn't be synced to disk, so no success is reported; published says whether the version tag, the release tag or the tombstone is in place, and gc publishes nothing",
 }

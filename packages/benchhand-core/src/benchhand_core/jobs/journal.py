@@ -586,7 +586,10 @@ class _Hold:
     """`writer_hold_ms` over one start transaction (FR-055): SQLite's progress handler interrupts a statement
     that runs past it, and during the COMMIT it is looked at on every virtual machine step, the last point at
     which SQLite can still abort. The limit is cooperative for the commit's own I/O: once SQLite writes and
-    syncs the WAL, the commit runs to its end, so one begun just before the deadline may end after it."""
+    syncs the WAL, the commit runs to its end, so one begun just before the deadline may end after it. SQLite
+    looks at the handler once more after the commit ended the transaction, and an interrupt there would report
+    a commit that reached the file as failed, so during the COMMIT only an open transaction is interrupted
+    (bhn-ewm0h)."""
 
     def __init__(self, connection: sqlite3.Connection, hold_ms: int) -> None:
         self._connection = connection
@@ -597,7 +600,10 @@ class _Hold:
         return int(time.monotonic() > self._deadline)
 
     def at_commit(self) -> None:
-        self._connection.set_progress_handler(self.passed, 1)
+        self._connection.set_progress_handler(self._aborts_commit, 1)
+
+    def _aborts_commit(self) -> int:
+        return int(self._connection.in_transaction and self.passed())
 
     def release(self) -> None:
         self._connection.set_progress_handler(None, 0)

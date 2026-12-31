@@ -12,10 +12,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+import release_eval.round as round_module
+from release_eval.agent_tasks import MISSING_TASK, PORTING_BEAD, REQUIRED_TASKS, RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
@@ -81,7 +84,7 @@ def test_a_document_without_a_scope_or_with_an_empty_one_is_refused(tmp_path: Pa
 
 CATALOGUE = {
     "record-store": CapabilityFacts(
-        ("record.read",), ("packages/benchhand-core/src/benchhand_core/record/store.py",)
+        ("record.read",), ("packages/benchhand-core/src/benchhand_core/project/store.py",)
     ),
     "job-service": CapabilityFacts(("jobs.start", "jobs.status"), ()),
     "model-build": CapabilityFacts(("model.build",), ()),
@@ -91,7 +94,7 @@ CATALOGUE = {
 
 
 def installed(tools: dict | None = None, flags: dict | None = None, files: set | None = None) -> Installed:
-    present = files if files is not None else {"packages/benchhand-core/src/benchhand_core/record/store.py"}
+    present = files if files is not None else {"packages/benchhand-core/src/benchhand_core/project/store.py"}
     return Installed(
         tools
         if tools is not None
@@ -163,20 +166,60 @@ def alive(pid: int) -> bool:
     return True
 
 
+class StartedFirstClock:
+    """The clock of ``release_eval.round`` and ``release_eval.runner``. It stands still until the child has written
+    ``gate``, so the deadline can't arrive before the child started however busy the host is. Each later sleep of
+    the runner then moves the clock on to the next of ``readings``, so the watcher gets a sample before the deadline
+    and crosses it on a later poll. After the last reading the clock runs on with the real one, so the reap still
+    gets real time. If the child never writes ``gate`` within ``patience`` real seconds, the clock is released
+    and the wait fails, so cleanup runs."""
+
+    def __init__(self, gate: Path, readings: Sequence[float], patience: float = 30.0) -> None:
+        self.gate, self.readings, self.patience = gate, list(readings), patience
+        self.start = time.monotonic()
+        self.step = 0
+        self.released_at: float | None = None
+
+    def monotonic(self) -> float:
+        if self.released_at is not None:
+            return self.start + self.readings[-1] + (time.monotonic() - self.released_at)
+        return self.start + (self.readings[self.step - 1] if self.step else 0.0)
+
+    def time(self) -> float:
+        return time.time()
+
+    def sleep(self, seconds: float) -> None:
+        if self.released_at is not None:
+            time.sleep(seconds)
+            return
+        waited = time.monotonic()
+        while not self.gate.exists() or not self.gate.read_text().endswith("\n"):  # written whole by one echo
+            if time.monotonic() - waited > self.patience:
+                self.released_at = time.monotonic()
+                pytest.fail(f"the child wrote no pid to {self.gate} within {self.patience} seconds")
+            time.sleep(0.005)
+        self.step += 1
+        if self.step >= len(self.readings):
+            self.released_at = time.monotonic()
+
+
 def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verdict_is_written(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     folder = tmp_path / "scratch"
     folder.mkdir()
     pid_file = folder / "pid"
     hang = f"sleep 60 & echo $! > {pid_file}; wait"
     fixture = Round(tmp_path / "eval", steps={}, fuzz={}, agents={}).write()
+    clock = StartedFirstClock(pid_file, readings=[20.0, 30.0])
+    monkeypatch.setattr("release_eval.round.time", clock)
+    monkeypatch.setattr("release_eval.runner.time", clock)
 
     states = run_steps(
         [shell_step("fuzz", hang, folder), step("agents", "print('never')", folder)],
         fixture.folder,
         fixture.digest(),
-        deadline_seconds=0.3,
+        deadline_seconds=30.0,
     )
 
     assert states == {"fuzz": "deadline", "agents": "unstarted"}
@@ -184,6 +227,13 @@ def test_a_step_past_the_deadline_is_killed_and_its_group_reaped_before_the_verd
     report = build_report(fixture.folder)
     assert report.steps == {"fuzz": "deadline", "agents": "unstarted"}
     assert report.verdict.state == "incomplete"
+    # The watcher saw 20 s of the 30, then crossed the deadline on the next poll: an early kill would record 20.
+    (line,) = [
+        json.loads(text)
+        for text in (fixture.folder / "steps.jsonl").read_text().splitlines()
+        if '"step": "fuzz"' in text
+    ]
+    assert 30.0 <= line["elapsed_seconds"] < 30.0 + 10
 
 
 @pytest.mark.parametrize(("code", "state"), [(0, "complete"), (1, "complete"), (2, "failed"), (5, "failed")])
@@ -267,13 +317,30 @@ def test_the_agents_step_names_the_manifest_and_the_candidates_benchhand(tmp_pat
     ]
 
 
-def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_path: Path) -> None:
-    write_plan(tmp_path, CHECKOUT)
+def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A01, A03, A09 and A11 are ported (bhn-nti2s), so they are planned to run; a task still waiting on a port is
+    planned as required with its porting bead."""
+    write_plan(tmp_path / "ported", CHECKOUT)
+    monkeypatch.setattr(round_module, "PORTING_TASKS", {"A98": "waits on its port"})
+    write_plan(tmp_path / "waiting", CHECKOUT)
 
-    planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
+    ported, waiting = (
+        [
+            json.loads(line)
+            for line in (tmp_path / name / "agent-plan" / "plan.jsonl").read_text().splitlines()
+        ]
+        for name in ("ported", "waiting")
+    )
 
-    assert [item["case"] for item in planned] == [f"A{number:02d}" for number in range(1, 14)]
-    assert {item["kind"] for item in planned} == {"agent"}
+    runnable = [f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS]
+    assert ported == [{"case": task, "kind": "agent"} for task in runnable]
+    assert runnable == ["A01", "A03", "A06", "A07", "A09", "A11", "A13"]
+    assert waiting == [
+        *ported,
+        {"case": "A98", "kind": "agent", "required": True, "porting": PORTING_BEAD},
+    ]
 
 
 def test_cleanup_removes_the_worktree_with_git_and_deletes_the_scratch_directory(tmp_path: Path) -> None:
@@ -337,7 +404,7 @@ def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence(
 
 
 def a_harness(root: Path, task_ids: Sequence[str]) -> Path:
-    """A harness worktree with its own agent tasks, ``task_ids``, each a copy of the checkout's A01 under another
+    """A harness worktree with its own agent tasks, ``task_ids``, each a copy of the checkout's A06 under another
     id, and a stub agent suite: ``python -m release_eval`` writes the file it ran from and the tasks beside it."""
     package = root / "tools" / "eval" / "release_eval"
     package.mkdir(parents=True)
@@ -350,9 +417,9 @@ def a_harness(root: Path, task_ids: Sequence[str]) -> Path:
     )
     tasks = root / "tools" / "eval" / "agent" / "tasks"
     tasks.mkdir(parents=True)
-    original = (CHECKOUT / "tools" / "eval" / "agent" / "tasks" / "A01.yaml").read_text()
+    original = (CHECKOUT / "tools" / "eval" / "agent" / "tasks" / "A06.yaml").read_text()
     for task_id in task_ids:
-        (tasks / f"{task_id}.yaml").write_text(original.replace("\nid: A01\n", f"\nid: {task_id}\n"))
+        (tasks / f"{task_id}.yaml").write_text(original.replace("\nid: A06\n", f"\nid: {task_id}\n"))
     return root
 
 
@@ -372,13 +439,27 @@ def test_the_agent_suite_runs_from_the_selected_harness_not_the_invoking_checkou
     assert ran["tasks"] == ["A90", "A91"]
 
 
-def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_alone(tmp_path: Path) -> None:
+def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_and_each_required_task_it_lacks(
+    tmp_path: Path,
+) -> None:
+    """The harness's own tasks are planned to run, and each task a release requires that it holds no file for is
+    planned required but not covered, so an older harness never drops one."""
     harness = a_harness(tmp_path / "harness", ["A90", "A91"])
 
     write_plan(tmp_path / "round", harness)
 
-    planned = (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
-    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91"]
+    planned = [
+        json.loads(line)
+        for line in (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
+    ]
+    assert planned == [
+        {"case": "A90", "kind": "agent"},
+        {"case": "A91", "kind": "agent"},
+        *(
+            {"case": task, "kind": "agent", "required": True, "missing": MISSING_TASK}
+            for task in REQUIRED_TASKS
+        ),
+    ]
 
 
 def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidates_interpreter(

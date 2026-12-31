@@ -2,16 +2,16 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// The version timeline under the model: one step per version, v1 to the latest. A step shows the version
-// number, whether it has a 3D model, its worst check status (status.ts, as its Checks rows show it) and any approval
-// recorded on it. Choosing a step
+// The version timeline under the model: one step per saved version, oldest first. A step shows the version's place,
+// whether it has a 3D model and the tally of its kept build's checks, as words ("3 checks passed, 0 failed") and as a
+// mark (status.ts). The tally is not a verdict on the version. Choosing a step
 // shows that version and compares it with the version before it that has a model. The steps are one radio
 // group: Tab enters at the shown version, the arrow keys move, Home and End jump.
 
-import type { Version } from "./adapter/types";
+import type { ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
-import { byId, fill, h, keepFocus } from "./dom";
-import { byLabel, previousModel, type RecordModel, versionStatus } from "./record";
+import { byId, errorState, fill, h, keepFocus } from "./dom";
+import { byLabel, hasModel, numberOf, previousModel, type RecordModel, versionStatus } from "./record";
 import { set, state, subscribe } from "./state";
 import { STATUS_KIND } from "./status";
 
@@ -23,32 +23,31 @@ const model = (): RecordModel => {
 const host = () => byId("timeline");
 
 /** A step's status shape: the same as its version's Checks rows (status.ts). */
-const stepKind = (v: Version) => STATUS_KIND[versionStatus(v)];
+const stepKind = (v: ServeVersion) => STATUS_KIND[state.stale ? "unavailable" : versionStatus(v)];
 
 /** Show a version, compared with the version before it that has a model, unless the owner turned the compare off. */
 export function show(label: string): void {
   const v = byLabel(model(), label);
   if (!v) return;
-  set({ version: label, base: state.noCompare ? null : (previousModel(model(), v)?.label ?? null), selected: [] });
+  set({ version: label, base: state.noCompare ? null : (previousModel(model(), v)?.version ?? null), selected: [] });
 }
 
-function stepName(v: Version): string {
-  const bits = [v.glb ? copy.timeline.model : copy.timeline.noModel, copy.status[stepKind(v)]];
-  for (const g of v.gate_events.filter((e) => e.state === "approved")) {
-    bits.push(copy.timeline.gate(g.gate, g.state, g.decision));
-  }
-  if (v.label === state.base) bits.push(copy.timeline.base);
-  return copy.timeline.stepName(v.label, bits);
+function stepName(v: ServeVersion): string {
+  // A version gets the tally of its recorded checks, never a verdict word: a pass is one check's result.
+  const bits = [
+    hasModel(v) ? copy.timeline.model : copy.timeline.noModel,
+    v.build ? (state.stale ? copy.timeline.unconfirmed : copy.timeline.tally(v.build.counts)) : copy.timeline.noResult,
+  ];
+  if (v.version === state.base) bits.push(copy.timeline.base);
+  return copy.timeline.stepName(v.version, bits);
 }
 
-function step(v: Version): HTMLElement {
-  const shown = v.label === state.version;
-  const approved = v.gate_events.some((e) => e.state === "approved");
+function step(v: ServeVersion): HTMLElement {
+  const shown = v.version === state.version;
   const classes = [
     `result-${stepKind(v)}`,
-    v.glb ? "has-model" : "",
-    v.label === state.base ? "is-base" : "",
-    approved ? "has-gate" : "",
+    hasModel(v) ? "has-model" : "",
+    v.version === state.base ? "is-base" : "",
   ].filter(Boolean);
   return h(
     `button.step.${classes.join(".")}`,
@@ -59,34 +58,33 @@ function step(v: Version): HTMLElement {
       tabindex: shown ? "0" : "-1",
       "aria-label": stepName(v),
       title: stepName(v),
-      dataset: { v: v.label },
-      onClick: () => show(v.label),
+      dataset: { v: v.version },
+      onClick: () => show(v.version),
     },
     h("span.step-model", { "aria-hidden": "true" }),
-    h("span.step-n", { "aria-hidden": "true" }, String(v.number)),
+    h("span.step-n", { "aria-hidden": "true" }, String(numberOf(model(), v))),
     h("span.step-result", { "aria-hidden": "true" }),
   );
 }
 
 function pendingStep(): HTMLElement | null {
-  if (!state.pending) return null;
+  if (!state.pending || byLabel(model(), state.pending.version)) return null;
   return h(
     "span.step.is-pending",
     {
       role: "img",
       "aria-label": copy.timeline.building(state.pending.version),
       title: copy.timeline.building(state.pending.version),
-      style: { "--progress": `${state.pending.percent}%` },
     },
     h("span.step-model", { "aria-hidden": "true" }),
-    h("span.step-n", { "aria-hidden": "true" }, state.pending.version.replace(/^v/, "")),
+    h("span.step-n", { "aria-hidden": "true" }, String(model().versions.length + 1)),
     h("span.step-result", { "aria-hidden": "true" }),
   );
 }
 
 function onKey(e: KeyboardEvent): void {
   const list = model().versions;
-  const i = list.findIndex((v) => v.label === state.version);
+  const i = list.findIndex((v) => v.version === state.version);
   const to = {
     ArrowLeft: i - 1,
     ArrowUp: i - 1,
@@ -99,12 +97,19 @@ function onKey(e: KeyboardEvent): void {
   e.preventDefault();
   const next = list[Math.max(0, Math.min(list.length - 1, to))];
   if (!next) return;
-  show(next.label);
-  requestAnimationFrame(() => host().querySelector<HTMLElement>(`[data-v="${next.label}"]`)?.focus());
+  show(next.version);
+  requestAnimationFrame(() =>
+    host()
+      .querySelector<HTMLElement>(`[data-v="${CSS.escape(next.version)}"]`)
+      ?.focus(),
+  );
 }
 
 const keepShownInView = () =>
   host().querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+/** What the stale notice button runs: read the record again. */
+let retry: () => void = () => {};
 
 export function drawTimeline(): void {
   const list = model().versions;
@@ -118,18 +123,21 @@ export function drawTimeline(): void {
         list.map(step),
         pendingStep(),
       ),
+      state.stale ? errorState(copy.load.record, state.stale, retry) : null,
     ),
   );
   // Under 1440 the steps can outrun the row: keep the shown version in view.
   keepShownInView();
 }
 
-export function initTimeline(record: RecordModel): void {
+export function initTimeline(record: RecordModel, reread: () => void): void {
   rec = record;
+  retry = reread;
   // The record column's handle and the window change the row's width: keep the shown version in view.
   new ResizeObserver(keepShownInView).observe(host());
   subscribe((_s, patch) => {
-    if ("version" in patch || "base" in patch || "pending" in patch || "versions" in patch) drawTimeline();
+    if ("version" in patch || "base" in patch || "pending" in patch || "versions" in patch || "stale" in patch)
+      drawTimeline();
   });
   drawTimeline();
 }

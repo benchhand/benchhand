@@ -7,6 +7,7 @@
 
 import "@typespec/json-schema";
 import "./shared.tsp";
+import "../record/common.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -15,6 +16,18 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.2.1",
+      note: """
+        `project/interfaces.schema.json` 0.2.1 says that a side's `lower_mm` is at most its `upper_mm` (bead `bhn-5ecrd`). The schema can't order two fields, so the loader holds it: a side whose lower deviation exceeds its upper is refused with `interface.limits_unordered` at that side, and the finding says to swap or correct them. Migration note: a file whose limits run from a lower deviation past the upper no longer loads; swap the two deviations, or correct the one that is wrong.
+        """,
+    },
+    #{
+      version: "0.2.0",
+      note: """
+        `project/interfaces.schema.json` 0.2.0 gives `ProjectFitSide` the optional `source`, `ProjectLimitSource`: where the side's limits come from, as nonblank text of at most 1,000 characters such as a datasheet's URL and table, or `{ status = "unknown", reason }` for limits whose source isn't known (design-v8.7 §10 Part sheets, C-10; M4.15, bead `bhn-hdcaj.15`). A part sheet draws limits whose source is unknown or omitted with "unconfirmed" beside them, and their `drawing.limit_source` result is `unknown` with `drawing.limit_unconfirmed`. Migration note: none: a file that 0.1.0 accepted still validates, and its limits now read as unconfirmed on a sheet.
+        """,
+    },
     #{
       version: "0.1.0",
       note: """
@@ -28,7 +41,7 @@ namespace Project.Interfaces;
 /** Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2) */
 @summary("InterfacesFile")
 @id("https://benchhand.dev/contracts/project/interfaces.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("propertyNames", ProjectInterfaceId)
 model InterfacesFile is Record<ProjectInterface>;
@@ -76,11 +89,33 @@ model ProjectFitLimits {
   b?: ProjectFitSide;
 }
 
-/** One side's size and limit deviations, in millimetres */
+/** One side's size and limit deviations, in millimetres, and where the limits come from (design-v8.7 §10, C-10). `lower_mm` is at most `upper_mm`: the loader refuses a side whose limits are no interval (`interface.limits_unordered`) */
 model ProjectFitSide {
   size_mm: float64;
   lower_mm: float64;
   upper_mm: float64;
+
+  /** Where the limits come from. Omitted, the source is unknown, and a sheet draws the limits as unconfirmed */
+  source?: ProjectLimitSource;
+}
+
+/** A known source, such as a datasheet's URL and table, or a source stated unknown with the reason */
+@oneOf
+union ProjectLimitSource {
+  ProjectLimitSourceText,
+  ProjectUnknownLimitSource,
+}
+
+/** A known source of a fit's limits, such as a datasheet's URL and table */
+@maxLength(1000)
+scalar ProjectLimitSourceText extends Records.Common.nonblank_text;
+
+/** Limits whose source isn't known, with the reason, such as values derived from another part's datasheet */
+model ProjectUnknownLimitSource {
+  status: "unknown";
+
+  @maxLength(1000)
+  reason: Records.Common.nonblank_text;
 }
 
 /** One end of an interface: an occurrence, or a part by its PN, the feature it meets at, and optionally the region of that occurrence's frame where an intended overlap lies */

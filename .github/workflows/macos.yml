@@ -6,39 +6,38 @@
 # Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
 # exceed 80 columns.
 name: macos
-# The macOS job of design-v8.7 §14. It runs only the suites whose code takes a macOS-specific path, and rc.6's
-# installed-wheel acceptance, which the M2 gate needs on both hosts; every other suite and acceptance runs on Linux only
+# The macOS jobs of design-v8.7 §14. They run only the suites whose code takes a macOS-specific path, rc.6's and rc.9's
+# installed-wheel acceptance, which the M2 and M3 gates need on both hosts, and M5.6's installed-wheel journey, which its
+# design needs on both hosts too; every other suite and acceptance runs on Linux only
 # (the wheels are pure Python):
 # - storage/atomic.py: durability is F_FULLFSYNC on macOS (B1 and B2), and project/refs.py flushes refs through it;
-# - storage/atomic.py and storage/bundles.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
+# - storage/atomic.py: the no-replace rename (atomic.rename_new) is renameatx_np(RENAME_EXCL) on
 #   macOS, not renameat2, and project/onepath.py installs every one-path write with it;
 # - storage/lock.py: the store lock's flock on macOS;
 # - jobs/identity.py: a process's start identity comes from `ps` on macOS, not /proc;
 # - providers/freecad job_guard.py: whether another process is left in the job's group comes from `ps` on macOS,
 #   which has no /proc.
-# - providers/sheet-flatmat: its own uv project, with flatmat and OCP's native wheels, and the DXF it writes through
+# - providers/flatmat: its own uv project, with flatmat and OCP's native wheels, and the DXF it writes through
 #   ezdxf: its suite runs on macOS arm64 as well as on Linux x86-64 (ci.yml's `provider-conformance` job);
 # - providers/solver-calculix destinations.py: solver/mesh compares its output paths as the volume compares names, and
 #   macOS's default APFS ignores case, which no Linux runner's volume does, so test_mesh.py's case tests skip there;
 # - project/git_locks.py: the HEAD.lock hold of a save is a Mac number too, since fsync is F_FULLFSYNC there; the
 #   `hold_cost` test (tests/test_hold_cost.py) installs the wheels and logs the hold of 20 saves of lamp-fdm.
-# The other flock users (middleware/audit.py, storage/state.py and state_folders.py, freecad/install.py,
+# The other flock users (middleware/audit.py, freecad/install.py,
 # providers/environments/builder.py) make the same flock(2) call as storage/lock.py, so its suite stands for them. The
 # FreeCAD dmg unpack (freecad/unpack.py) runs the real hdiutil only in freecad-qualification.yml (spec 015, FR-054);
 # its unit tests use a stand-in hdiutil and behave the same on Linux. The M4.1 report suite is not here: Typst runs with
 # its embedded fonts only and system fonts off (report/__init__.py), so its bytes don't depend on the host's fonts.
 #
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
-# on the nightly run (the slot of ci.yml's heavy tier), on a release-candidate tag and on a dispatch, never on a pull
-# request or a merge-queue entry: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
+# on the nightly run (the slot of ci.yml's heavy tier) and on a dispatch, never on a pull request, a merge-queue entry
+# or a candidate tag: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
 # macOS moves to nightly and release only; it was path-filtered on pull requests and always run in the queue before,
-# beads bhn-yeg9o and bhn-dc90p). A push to `main` doesn't run it either. A regression on the macOS paths shows up in
-# the next nightly run and on the release-candidate tag.
+# beads bhn-yeg9o and bhn-dc90p). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it. A
+# push to `main` doesn't run it either. A regression on the macOS paths shows up in the next nightly run.
 on:
   schedule:
     - cron: "17 3 * * *"
-  push:
-    tags: ["rc/v[0-9]*"]
   workflow_dispatch:
 
 concurrency:
@@ -59,12 +58,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: macOS-specific suites
         run: >-
           uv run pytest -n auto
           packages/benchhand-core/tests/storage/test_atomic.py
-          packages/benchhand-core/tests/storage/test_bundles.py
           packages/benchhand-core/tests/storage/test_project_lock.py
           packages/benchhand-core/tests/storage/test_rename_new.py
           packages/benchhand-core/tests/project/test_one_path.py
@@ -73,7 +73,7 @@ jobs:
           packages/benchhand-core/tests/test_job_interrupted.py
           providers/freecad/tests/test_job_guard.py
       - name: The sheet-flatmat provider's tests, in its own uv project
-        run: task provider-sheet-flatmat
+        run: task provider-flatmat
       # solver/mesh refuses an output that names its STEP, or the other output, in other capitals on a volume that
       # ignores case (M3.15): the cases skip on Linux.
       - name: solver/mesh's output paths on a volume that ignores case
@@ -98,3 +98,31 @@ jobs:
       # the lead records in docs/phases/phase-2.md.
       - name: HEAD.lock hold cost of 20 saves from installed wheels
         run: uv run pytest --timeout=0 -s -m hold_cost tests/test_hold_cost.py
+
+  # rc.9's acceptance (M3.R, bead bhn-ni4ib.27): the M3 gate builds a saved lamp from the release tooling's installed
+  # wheels on macOS and on Linux (design-v8.7 §14). It stamps and builds the candidate, and the host builds every
+  # provider environment from its lock, so it takes longer than the job above allows, and runs as a job of its own.
+  rc9:
+    name: macos (rc.9 acceptance from installed wheels)
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
+      - run: uv sync --all-packages --locked
+      # The kernel providers' locks name CPython 3.12, which the host finds with `uv python find` (ci.yml's wheels job).
+      - name: CPython 3.12, which the kernel providers' environments need
+        id: journey_ready
+        run: uv python install 3.12
+      - name: rc.9 acceptance from installed wheels
+        run: uv run pytest --timeout=0 -m rc9 -p no:cacheprovider -rA
+      # M5.6's journey (docs/phases/m5-6-journey.md, bead bhn-dvcjf.6) must pass on macOS and Linux. It has no
+      # OS-specific code; ci.yml's wheels job runs it on Linux, and this nightly runs it on macOS. Once the setup
+      # steps above have passed it runs even after a failed rc.9 acceptance, so one failure doesn't hide the other.
+      - name: M5.6 journey from installed wheels
+        if: ${{ !cancelled() && steps.journey_ready.outcome == 'success' }}
+        run: uv run pytest --timeout=0 -m wheel tests/test_acceptance_journey.py -p no:cacheprovider -rA

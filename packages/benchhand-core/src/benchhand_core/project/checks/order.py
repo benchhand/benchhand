@@ -37,9 +37,9 @@ fact's reason: the field is complete (FR-017), but no step is known to hold the 
 ``assembly.never_installed`` names the part number of each occurrence no step installs, and points at the
 occurrence of an instance. It names, too, each occurrence a sub-build puts in place that never reaches the product,
 as the shared rule, which judges each build alone, doesn't: one not carried into the main build by the first install
-of its unit, one install after another, such as a unit built on the bench whose install names no instance. A step with ``tool_access`` is ``unknown`` with ``access.reach_unknown``: a tool's reach is no fact the contract holds
-(``assembly.tsp``), and no geometric access check runs on a save. Only such a step's obstacles are counted, from
-the walk's shared snapshots.
+of its unit, one install after another, such as a unit built on the bench whose install names no instance.
+A tool's reach is no fact the contract holds (``assembly.tsp``), so a save judges none: a build's
+``assembly.tool_reach`` does (``checks/reach.py``, M6.7b), from this module's :func:`sequenced` walk.
 
 Never a pass on what isn't judged. Every result is ``unknown``, with a named reason, when the sequence can't be
 read as a whole (``order.steps_unread``: a step that breaks its kind's rules, or an ``operation`` that isn't an
@@ -77,8 +77,8 @@ from benchhand_core.record.rules.steps.model import (
     AssemblyState,
     Operations,
     OperationsError,
+    OrderReport,
     Problem,
-    StepState,
 )
 from benchhand_core.record.rules.steps.normalize import normalize_step
 from benchhand_core.record.rules.steps.order import check_order, predecessor_problems
@@ -149,14 +149,6 @@ class _Files:
         return self.holders.get(occurrence, self.default)
 
 
-@dataclass(frozen=True)
-class _Reach:
-    """A step's tools declared in ``tool_access``, and how many occurrences are in place around it."""
-
-    tools: tuple[str, ...]
-    obstacles: int
-
-
 def assembly_order_results(project: LoadedProject, also: Sequence[Issue] = ()) -> tuple[CheckResult, ...]:
     """One ``assembly_order`` result per step, then the product's; each carries ``also`` first."""
     judged = _judged(project)
@@ -165,17 +157,47 @@ def assembly_order_results(project: LoadedProject, also: Sequence[Issue] = ()) -
     )
 
 
-def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
+@dataclass(frozen=True)
+class Sequenced:
+    """The project's steps read, walked and sequenced: what the order rules and the tool reach both judge from."""
+
+    read: _Read
+    scene: _Scene
+    operations: Operations
+    walked: Walk
+    placed: _Placed
+    state: AssemblyState
+    files: _Files
+    report: OrderReport
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """Why the project's steps aren't sequenced: each result's issues (``judged``), and the reason as one line."""
+
+    judged: dict[str, list[Issue]]
+    reason: str
+
+
+def _stopped(read: _Read, path: str, why: Why, operations: Operations | None = None) -> Stopped:
+    return Stopped(_every(read, path, why, operations), why(PRODUCT, path, None).finding.message)
+
+
+def sequenced(project: LoadedProject) -> Sequenced | Stopped:
+    """The steps of ``project`` in their walk and state, or the reason they aren't, as ``assembly_order`` judges."""
     assembly = project.assembly
     if assembly.document is None:
         message = f"{assembly.path} isn't one readable document, so the order of its steps isn't judged"
-        return {PRODUCT: [_input_invalid(message)(PRODUCT, assembly.path, None)]}
+        why = _input_invalid(message)
+        return Stopped(
+            {PRODUCT: [why(PRODUCT, assembly.path, None)]}, why(PRODUCT, assembly.path, None).finding.message
+        )
     read = _read(assembly)
     if read.operations is None:
-        return _every(read, assembly.path, read.why or _steps_unread("the steps aren't read"))
+        return _stopped(read, assembly.path, read.why or _steps_unread("the steps aren't read"))
     scene = _scene(project)
     if not isinstance(scene, _Scene):
-        return _every(read, assembly.path, scene, read.operations)
+        return _stopped(read, assembly.path, scene, read.operations)
     operations = read.operations
     files = _Files(assembly.path, _holders(assembly))
     builds = {op.sub_build for op in operations.items}
@@ -185,10 +207,18 @@ def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
         report = check_order(walked.operations, placed.inventory, placed.facts)
         state = sequence(walked.operations, placed.inventory, placed.facts.existing)
     except OperationsError as refused:
-        return _every(read, assembly.path, _refused(refused), operations)
-    judged = _results(read, (files, walked), (report.outcomes, report.findings), _reach(state, walked))
+        return _stopped(read, assembly.path, _refused(refused), operations)
+    return Sequenced(read, scene, operations, walked, placed, state, files, report)
+
+
+def _judged(project: LoadedProject) -> dict[str, list[Issue]]:
+    found = sequenced(project)
+    if isinstance(found, Stopped):
+        return found.judged
+    read, scene, walked, placed, state = found.read, found.scene, found.walked, found.placed, found.state
+    judged = _results(read, (found.files, walked), (found.report.outcomes, found.report.findings))
     labels = {key: _label(key, scene.tree.frames[frame]) for frame, key in walked.keys.items()}
-    judged[PRODUCT].extend(_stranded(state, placed.inventory, (files, labels)))
+    judged[PRODUCT].extend(_stranded(state, placed.inventory, (found.files, labels)))
     return judged
 
 
@@ -368,27 +398,6 @@ def _interface_ends(
     return ends
 
 
-def _reach(state: AssemblyState, walked: Walk) -> dict[str, _Reach]:
-    """Each step that declares a tool in ``tool_access`` -> its tools and the occurrences in place around it, the
-    tool obstacles of ``access_plan``: those present before it, less its own part, from the walk's shared
-    snapshots."""
-    declared = {
-        op.id: tuple(tool.name for tool in op.tools if tool.declared) for op in walked.operations.items
-    }
-    wanted = {ident: tools for ident, tools in declared.items() if tools}
-    if not wanted:
-        return {}
-    return {
-        step.operation.id: _Reach(wanted[step.operation.id], _obstacles(step))
-        for step in state.steps
-        if step.operation.id in wanted
-    }
-
-
-def _obstacles(step: StepState) -> int:
-    return len(step.present) - (step.part in step.present)
-
-
 def _stranded(
     state: AssemblyState, inventory: Inventory, where: tuple[_Files, Mapping[str, str]]
 ) -> list[Issue]:
@@ -449,7 +458,6 @@ def _results(
     read: _Read,
     sequence_read: tuple[_Files, Walk],
     report: tuple[Sequence[JsonDict], Sequence[JsonDict]],
-    reach: Mapping[str, _Reach],
 ) -> dict[str, list[Issue]]:
     """Each authored step's issues, from the rows of each of its steps in the walk, and the product's."""
     files, walked = sequence_read
@@ -470,7 +478,6 @@ def _results(
             row = _doubted(rows.get(obligation), walked.doubts.get(each))
             issues.extend(_row_issues(row, mine.get(obligation, []), where, files))
         issues.extend(_open_retention(steps.get(ident), where))
-        issues.extend(_reach_issue(_reach_of(reach, copies), where))
         judged[place.subject] = _distinct(issues)
     product = rows.get(PRODUCT_ORDER) or rows.get(_NO_STEPS)
     judged[PRODUCT] = list(
@@ -484,12 +491,6 @@ def _doubted(row: JsonDict | None, doubt: str | None) -> JsonDict | None:
     if row is None or doubt is None or row.get("outcome") != "unknown":
         return row
     return {**row, "uncertainty": doubt}
-
-
-def _reach_of(reach: Mapping[str, _Reach], copies: Sequence[str]) -> _Reach | None:
-    """The tools of a step and the most occurrences in place around any of its copies."""
-    found = [reach[each] for each in copies if each in reach]
-    return None if not found else _Reach(found[0].tools, max(each.obstacles for each in found))
 
 
 def _distinct(issues: list[Issue]) -> list[Issue]:
@@ -554,18 +555,6 @@ def _open_retention(op: AssemblyOperation | None, where: tuple[str, str, str | N
     yield _undecided(
         f"{message}: {reason}" if isinstance(reason, str) and reason else message, subject, path, at
     )
-
-
-def _reach_issue(reach: _Reach | None, where: tuple[str, str, str | None]) -> Iterator[Issue]:
-    """``unknown`` for a step with ``tool_access``: no check establishes a tool's reach past what is in place."""
-    if reach is None:
-        return
-    subject, path, at = where
-    message = (
-        f"{subject} needs {', '.join(reach.tools)} to reach it past {reach.obstacles:,} occurrence(s) in place, and "
-        "no check establishes a tool's reach: waive it at release"
-    )
-    yield issue(UNKNOWN, "access.reach_unknown", path, message, pointer=at, subject=subject)
 
 
 def _every(read: _Read, path: str, why: Why, operations: Operations | None = None) -> dict[str, list[Issue]]:

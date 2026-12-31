@@ -28,27 +28,38 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import (
+    ExportTree,
+    ExportTreeNode,
     KernelBuildAssembleInput,
     KernelBuildAssembleOutput,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
+    KernelInterferenceInput,
+    KernelInterferenceOutput,
     KernelJointSweepInput,
     KernelJointSweepOutput,
     KernelMountDistanceInput,
     KernelMountDistanceOutput,
     KernelName,
+    KernelToolReachInput,
+    KernelToolReachOutput,
 )
 from benchhand_core.kernel import build_documents, build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
-from benchhand_core.kernel.mount_stage import KernelMount
-from benchhand_core.kernel.sweep_stage import KernelSweep
+from benchhand_core.kernel.interference_stage import KernelInterference, interference_of
+from benchhand_core.kernel.mount_stage import KernelMount, mount_of
+from benchhand_core.kernel.reach_stage import KernelReach, reach_of
+from benchhand_core.kernel.scene import Built, load_scene
+from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers import ProviderFailure
+from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.record.finding import error
 from benchhand_core.report import ReportRefusedError
-from benchhand_core.viewer import render_viewer
+from benchhand_core.viewer import render_viewer, scene_joints, scene_marks
 from project.save_support import World, saved, world
+from viewer.glb_support import TAMPERED, scene_glb
 
 CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
@@ -77,13 +88,14 @@ RECEIPT_ROLES = [
     *DOCUMENTS[1:],
     *(f"kernel/cadquery/parts/{pn}/part.step" for pn in LAMP_PARTS if pn not in MADE),
     *(f"kernel/cadquery/parts/{pn}/features.json" for pn in LAMP_PARTS),
+    *(f"kernel/cadquery/parts/{pn}/part.glb" for pn in LAMP_PARTS),
     "assemble/models/assembly/scene.step",
     "assemble/models/assembly/scene.glb",
 ]
 """The receipt's outputs of a build of every lamp part: the made parts' STEP roles, the product STEP and GLB the
 assemble stage wrote with the viewer's page and the report the core rendered, in the plan's order, then each other
-part's STEP in its kernel's folder, the evidence it built, then each part's features document in its kernel's folder,
-then the scene STEP and GLB in the assemble stage's folder, the stage's evidence."""
+part's STEP in its kernel's folder, the evidence it built, then each part's features document and GLB in its kernel's
+folder, then the scene STEP and GLB in the assemble stage's folder, the stage's evidence."""
 ASSEMBLED = {
     "productStep": "product-step",
     "sceneStep": "scene-step",
@@ -98,7 +110,7 @@ _WRONG_GLB: dict[str, dict[str, Any]] = {
     "gltf-1-asset": {"asset": "1.0"},
     "external-buffer": {"external": True},
 }
-"""The product GLBs the fake kernel gives that the viewer refuses, each otherwise whole, with every length right."""
+"""The scene GLBs the fake kernel gives that the viewer refuses, each otherwise whole, with every length right."""
 
 
 def step_of(pn: str) -> bytes:
@@ -142,8 +154,48 @@ def glb_of(text: str, *, short_bin: bool = False, asset: str = "2.0", external: 
 
 
 def assembled_of(key: str) -> bytes:
+    """The file the fake kernel writes for ``key``: text, and for the product GLB a whole GLB of one triangle. The
+    scene GLB is the scene's own, marked as the kernel marks it (:func:`lamp_scene_glb`)."""
     text = f"the {key} of the assembly\n"
     return glb_of(text) if key == "productGlb" else text.encode()
+
+
+LAMP_PAIRS = [
+    "base+base-bushing",
+    "base+upper-link",
+    "base+head",
+    "base+head-bushing",
+    "base+head-insert",
+    "base-bushing+upper-link",
+    "base-bushing+head",
+    "base-bushing+head-bushing",
+    "base-bushing+head-insert",
+    "upper-link+head",
+    "upper-link+head-bushing",
+    "upper-link+head-insert",
+    "head+head-bushing",
+    "head+head-insert",
+    "head-bushing+head-insert",
+]
+"""Each pair of the lamp's six placed occurrences, in scene order: the subjects of its ``no_interference``."""
+
+
+def _lamp_export(project: World) -> ExportTree:
+    """The lamp's trees and joints, as the build sends them to the ``assemble`` stage."""
+    built = load_scene(project.folder, "assembly")
+    assert isinstance(built, Built), built
+    return built.tree
+
+
+def _lamp_tree(project: World) -> ExportTreeNode:
+    """The lamp's scene tree, as the build sends it to the ``assemble`` stage."""
+    return _lamp_export(project).scene
+
+
+def lamp_scene_glb(project: World) -> bytes:
+    """The scene GLB the fake kernel writes for the lamp's scene tree and joints."""
+    tree = _lamp_export(project).model_dump(mode="json", by_alias=True, exclude_none=True)
+    return scene_glb(tree["scene"], joints=tree.get("joints", ()))
 
 
 ROLES = {"step": "step", "glb": "glb", "record": "part-build", "features": "features"}
@@ -167,9 +219,12 @@ class FakeKernel:
     bytes ``step_of(pn)``, except the parts of ``failing``, and records each stage it was sent. It answers an
     ``assemble`` stage with the four files at their destinations, ``assembled_of(key)``, unless ``assembly`` names a
     way it goes wrong: ``fail``, a failed call; ``elsewhere``, the product STEP written at another name; ``text-glb``, a
-    product GLB that is text, no GLB; ``short-bin``, a product GLB whose binary chunk runs past its end;
+    scene GLB that is text, no GLB; ``short-bin``, a scene GLB whose binary chunk runs past its end;
     ``gltf-1-asset``, a GLB 2.0 container whose JSON asset is glTF 1.0; ``external-buffer``, a triangle whose only
-    buffer is the file ``mesh.bin``. ``features(pn)``, when given, is the bytes of the part's features document. It
+    buffer is the file ``mesh.bin``; or a whole scene GLB of the right bytes that isn't the scene: ``unmarked-triangle``,
+    one unmarked triangle in place of the scene, or one of ``viewer.glb_support.TAMPERED``, the scene with a wrong
+    role, a phantom occurrence, a mark copied inside an occurrence from a part's GLB, or a stray unmarked mesh. The
+    scene GLB is otherwise the scene tree's own (``viewer.glb_support.scene_glb``). ``features(pn)``, when given, is the bytes of the part's features document. It
     answers a ``joint_sweep`` with :func:`sweep_reply`, or with ``swept`` when a test gives one, and records each
     request."""
 
@@ -184,6 +239,12 @@ class FakeKernel:
     mounts: list[tuple[KernelName, Path, KernelMountDistanceInput]] = field(default_factory=list)
     measured: Callable[[KernelMountDistanceInput], KernelMount] | None = None
     """How a ``mount_distance`` request is answered, when not by :func:`mount_reply`."""
+    interferences: list[tuple[KernelName, Path, KernelInterferenceInput]] = field(default_factory=list)
+    interfered: Callable[[KernelInterferenceInput], KernelInterference] | None = None
+    """How an ``interference`` request is answered, when not by :func:`interference_reply`."""
+    reaches: list[tuple[KernelName, Path, KernelToolReachInput]] = field(default_factory=list)
+    reached: Callable[[KernelToolReachInput], KernelReach] | None = None
+    """How a ``tool_reach`` request is answered, when not by :func:`reach_reply`."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -214,16 +275,25 @@ class FakeKernel:
         if self.assembly == "fail":
             failed = error("kernel.assembly_failed", provider, "the assembly raised", subject="assembly")
             return KernelAssembly(provider, finding=failed)
-        (outputs,) = stage.model_dump(mode="json", by_alias=True)["outputs"]
+        dumped = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
+        (outputs,), (tree,) = dumped["outputs"], dumped["trees"]
         artifacts, files = [], []
         for key, role in ASSEMBLED.items():
             path, data = outputs[key], assembled_of(key)
+            if key == "sceneGlb":
+                data = scene_glb(
+                    tree["scene"],
+                    self.assembly if self.assembly in TAMPERED else None,
+                    tree.get("joints", ()),
+                )
+            if key == "sceneGlb" and self.assembly == "unmarked-triangle":
+                data = glb_of("the sceneGlb of the assembly\n")
             if key == "productStep" and self.assembly == "elsewhere":
                 path = path.replace("product.step", "other.step")
-            if key == "productGlb" and self.assembly == "text-glb":
-                data = b"the product GLB as text\n"
-            if key == "productGlb" and self.assembly in _WRONG_GLB:
-                data = glb_of("the productGlb of the assembly\n", **_WRONG_GLB[self.assembly])
+            if key == "sceneGlb" and self.assembly == "text-glb":
+                data = b"the scene GLB as text\n"
+            if key == "sceneGlb" and self.assembly in _WRONG_GLB:
+                data = glb_of("the sceneGlb of the assembly\n", **_WRONG_GLB[self.assembly])
             artifacts.append(artifact(out_dir, path, role, data))
             files.append({"path": outputs[key], "sha256": hashlib.sha256(data).hexdigest()})
         output = KernelBuildAssembleOutput.model_validate(
@@ -237,15 +307,128 @@ class FakeKernel:
 
     def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
         self.sweeps.append((out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return sweep_of("kernel-build123d", refused)
         if self.swept is not None:
             return self.swept(request)
         return KernelSweep("kernel-build123d", sweep_reply(request))
 
     def mount(self, kernel: KernelName, out_dir: Path, request: KernelMountDistanceInput) -> KernelMount:
         self.mounts.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return mount_of(f"kernel-{kernel.value}", refused)
         if self.measured is not None:
             return self.measured(request)
         return KernelMount(f"kernel-{kernel.value}", mount_reply(request))
+
+    def interference(
+        self, kernel: KernelName, out_dir: Path, request: KernelInterferenceInput
+    ) -> KernelInterference:
+        self.interferences.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return interference_of(f"kernel-{kernel.value}", refused)
+        if self.interfered is not None:
+            return self.interfered(request)
+        return KernelInterference(f"kernel-{kernel.value}", interference_reply(request))
+
+    def reach(self, kernel: KernelName, out_dir: Path, request: KernelToolReachInput) -> KernelReach:
+        self.reaches.append((kernel, out_dir, request))
+        if (refused := host_refusal(out_dir)) is not None:
+            return reach_of(f"kernel-{kernel.value}", refused)
+        if self.reached is not None:
+            return self.reached(request)
+        return KernelReach(f"kernel-{kernel.value}", reach_reply(request))
+
+
+def host_refusal(out_dir: Path) -> ProviderFailure | None:
+    """What the real host makes of an inspection reply, which lists no file, once the provider has answered: the
+    failure ``outcome_of`` gives when ``out_dir`` holds a file anyway (``verify_artifacts``), or None. The inspection
+    stubs read it first, so a build that leaves a file in an inspection's ``outDir`` reads ``not_run`` here as it does
+    on the real host (bead bhn-wbvdk: the press fits' features file, which no stub used to see)."""
+    try:
+        verify_artifacts(str(out_dir), [])
+    except ProviderFailure as failure:
+        return failure
+    return None
+
+
+def interference_reply(
+    request: KernelInterferenceInput, overlaps: dict[tuple[str, str], list[dict[str, Any]]] | None = None
+) -> KernelInterferenceOutput:
+    """An ``interference`` reply with a row for each pair of ``request``, in its order: no overlap, unless
+    ``overlaps`` gives the components of the pair, each ``{volume_mm3, bbox}``."""
+    rows = []
+    for pair in request.pairs or []:
+        components = (overlaps or {}).get((pair.a, pair.b), [])
+        total = sum(each["volume_mm3"] for each in components)
+        rows.append({"a": pair.a, "b": pair.b, "overlap_mm3": total, "components": components})
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    return KernelInterferenceOutput.model_validate(
+        {"operation": "interference", "kernel": kernel_id, "values": {"pairs": rows}}
+    )
+
+
+def unlink_after_checks(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
+    """Remove the one file ``role``, a pattern below the job's folder, matches just after the build publishes
+    ``checks.json``, the last point before the recheck of its measured files."""
+    publish = build_job.publish_in_job
+
+    def then_remove(job: Any, relative: str, data: bytes) -> Any:
+        published = publish(job, relative, data)
+        if relative == build_job.CHECKS_FILE:
+            (found,) = job.folder.glob(role)
+            found.unlink()
+        return published
+
+    monkeypatch.setattr(build_job, "publish_in_job", then_remove)
+
+
+def late_lost(done: Any, check: str) -> list[tuple[str, str, str | None, str | None]]:
+    """Each ``check`` result, by subject, as ``checks.json``, the build's own checks and ``report/report.json`` hold
+    it: the surface, the subject, its status and its reason."""
+    written = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    report = json.loads((done.job.folder / "report" / "report.json").read_bytes())
+    shown = [
+        *(each["result"] for each in report["sweeps"] + report["mounts"]),
+        *(each["tool_reach"] for each in report["steps"] if each.get("tool_reach")),
+    ]
+    surfaces = {
+        "checks.json": written,
+        "checks": [each.model_dump(mode="json", exclude_none=True) for each in done.checks],
+        "report": shown,
+    }
+    return sorted(
+        (surface, each["subject"], each["status"], each.get("reason"))
+        for surface, found in surfaces.items()
+        for each in found
+        if each["check"] == check
+    )
+
+
+def reach_reply(request: KernelToolReachInput, **subjects: dict[str, Any]) -> KernelToolReachOutput:
+    """A ``tool_reach`` reply that certifies each reach of ``request`` clear over its whole travel, with the base placed
+    as the request places it, unless ``subjects`` gives a reach's whole subject by its id (the id of a step's first
+    reach is ``<step>#0``)."""
+    placed = {each.occurrence: each.placement for each in request.occurrences}
+    rows = []
+    for each in request.reaches:
+        rows.append(
+            subjects.get(each.id)
+            or {
+                "id": each.id,
+                "base_placement": placed[each.base],
+                "envelope_mm": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                "samples": 2,
+                "intervals": [{"from": 0, "to": each.reach_mm, "status": "clear", "obstacles": []}],
+                "status": "pass",
+                "measured": each.reach_mm,
+            }
+        )
+    kernel_id = {"name": "build123d", "version": "0.13.0"}
+    values = {"reaches": rows, "obstacle_sets": 1, "samples": 2 * len(rows), "budget": 20000}
+    return KernelToolReachOutput.model_validate(
+        {"operation": "tool_reach", "kernel": kernel_id, "values": values}
+    )
 
 
 def mount_reply(request: KernelMountDistanceInput, **distances: float) -> KernelMountDistanceOutput:
@@ -364,10 +547,12 @@ def test_a_lamp_fdm_build_writes_its_receipt_checks_and_outputs_into_the_job_dir
         "step/product.step": assembled_of("productStep"),
         "viewer/product.glb": assembled_of("productGlb"),
         "assemble/models/assembly/scene.step": assembled_of("sceneStep"),
-        "assemble/models/assembly/scene.glb": assembled_of("sceneGlb"),
+        "assemble/models/assembly/scene.glb": lamp_scene_glb(project),
     }
     features = {
-        f"kernel/cadquery/parts/{pn}/features.json": f"features of {pn}".encode() for pn in LAMP_PARTS
+        f"kernel/cadquery/parts/{pn}/{name}": f"{key} of {pn}".encode()
+        for pn in LAMP_PARTS
+        for key, name in (("features", "features.json"), ("glb", "part.glb"))
     }
     assert [row["sha256"] for row in receipt["outputs"]] == [
         hashlib.sha256({**products, **features}.get(row["role"], step_of(row["subject"]))).hexdigest()
@@ -393,7 +578,7 @@ def _present(done: BuildDone) -> dict[str, Any]:
     return next(each for each in checks if each["check"] == "outputs_present")
 
 
-def test_a_lamp_fdm_build_publishes_its_viewer_of_the_product_glb_and_its_report_of_the_version(
+def test_a_lamp_fdm_build_publishes_its_viewer_of_the_scene_glb_and_its_report_of_the_version(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:
     project, version, _ = lamp
@@ -402,7 +587,7 @@ def test_a_lamp_fdm_build_publishes_its_viewer_of_the_product_glb_and_its_report
 
     folder = done.job.folder
     page = (folder / "viewer" / "index.html").read_text(encoding="utf-8")
-    assert base64.b64encode(assembled_of("productGlb")).decode("ascii") in page
+    assert base64.b64encode(lamp_scene_glb(project)).decode("ascii") in page
     report = _json(folder / "report" / "report.json")
     assert violations(REPORT, report) == []
     assert (report["version"], [row["pn"] for row in report["bom"]]) == (version, LAMP_BOM)
@@ -454,11 +639,12 @@ def test_the_environment_lock_and_the_print_hints_are_output_missing_and_only_th
     checks = _json(done.job.folder / "checks.json")["checks"]
     passed = [(each["check"], each["subject"]) for each in checks if each["status"] == "pass"]
     assert passed == [
+        *(("no_interference", pair) for pair in LAMP_PAIRS),
         ("joint_sweep", "j-003/low"),
         ("joint_sweep", "j-003/high"),
-    ]  # the stand-in's sweep reply
+    ]  # the stand-in's interference reply, no overlap, and its sweep reply
     readback = [each["reason"] for each in checks if each["check"] == "readback"]
-    assert readback == ["check.not_run"] * len(MADE)
+    assert readback == ["readback.record_unread"] * len(MADE)  # the stand-in's records aren't JSON
     assert [finding.code for finding in done.findings] == ["kernel.reuse_unkeyed", "output.missing"]
 
 
@@ -470,10 +656,10 @@ def _no_documents(done: BuildDone) -> None:
 
 
 @pytest.mark.parametrize("way", ["text-glb", "short-bin", "gltf-1-asset", "external-buffer"])
-def test_a_product_glb_that_isn_t_a_whole_glb_fails_the_build_with_build_viewer_refused_and_no_receipt(
+def test_a_scene_glb_that_isn_t_a_whole_glb_fails_the_build_with_build_viewer_refused_and_no_receipt(
     lamp: tuple[World, str, pygit2.Oid], way: str
 ) -> None:
-    """PR #1199 review r1 (P0, P1): the product GLB is text, or a GLB whose outer length is its own but whose
+    """PR #1199 review r1 (P0, P1): the scene GLB is text, or a GLB whose outer length is its own but whose
     binary chunk declares more bytes than it holds, so a loader can't read its mesh. The delta review (P0) adds a
     GLB 2.0 container whose JSON asset is glTF 1.0, which the page's loader refuses, and a triangle whose only buffer
     is the file mesh.bin, which the offline page never loads. The build has no viewer page, fails with
@@ -488,6 +674,27 @@ def test_a_product_glb_that_isn_t_a_whole_glb_fails_the_build_with_build_viewer_
     ]
     _no_documents(done)
     assert done.payload()["assembly"] == "built"
+
+
+@pytest.mark.parametrize("way", ["unmarked-triangle", *sorted(TAMPERED)])
+def test_a_scene_glb_of_the_right_bytes_that_doesn_t_depict_the_scene_fails_the_build_with_no_viewer(
+    lamp: tuple[World, str, pygit2.Oid], way: str
+) -> None:
+    """PR #1443 review r1 (P0): the kernel's scene GLB matches the sha256 it named, but isn't the lamp's scene: one
+    unmarked triangle in its place, an occurrence with a wrong role, a phantom occurrence, an occurrence mark copied
+    inside an occurrence from a part's GLB, or a stray mesh no occurrence owns. Review r2 (P0) adds an occurrence
+    whose mark stays and whose mesh is gone, a ``hidden: 0`` the page refuses, and an occurrence's child given as a
+    bare index. No viewer is credited with it: the
+    build fails with build.viewer_refused, publishes no document and gets no receipt."""
+    project, version, _ = lamp
+
+    done = _built(project, version, FakeKernel(assembly=way))
+
+    assert [(finding.code, finding.path) for finding in done.errors] == [
+        ("build.viewer_refused", "viewer/index.html")
+    ]
+    assert "the scene GLB " in done.errors[0].message
+    _no_documents(done)
 
 
 def test_a_report_the_renderer_refuses_fails_the_build_with_build_report_refused_and_no_receipt(
@@ -659,7 +866,8 @@ def test_a_document_edited_in_place_as_a_build_with_no_receipt_ends_keeps_the_ed
     assert [finding.code for finding in done.errors] == ["build.output_changed"]
     assert not (done.job.folder / "receipt.json").exists()
     # never unlinked: the other writer's bytes where it wrote them, else the page the build published
-    published = render_viewer(assembled_of("productGlb")).encode("utf-8")
+    scene = [*scene_marks(_lamp_tree(project)), *scene_joints(_lamp_export(project))]
+    published = render_viewer(lamp_scene_glb(project), scene).encode("utf-8")
     assert page.read_bytes() == (edited if overwritten else published)
     assert [role for role in DOCUMENTS if (done.job.folder / role).is_file()] == DOCUMENTS
 
@@ -1251,15 +1459,15 @@ def test_a_parameter_edited_in_the_staged_source_once_the_record_is_pinned_isn_t
 def test_a_viewer_page_past_the_bound_once_its_glb_is_inlined_is_never_rendered_and_fails_the_build(
     lamp: tuple[World, str, pygit2.Oid], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PR #1199 review r1 (P1): the product GLB fits the bound of a build output on its own, but the viewer's page
+    """PR #1199 review r1 (P1): the scene GLB fits the bound of a build output on its own, but the viewer's page
     with it inlined doesn't. The build sizes the page before rendering it: the renderer is never called, the build
     fails with build.viewer_refused, and neither the page nor a receipt exists."""
     project, version, _ = lamp
     rendered: list[bytes] = []
     monkeypatch.setattr(
-        build_documents, "DOCUMENT_MAX_BYTES", len(assembled_of("productGlb")) + 16, raising=False
+        build_documents, "DOCUMENT_MAX_BYTES", len(lamp_scene_glb(project)) + 16, raising=False
     )
-    monkeypatch.setattr(build_documents, "render_viewer", lambda glb: rendered.append(glb) or "")
+    monkeypatch.setattr(build_documents, "render_viewer", lambda glb, *_: rendered.append(glb) or "")
 
     done = _built(project, version)
 
@@ -1324,6 +1532,9 @@ def test_a_version_with_no_assembly_builds_with_its_documents_skipped_for_that_r
 
     skipped = [(each.code, each.path) for each in done.findings if each.code == "build.documents_skipped"]
     assert skipped == [("build.documents_skipped", "assembly.toml")]
+    message = next(each.message for each in done.findings if each.code == "build.documents_skipped")
+    fix = 'add assembly.toml that places each part once, such as [occurrence.lmp-0001-1] with pn = "LMP-0001"'
+    assert fix in message
     assert [role for role in DOCUMENTS if role in _present(done)["report"]["missing"]] == DOCUMENTS
     assert (done.failed, done.assembly) == (False, "not_run")
     assert (done.job.folder / "receipt.json").is_file()

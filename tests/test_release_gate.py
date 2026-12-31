@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
@@ -18,7 +19,7 @@ from pathlib import Path
 import pytest
 from release_gate import gate
 from release_gate.cli import main
-from release_gate.gate import FAIL, INCOMPLETE, PASS, Result, exit_code, run_gate
+from release_gate.gate import FAIL, INCOMPLETE, PASS, RETIRED, Result, exit_code, run_gate
 from task_support import TaskEnv
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,8 +34,14 @@ def config(**changes: object) -> dict:
         "beads": {"allowed_open": []},
         "candidate": [{"n": 1, "summary": SUMMARY, "acceptance": "acceptance-rc1", "cut": "bhn-cut1"}],
         "command": [
-            {"id": command_id, "title": f"{command_id} acceptance", "run": list(argv)}
-            for command_id, argv in gate.TRUSTED_COMMANDS.items()
+            *(
+                {"id": command_id, "title": f"{command_id} acceptance", "run": list(argv)}
+                for command_id, argv in gate.TRUSTED_COMMANDS.items()
+            ),
+            *(
+                {"id": command_id, "title": f"{command_id} acceptance", "retired": reason}
+                for command_id, reason in gate.RETIRED_COMMANDS.items()
+            ),
         ],
         "scenario": [
             {"id": scenario_id, "title": f"{scenario_id} owner scenario", "run": list(argv)}
@@ -72,6 +79,21 @@ def sandbox_item(monkeypatch: pytest.MonkeyPatch) -> tuple[str, ...]:
     monkeypatch.setitem(gate.REQUIRED_PASSES, "doctor-sandbox", SANDBOX_REQUIRED)
     monkeypatch.setitem(gate.UNSET_ENV, SANDBOX_ARGV, ("PYTEST_ADDOPTS", "PYTEST_PLUGINS"))
     return SANDBOX_ARGV
+
+
+@pytest.fixture(autouse=True)
+def run_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The gate's run folders go under the test's own directory, as they go under TMPDIR in a real run."""
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+def logged(item: Result) -> Path:
+    """The log a command item's row names: the text after `log ` at the end of the evidence."""
+    assert "; log " in item.evidence, item
+    return Path(item.evidence.rsplit("; log ", 1)[1])
 
 
 class Runner:
@@ -144,6 +166,71 @@ def test_a_missing_trusted_command_fails() -> None:
     assert result.status == FAIL and "missing: acceptance-rc1" in result.evidence
 
 
+# --- the log of each command ---
+
+TRACEBACK = "\n".join(
+    ["Traceback (most recent call last):", *[f"  frame {n}" for n in range(40)], "AssertionError: rc.6 flow"]
+)
+
+
+def test_a_failed_command_keeps_its_whole_output_in_a_log_its_row_names() -> None:
+    """bhn-78435's rc6 failure left a row of three tail lines; the traceback above them is in the log."""
+    runner = Runner({tuple(TRUSTED): (1, TRACEBACK)})
+    results = run_gate(config(), runner, commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == FAIL
+    log = logged(item)
+    assert log.name == "acceptance-rc1.log"
+    text = log.read_text(encoding="utf-8")
+    assert text == f"$ {' '.join(TRUSTED)}\nexit 1\n--- stdout ---\n{TRACEBACK}\n--- stderr ---\nbd: boom\n"
+    assert "frame 0" not in item.evidence
+
+
+def test_a_passing_command_names_its_log_too() -> None:
+    results = run_gate(config(), Runner(), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == PASS
+    assert f"{SHOWN}{PASSED}" in logged(item).read_text(encoding="utf-8")
+
+
+def test_an_incomplete_command_names_its_log() -> None:
+    results = run_gate(config(), Runner({tuple(TRUSTED): (0, "6 skipped in 0.40s")}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert item.status == INCOMPLETE
+    assert "6 skipped in 0.40s" in logged(item).read_text(encoding="utf-8")
+
+
+def test_every_command_of_a_run_logs_to_one_new_run_folder(run_folders: Path) -> None:
+    results = run_gate(config(), Runner(), commands_only=True)
+    untagged = [
+        command_id for command_id in gate.TRUSTED_COMMANDS if command_id not in gate.CANDIDATE_COMMANDS
+    ]
+    logs = [logged(by_id(results)[command_id]) for command_id in untagged]
+    assert sorted(log.name for log in logs) == sorted(f"{command_id}.log" for command_id in untagged)
+    assert {log.parent for log in logs} == set(run_folders.iterdir())
+    second = run_gate(config(), Runner(), commands_only=True)
+    assert logged(by_id(second)["acceptance-rc1"]).parent != logs[0].parent
+
+
+def test_an_owner_scenario_logs_like_a_command() -> None:
+    cfg = config(candidate=[{**config()["candidate"][0], "owner_scenario": "gate-m1"}])
+    runner = Runner({tuple(gate.TRUSTED_SCENARIOS["gate-m1"]): (1, "BENCHHAND_GATE_TEST is not set")})
+    results = run_gate(cfg, runner, tag="rc/v0.3.0-rc.1", evidence=ROOT / "missing.toml")
+    item = by_id(results)["gate-m1"]
+    assert item.status == FAIL
+    assert "BENCHHAND_GATE_TEST is not set" in logged(item).read_text(encoding="utf-8")
+
+
+def test_a_log_that_cannot_be_written_is_named_and_the_status_stands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gate, "new_run_folder", lambda: ROOT / "no" / "such" / "folder")
+    results = run_gate(config(), Runner({tuple(TRUSTED): (1, "boom")}), commands_only=True)
+    item = by_id(results)["acceptance-rc1"]
+    assert (item.status, "; log not written: " in item.evidence) == (FAIL, True)
+    assert exit_code(results) == 1
+
+
 # --- exit codes ---
 
 
@@ -177,7 +264,7 @@ def test_an_unknown_exit_is_incomplete_only_with_a_registered_reason() -> None:
     results = run_gate(config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, named)}), commands_only=True)
     item = by_id(results)["acceptance-rc1"]
     assert (item.status, exit_code(results)) == (INCOMPLETE, 2)
-    assert item.evidence.endswith("exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH"), item
+    assert "exit 77: unknown, doctor.sandbox.untraced: strace is not on PATH; log " in item.evidence, item
     for output in (f"{gate.UNKNOWN_MARK}doctor.sandbox.made_up: x", "no reason"):
         results = run_gate(
             config(), Runner({tuple(TRUSTED): (gate.UNKNOWN_EXIT, output)}), commands_only=True
@@ -321,6 +408,7 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
     item = gate.check_command(
         _sandbox_module(env, ran),
         {"id": "doctor-sandbox", "run": list(sandbox_item)},
+        tmp_path,
     )
     assert ran == [sandbox_item]
     code = "doctor.sandbox.untraced" if sys.platform == "darwin" else "doctor.sandbox.unavailable"
@@ -329,7 +417,7 @@ def test_the_doctor_sandbox_item_is_incomplete_where_user_namespaces_are_denied(
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="the doctor-sandbox item runs under uv")
 def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_incomplete(
-    sandbox_item: tuple[str, ...],
+    sandbox_item: tuple[str, ...], tmp_path: Path
 ) -> None:
     """The real doctor-sandbox module, its pinned argv with an inherited ``PYTEST_ADDOPTS='-k
     test_a_runner_without'``: pytest runs only the observer's own case, which passes without a wheel or doctor. The
@@ -341,6 +429,7 @@ def test_an_inherited_selection_of_another_case_leaves_the_doctor_sandbox_item_i
     item = gate.check_command(
         _sandbox_module(env, ran),
         {"id": "doctor-sandbox", "run": list(sandbox_item)},
+        tmp_path,
     )
     assert item.status == INCOMPLETE, item
     observed = f"exit 0: unknown, {gate.REQUIRED_NOT_PASSED}: not shown passed: " in item.evidence
@@ -457,14 +546,69 @@ def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> N
     assert "acceptance-eval-smoke: run must be exactly" in result.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc8() -> None:
+def test_the_committed_candidates_fail_closed_past_rc10() -> None:
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     cuts = [c.cut for c in gate.candidates(committed)]
-    assert len(cuts) == 12 and all(cut.startswith("bhn-") for cut in cuts)
-    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 9)]:
+    assert len(cuts) == 13 and all(cut.startswith("bhn-") for cut in cuts)
+    assert len(set(cuts)) == len(cuts), "two candidates share a cut bead"
+    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 11)]:
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.9", "rc/v0.3.0-rc.12", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.13", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
+
+
+# --- retired commands ---
+
+
+def test_a_retired_acceptance_is_reported_retired_with_its_reason_and_never_runs() -> None:
+    """M5.7 slice (f2), D15: rc.2's and rc.4's acceptances ran on the old layout, which benchhand no longer opens. The
+    gate reports each as retired, never as a pass, and runs nothing for it, in a pull request's run and a tag's."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    assert set(gate.RETIRED_COMMANDS) == {"acceptance-rc2", "acceptance-rc4"}
+    for tag in (None, "rc/v0.3.0-rc.4", "rc/v0.3.0-rc.9"):
+        runner = Runner()
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        for command_id, reason in gate.RETIRED_COMMANDS.items():
+            assert (results[command_id].status, reason in results[command_id].evidence) == (RETIRED, True), (
+                tag
+            )
+        assert not any(argv[-3:-2] in (("rc2",), ("rc4",)) for argv in runner.ran), runner.ran
+        assert exit_code(list(results.values())) == 0, tag
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"retired": "the old layout went"},
+        {"run": ["uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"]},
+        {"retired": None},
+    ],
+    ids=["another reason", "a run beside it", "no reason"],
+)
+def test_a_retired_acceptance_whose_entry_isnt_the_pinned_one_fails_and_isnt_reported(change: dict) -> None:
+    """The reason is pinned in gate.py, as a command's argv is, so an edit to release-gate.toml alone can neither
+    retire a live acceptance nor run a retired one."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    entry = next(command for command in committed["command"] if command["id"] == "acceptance-rc2")
+    entry.update({key: value for key, value in change.items() if value is not None})
+    if change.get("retired", "") is None:
+        del entry["retired"]
+    configured = gate.check_commands_configured(committed)
+    assert (configured.status, "acceptance-rc2:" in configured.evidence) == (FAIL, True)
+    runner = Runner()
+    results = by_id(run_gate(committed, runner, commands_only=True))
+    assert "acceptance-rc2" not in results
+    assert exit_code(list(results.values())) == 1
+
+
+def test_a_live_acceptance_retired_only_in_the_config_fails() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    entry = next(command for command in committed["command"] if command["id"] == "acceptance-rc3")
+    del entry["run"]
+    entry["retired"] = "no longer needed"
+    configured = gate.check_commands_configured(committed)
+    assert configured.status == FAIL
+    assert "acceptance-rc3: run must be a list of strings" in configured.evidence
 
 
 # --- owner scenarios ---
@@ -501,6 +645,55 @@ def test_the_committed_m2_candidate_names_its_owner_scenario_on_gate_test() -> N
     )
     scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m2")
     assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m2"]
+
+
+def test_the_committed_m3_candidate_names_its_owner_scenario_on_gate_test() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc9 = next(c for c in gate.candidates(committed) if c.n == 9)
+    assert (rc9.summary, rc9.acceptance, rc9.owner_scenario) == (
+        "docs/phases/phase-3.md",
+        "acceptance-rc9",
+        "gate-m3",
+    )
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m3")
+    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m3"]
+
+
+def test_the_committed_m4_candidate_names_its_summary_acceptance_and_owner_scenario_on_gate_test() -> None:
+    """rc.10 names M4.R's phase summary, the lamp sheets' acceptance (bead bhn-hdcaj.36, batch K) and the M4 gate,
+    each pinned like every other, and its candidate item passes with the summary in the tree."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc10 = next(c for c in gate.candidates(committed) if c.n == 10)
+    assert (rc10.summary, rc10.acceptance, rc10.owner_scenario) == (
+        "docs/phases/phase-4.md",
+        "acceptance-rc10",
+        "gate-m4",
+    )
+    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc10")
+    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m4")
+    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m4"]
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.10")
+    assert result.status == PASS, result.evidence
+
+
+def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:
+    """rc.10's acceptance fails on purpose while bead bhn-hdcaj.36's list holds an entry, so a pull request's run
+    without a tag and rc.9's gate never invoke it, and rc.10's gate does, and fails (review r1 of #1605)."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc10 = gate.TRUSTED_COMMANDS["acceptance-rc10"]
+    answers = {rc10: (1, "1 failed in 1.00s")}
+
+    for tag in (None, "rc/v0.3.0-rc.9"):
+        runner = Runner(answers)
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert rc10 not in runner.ran and "acceptance-rc10" not in results, tag
+        assert gate.TRUSTED_COMMANDS["acceptance-rc9"] in runner.ran, tag
+    for tag in ("rc/v0.3.0-rc.10", "v0.3.0"):
+        runner = Runner(answers)
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert runner.ran.count(rc10) == 1, tag
+        assert results["acceptance-rc10"].status == FAIL, tag
 
 
 def test_only_the_full_gate_runs_the_owner_scenario_and_its_failure_fails_the_tag() -> None:
@@ -830,7 +1023,7 @@ def test_a_missing_gh_is_incomplete() -> None:
 def test_the_workflows_ruleset_check_exits_0_only_for_the_known_safe_shape(
     answers: dict, code: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # release-candidate.yml runs this right before it publishes a candidate.
+    # release.yml's release jobs run this right before they publish a release, a candidate's or a stable one.
     monkeypatch.setattr(gate, "run_process", Runner(answers))
     assert main(["check-rulesets", "--repo", REPO]) == code
 
@@ -857,6 +1050,19 @@ def test_the_tag_command_prints_the_workflow_outputs(capsys: pytest.CaptureFixtu
         "prerelease=true",
     ]
     assert main(["tag", "v0.3"]) == 1
+
+
+def test_check_config_passes_a_configured_candidate_and_fails_one_that_is_not(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The two items of the gate that run no command: the release workflows' validate jobs call them on every tag.
+    assert main(["check-config", "rc/v0.3.0-rc.10"]) == 0
+    rows = [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
+    assert rows == [["commands-configured", "pass"], ["candidate", "pass"]]
+    for tag in ("rc/v0.3.0-rc.11", "v0.3.0"):
+        assert main(["check-config", tag]) == 1, tag
+        assert ["candidate", "fail"] in [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
+    assert main(["check-config", "v0.3"]) == 1
 
 
 def test_the_module_runs_as_a_script() -> None:

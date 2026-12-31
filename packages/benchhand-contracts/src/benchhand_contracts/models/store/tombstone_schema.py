@@ -11,7 +11,7 @@ from . import manifest_schema
 
 class TombstoneRecord(ContractModel):
     """
-    Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_object and version_commit are what its tag named and peeled to; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed
+    Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_name the exact name its tag had, without refs/tags/; tag_object and version_commit are what its tag named and peeled to, and tag_object equals the last segment of the ref that names this blob; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed
     """
 
     model_config = ConfigDict(
@@ -28,6 +28,10 @@ class TombstoneRecord(ContractModel):
     ]
     """
     A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
+    tag_name: Annotated[str, Field(max_length=512, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
+    """
+    A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
     """
     tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
     """

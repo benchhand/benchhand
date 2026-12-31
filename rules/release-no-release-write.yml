@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# release-please makes the draft release; release.yml adopts it by id (or, for a stable tag, creates it through the
+# API once), fills it and publishes it. No workflow writes a release by its tag with `gh release`, and none
+# replaces an uploaded asset with `--clobber`: an asset goes on the draft once and stays what was uploaded
+# (docs/release/candidates.md). `gh release download` only reads, so it stays allowed. The rule replaced
+# `test_no_release_workflow_writes_a_release_by_its_tag_or_replaces_an_asset`.
+id: release-no-release-write
+language: yaml
+severity: error
+message: A workflow writes a release with `gh release` or replaces an asset with `--clobber`.
+note: Adopt the draft by id and upload through release.yml's assets step; never write a release by its tag or replace an uploaded asset.
+files:
+  - .github/workflows/*.yml
+  - .github/workflows/*.yaml
+rule:
+  any:
+    - kind: plain_scalar
+    - kind: double_quote_scalar
+    - kind: single_quote_scalar
+    - kind: block_scalar
+  regex: 'gh\s+release\s+(create|edit|upload|delete)\b|--clobber\b'

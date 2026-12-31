@@ -44,16 +44,15 @@ name: freecad-qualification
 #
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. One
 # matrix job holds the three legs, which keeps the repository within its job cap, and a run downloads FreeCAD, so it
-# would break the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs on a dispatch and on a
-# release-candidate tag. The gate job that reads the records is bhn-i3l0f.
+# would break the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs on a dispatch only: the
+# release workflows run no tests (owner, 2026-12-28), so a candidate tag no longer starts it, and the lead runs it by hand
+# as part of the local milestone gate before a cut. The gate job that reads the records is bhn-i3l0f.
 #
 # Promotion: 1.1.4 moves from `candidate` to `supported` in a change of its own (FR-054), and only on green, unskipped
 # results of this workflow on that promotion commit for all three legs, each with its evidence record for that
 # commit's key. A missing or failed leg is not qualification, and nor is a pass on another commit. Until then every
 # result under a candidate stays UNKNOWN.
 on:
-  push:
-    tags: ["rc/v[0-9]*"]
   workflow_dispatch:
 
 concurrency:
@@ -90,6 +89,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
       - run: uv sync --all-packages --locked
       - name: Install FreeCAD ${{ env.FREECAD_VERSION }} from its pinned archive
         id: install

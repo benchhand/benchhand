@@ -11,26 +11,35 @@ recomputed (:func:`~benchhand_core.release.view.prepare`):
 
 - a version whose release tag exists is ``release.released``;
 - a ``view_sha256`` other than the recomputed view's is ``release.stale``, naming the fresh digest;
+- on the MCP surface, a ``view_sha256`` the caller's project and session weren't served whole, every part of it
+  retrieved and none of them lossy, is ``release.view_unserved`` (bead ``bhn-06otg``). The caller says so with
+  ``served``, a :class:`Serving`; the command line prints the view whole and passes none;
 - a waiver that names a pair with a ``fail`` is ``waiver.on_fail`` [C-09], one that names a pair the view doesn't
   list as waivable is ``waiver.not_needed``, and a pair named twice is ``waiver.duplicate``;
 - a failed pair, or a waivable pair no waiver names, is ``release.blocked``: an applicable unknown with no waiver
   blocks the release.
 
 Then approve writes ``approval.json`` and the ``manifest.json`` it derives from it and the build, both RFC 8785
-bytes, into one commit whose parent is the build commit: B1, then ``<P>/release-pending/<semver>`` is created, or
-moved by matching update from an earlier pending approval, then B2. ``manifest.json`` lists each waiver with its
+bytes, and the ``okh.toml`` that :func:`~benchhand_core.release.okh.okh_bytes` derives from that manifest and the
+version's ``[project]`` table, into one commit whose parent is the build commit: B1, then ``<P>/release-pending/<semver>`` is created, or
+moved by matching update from an earlier pending approval, then B2. The pause point ``release.recorded``, after the
+commit and before the ref, serves the kill test of the release kill table's first row (bead bhn-hdcaj.6). ``manifest.json`` lists each waiver with its
 (check, subject) and reason, and each release result with its reading, ``pass`` or ``waived``, so a waived unknown
-never reads as measured. Nothing here composes the zip or tags the release (M4.6).
+never reads as measured. Composing the zip and tagging the release are ``release.compose``'s
+(:mod:`~benchhand_core.release.compose`).
 
 The approval records the user's attestation and catches an omitted field or an agent that approves on the user's
 behalf without their words. Identical calls give identical records but for ``at``; it is not a security control
-(ADR-0026 decision 1)."""
+(ADR-0026 decision 1). The commit's message carries a nonce of its own, a new ULID, so a re-approval identical to a
+withdrawn one, in the same second, is still a commit of its own: a ``release.withdraw`` retried with the withdrawn
+approval's commit never matches it."""
 
 from __future__ import annotations
 
 import datetime
+import enum
 import hashlib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import pygit2
@@ -41,6 +50,7 @@ from benchhand_contracts.models.release.view_schema import (
     ReleaseCheckId,
     ReleasePair,
     ReleaseResult,
+    ReleaseView,
     ReleaseWaiver,
 )
 from benchhand_contracts.models.store.approval_schema import (
@@ -52,11 +62,14 @@ from benchhand_contracts.models.store.release_manifest_schema import ApprovedRes
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.open import Opened, handle_site
+from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
 from benchhand_core.project.store import Store
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.record.finding import error
+from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.pending import pending_ref, release_tag
-from benchhand_core.release.view import Prepared, prepare
+from benchhand_core.release.view import RECORD_UNREADABLE, Prepared, prepare
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -67,15 +80,20 @@ __all__ = [
     "ON_FAIL",
     "RELEASED",
     "STALE",
+    "VIEW_UNSERVED",
     "WAIVER_DUPLICATE",
     "WAIVER_NOT_NEEDED",
     "Approval",
     "Approved",
     "approve",
+    "drift_reading",
+    "release_reading",
+    "waivers_refused",
 ]
 
 APPROVAL_MISSING = "release.approval_missing"
 STALE = "release.stale"
+VIEW_UNSERVED = "release.view_unserved"
 BLOCKED = "release.blocked"
 RELEASED = "release.released"
 ON_FAIL = "waiver.on_fail"
@@ -140,12 +158,11 @@ def _given(approval: Approval) -> None:
         raise _refuse(APPROVAL_MISSING, message, approval.version)
 
 
-def _waived(prepared: Prepared, approval: Approval) -> dict[tuple[str, str], ReleaseWaiver]:
-    view = prepared.view
+def _waived(view: ReleaseView, waivers: Sequence[ReleaseWaiver]) -> dict[tuple[str, str], ReleaseWaiver]:
     failed = {(pair.check, pair.subject) for pair in view.failed}
     waivable = {(pair.check, pair.subject) for pair in view.waivable}
     found: dict[tuple[str, str], ReleaseWaiver] = {}
-    for waiver in approval.waivers:
+    for waiver in waivers:
         key = (waiver.check, waiver.subject)
         if key in failed:
             message = (
@@ -165,8 +182,7 @@ def _waived(prepared: Prepared, approval: Approval) -> dict[tuple[str, str], Rel
     return found
 
 
-def _unblocked(prepared: Prepared, waived: dict[tuple[str, str], ReleaseWaiver]) -> None:
-    view = prepared.view
+def _unblocked(view: ReleaseView, waived: dict[tuple[str, str], ReleaseWaiver]) -> None:
     if view.failed:
         message = f"{view.version} can't be released while these fail: {_named(view.failed)}"
         raise _refuse(BLOCKED, message, view.version)
@@ -176,11 +192,23 @@ def _unblocked(prepared: Prepared, waived: dict[tuple[str, str], ReleaseWaiver])
         raise _refuse(BLOCKED, message, view.version)
 
 
-def _reading(result: ReleaseResult) -> Reading:
+def waivers_refused(view: ReleaseView, waivers: Sequence[ReleaseWaiver]) -> Finding | None:
+    """The finding approval refuses ``waivers`` with for the gate view ``view``, or None when they are exactly one
+    waiver for each of its waivable pairs and none of its pairs fails."""
+    try:
+        _unblocked(view, _waived(view, waivers))
+    except _Refused as refused:
+        return refused.finding
+    return None
+
+
+def release_reading(result: ReleaseResult) -> Reading:
+    """How an approval reads the release result ``result`` in the release manifest: ``pass``, or ``waived``."""
     return Reading.pass_ if result.status in _PASSING else Reading.waived
 
 
-def _drift(results: Sequence[ReleaseResult]) -> DriftReading:
+def drift_reading(results: Sequence[ReleaseResult]) -> DriftReading:
+    """The approval's ``drift_accepted``, from the view's release results."""
     drift = [each for each in results if each.check is ReleaseCheckId.drift_accepted]
     if drift and all(each.status is CheckResultStatus.pass_ for each in drift):
         return DriftReading.pass_
@@ -204,7 +232,7 @@ def _records(
         payload=view.payload,
         approval=given,
         waivers=waivers,
-        drift_accepted=_drift(view.checks),
+        drift_accepted=drift_reading(view.checks),
     )
     manifest = ReleaseManifest(
         format="benchhand.release/1",
@@ -216,7 +244,9 @@ def _records(
         manifest=pinned.manifest,
         receipt_sha256=pinned.receipt_sha256,
         machines=dict(pinned.manifest.machines),
-        release_checks=[ApprovedResult(**each.model_dump(), reading=_reading(each)) for each in view.checks],
+        release_checks=[
+            ApprovedResult(**each.model_dump(), reading=release_reading(each)) for each in view.checks
+        ],
         approval=given,
         waivers=waivers,
         mates_with=view.mates_with,
@@ -242,9 +272,8 @@ def _commit(
     tree = builder.write()
     written.append(tree)
     signature = pygit2.Signature(*_SIGNATURE)
-    commit = repo.create_commit(
-        None, signature, signature, f"benchhand: release approval {version}\n", tree, [parent]
-    )
+    message = f"benchhand: release approval {version}\n\nApproval-Nonce: {new_ulid()}\n"
+    commit = repo.create_commit(None, signature, signature, message, tree, [parent])
     return commit, written
 
 
@@ -263,7 +292,46 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approved:
+class Serving(enum.Enum):
+    """What the caller can say of the gate view a digest names, on the MCP surface."""
+
+    WHOLE = "whole"
+    """The session was served the view whole."""
+    REFIT_DROPPED = "refit_dropped"
+    """The saved result records that a refit dropped findings from the view, so retrieving it again can't serve it."""
+    NOT_WHOLE = "not_whole"
+    """No note of the session being served the view whole: it wasn't, or the session's record of it is gone."""
+
+
+def _served(view: ReleaseView, approval: Approval, served: Callable[[str], Serving] | None) -> None:
+    """Refuse a digest the caller wasn't served whole, when ``served`` can say."""
+    serving = Serving.WHOLE if served is None else served(approval.view_sha256)
+    if serving is Serving.WHOLE:
+        return
+    message = (
+        f"the gate view {approval.view_sha256} of {view.version} wasn't served to this session whole: call "
+        "result.retrieve with each handle until no part is left, show the user the whole view, then approve it. "
+    )
+    if serving is Serving.REFIT_DROPPED:
+        message += (
+            "The saved result reports that a refit dropped findings, and retrieving it again can't clear that: run "
+            "release.prepare again for a fresh result. "
+        )
+    else:
+        message += (
+            "If every part was retrieved and this is still refused, the view wasn't served whole to this session: "
+            "run release.prepare, then retrieve it again. "
+        )
+    message += (
+        "A view with a part that names an item no part can hold (envelope.part_unshowable) can't be approved here: "
+        "the command line prints it whole"
+    )
+    raise _refuse(VIEW_UNSERVED, message, view.version)
+
+
+def _approve_locked(
+    store: Store, opened: Opened, approval: Approval, served: Callable[[str], Serving] | None
+) -> Approved:
     prepared = prepare(opened, approval.version)
     if isinstance(prepared, Finding):
         raise _Refused(prepared)
@@ -278,28 +346,37 @@ def _approve_locked(store: Store, opened: Opened, approval: Approval) -> Approve
             "approved; show them the view again with release.prepare"
         )
         raise _refuse(STALE, message, view.version)
-    waived = _waived(prepared, approval)
-    _unblocked(prepared, waived)
+    _served(view, approval, served)
+    waived = _waived(view, approval.waivers)
+    _unblocked(view, waived)
     waivers = [waived[key] for key in sorted(waived)]
     stored, manifest = _records(prepared, approval, waivers, _now())
     manifest_bytes = _bytes(manifest)
-    files = {APPROVAL_FILE: _bytes(stored), MANIFEST_FILE: manifest_bytes}
+    try:
+        okh = okh_bytes(manifest, project_settings(prepared.pinned.tree))
+    except ValueError as unreadable:
+        raise _refuse(RECORD_UNREADABLE, f"{view.version}: {unreadable}", view.version) from None
+    files = {APPROVAL_FILE: _bytes(stored), MANIFEST_FILE: manifest_bytes, OKH_FILE: okh}
     commit, written = _commit(store.repo, files, prepared.pinned.build.commit, view.version)
+    pause("release.recorded")  # the records are written and no ref names them: the kill table's first row
     name = pending_ref(opened.project_id, view.version)
     _store_pending(store, name, commit, written)
     return Approved(view.version, name, commit, hashlib.sha256(manifest_bytes).hexdigest(), stored)
 
 
-def approve(opened: Opened, approval: Approval) -> Approved | Finding:
+def approve(
+    opened: Opened, approval: Approval, *, served: Callable[[str], Serving] | None = None
+) -> Approved | Finding:
     """Store the user's ``approval`` of a release of ``opened``'s version (the module's rules), or the finding that
-    refuses it, with nothing written."""
+    refuses it, with nothing written. ``served``, when given, says whether the caller was served the gate view of a
+    digest whole; None checks nothing, as on the command line."""
     try:
         _given(approval)
         site = handle_site(opened)
         if isinstance(site, Finding):
             return site
         with hold_store_lock(site.store.common_dir, opened.project_id):
-            return _approve_locked(site.store, opened, approval)
+            return _approve_locked(site.store, opened, approval, served)
     except _Refused as refused:
         return refused.finding
     except StorageBusyError as busy:

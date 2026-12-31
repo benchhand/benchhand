@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
+import shutil
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -17,7 +19,7 @@ from typing import Any
 
 from .. import contract, framing
 from . import messages, watch
-from .session import CaseFailure, CaseIncomplete, Reply, Session, Timers, expect_error
+from .session import CaseFailure, CaseIncomplete, Reply, Session, SuiteError, Timers, expect_error
 
 ALL_FEATURES = (
     "progress",
@@ -27,10 +29,14 @@ ALL_FEATURES = (
     "rich-unfold",
     "integer-parameters",
     "step-import",
+    "reach-engagement",
+    "fit-diameter",
 )
 """Every feature benchhand's host offers (protocol section 3), so a case's host is the real one: a provider that lists
 ``rich-unfold`` gets the richer ``cad-app/unfold`` input it negotiated, one that lists ``integer-parameters`` a
-``kernel/build`` part's integer parameter, and one that lists ``step-import`` a part imported as STEP."""
+``kernel/build`` part's integer parameter, one that lists ``step-import`` a part imported as STEP, one that lists
+``reach-engagement`` a ``tool_reach`` request, and one that lists ``fit-diameter`` may add a fitted feature's
+diameter to a sheet."""
 PROPOSED_LIMIT = framing.DEFAULT_MAX_MESSAGE_BYTES
 SMALLEST_LIMIT = 65536
 """The lowest ``maxMessageBytes`` the contract allows, which the message-limits case proposes."""
@@ -64,6 +70,10 @@ def registrar(group: list[Case]) -> Callable[[str, str], Callable[[CaseFn], Case
     return case
 
 
+FIXTURES_DIR = "fixtures"
+"""Where a session's project root holds the copy of the inputs file's ``$fixtures`` folder."""
+
+
 @dataclass
 class Kit:
     """What every case gets: the command, the kit inputs and a scratch directory for project roots."""
@@ -75,6 +85,7 @@ class Kit:
     manifest: dict[str, Any] | None = None
     inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
     probe_deadline: float = 0.5
+    fixtures: Path | None = None
     _sessions: int = 0
     _first: dict[str, Any] | None = None
     _range: tuple[int, int] | None = None
@@ -85,7 +96,7 @@ class Kit:
         self._sessions += 1
         root = self.scratch / f"project-{self._sessions}"
         tmp = self.scratch / f"tmp-{self._sessions}"
-        _seed(root)
+        _seed(root, self.fixtures)
         tmp.mkdir(parents=True)
         env = {**self.env, "TMPDIR": str(tmp)}
         session = Session(self.command, project_root=root, tmp_dir=tmp, env=env, timers=self.timers)
@@ -259,9 +270,27 @@ class Kit:
         return reply
 
 
-def _seed(root: Path) -> None:
-    """A project root with files of its own, so an edit or deletion of one shows up."""
+def refuse_links(folder: Path) -> None:
+    """Refuse a fixtures folder that holds a symlink, naming the first one: a link would point a provider's
+    write at a file outside the session, and the kit judges only what changes inside it."""
+    for here, dirs, files in os.walk(folder):
+        for name in sorted([*dirs, *files]):
+            if (link := Path(here) / name).is_symlink():
+                raise SuiteError(
+                    f"$fixtures folder {folder} holds a symlink, {link.relative_to(folder)}; "
+                    "fixtures must be real files, so a provider's write can't reach a file outside the session"
+                )
+
+
+def _seed(root: Path, fixtures: Path | None = None) -> None:
+    """A project root with files of its own, so an edit or deletion of one shows up, and the inputs file's
+    fixtures folder as ``fixtures/``, real files only (``refuse_links``), copied before the provider starts so
+    it is part of what a write is judged against."""
+    if fixtures is not None:
+        refuse_links(fixtures)
     (root / "hw").mkdir(parents=True)
+    if fixtures is not None:
+        shutil.copytree(fixtures, root / FIXTURES_DIR)
     (root / "hw" / "product.yaml").write_text("name: conformance\n", encoding="utf-8")
     (root / "benchhand.toml").write_text("", encoding="utf-8")
 

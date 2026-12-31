@@ -17,7 +17,11 @@ A rule that lacked an input is in the check block's ``notRun``, and a finding li
 when its rule is there. Nor is silence read as one when the evidence is empty: a per-bend rule is ``unknown`` for a
 press-brake bend the check block gives no figures for, and for a joggle's flange, which flatmat doesn't judge; the
 tonnage is ``unknown`` naming ``max_force_kn`` when the press brake states none, whatever ``notRun`` lists; and a part
-with no bends earns no calibrated K."""
+with no bends earns no calibrated K.
+
+Each result's ``report`` holds what the build report's sheet section shows (M4.16): a ``sheet.unfold`` pass the flat
+pattern and its bend table, ``sheet.k_factor`` the K with its row, convention and source, and ``sheet.bend_sequence``
+the order flatmat proposes with what its model leaves out (:data:`LEAVES_OUT`)."""
 
 from __future__ import annotations
 
@@ -44,12 +48,20 @@ from benchhand_core.checks.mass import LIMIT_MISSING, MEASUREMENT_MISSING
 from benchhand_core.process.outcome import MACHINE_MISSING, Step, finish, ok, unknown
 from benchhand_core.process.plugin import Part
 from benchhand_core.process.sheet.tooling import mismatches
-from benchhand_core.process.sheet.unfold import SEARCH_NODE_LIMIT, KChoice, Unfold, hinted_tools, tools_of
+from benchhand_core.process.sheet.unfold import (
+    SEARCH_NODE_LIMIT,
+    KChoice,
+    Unfold,
+    hinted_tools,
+    k_source,
+    tools_of,
+)
 
 __all__ = [
     "BEND_RELIEF",
     "BEND_SEQUENCE",
     "HOLE_TO_BEND",
+    "LEAVES_OUT",
     "K_FACTOR",
     "MIN_FLANGE",
     "OTHER_RULES",
@@ -109,8 +121,21 @@ _V_CODES = frozenset(
 )
 """flatmat's findings judged by the die's V, which flatmat takes from the thickness when it isn't given the tools."""
 _V_TOLERANCE = 1e-6
+_FORCE_ROUNDING = 5e-7
+"""Half the 6-decimal increment the provider rounds each bend's force to: the most a reported force can lie below
+the force it measured. A force above the capacity by more than this is over it."""
 _BED_MARGIN = 1e-6
 """The flat size is rounded to 6 decimal places, so its diagonal is taken this much longer."""
+LEAVES_OUT = (
+    "the bend zones",
+    "formed features",
+    "springback",
+    "the back gauge",
+    "the operator's hands",
+    "hems, joggles and lances, which it sets aside",
+)
+"""What flatmat's model of the press brake leaves out, so an order it finds is only a proposal (design-v8.7 §6 Bend
+sequence; flatmat ``sequence.py``)."""
 _NEEDS = {
     "check.maxForceKn": "max_force_kn",
     "check.tooling": "a punch and a die that flatmat's catalogue holds",
@@ -198,7 +223,25 @@ def unfold_check(i: Inputs) -> CheckResult:
         f"{pn} unfolds to {_size(output)}, {output['flatArea']:g} mm2, from {output['thickness']:g} mm sheet with "
         f"{len(output['bends'])} bends; its DXF reads back as the flat pattern"
     )
-    return finish(pn, UNFOLD, [ok(message)])
+    return finish(pn, UNFOLD, [ok(message)], _flat_report(output))
+
+
+def _flat_report(output: Mapping[str, Any]) -> dict[str, object]:
+    """The flat pattern a pass vouches for, for the report: the thickness, the flat size and area, and the bend
+    table, as ``cut/<PN>.bends.json`` holds them."""
+    return {
+        "thickness": output["thickness"],
+        "flat_size": dict(output["flatSize"]),
+        "flat_area": output["flatArea"],
+        "bends": [dict(each) for each in output["bends"]],
+    }
+
+
+def _k_report(k: str, choice: KChoice | None) -> dict[str, object]:
+    """The K for the report: the figure, the row it came from or why none matched, its convention and its source."""
+    convention, source = k_source(choice)
+    why = choice.why if choice is not None else "no row was looked for"
+    return {"k": k, "row": why, "convention": convention, "source": source}
 
 
 def _k_text(bends: Sequence[Mapping[str, Any]]) -> str:
@@ -228,10 +271,11 @@ def k_factor(i: Inputs) -> CheckResult:
         return finish(pn, K_FACTOR, [unknown(message, MEASUREMENT_MISSING)], {"k": "no bends"})
     if choice is not None and choice.row is not None:
         step = _row_step(choice.row, _output(i)["bends"])
-        return finish(pn, K_FACTOR, [step], {"k": _k_text(_output(i)["bends"]), "row": choice.why})
+        return finish(pn, K_FACTOR, [step], _k_report(_k_text(_output(i)["bends"]), choice))
     why = choice.why if choice is not None else "no row was looked for"
     message = f"{pn} was unfolded with DIN 6935, not a measured K: {why}"
-    return finish(pn, K_FACTOR, [unknown(message, K_MISSING, CheckResultBasis.generic)], {"k": "DIN 6935"})
+    step = unknown(message, K_MISSING, CheckResultBasis.generic)
+    return finish(pn, K_FACTOR, [step], _k_report("DIN 6935", choice))
 
 
 def _named(found: Mapping[str, Any]) -> str:
@@ -388,6 +432,7 @@ def _order_report(plan: Mapping[str, Any]) -> dict[str, object]:
         "steps": list(plan["steps"]),
         "unchecked": list(plan["unchecked"]),
         "nodes": plan["nodes"],
+        "leaves_out": list(LEAVES_OUT),
     }
 
 
@@ -509,11 +554,18 @@ def _other_basis(i: Inputs) -> CheckResultBasis:
     return CheckResultBasis.machine if held else CheckResultBasis.generic
 
 
+def _wire(force: float) -> str:
+    """``force`` to the 6 decimal places the provider reports, so a force a rounding increment over the capacity
+    doesn't read as the capacity."""
+    return f"{force:.6f}".rstrip("0").rstrip(".")
+
+
 def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     """The tonnage against the press brake's capacity, None when another step already says why it isn't judged (no
     press brake, a fault or a rule not run that flatmat names, a V that isn't the die's) or when no bend is the press
     brake's. Unknown naming ``max_force_kn`` when the press brake states no capacity, whatever flatmat lists, and
-    unknown when a press-brake bend has no force; else a pass to show beside the other steps."""
+    unknown when a press-brake bend has no force; a fail when a press-brake bend's force is over the capacity, which
+    flatmat's silence doesn't excuse; else a pass to show beside the other steps."""
     machine = i.machine
     judged = {each["code"] for each in (*block["findings"], *block["notRun"])}
     if machine is None or "DFM_TONNAGE" in judged:
@@ -533,7 +585,14 @@ def _tonnage_step(i: Inputs, block: Mapping[str, Any]) -> Step | None:
     forces = [each["forceKn"] for each in block["bends"] if each["id"] in brake]
     if not forces:
         return None
-    message = f"the largest bend force is {max(forces):g} kN of the press brake's {machine.max_force_kn:g} kN"
+    largest = max(forces)
+    if largest > machine.max_force_kn + _FORCE_ROUNDING:
+        message = (
+            f"the largest bend force of {pn} is {_wire(largest)} kN, over the press brake's {machine.max_force_kn:g} kN, "
+            "though flatmat lists no DFM_TONNAGE"
+        )
+        return Step(CheckResultStatus.fail, message, CheckResultBasis.machine)
+    message = f"the largest bend force is {largest:g} kN of the press brake's {machine.max_force_kn:g} kN"
     return ok(message, CheckResultBasis.machine)
 
 

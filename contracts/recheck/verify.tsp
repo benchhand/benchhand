@@ -15,6 +15,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `recheck/verify.schema.json` 0.3.0 removes the `recheckVerifyTool` descriptor from `RecheckVerifyArguments`, so the tool registry no longer holds `recheck.verify` and no surface serves it (design-v8.7 §13 and §14, M5.7b; bead `bhn-dvcjf.7`). The published schema doesn't change, but the registry entry goes, which is breaking, so the 0.x contract takes a minor bump. The shapes stay, historical, until M5.7h removes the contract. Its descriptions and examples are historical: they describe the removed tool. Migration note: a call to `recheck.verify` is refused as an unknown tool (`chain.dispatch.unknown_tool`); v8 has no recheck stamp to verify.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         The 2026-12-21 `$id` move (owner decision, ADR-0017 amendment of 2026-12-21; bead `bhn-vtytl`): every `$id` moved from `https://benchhand.github.io/benchhand/contracts/` to `https://benchhand.dev/contracts/`, and the `pattern` of `cel/scope`, `server/contracts-describe` and `tool/registry` that names the `$id` prefix moved with it. The old `$id` is a published name that disappears, so the change is breaking ("What counts as breaking"): a 1.x or later contract takes a major bump and a 0.x contract a minor bump. No instance changes, and `x-protocol-version` stays. Migration note: a consumer that names a schema by its old `$id` uses the new one. `recheck/verify.schema.json` moves from 0.1.0 to 0.2.0.
@@ -35,21 +41,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Recheck.Verify;
 
-const recheckVerifyTool: Tool.Descriptor.ToolDescriptor = #{
-  name: "recheck.verify",
-  title: "Verify the recheck stamp",
-  description: "Checks the recheck stamp against the staged record, or with committed against the HEAD commit. It reads the decision and the flow profile from that same tree and compares the stamp manifest's blob ids with the tree's. A recheck is required from the flow's recheck threshold on. A missing, stale or out-of-stage stamp fails, and a stale stamp's finding lists the record files changed since it. Changes nothing.",
-  access: "read",
-  stage_gate_class: "none",
-  execution_mode: "sync",
-  phase: 3,
-  annotations: Tool.Descriptor.readOnlyAnnotations,
-};
-
-/** Provisional: the verdict of recheck.verify, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
+/** Historical: the verdict of recheck.verify, which no surface serves since M5.7b, its payload (spec 013, FR-034 to FR-038, FR-052, FR-064, FR-079). required says a recheck is due at the judged tree. not_required goes with required false and pass with required true; a fail goes with either, since a check such as recheck.threshold_raised fails below the threshold too (FR-063), and it carries its finding. changed_inputs lists the record files changed since the stamp, sorted by path and cut at the fixed RECHECK_MAX_CHANGED_INPUTS; changed_inputs_omitted counts the paths left out. The envelope's verdict is pass for pass and not_required, and fail for fail */
 @summary("benchhand recheck.verify verdict, provisional")
 @id("https://benchhand.dev/contracts/recheck/verify.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -99,9 +94,7 @@ union RecheckStatus {
   "fail",
 }
 
-/** The arguments of recheck.verify (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict */
-@extension("x-tool", recheckVerifyTool)
-@extension("x-tool-payload", RecheckVerdict)
+/** Historical: the arguments of recheck.verify, which no surface serves since M5.7b (spec 013, FR-034, FR-039, FR-064). The payload is RecheckVerdict */
 model RecheckVerifyArguments {
   /** Judge the HEAD commit rather than the staged record */
   committed?: boolean = false;
@@ -148,7 +141,7 @@ model RecheckVerifyArguments {
         severity: "error",
         path: ".benchhand/recheck.json",
         message: "the recheck stamp predates 2 staged record files: design/parts/TST-0001/part.yaml, design/requirements.yaml",
-        action: "Run the recheck again, then stamp it with recheck.stamp",
+        action: "Historical: recheck.stamp went with the recheck tools (M5.7b), so no tool stamps a recheck now",
       }
     ],
   }
