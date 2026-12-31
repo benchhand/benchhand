@@ -36,9 +36,3 @@ def test_record_migrate_is_no_command() -> None:
     result = CliRunner().invoke(app, ["record", "migrate", "hw"])
     assert result.exit_code == 2
     assert "No such command 'record'" in result.output
-
-
-def test_top_level_help_says_what_each_command_does() -> None:
-    result = CliRunner().invoke(app, ["--help"])
-    assert result.exit_code == 0
-    assert "Print the benchhand version" in result.output

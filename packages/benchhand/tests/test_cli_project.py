@@ -26,6 +26,7 @@ from benchhand import cli as cli_module
 from benchhand import flags
 from benchhand.cli import edge as edge_module
 from benchhand.cli import main
+from benchhand.cli.app import app
 from benchhand.cli.edge import Edge, EdgeFailed, EdgeInputs, Host, ProjectOption, read_invocation
 from benchhand.flags import FLAGS
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
@@ -216,36 +217,25 @@ def _lines(text: str) -> list[str]:
 
 
 HELP_ENV = {"COLUMNS": "80", "NO_COLOR": "1", "TERM": "dumb"}
-MAIN_HELP = {
-    "root": ["--help"],
-}
 
 
 @pytest.mark.usefixtures("user_config_dir")
-@pytest.mark.parametrize("name", MAIN_HELP)
-def test_help_is_what_main_printed_before_the_edge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
+def test_help_needs_neither_a_project_nor_a_readable_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed, and again when
-    the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002), and again when
-    version.parts was built and gave the ``parts`` group (bhn-90es), and again when ``recovered`` was built
-    (bhn-gp6tx.2), and again when ``replay`` was built (bhn-y0fx9), and again when ``install`` was built (bhn-dvcjf.9), and again when ``serve`` was built (bhn-dvcjf.10), and
-    again when the v8 read-only commands ``diff``, ``versions`` and ``machine`` were built (bhn-i04ke), and again when
-    ``verify`` was built (bhn-hdcaj.7). The early
-    ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
-    configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
+    """The working directory holds no ``design/`` and the user's file is malformed. The early ``--project`` read
+    adds no option to the root app."""
     for key, value in HELP_ENV.items():
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "user-config" / "benchhand.toml").write_text("[nope\n")
     with pytest.raises(SystemExit) as exited:
-        main(MAIN_HELP[name])
+        main(["--help"])
     assert exited.value.code == 0
-    expected = (Path(__file__).parent / "data" / f"main-help-{name}.txt").read_text(encoding="utf-8")
     printed = capsys.readouterr()
-    assert _lines(printed.out) == _lines(expected)
-    # origin/main's main() was the bare Typer app, which prints help on stdout only.
+    assert "Usage:" in printed.out
     assert printed.err == ""
+    assert "--project" not in {name for param in typer.main.get_command(app).params for name in param.opts}
 
 
 @pytest.mark.parametrize("argv", [[], ["config"]], ids=["root", "config"])

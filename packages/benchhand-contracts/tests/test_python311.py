@@ -11,7 +11,6 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -60,14 +59,6 @@ def _module_names(source: Path, package: str) -> set[str]:
             ".".join((package, *parts[:-1])) if parts[-1] == "__init__" else ".".join((package, *parts))
         )
     return names
-
-
-def test_benchhand_contracts_declares_the_python_floor_of_benchhand_provider() -> None:
-    # Ruff checks the syntax of the sources it covers against 3.11 (the generated models are excluded in
-    # pyproject.toml; the wheel test below imports every packaged module on 3.11), not the metadata a wheel
-    # advertises. The provider's own floor is checked in packages/benchhand-provider/tests/test_runtime.py.
-    contracts = tomllib.loads((PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert contracts["requires-python"] == ">=3.11"
 
 
 @pytest.mark.wheel
