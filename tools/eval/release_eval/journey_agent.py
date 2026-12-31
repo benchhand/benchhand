@@ -353,7 +353,7 @@ def run_agent_journey(journey: Journey, journeys: Mapping[str, Journey], launch:
             folder,
             venv,
             server_environment(folder, venv, uv),
-            RelayOptions(propagate_exit=False, fields=request_fields(chain), run=paths.run),
+            RelayOptions(propagate_exit=False, fields=request_fields(chain), run=paths.run, tree=paths.tree),
         )
         paths.make()
         bench = Workbench(

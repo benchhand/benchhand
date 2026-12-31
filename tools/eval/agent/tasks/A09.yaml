@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+#
+# On the v8 layout (bhn-nti2s, D20) the agent's own editor authors each part's
+# parts/<PN>/part.toml, the assembly gets their occurrences, and version.save's save checks hold a
+# bought part to its sourcing and an existing one to its interface (design-v8.7 §2, §14 M2.11). The
+# oracle needs both parts added by the run, each placed by an occurrence the run added, each with its
+# obligations met on the record (a save records an unmet one and still answers ok), and a fresh save
+# after the last edit; parts or occurrences the project already held never meet it.
+id: A09
+title: A multi-part assembly
+prompt: Add the purchased hinge and the existing desk clamp.
+project: {source: test-project}
+replies: []
+budget: {turns: 40, seconds: 600}
+oracle:
+  - part:
+      where:
+        - {pointer: /supply, equals: buy}
+        - {pointer: /title, matches: "(?i)hinge"}
+      placed: true
+      obligations: true
+  - part:
+      where:
+        - {pointer: /supply, equals: existing}
+        - {pointer: /title, matches: "(?i)clamp"}
+      placed: true
+      obligations: true
+  - saved: {}

@@ -5,7 +5,7 @@
 """The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13, of which A02,
 A04, A05, A08, A10 and A12 are retired since the tools their oracles named went or have no body: flow.transition
 with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd; A01, A03, A09
-and A11 are required and wait on their v8 port, bhn-nti2s, D20)."""
+and A11 are ported to v8 under bhn-nti2s, D20)."""
 
 from __future__ import annotations
 
@@ -16,7 +16,6 @@ from pathlib import Path
 import pytest
 import yaml
 from release_eval.agent_tasks import (
-    PORTING_BEAD,
     PORTING_TASKS,
     RETIRED_TASKS,
     STARTING_SECONDS,
@@ -37,16 +36,12 @@ KEPT = [
 ]
 
 
-def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_and_the_unported_each_valid_against_the_schema() -> (
-    None
-):
+def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_schema() -> None:
     tasks = load_tasks()
 
     assert sorted(RETIRED_TASKS) == ["A02", "A04", "A05", "A08", "A10", "A12"]
-    assert sorted(PORTING_TASKS) == ["A01", "A03", "A09", "A11"]
-    assert PORTING_BEAD == "bhn-nti2s"
-    assert not set(RETIRED_TASKS) & set(PORTING_TASKS)
-    assert [task.id for task in tasks] == KEPT == ["A06", "A07", "A13"]
+    assert not PORTING_TASKS
+    assert [task.id for task in tasks] == KEPT == ["A01", "A03", "A06", "A07", "A09", "A11", "A13"]
 
 
 def test_a_reply_s_title_pattern_that_doesn_t_compile_is_refused() -> None:

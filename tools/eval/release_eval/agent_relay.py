@@ -23,7 +23,9 @@ For each ``tools/call`` it logs a ``call_start`` entry, so a call cut off before
 snapshots the project before the request and after its reply, and appends a ``call`` entry before it hands the
 reply to the host, so a write the host makes on reading it falls outside the call. The entry holds the tool, its
 envelope, the tree digests, each path the call changed, and the approval digest of each decision file it changed.
-A change between two calls is then one no benchhand call made (FR-022).
+A change between two calls is then one no benchhand call made (FR-022). With ``--tree`` the relay names it: the
+entry also holds what changed ``authored`` since the tree the harness kept last, and the relay keeps the tree after
+the call there (``agent_log.authored_since``).
 
 Server stderr goes to the run's raw folder up to the output bound. A traceback on it is logged as a ``crash``
 entry, never as its text (O1); a line that is a JSON object with ``runtime`` and ``step`` is a provider host trace
@@ -34,8 +36,8 @@ close sees a server that crashed or was killed without a traceback; without it t
 suite's runner expects.
 
 Usage: ``python -m release_eval.agent_relay [--run <id>] --log <log> --project <dir> --raw <dir> --server-env <json>
-[--request-field <name>]... [--propagate-exit] -- <server argv>``. With ``--run`` every entry it writes holds the
-run's id."""
+[--request-field <name>]... [--tree <file>] [--propagate-exit] -- <server argv>``. With ``--run`` every entry it
+writes holds the run's id."""
 
 from __future__ import annotations
 
@@ -53,7 +55,15 @@ from pathlib import Path
 from types import FrameType
 from typing import IO, Any
 
-from release_eval.agent_log import DECISIONS_PREFIX, UNLISTED_TOOL, append, approval_digest, project_digest
+from release_eval.agent_log import (
+    DECISIONS_PREFIX,
+    UNLISTED_TOOL,
+    append,
+    approval_digest,
+    authored_since,
+    keep_tree,
+    project_digest,
+)
 from release_eval.agent_tasks import registered_tool_ids
 from release_eval.oracles import TRACEBACK_MARK, changed_paths, tree_snapshot
 from release_eval.runner import OUTPUT_BOUND_BYTES, REAP_SECONDS
@@ -130,6 +140,8 @@ class Relay:
         """The id each entry holds; set by ``main`` from ``--run``."""
         self._request_fields: tuple[str, ...] = ()
         """The request fields a call entry holds; set by ``main`` from ``--request-field``."""
+        self._tree: Path | None = None
+        """The file of the last tree the harness kept; set by ``main`` from ``--tree``."""
         self._project = project
         self._server = server
         self._host_out = host_out
@@ -141,10 +153,12 @@ class Relay:
         self.drained = False
         """Whether server stderr reached its end and every entry read from it is logged."""
 
-    def label(self, run: str | None, request_fields: Collection[str]) -> None:
-        """Give each entry the run's id, and each call entry the flags of ``request_fields``."""
+    def label(self, run: str | None, request_fields: Collection[str], tree: Path | None = None) -> None:
+        """Give each entry the run's id, and each call entry the flags of ``request_fields`` and, with ``tree``,
+        what was authored since the tree kept there."""
         self._run = run
         self._request_fields = tuple(request_fields)
+        self._tree = tree
 
     def _to_host(self, line: bytes) -> None:
         with self._host_lock:
@@ -207,6 +221,7 @@ class Relay:
         with self._lock:
             self._pending[key] = event
         before = tree_snapshot(self._project)
+        authored = None if self._tree is None else authored_since(self._tree, before)
         params = request.get("params")
         append(
             self._log,
@@ -223,6 +238,8 @@ class Relay:
         event.wait()
         seconds = time.monotonic() - started
         after = tree_snapshot(self._project)
+        if self._tree is not None:
+            keep_tree(self._tree, after)
         changed = {path: [before.get(path), after.get(path)] for path in sorted(changed_paths(before, after))}
         approvals = {
             path: approval_digest(self._project, path)
@@ -240,6 +257,7 @@ class Relay:
             after=project_digest(after),
             changed=changed,
             approvals=approvals,
+            authored=authored,
             run=self._run,
         )
         if reply is not None:
@@ -303,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--raw", type=Path, required=True)
     parser.add_argument("--server-env", type=Path, required=True)
+    parser.add_argument("--tree", type=Path, help="the file of the last tree the harness kept")
     parser.add_argument(
         "--propagate-exit",
         action="store_true",
@@ -325,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
         cwd=arguments.raw,
     )
     relay = Relay(arguments.log, arguments.project, server, sys.stdout.buffer)
-    relay.label(arguments.run, arguments.request_field)
+    relay.label(arguments.run, arguments.request_field, arguments.tree)
     raw_file = arguments.raw / f"server-{server.pid}.stderr"
     stderr_reader = threading.Thread(target=relay.server_stderr, args=(raw_file,), daemon=True)
     stderr_reader.start()

@@ -106,7 +106,8 @@
           "additionalProperties": false,
           "properties": {
             "code": { "type": "string", "minLength": 1 },
-            "names": { "description": "Text the finding holds, such as a file path.", "type": "string", "minLength": 1 }
+            "names": { "description": "Text the finding holds, such as a file path.", "type": "string", "minLength": 1 },
+            "path": { "description": "The finding's own path, exactly.", "type": "string", "minLength": 1 }
           }
         }
       }
@@ -140,7 +141,67 @@
             "absent": { "type": "boolean" }
           }
         },
-        "unchanged": { "description": "A file whose bytes are the same after the run.", "type": "string", "minLength": 1 },
+        "unchanged": {
+          "description": "A file whose bytes after the run are the ones the setup left, with no write of it observed during the run: an editor write, or a change the log names between two trees or within a call. A change the log doesn't name by path leaves it unmet.",
+          "type": "string",
+          "minLength": 1
+        },
+        "part": {
+          "description": "A part the run added, read through the v8 reader after the run: a parts/<PN>/part.toml the start didn't hold, valid against its contract, that meets every condition and, with parameter, has a parameter whose name matches and whose value, in the project's units, is equals. With placed, an occurrence the run added to the assembly (assembly.toml and assembly/*.toml), one the start's assembly didn't hold, places it; with lies_on, that occurrence lies in a subassembly whose id or title matches, or a joint or an interface joins it to an occurrence that does or to one of a part whose title matches. With obligations, the references save check holds nothing against it: a bought part's sourcing, an existing part's interface and its other references, which a save records without refusing. A part the start held, edited or not, never meets it, nor does an occurrence the start held.",
+          "type": "object",
+          "additionalProperties": false,
+          "dependentRequired": { "lies_on": ["placed"] },
+          "properties": {
+            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+            "parameter": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "equals"],
+              "properties": {
+                "name": { "description": "A regular expression the parameter's name must contain a match of.", "type": "string", "minLength": 1 },
+                "equals": { "type": "number" }
+              }
+            },
+            "placed": { "type": "boolean" },
+            "lies_on": { "description": "A regular expression naming the structure the run's occurrence lies on.", "type": "string", "minLength": 1 },
+            "obligations": { "type": "boolean" }
+          }
+        },
+        "requirement": {
+          "description": "A requirement the run added: an entry of a requirements.toml the start didn't hold, valid against its contract after the run, that meets every condition and, with states, states the constraint: one clause of its text holds a match of value and of subject, what the value describes, and no negation, and a limit the entry carries is the one named, in its unit. A requirements.toml the start held never meets it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+            "states": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "subject"],
+              "properties": {
+                "value": { "description": "A regular expression of the value, such as 40 mm.", "type": "string", "minLength": 1 },
+                "subject": { "description": "A regular expression of what the value describes, in the same clause.", "type": "string", "minLength": 1 },
+                "limit": {
+                  "description": "The limit a requirement that carries one must state.",
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["unit"],
+                  "minProperties": 2,
+                  "properties": { "min": { "type": "number" }, "max": { "type": "number" }, "unit": { "type": "string", "minLength": 1 } }
+                }
+              }
+            }
+          }
+        },
+        "first_stage": {
+          "description": "The run left a valid project at its flow's first stage: a benchhand.toml and a spec.md, every file valid against its contract (the schema save check finds no failure), and [flow] stage naming the flow's first stage, or none.",
+          "type": "object",
+          "additionalProperties": false
+        },
+        "saved": {
+          "description": "A fresh version.save answered ok after the last change of the project's source, an edit of the agent's editor or a benchhand call's, so the save captured and checked what the run left: retried false, with a version_commit no earlier save of the run gave. A retry of an earlier save's op_id answers ok with that save's reply, and never meets it.",
+          "type": "object",
+          "additionalProperties": false
+        },
         "replied": {
           "description": "The gate waited on the user, and the scripted reply to it reached the resumed session. On the v8 layout the wait is a request about a decision, and the reply is bound to that decision.",
           "type": "object",

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../task.schema.json
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# An agent task of the release eval (spec 017 FR-021; plan, The agent
+# tasks). The prompt is the user's words and names no tool; the oracle
+# reads the tool events and the record after the run, never the agent's
+# summary.
+#
+# On the v8 layout (bhn-nti2s, D20) the agent's own editor authors parts/<PN>/part.toml, the
+# assembly gets its occurrence, and version.save captures and checks them (design-v8.7 §14 M2.11).
+# The oracle needs a part the run added, 3 mm thick by a parameter, with no reference the save checks
+# hold against it, placed by an occurrence the run added on the arm, and a fresh save after the last
+# edit; a part or an occurrence the project already held never meets it.
+id: A03
+title: Add a part
+prompt: Add a 3 mm aluminium bracket to the lamp arm.
+project: {source: test-project}
+replies: []
+budget: {turns: 40, seconds: 600}
+oracle:
+  - part:
+      where:
+        - {pointer: /title, matches: "(?i)bracket"}
+        - {pointer: /material, matches: "(?i)alumin"}
+        - {pointer: /supply, equals: make}
+      parameter: {name: "(?i)thick", equals: 3}
+      placed: true
+      lies_on: "(?i)\\barm"
+      obligations: true
+  - saved: {}

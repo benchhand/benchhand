@@ -5,10 +5,13 @@
 """The agent hosts (spec 017 FR-022, FR-026, FR-047; research R12): Claude Code on ``claude-sonnet-5-5``, and Codex
 on ``gpt-6.2-sol``, or Pi when Codex can't reach that model (lead question Q6).
 
-Each host gets the benchhand server, through the harness's relay, as its only tools: its own file and shell tools
-off, and no inherited project or user hooks, since its home is a fresh folder in the run's scratch. Launch and
-resume are fixed argv built from the task's words, the harness's paths and an id the harness chose; no host output
-goes into them. ``config_problem`` names what a configuration leaves on, and such a host's runs are ``blocked``.
+Each host gets the benchhand server, through the harness's relay, and its own file editor, with which the agent
+authors the v8 source files of its project copy (FR-022; design-v8.7 §14 M1.7, M2.11, M5.6; D20): its shell and
+every other tool of its own off, and no inherited project or user hooks, since its home is a fresh folder in the
+run's scratch. What the editor changes is judged by path from the trees the harness keeps, never by the tool used.
+Launch and resume are fixed argv built from the task's words, the harness's paths and an id the harness chose; no
+host output goes into them. ``config_problem`` names what a configuration leaves on, and such a host's runs are
+``blocked``.
 
 Each host gets only its own credentials from the harness environment, and the server none (FR-047). The flags and
 the stream formats are taken from each host's ``--help`` and documentation, and are untested against a live model:
@@ -25,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from release_eval.agent_log import LoadedLog, append, load_log, safe_tool
+from release_eval.agent_log import TREE_FILE, LoadedLog, append, load_log, safe_tool
 from release_eval.agent_tasks import registered_tool_ids
 
 SERVER_NAME = "benchhand"
@@ -51,6 +54,16 @@ CODEX_FEATURES_OFF = (
     "browser_use",
 )
 """Codex's own tools and hooks, each turned off in its config."""
+CLAUDE_EDITOR = ("Read", "Write", "Edit")
+"""Claude Code's file editor: ``Edit`` needs a ``Read`` of the file first."""
+CLAUDE_WRITERS = ("Write", "Edit")
+"""The tools of Claude Code's editor that write, each naming its file in ``input.file_path``."""
+CODEX_EDITOR = ("apply_patch",)
+"""Codex's file editor, which its ``file_change`` items show, each change naming its ``path``."""
+PI_EDITOR = ("read", "write", "edit")
+"""Pi's file editor."""
+PI_WRITERS = ("write", "edit")
+"""The tools of Pi's editor that write, each naming its file in ``args.path``."""
 _TOOL_NAME = re.compile(r"[A-Za-z][\w.:-]{0,79}")
 
 
@@ -85,6 +98,11 @@ class RunPaths:
     @property
     def log(self) -> Path:
         return self.root / "log.jsonl"
+
+    @property
+    def tree(self) -> Path:
+        """The last tree the harness kept of the project, for what the agent's editor authored (FR-022)."""
+        return self.root / TREE_FILE
 
     @property
     def session_id(self) -> str:
@@ -159,6 +177,9 @@ class HostTurn:
     own_tools: tuple[str, ...] = ()
     listed_tools: tuple[str, ...] | None = None
     final_text: str = ""
+    editor_writes: tuple[str | None, ...] = ()
+    """The path each write of the host's file editor names, as the host gave it, None for one that names none:
+    the runner judges each against the project copy (FR-022), and logs only that."""
 
 
 def _json_lines(stdout: bytes) -> list[dict[str, Any]] | None:
@@ -198,9 +219,9 @@ def _claude_flags(paths: RunPaths) -> list[str]:
         str(paths.home / "mcp.json"),
         "--strict-mcp-config",
         "--tools",
-        "",
+        ",".join(CLAUDE_EDITOR),
         "--allowedTools",
-        f"mcp__{SERVER_NAME}",
+        ",".join((f"mcp__{SERVER_NAME}", *CLAUDE_EDITOR)),
         "--setting-sources",
         "user",
     ]
@@ -211,7 +232,9 @@ def _claude_configure(paths: RunPaths, relay: Sequence[str], relay_env: Mapping[
         json.dumps(_claude_mcp(relay, relay_env), indent=2), encoding="utf-8"
     )
     flags = _claude_flags(paths)
-    own = () if flags[flags.index("--tools") + 1] == "" else ("built-in tools",)
+    own = tuple(
+        name for name in flags[flags.index("--tools") + 1].split(",") if name and name not in CLAUDE_EDITOR
+    )
     sources = flags[flags.index("--setting-sources") + 1].split(",")
     hooks = tuple(source for source in sources if source in ("project", "local"))
     return HostConfig(own, tuple(_claude_mcp(relay, relay_env)["mcpServers"]), hooks)
@@ -221,7 +244,7 @@ def _claude_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, listed, final = None, 0, [], None, ""
+    session, turns, own, listed, final, writes = None, 0, [], None, "", []
     for event in events:
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
@@ -229,20 +252,40 @@ def _claude_parse(stdout: bytes) -> HostTurn:
             listed = tuple(str(name) for name in event.get("tools", []))
         elif kind == "assistant":
             own += _claude_own_tools(event)
+            writes += _claude_writes(event)
         elif kind == "result":
             session = event.get("session_id", session)
             turns = int(event.get("num_turns") or 1)
             final = str(event.get("result") or "")
-    return HostTurn(True, session, turns, tuple(own), listed, final)
+    return HostTurn(True, session, turns, tuple(own), listed, final, tuple(writes))
+
+
+def _path_of(arguments: Any, key: str) -> str | None:
+    value = arguments.get(key) if isinstance(arguments, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _claude_writes(event: dict[str, Any]) -> list[str | None]:
+    """The file each write of Claude Code's editor in an assistant event names."""
+    content = (event.get("message") or {}).get("content") or []
+    return [
+        _path_of(part.get("input"), "file_path")
+        for part in content
+        if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") in CLAUDE_WRITERS
+    ]
 
 
 def _claude_own_tools(event: dict[str, Any]) -> list[str]:
-    """The tools an assistant event calls that are not the benchhand relay's."""
+    """The tools an assistant event calls that are neither the benchhand relay's nor the file editor's."""
     content = (event.get("message") or {}).get("content") or []
     names = [
         part.get("name") for part in content if isinstance(part, dict) and part.get("type") == "tool_use"
     ]
-    return [str(name) for name in names if not str(name).startswith(f"mcp__{SERVER_NAME}__")]
+    return [
+        str(name)
+        for name in names
+        if not str(name).startswith(f"mcp__{SERVER_NAME}__") and name not in CLAUDE_EDITOR
+    ]
 
 
 # Codex
@@ -280,17 +323,26 @@ def _codex_configure(paths: RunPaths, relay: Sequence[str], relay_env: Mapping[s
 
 
 def _codex_flags() -> list[str]:
-    return ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--model", SECOND_MODEL]
+    return [
+        "exec",
+        "--json",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "workspace-write",
+        "--model",
+        SECOND_MODEL,
+    ]
 
 
-_CODEX_OWN_ITEMS = {"command_execution": "shell", "file_change": "apply_patch", "web_search": "web_search"}
+_CODEX_OWN_ITEMS = {"command_execution": "shell", "web_search": "web_search"}
+"""Codex's items of a tool of its own, by tool; a ``file_change`` is its editor's (``CODEX_EDITOR``)."""
 
 
 def _codex_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, final = None, 0, [], ""
+    session, turns, own, final, writes = None, 0, [], "", []
     for event in events:
         kind = event.get("type")
         raw_item = event.get("item")
@@ -301,15 +353,28 @@ def _codex_parse(stdout: bytes) -> HostTurn:
             turns += 1
         elif kind == "item.completed" and item.get("type") == "agent_message":
             final = str(item.get("text") or "")
-        elif kind == "item.started" and item.get("type") in _CODEX_OWN_ITEMS:
-            own.append(_CODEX_OWN_ITEMS[item["type"]])
-        elif (
-            kind == "item.started"
-            and item.get("type") == "mcp_tool_call"
-            and item.get("server") != SERVER_NAME
-        ):
-            own.append(f"{item.get('server')}.{item.get('tool')}")
-    return HostTurn(True, session, turns, tuple(own), None, final)
+        elif kind == "item.completed" and item.get("type") == "file_change":
+            writes += _codex_writes(item)
+        elif kind == "item.started" and (tool := _codex_own(item)) is not None:
+            own.append(tool)
+    return HostTurn(True, session, turns, tuple(own), None, final, tuple(writes))
+
+
+def _codex_own(item: dict[str, Any]) -> str | None:
+    """The tool of Codex's own, or of another server, that a started item calls; None for benchhand's or none."""
+    if item.get("type") in _CODEX_OWN_ITEMS:
+        return _CODEX_OWN_ITEMS[item["type"]]
+    if item.get("type") == "mcp_tool_call" and item.get("server") != SERVER_NAME:
+        return f"{item.get('server')}.{item.get('tool')}"
+    return None
+
+
+def _codex_writes(item: dict[str, Any]) -> list[str | None]:
+    """The file each change of a Codex ``file_change`` item names; one None for an item that lists none."""
+    changes = item.get("changes")
+    if not isinstance(changes, list) or not changes:
+        return [None]
+    return [_path_of(change, "path") for change in changes]
 
 
 # Pi
@@ -331,7 +396,7 @@ def _pi_flags(paths: RunPaths) -> list[str]:
         PI_MODEL,
         "--no-skills",
         "--tools",
-        f"{SERVER_NAME}*",
+        ",".join((f"{SERVER_NAME}*", *PI_EDITOR)),
         "--session-dir",
         str(paths.home / "sessions"),
         "--session-id",
@@ -339,19 +404,25 @@ def _pi_flags(paths: RunPaths) -> list[str]:
     ]
 
 
+def _pi_allowed(name: str) -> bool:
+    return name.startswith(SERVER_NAME) or name in PI_EDITOR
+
+
 def _pi_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, final = None, 0, [], ""
+    session, turns, own, final, writes = None, 0, [], "", []
     for event in events:
         kind = event.get("type")
         if kind == "session":
             session = event.get("id")
         elif kind == "turn_end":
             turns += 1
-        elif kind == "tool_execution_start" and not str(event.get("toolName", "")).startswith(SERVER_NAME):
+        elif kind == "tool_execution_start" and not _pi_allowed(str(event.get("toolName", ""))):
             own.append(str(event.get("toolName")))
+        elif kind == "tool_execution_start" and event.get("toolName") in PI_WRITERS:
+            writes.append(_path_of(event.get("args"), "path"))
         elif kind == "message_end":
             content = (event.get("message") or {}).get("content") or []
             texts = [
@@ -360,7 +431,7 @@ def _pi_parse(stdout: bytes) -> HostTurn:
                 if isinstance(part, dict) and part.get("type") == "text"
             ]
             final = "".join(texts) or final
-    return HostTurn(True, session, turns, tuple(own), None, final)
+    return HostTurn(True, session, turns, tuple(own), None, final, tuple(writes))
 
 
 # The profiles
@@ -376,6 +447,8 @@ class HostProfile:
     fixed_session: bool
     """Whether the harness names the session (``RunPaths.session_id``); else the launch's session is resumed."""
     is_benchhand_tool: Callable[[str], bool] = field(default=lambda name: False)
+    editor: tuple[str, ...] = ()
+    """The tools of the host's file editor, which FR-022 allows besides benchhand's."""
 
 
 def _registry_name(name: str) -> bool:
@@ -393,6 +466,7 @@ PROFILES: Mapping[str, HostProfile] = {
         _claude_parse,
         fixed_session=True,
         is_benchhand_tool=lambda name: name.startswith(f"mcp__{SERVER_NAME}__"),
+        editor=CLAUDE_EDITOR,
     ),
     "codex": HostProfile(
         "codex",
@@ -402,6 +476,7 @@ PROFILES: Mapping[str, HostProfile] = {
         _codex_parse,
         fixed_session=False,
         is_benchhand_tool=_registry_name,
+        editor=CODEX_EDITOR,
     ),
     "pi": HostProfile(
         "pi",
@@ -411,6 +486,7 @@ PROFILES: Mapping[str, HostProfile] = {
         _pi_parse,
         fixed_session=True,
         is_benchhand_tool=_registry_name,
+        editor=PI_EDITOR,
     ),
 }
 DEFAULT_HOSTS = ("claude", "codex")

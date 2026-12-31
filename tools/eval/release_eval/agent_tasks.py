@@ -8,6 +8,7 @@ so a run measures the server's guidance; ``named_tools`` finds a registered tool
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -56,31 +57,19 @@ RETIRED_TASKS = {
 """The tasks of FR-021 retired because their oracle names a tool that no longer ships, with why. Their files are
 gone, so the round plans none of them, and the report names each not covered, never a pass."""
 PORTING_BEAD = "bhn-nti2s"
-"""The bead that ports ``PORTING_TASKS`` to the v8 layout (D20)."""
-PORTING_TASKS = {
-    "A01": (
-        "Start a project from a brief: its oracle reads the prototype's design/product.yaml and "
-        "design/requirements.yaml; on v8 the agent authors requirements.toml with its own editor and version.save "
-        "checks it, which FR-022 has to allow first (D20)"
-    ),
-    "A03": (
-        "Add a part: its oracle reads the prototype's design/parts/*/part.yaml and design/assembly.yaml; on v8 the "
-        "agent authors parts/<PN>/part.toml and its assembly occurrence with its own editor, which FR-022 has to "
-        "allow first (D20)"
-    ),
-    "A09": (
-        "A multi-part assembly: its oracle reads the prototype's design/parts/*/part.yaml, which a v8 project "
-        "lacks, and checks only that matching parts exist, not that the agent added them"
-    ),
-    "A11": (
-        "A broken record: its setup truncates the prototype's design/parts/BRK-001/part.yaml, which a v8 project "
-        "lacks, and record.validate has no body; the port corrupts a v8 part and needs a named finding from a "
-        "built read-only tool"
-    ),
-}
+"""The bead that ported A01, A03, A09 and A11 to the v8 layout (D20); a task named in ``PORTING_TASKS`` waits on
+it."""
+PORTING_TASKS: dict[str, str] = {}
 """The tasks of FR-021 a release still requires that have no v8 port yet, with why, ported under
 ``PORTING_BEAD``. They have no task file, so no run starts; the round plans each as required, and the report names
-it required but not covered, so no round reads clean while one is here."""
+it required but not covered, so no round reads clean while one is here. None is left: A01, A03, A09 and A11 are
+ported."""
+REQUIRED_TASKS = ("A01", "A03", "A06", "A07", "A09", "A11", "A13")
+"""The tasks of FR-021 a release requires, by id, whatever task files the harness a round runs holds: a round plans
+each, and one the harness has no file for is planned required but not covered, so a round on an older harness never
+drops one (``round.write_plan``). Every task of FR-021 but the retired ones."""
+MISSING_TASK = "the harness the round ran holds no task file for it, so no run of it started"
+"""Why a required task is planned required but not covered when the round's harness has no file for it."""
 
 
 class TaskError(ValueError):
@@ -170,10 +159,24 @@ def load_tasks(folder: Path = TASKS_FOLDER) -> list[AgentTask]:
 
 def registered_tool_ids() -> list[str]:
     """Every tool id of the published registry, ``registry.json``."""
-    registry = json.loads(
+    return [entry["descriptor"]["name"] for entry in _registry()["tools"]]
+
+
+def read_only_tool_ids() -> frozenset[str]:
+    """The tool ids the published registry annotates ``read_only``: a call of one changes nothing of the project
+    outside ``.benchhand/``."""
+    return frozenset(
+        entry["descriptor"]["name"]
+        for entry in _registry()["tools"]
+        if (entry["descriptor"].get("annotations") or {}).get("read_only") is True
+    )
+
+
+@functools.cache
+def _registry() -> dict[str, Any]:
+    return json.loads(
         files("benchhand_contracts").joinpath("tools/registry.json").read_text(encoding="utf-8")
     )
-    return [entry["descriptor"]["name"] for entry in registry["tools"]]
 
 
 def named_tools(prompt: str, tool_ids: Iterable[str]) -> list[str]:
