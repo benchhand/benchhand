@@ -846,7 +846,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
         profiles=profile_frames(drawing, surfaces),
     )
-    prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.frames)
+    prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.every_frame)
     refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]

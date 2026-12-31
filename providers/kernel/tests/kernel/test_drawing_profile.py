@@ -34,7 +34,7 @@ from benchhand_kernel.drawing.primitives import Line, Polygon, Text  # noqa: E40
 from benchhand_kernel.drawing.profile import PROFILE_NOTE, refuse_shared_faces  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_features, resolve_surfaces  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
-from test_drawing_frame import B_HEAD, C_HEAD, UNSTOOD_C, _entry, _fitted, _shifted, shapes  # noqa: E402, F401
+from test_drawing_frame import B_HEAD, C_HEAD, D_HEAD, UNSTOOD_C, _entry, _fitted, _shifted, shapes  # noqa: E402, F401
 
 PROFILES = ("neck_transition", "shade_profile")
 FORM_PROFILE = {
@@ -445,11 +445,12 @@ def _drawn_with(key: str) -> list[tuple[str, str]]:
     ]
 
 
-def test_a_refusal_of_a_diameter_no_view_draws_names_the_profile_frames_on_its_axis_datum(
+def test_a_refusal_of_a_diameter_no_view_draws_names_the_profile_frame_on_its_axis_datum_only(
     shapes: dict[str, Any],  # noqa: F811
 ) -> None:
     """Without the side view no view draws the seat's own rim, so the stated diameter datum B's indicator stands on
-    has no leader to end on. Both profile frames refer to B, so the refusal names each beside the dimension."""
+    has no leader to end on. The neck's profile frame refers to B, so the refusal names it beside the dimension; the
+    shade's refers to A alone, so it isn't named."""
     head = B_HEAD | {
         "views": [v for v in B_HEAD["views"] if v["id"] != "side"],
         "features": B_HEAD["features"] | {"seat": {"size": "general"}},
@@ -458,12 +459,45 @@ def test_a_refusal_of_a_diameter_no_view_draws_names_the_profile_frames_on_its_a
             {"id": "seat_diameter", "operation": "diameter", "features": ["seat"]},
         ],
     }
-    assert _refused(shapes, _profiled(head, ["A", "B"])) == [
+    neck = FORM_PROFILE | {"features": ["neck_transition"], "datum_frame": ["A", "B"]}
+    shade = FORM_PROFILE | {"id": "shade_form", "features": ["shade_profile"], "datum_frame": ["A"]}
+    table = _profiled(head, ["A"]) | {"geometric_tolerances": [neck, shade]}
+    assert _refused(shapes, table) == [
         (
             "drawing.layout_unplaced",
             "dimension seat_diameter: no view draws seat's own rim, so no leader can end on it",
         ),
-        *_drawn_with("dimension seat_diameter"),
+        (
+            "drawing.layout_unplaced",
+            "tolerance form_profile_on_neck_transition: its frame is drawn with dimension seat_diameter, which has "
+            "no place",
+        ),
+    ]
+
+
+def test_an_axis_datum_whose_axis_isn_t_proven_is_refused_with_the_profile_frames_that_refer_to_it(
+    shapes: dict[str, Any],  # noqa: F811
+) -> None:
+    """Datum D on the knuckle's round, whose axis the sheet can't prove, is refused before layout, and both profile
+    frames that refer to it with it: neither is drawn."""
+    head = D_HEAD | {
+        "datum_features": D_HEAD["datum_features"] | {"D": {"feature": "knuckle_round", "role": "axis"}},
+        "features": D_HEAD["features"] | {"knuckle_round": {"size": "general"}},
+        "dimensions": [
+            *D_HEAD["dimensions"],
+            {"id": "knuckle_round_diameter", "operation": "diameter", "features": ["knuckle_round"]},
+        ],
+    }
+    assert _refused(shapes, _profiled(head, ["A", "D"])) == [
+        (
+            "drawing.unsupported",
+            "datum D: role axis: knuckle_round isn't a whole bore or shaft by its face trims, nor one each piece of "
+            "whose wall goes once round its axis and each face of which turns about its line, so it holds no axis",
+        ),
+        *(
+            ("drawing.unsupported", f"tolerance {OWNERS[name]}: datum D isn't drawn, so neither is its frame")
+            for name in PROFILES
+        ),
     ]
 
 
