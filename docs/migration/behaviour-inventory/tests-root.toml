@@ -452,7 +452,7 @@ reason = "new v8 test module: the M4 gate's owner scenario, M4's release flow fr
 [[module]]
 path = "tests/test_gate_m5.py"
 disposition = "keep"
-bead = "bhn-dvcjf.6"
+bead = "M5.6"
 reason = "new v8 test module: the M5 gate's owner scenario, owed: the owner's own run of the M5.6 journey, whose two releases the release tooling's installed wheels verify and a recipient opens, on the backup of its repository that BENCHHAND_M5_OWNER_RUN names"
 
 [[module]]
@@ -858,7 +858,13 @@ reason = "new v8 test module: M6.1d's acceptance from installed wheels, serve.st
 path = "tests/test_rc_m4.py"
 disposition = "keep"
 bead = "bhn-hdcaj.24"
-reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only PDF and a blank viewer"
+reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only report or sheet, a blank viewer and an assembly guide without its authored steps"
+
+[[module]]
+path = "tests/test_rc_m5.py"
+disposition = "keep"
+bead = "M5.6"
+reason = "new v8 test module: which zip the M5 gate opens for each project of the owner's run: the one benchhand verify names, present and at its sha256, whatever the tag prefix, never a newer untagged zip"
 
 [[module]]
 path = "tests/test_rc_m6.py"

@@ -20,7 +20,10 @@ the edit in ``.benchhand/recovered/``.
 
 **The owner** runs the installed ``benchhand verify`` in the folder. **The recipient** gets only the zip: a Python of
 its own, isolated (``-I -S``, so no benchhand is importable) in a folder and home of its own with no ``PATH``,
-extracts it under a path with spaces and checks it as §10's recipient test does, with the standard library only.
+extracts it under a path with spaces and checks it as §10's recipient test does, with the standard library only,
+and with M4's checks (tests/_rc_m4.py): every PDF readable; for the lamp, ``assembly.html`` holding its authored steps
+and the viewer opened offline in a Chrome (``PUPPETEER_EXECUTABLE_PATH`` or one on ``PATH``, with ``pnpm install`` in
+ui/).
 **The backup** is §1's rule: the repo copied with no benchhand process running, restored into a clean folder, where
 the installed ``benchhand verify`` passes.
 
@@ -45,9 +48,9 @@ from typing import Any
 
 import pytest
 from _rc_candidate import Candidate, build_candidate, user_of
-from _rc_m4 import whole_prepare
+from _rc_m4 import authored_steps, check_guide, check_pdfs, check_viewer, whole_prepare
 from _rc_mcp import Served
-from _rc_release import ALL_PASS, DXF_HEAD, PDF_HEAD, benchhand_verify, recipient, verdicts
+from _rc_release import ALL_PASS, DXF_HEAD, benchhand_verify, open_viewer, recipient, verdicts
 from _rc_wheels import ROOT, UV
 from benchhand_core.project.ulid import new_ulid
 from freecad_real import real_freecadcmd, wanted_version
@@ -370,12 +373,13 @@ def test_version_verify_and_the_owner_s_benchhand_verify_pass_every_check_of_the
 
 def test_the_recipient_opens_the_bracket_s_zip_with_no_benchhand(bracket: Journey) -> None:
     """§10's recipient test: the zip holds exactly its manifest's entries, ``manifest.json`` and ``okh.toml``, each
-    with its sha256 and size; every link is local and present; the report is a PDF, the cut file a DXF, and the bend
-    table's K the press brake's coupon row's 0.42."""
+    with its sha256 and size; every link is local and present; the report opens as a PDF with text on every page that
+    names the version and BRK-0001 (M4's ``check_pdfs``), the cut file is a DXF, and the bend table's K the press
+    brake's coupon row's 0.42."""
     found = bracket.recipient
     assert set(found["files"]) == set(found["listed"]) | {"manifest.json", "okh.toml"}
     assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
-    assert found["heads"]["report.pdf"].startswith(PDF_HEAD)
+    check_pdfs(found, "0.1.0", ["BRK-0001"])
     assert found["heads"]["cut/BRK-0001.dxf"].startswith(DXF_HEAD)
     assert found["bends"] == {"cut/BRK-0001.bends.json": [0.42]}
     assert found["approved_by"] == OWNER
@@ -473,6 +477,15 @@ def _made(source: Path) -> list[str]:
     )
 
 
+def _shipped(source: Path) -> list[str]:
+    """The parts the product of the record at ``source`` ships: those it makes or buys."""
+    return sorted(
+        path.parent.name
+        for path in source.glob("parts/*/part.toml")
+        if tomllib.loads(path.read_text(encoding="utf-8")).get("supply") in ("make", "buy")
+    )
+
+
 def _drawn(source: Path) -> list[str]:
     """The parts of the record at ``source`` that hold a ``[drawing]`` block, each of which has a sheet."""
     return sorted(
@@ -487,8 +500,11 @@ def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_
 ) -> None:
     """[K-7] The journey on ``lamp-fdm-full``: no release check fails; the zip holds the assembly guide its steps
     make, a PDF sheet for each part with a drawing block (LMP-0001 and LMP-0004), and a STEP for each made part;
-    §10's recipient test finds every entry with its sha256 and size and every link local; and the agent's
-    ``version.verify`` and the owner's installed ``benchhand verify`` pass every check."""
+    §10's recipient test finds every entry with its sha256 and size and every link local, and runs M4's checks
+    (tests/_rc_m4.py): each PDF opens with text on every page, the report names the version and each shipped part and
+    each sheet its part, ``assembly.html`` holds each authored step with its instructions, and the viewer opens
+    offline in a Chrome, shows every made part and toggles one; and the agent's ``version.verify`` and the owner's
+    installed ``benchhand verify`` pass every check."""
     lamp = full.journey
     assert lamp.payload("prepare")["view"]["failed"] == []
     assert lamp.replies["approve"]["status"] == "ok", lamp.replies["approve"]
@@ -505,7 +521,9 @@ def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_
     assert wanted <= set(found["files"]), sorted(wanted - set(found["files"]))
     assert set(found["files"]) == set(found["listed"]) | {"manifest.json", "okh.toml"}
     assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
-    assert all(found["heads"][f"drawings/{pn}.pdf"].startswith(PDF_HEAD) for pn in drawn)
+    check_pdfs(found, "0.1.0", _shipped(LAMP_FDM_FULL))
+    check_guide(found, authored_steps(LAMP_FDM_FULL))
+    check_viewer(open_viewer(Path(found["folder"]) / "viewer.html"), _made(LAMP_FDM_FULL))
     assert found["approved_by"] == OWNER
     assert verdicts(lamp.payload("verify")) == ALL_PASS
     assert verdicts(lamp.payload("verify.recompose")) == {**ALL_PASS, "recompose": "pass"}

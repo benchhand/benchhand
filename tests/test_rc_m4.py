@@ -9,12 +9,14 @@ the gate's own checks are held without the owner's private record:
   pair it doesn't bind is refused before any approval (tests/_rc_m4.py's `waivers_for`);
 - the host's FreeCAD is resolved before the flow isolates its child, so a managed install is passed to the child, and
   `cad.document` is waived only when there is none (`host_freecad`);
-- the recipient step fails on a zip without an FDM part's STL, a report that is only a PDF header, and a blank
-  viewer (`expected_entries`, `check_pdfs`, `check_viewer`), and reads the text of a PDF Typst wrote."""
+- the recipient step fails on a zip without an FDM part's STL, a report or a sheet that is only a PDF header, a blank
+  viewer, and an assembly guide without the authored steps (`expected_entries`, `check_pdfs`, `check_viewer`,
+  `check_guide`), and reads the text of a PDF Typst wrote."""
 
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import zipfile
@@ -28,6 +30,8 @@ from _rc_m4 import (
     M4Run,
     Record,
     Waiver,
+    authored_steps,
+    check_guide,
     check_pdfs,
     check_viewer,
     expected_entries,
@@ -452,3 +456,70 @@ def test_a_blank_viewer_fails_the_recipient_step(tmp_path: Path) -> None:
     assert viewer["exit"] != 0
     with pytest.raises(AssertionError, match="the viewer didn't open"):
         check_viewer(viewer, ["GHA-0001"])
+
+
+def test_a_sheet_that_is_only_a_pdf_header_fails_the_recipient_step(tmp_path: Path) -> None:
+    """PR #1742 review (P1 #3): the report opens and names the version and its part, and the sheet's bytes match the
+    manifest, but the sheet is a PDF header alone: the recipient can't open it, so the step fails."""
+    report = paint_sheet(json.loads(SHEET.read_text(encoding="utf-8")))
+    for name in ("intact", "header"):
+        (tmp_path / name).mkdir()
+    intact = release(tmp_path / "intact", {"report.pdf": report, "drawings/BRK-0001.pdf": report})
+    header = release(tmp_path / "header", {"report.pdf": report, "drawings/BRK-0001.pdf": b"%PDF-1.7\n"})
+
+    check_pdfs(recipient(intact, tmp_path / "intact"), "0.1.0", ["BRK-0001"])
+    found = recipient(header, tmp_path / "header")
+
+    assert found["mismatched"] == []
+    with pytest.raises(AssertionError, match=r"PDFs the recipient can't open: \{'drawings/BRK-0001.pdf'"):
+        check_pdfs(found, "0.1.0", ["BRK-0001"])
+
+
+STEPS = [
+    {"id": "place_head", "instructions": ["Set the head's knuckle into the upper link's clevis & hold it"]},
+    {"id": "heat_set_base_bushing", "instructions": ["Press the bushing in until it sits flush"]},
+]
+"""Two authored steps, one with characters the guide escapes."""
+
+
+def guide(steps: list[dict[str, Any]]) -> bytes:
+    """An ``assembly.html`` with a section for each of ``steps``, as benchhand_core.report.guide writes it."""
+    sections = "".join(
+        f'<section id="step-{step["id"]}">\n<h2>Step {number}: {step["id"]}</h2>\n<ol>\n'
+        + "".join(f"<li>{html.escape(told)}</li>\n" for told in step["instructions"])
+        + "</ol>\n</section>\n"
+        for number, step in enumerate(steps, start=1)
+    )
+    return f"<!doctype html><title>Assembly</title><h1>Assembly</h1>\n{sections}".encode()
+
+
+def test_a_guide_without_the_authored_steps_fails_the_recipient_step(tmp_path: Path) -> None:
+    """PR #1742 review (P1 #3): an ``assembly.html`` whose bytes match the manifest but which holds no step, or
+    a step without its instructions, fails; the guide with every step and instruction passes."""
+    for name in ("intact", "empty", "silent"):
+        (tmp_path / name).mkdir()
+    intact = recipient(release(tmp_path / "intact", {"assembly.html": guide(STEPS)}), tmp_path / "intact")
+    empty = recipient(release(tmp_path / "empty", {"assembly.html": guide([])}), tmp_path / "empty")
+    untold = [STEPS[0], {**STEPS[1], "instructions": []}]
+    silent = recipient(release(tmp_path / "silent", {"assembly.html": guide(untold)}), tmp_path / "silent")
+
+    check_guide(intact, STEPS)
+    assert empty["mismatched"] == silent["mismatched"] == []
+    with pytest.raises(
+        AssertionError, match="steps the assembly guide lacks: \\['place_head', 'heat_set_base"
+    ):
+        check_guide(empty, STEPS)
+    with pytest.raises(AssertionError, match="instructions the assembly guide lacks: \\[\\('heat_set_base"):
+        check_guide(silent, STEPS)
+
+
+def test_the_authored_steps_are_the_record_s_operations_in_order(tmp_path: Path) -> None:
+    lamp = ROOT / "tests" / "fixtures" / "lamp-fdm-full"
+
+    assert [step["id"] for step in authored_steps(lamp)] == [
+        "heat_set_base_bushing",
+        "place_head",
+        "heat_set_head_bushing",
+        "heat_set_socket_insert",
+    ]
+    assert authored_steps(tmp_path) == []

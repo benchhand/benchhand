@@ -38,6 +38,7 @@ codes and files, never on prose:
 from __future__ import annotations
 
 import csv
+import html
 import io
 import json
 import math
@@ -557,6 +558,33 @@ def check_viewer(viewer: Mapping[str, Any], made: Sequence[str]) -> None:
         [True] * len(parts),
         first["drawing"],
     )
+
+
+def authored_steps(project: Path) -> list[dict[str, Any]]:
+    """The operations the record at `project` authors in its `assembly.toml`, in the order it gives them; none
+    without one."""
+    assembly = project / "assembly.toml"
+    if not assembly.is_file():
+        return []
+    return list(tomllib.loads(assembly.read_text(encoding="utf-8")).get("operation", []))
+
+
+def check_guide(found: Mapping[str, Any], steps: Sequence[Mapping[str, Any]]) -> None:
+    """The recipient's reading of `assembly.html`: it holds a section for each authored step, by its id, with each
+    of that step's instructions (benchhand_core.report.guide's `render_guide`). A record with no steps has no guide."""
+    assert steps, "the record authors no steps, so it has no guide to check"
+    page = Path(found["folder"]) / "assembly.html"
+    assert "assembly.html" in found["files"], "the zip holds no assembly guide"
+    text = page.read_text(encoding="utf-8")
+    missing = [step["id"] for step in steps if f'id="step-{html.escape(step["id"])}"' not in text]
+    assert missing == [], f"steps the assembly guide lacks: {missing}"
+    untold = [
+        (step["id"], told)
+        for step in steps
+        for told in step.get("instructions", [])
+        if f"<li>{html.escape(told)}</li>" not in text
+    ]
+    assert untold == [], f"instructions the assembly guide lacks: {untold}"
 
 
 def _check_handover(run: M4Run) -> None:

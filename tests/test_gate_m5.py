@@ -9,24 +9,32 @@ The journey's agent run is tests/test_acceptance_journey.py. The owner's half ca
 journey from an empty folder and a brief through an agent host, from installed wheels, and ends in the two releases
 `lamp-fdm-full` and `sheet-bracket`. Then the owner copies that repository by §1's backup rule, with no benchhand
 process running, to a second machine, and names the copy in BENCHHAND_M5_OWNER_RUN when running the gate. Until then
-the scenario is owed: the test fails as "not run", never skips and never passes.
+the scenario is owed: the test fails as "not run", never skips and never passes. The folder named is the only binding
+to the owner's run, as BENCHHAND_GATE_TEST is for the M1 to M4 and M6 gates (docs/phases/m5-6-journey.md, Known
+gaps); the test prints each verified zip's name and sha256, for the lead to record with the owner's approval.
 
 On the copy, which is copied again outside this checkout so the owner's folder is never written, each project's
-installed `benchhand verify --json` passes every check with its zip present, and §10's recipient test opens each zip
-with no benchhand (tests/_rc_release.py's `recipient`). The lamp's zip holds its assembly guide, both reference
-sheets and its FreeCAD document; the bracket's its flat pattern. The full release gate runs this as
-`pytest -m m5_gate`; the default test run and CI's `--commands-only` gate leave it out."""
+installed `benchhand verify --json` passes every check with its zip present, and §10's recipient test opens the zip
+that verify names, and no other (tests/_rc_release.py's `verified_zip`), with no benchhand. The recipient's checks
+are M4's (tests/_rc_m4.py): every PDF opens with text on each page, the report names the version and each shipped
+part, each sheet its part; the viewer opens offline, shows every made part and toggles one; and `assembly.html`
+holds each step the record authors, with its instructions. The lamp's zip holds both reference sheets and its
+FreeCAD document; the bracket's its flat pattern. The full release gate runs this as `pytest -m m5_gate`; the default
+test run and CI's `--commands-only` gate leave it out."""
 
 from __future__ import annotations
 
 import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
-from _rc_candidate import build_candidate, user_of
+from _rc_candidate import Candidate, build_candidate, user_of
+from _rc_m4 import Record, authored_steps, check_guide, check_pdfs, check_viewer
 from _rc_mcp import record_digests
-from _rc_release import ALL_PASS, DXF_HEAD, PDF_HEAD, benchhand_verify, recipient, verdicts
+from _rc_release import ALL_PASS, DXF_HEAD, benchhand_verify, open_viewer, recipient, verdicts, verified_zip
 from _rc_wheels import UV
 
 pytestmark = [pytest.mark.m5_gate]
@@ -43,11 +51,13 @@ RELEASES: dict[str, set[str]] = {
     "sheet-bracket": {"cut/BRK-0001.dxf", "cut/BRK-0001.bends.json", "report.pdf"},
 }
 """Each project folder of the owner's run, with the zip entries its release must hold (design-v8.7 §14 M5.6)."""
+FCSTD_HEAD = b"PK\x03\x04"
+"""An FCStd is a zip archive."""
 
 
 def _owner_run() -> Path:
     """The folder BENCHHAND_M5_OWNER_RUN names; the test fails as not run when it names none, or a repository
-    without both project folders and their released zips."""
+    without both project folders and a zip under each one's `exports/`."""
     given = os.environ.get(OWNER_RUN, "")
     if not given:
         pytest.fail(
@@ -59,10 +69,57 @@ def _owner_run() -> Path:
         pytest.fail(
             f"not run: {OWNER_RUN} names {repo}, which is no repository with its git dir", pytrace=False
         )
-    lacking = [name for name in RELEASES if not list((repo / name / "exports").glob(f"{name}-v*.zip"))]
+    lacking = [name for name in RELEASES if not list((repo / name / "exports").glob("*.zip"))]
     if lacking:
         pytest.fail(f"not run: {repo} holds no released zip of {', '.join(lacking)}", pytrace=False)
     return repo
+
+
+def _held(failures: dict[str, object], key: str, check: Callable[..., None], *args: Any) -> None:
+    """`check` run on `args`, its failure kept under `key`, so one project's failure doesn't hide the next one's."""
+    try:
+        check(*args)
+    except AssertionError as failed:
+        failures[key] = str(failed)
+
+
+def _entries(found: dict[str, Any], wanted: set[str]) -> None:
+    files = set(found["files"])
+    assert files == set(found["listed"]) | {"manifest.json", "okh.toml"}, sorted(files)
+    assert sorted(wanted - files) == [], "the zip lacks a required entry"
+    assert (found["mismatched"], found["external"], found["broken"]) == ([], [], []), found
+    dxfs = [
+        path for path in wanted if path.endswith(".dxf") and not found["heads"][path].startswith(DXF_HEAD)
+    ]
+    assert dxfs == [], f"cut files that aren't a DXF: {dxfs}"
+    if any(path.endswith(".FCStd") for path in wanted):
+        documents = [path for path in wanted if path.endswith(".FCStd")]
+        folder = Path(found["folder"])
+        assert all((folder / path).read_bytes()[:4] == FCSTD_HEAD for path in documents), documents
+
+
+def _released(candidate: Candidate, folder: Path, env: dict[str, str], scratch: Path) -> dict[str, object]:
+    """Every check of the module docstring on the project `folder` of the copy; its failures, by check."""
+    name = folder.name
+    failures: dict[str, object] = {}
+    code, envelope = benchhand_verify(candidate, folder, env)
+    payload = envelope.get("payload") or {}
+    if (code, envelope["status"]) != (0, "ok") or not payload or verdicts(payload) != ALL_PASS:
+        failures[f"{name}: benchhand verify"] = (code, envelope["status"], envelope.get("findings"))
+    zip_path = verified_zip(folder, payload) if payload else "benchhand verify gave no payload"
+    if isinstance(zip_path, str):
+        return failures | {f"{name}: zip": zip_path}
+    print(f"{name}: {zip_path.name} sha256 {payload['zip']['sha256']}")  # noqa: T201 - the evidence the lead records
+    found = recipient(zip_path, scratch)
+    record = Record.of(folder)
+    shipped = [pn for pn, supply in record.supply.items() if supply in ("make", "buy")]
+    made = [pn for pn, supply in record.supply.items() if supply == "make"]
+    _held(failures, f"{name}: entries", _entries, found, RELEASES[name])
+    _held(failures, f"{name}: PDFs", check_pdfs, found, payload["version"], shipped)
+    _held(failures, f"{name}: viewer", check_viewer, open_viewer(Path(found["folder"]) / "viewer.html"), made)
+    if steps := authored_steps(folder):
+        _held(failures, f"{name}: guide", check_guide, found, steps)
+    return failures
 
 
 @pytest.mark.timeout(3600)
@@ -80,28 +137,8 @@ def test_the_owner_s_journey_ends_in_two_releases_that_verify_and_that_a_recipie
     shutil.copytree(source, repo, symlinks=True)
 
     failures: dict[str, object] = {}
-    for name, wanted in RELEASES.items():
-        folder = repo / name
-        code, envelope = benchhand_verify(candidate, folder, env)
-        passed = code == 0 and envelope["status"] == "ok" and verdicts(envelope["payload"]) == ALL_PASS
-        if not passed:
-            failures[f"{name}: benchhand verify"] = (code, envelope["status"], envelope.get("findings"))
-        (zip_path,) = sorted((folder / "exports").glob(f"{name}-v*.zip"))[-1:]
-        found = recipient(zip_path, tmp_path / f"recipient of {name}")
-        files = set(found["files"])
-        if files != set(found["listed"]) | {"manifest.json", "okh.toml"} or not wanted <= files:
-            failures[f"{name}: entries"] = sorted(wanted - files)
-        if (found["mismatched"], found["external"], found["broken"]) != ([], [], []):
-            failures[f"{name}: recipient"] = (found["mismatched"], found["external"], found["broken"])
-        heads = {path: head for path, head in found["heads"].items() if path in wanted}
-        pdfs = [
-            path for path in wanted if path.endswith(".pdf") and not heads.get(path, "").startswith(PDF_HEAD)
-        ]
-        dxfs = [
-            path for path in wanted if path.endswith(".dxf") and not heads.get(path, "").startswith(DXF_HEAD)
-        ]
-        if pdfs or dxfs:
-            failures[f"{name}: heads"] = pdfs + dxfs
+    for name in RELEASES:
+        failures |= _released(candidate, repo / name, env, tmp_path / f"recipient of {name}")
 
     assert failures == {}
     assert record_digests(source) == before, "the gate changed the owner's run it copied"
