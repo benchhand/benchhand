@@ -22,8 +22,9 @@ import itertools
 import json
 import os
 import time
+from collections import defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from project_fuzz_support import (
     write,
 )
 from project_loads import LoadReply, ProjectLoadWorker
+from release_eval import runner
 from release_eval.boundary import ProjectCopies, call_bounded, worst
 from release_eval.budget import (
     CAP_SECONDS,
@@ -59,8 +61,10 @@ from release_eval.fuzz import (
     Check,
     FuzzCell,
     FuzzRun,
+    Halt,
     Judged,
     first_failure,
+    load_reproducers,
     not_dispatched,
     replay_targets,
 )
@@ -78,6 +82,7 @@ from release_eval.oracles import (
     tree_snapshot,
 )
 from release_eval.round_plugin import assert_finished
+from release_eval.runner import ContainedRun
 
 pytestmark = pytest.mark.fuzz
 
@@ -152,14 +157,17 @@ def strategy_of(spec: Kind) -> st.SearchStrategy[Any]:
 
 @dataclass(frozen=True)
 class Loads:
-    """The loads of one example, and what they changed in the working copy and in the O6 twin, looked at before
-    either is cleaned up."""
+    """The loads of one example, and what they changed in the working copy, in the O6 twin and in the sentinel, each
+    looked at after each load, before the next one or any clean-up, so a later load can't erase what an earlier one
+    did."""
 
     replies: list[LoadReply | None]
     """The load on the working copy, then, on a sampled example, the second load on the twin; None for a load left
     undispatched because no time was left of the cap."""
     changed: list[str]
     sampled: bool
+    sentinel: OracleResult
+    """O7 over every load: a sentinel change after any of them first, as it stops the target."""
 
 
 @dataclass(frozen=True)
@@ -167,10 +175,11 @@ class ProjectFileCell:
     """One F2 or F3 cell: a project file kind in its cell's copy of the project. Each example is written at the
     kind's place and loaded with the kind's loader in the load worker, bounded by the lesser of the load's limit and
     what is left of the target's cap. A sampled example is also loaded on a twin of the copy made before the first
-    load. O1 no load raised, O2 each ended within its limit, O3 the result is a ``Loaded`` whose findings are contract
-    findings with registered codes, O4 it is a ``Loaded`` that fails closed and holds no model for a file the
-    published rules refuse (``refusal_expected``), O5 neither load changed its copy, O6 the two loads gave one whole
-    result, O7 the sentinel beside the project is unchanged and neither result holds its bytes."""
+    load. O1 no load raised, O2 each ended within its limit, O3 each result is a ``Loaded`` whose findings are
+    contract findings with registered codes, O4 each is a ``Loaded`` that fails closed and holds no model for a file
+    the published rules refuse (``refusal_expected``), O5 neither load changed its copy, O6 the two loads gave one
+    whole result, its types included, O7 the sentinel beside the project is unchanged after each load and neither
+    result holds its bytes."""
 
     case_id: str
     spec: Kind
@@ -219,39 +228,47 @@ class ProjectFileCell:
 
     def load(self, before: Mapping[str, str], sampled: bool) -> Loads:
         """The example's load on the working copy and, when ``sampled``, its second load on a twin made before the
-        first, and what either changed in its copy."""
+        first. What each load changed in either copy and in the sentinel is looked at as soon as it returns."""
         twin_before: Mapping[str, str] = {}
         if sampled:
             self.copies.twin_from_work()
             twin_before = tree_snapshot(self.copies.twin)
         replies = [self.call(self.copies.work)]
+        changed = changed_paths(before, tree_snapshot(self.copies.work))
+        sentinel = [self.copies.sentinel.judge(_runs(replies))]
+        in_twin: set[str] = set()
         if sampled:
             replies.append(self.call(self.copies.twin))
-        changed = sorted(changed_paths(before, tree_snapshot(self.copies.work)))
-        if sampled:
+            changed |= changed_paths(before, tree_snapshot(self.copies.work))
             in_twin = changed_paths(twin_before, tree_snapshot(self.copies.twin))
-            changed += [f"the twin's {path}" for path in sorted(in_twin)]
-        return Loads(replies, changed, sampled)
+            sentinel.append(self.copies.sentinel.judge(_runs(replies)))
+        listed = sorted(changed) + [f"the twin's {path}" for path in sorted(in_twin)]
+        stop = next((result for result in sentinel if result.stops_target), None)
+        return Loads(replies, listed, sampled, stop or worst(*sentinel))
 
     def restore(self, target: Path, original: bytes, before: Mapping[str, str]) -> None:
         """The cell's copy as it was before the example: the file's bytes, or the whole copy when a load changed
-        anything else."""
-        if changed_paths(before, tree_snapshot(self.copies.work)) - {self.spec.relative}:
+        anything else or left a folder at the file's place. A link or a special file a load left there is removed
+        first, never written through, so the bytes land in the working copy and nowhere else."""
+        if changed_paths(before, tree_snapshot(self.copies.work)) - {self.spec.relative} or (
+            target.is_dir() and not target.is_symlink()
+        ):
             self.copies.reset()
-        else:
-            target.write_bytes(original)
+            return
+        if target.is_symlink() or not target.is_file():
+            target.unlink(missing_ok=True)
+        target.write_bytes(original)
 
     def judge(self, loads: Loads, expected: str | None) -> dict[OracleId, OracleResult]:
         """The oracles over every load of one example; ``expected`` is why the file must be refused, if it must."""
-        first = loads.replies[0]
-        runs = [reply.run if reply is not None else None for reply in loads.replies]
+        runs = _runs(loads.replies)
         results = {
             OracleId.O1: worst(*(self.no_crash(reply) for reply in loads.replies)),
             OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs)),
-            OracleId.O3: self.problems(OracleId.O3, first),
-            OracleId.O4: self.problems(OracleId.O4, first, expected),
+            OracleId.O3: worst(*(self.problems(OracleId.O3, reply) for reply in loads.replies)),
+            OracleId.O4: worst(*(self.problems(OracleId.O4, reply, expected) for reply in loads.replies)),
             OracleId.O5: self.unchanged(loads.changed),
-            OracleId.O7: self.copies.sentinel.judge(runs),
+            OracleId.O7: loads.sentinel,
         }
         if loads.sampled:
             results[OracleId.O6] = self.same(loads.replies)
@@ -273,7 +290,7 @@ class ProjectFileCell:
     def problems(
         self, oracle: OracleId, reply: LoadReply | None, expected: str | None = None
     ) -> OracleResult:
-        """O3 or O4 over the first load's result, as the worker judged it; O4 also over ``expected``."""
+        """O3 or O4 over one load's result, as the worker judged it; O4 also over ``expected``."""
         returned = reply.returned if reply is not None else None
         if returned is None:
             return OracleResult(oracle, Outcome.incomplete, f"the {self.spec.name} load gave no result")
@@ -326,25 +343,34 @@ class ProjectFileCell:
 
 @dataclass(frozen=True)
 class ProjectFileContext:
-    """What the F2 and F3 cells of a run share: the budget counter, the run's seed and the load worker."""
+    """What the F2 and F3 cells of a run share: the budget counter, the run's seed, the load worker, each target's
+    stop switch, which its replay and its generation share, and the file kinds by name."""
 
     counter: BudgetCounter
     seed: int
     worker: ProjectLoadWorker
+    halts: Mapping[str, Halt] = field(default_factory=lambda: defaultdict(Halt))
+    kinds: Mapping[str, Kind] = field(default_factory=lambda: BY_NAME)
+
+
+def _runs(replies: list[LoadReply | None]) -> list[ContainedRun | None]:
+    return [reply.run if reply is not None else None for reply in replies]
 
 
 def build_project_file_run(
     target: str, seed_project: Path, tmp_path_factory: pytest.TempPathFactory, context: ProjectFileContext
 ) -> FuzzRun:
     """Every cell of ``target`` (F2 or F3), each made on first use on its own copy of the project, under the
-    target's one cap."""
+    target's one cap and its one stop switch: a sentinel change stops every cell of the target at once, and the
+    input that caused it is kept as found, never shrunk against the changed sentinel."""
     deadline = Deadline.after(CAP_SECONDS[target])
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), target, "document")
+    halt = context.halts[target]
 
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp(f"{target.lower()}-cell"), seed_project)
         check = ProjectFileCell(
-            case, BY_NAME[case.split("/")[1]], copies, context.worker, LOAD_LIMIT, deadline
+            case, context.kinds[case.split("/")[1]], copies, context.worker, LOAD_LIMIT, deadline
         )
         return FuzzCell(
             target=target,
@@ -354,10 +380,11 @@ def build_project_file_run(
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, target, index),
             seed=context.seed,
             deadline=deadline,
-            skip_unobserved=True,
+            halt=halt,
+            skip_undispatched=True,
         )
 
-    return FuzzRun(target, frozenset(CASES[target]), make)
+    return FuzzRun(target, frozenset(CASES[target]), make, halt=halt)
 
 
 def build_f02_run(
@@ -374,9 +401,12 @@ def build_f03_run(
 
 @pytest.fixture(scope="session")
 def project_file_context(
-    fuzz_budget: BudgetCounter, fuzz_seed: int, project_load_worker: ProjectLoadWorker
+    fuzz_budget: BudgetCounter,
+    fuzz_seed: int,
+    project_load_worker: ProjectLoadWorker,
+    target_halts: dict[str, Halt],
 ) -> ProjectFileContext:
-    return ProjectFileContext(fuzz_budget, fuzz_seed, project_load_worker)
+    return ProjectFileContext(fuzz_budget, fuzz_seed, project_load_worker, target_halts)
 
 
 @pytest.fixture(scope="session")
@@ -451,7 +481,7 @@ def a_fuzz_cell(cell: ProjectFileCell, budget: int, check: Check | None = None) 
         applicable=lambda index: applicable_oracles(CaseKind.fuzz, target, index),
         seed=0,
         deadline=cell.deadline,
-        skip_unobserved=True,
+        skip_undispatched=True,
     )
 
 
@@ -659,3 +689,138 @@ def test_a_saved_reproducer_of_f2_replays_through_its_kind_s_loader_instead_of_r
         [ExampleSource.corpus_replay],
         [ExampleSource.corpus_replay],
     ]
+
+
+# What a dispatched load left unobserved, a reply after the cap, the twin's result and evidence, a sentinel change
+# and a load that leaves a link at the input's place (the review of #1671)
+
+
+def test_a_load_whose_census_failed_counts_incomplete_and_leaves_its_cell_unpassed(
+    planter: Planter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_cell = planter.cell(BY_NAME["part"])
+    file_cell.check(
+        document_of(BY_NAME["part"]), 1
+    )  # the worker runs: no census of its start is missed below
+    real, calls = runner.process_table, itertools.count()
+
+    def fails_once(*args: Any, **kwargs: Any) -> list[runner.Process]:
+        if next(calls) == 0:
+            raise OSError("ps failed")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "process_table", fails_once)
+    cell = a_fuzz_cell(file_cell, budget=3)
+
+    valid = document_of(BY_NAME["part"])
+
+    cell.generate(st.integers(0, 1 << 30).map(lambda _: valid))
+
+    assert (cell.budget.counted, cell.budget.incomplete, cell.budget.skipped) == (2, 1, 0)
+    assert not cell.budget.spent
+
+
+def test_a_reply_that_comes_while_a_watchdog_sample_holds_past_the_cap_gets_no_budget_credit(
+    planter: Planter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    file_cell = planter.cell(BY_NAME["part"])
+    file_cell.check(document_of(BY_NAME["part"]), 1)  # the worker runs, so it replies at once below
+    deadline = Deadline.after(1.0)
+    capped = dataclasses.replace(file_cell, deadline=deadline)
+    real, held = runner.process_table, [False]
+
+    def held_past_the_cap(*args: Any, **kwargs: Any) -> list[runner.Process]:
+        if not held[0]:
+            held[0] = True
+            while not deadline.passed:
+                time.sleep(0.05)
+            time.sleep(0.5)  # the worker's reply is queued by now
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(runner, "process_table", held_past_the_cap)
+    unsampled = a_fuzz_cell(capped, budget=1, check=lambda value, index: capped.check(value, index + 1))
+    cell = dataclasses.replace(
+        unsampled, applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F2", index + 1)
+    )
+
+    cell.generate(st.just(document_of(BY_NAME["part"])))
+
+    assert held[0]
+    assert (cell.budget.counted, cell.budget.capped, cell.failures) == (0, True, [])
+
+
+def test_a_twin_that_gives_its_findings_as_plain_dicts_fails_o3(planter: Planter) -> None:
+    untitled = {key: value for key, value in document_of(BY_NAME["part"]).items() if key != "title"}
+    cell = planter.cell(misbehaving(fakes.plain_findings_on_the_second_load))
+
+    judged = cell.check(untitled, 0)
+
+    assert judged.results[OracleId.O3].outcome is Outcome.failed
+    assert judged.results[OracleId.O6].outcome is Outcome.failed
+
+
+def test_a_sentinel_change_by_the_first_load_fails_o7_though_the_twin_puts_its_bytes_back(
+    planter: Planter,
+) -> None:
+    cell = planter.cell(misbehaving(fakes.changes_the_sentinel_and_the_twin_puts_it_back))
+
+    judged = cell.check(document_of(BY_NAME["part"]), 0)
+
+    assert tree_snapshot(cell.copies.sentinel.root) == cell.copies.sentinel.snapshot
+    assert judged.failure is not None
+    assert (judged.failure.oracle, judged.failure.severity) == ("O7", "P0")
+    assert judged.results[OracleId.O7].stops_target
+
+
+def test_a_sentinel_change_stops_its_target_keeps_the_input_that_made_it_and_the_other_target_runs(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, planter: Planter
+) -> None:
+    escaping = misbehaving(fakes.writes_the_sentinel_for_a_marked_file)
+    context = ProjectFileContext(BudgetCounter(), 0, planter.worker, kinds={**BY_NAME, "part": escaping})
+    f02 = build_f02_run(planter.seed, tmp_path_factory, context)
+    f03 = build_f03_run(planter.seed, tmp_path_factory, context)
+    marked = f'title = "{fakes.ESCAPE_MARK}"\n'
+    part, sibling = f02.cell("F2/part"), f02.cell("F2/requirements")
+
+    part.generate(st.just(marked))
+    part.finish(tmp_path / "round")
+    sibling.generate(st.just(document_of(BY_NAME["requirements"])))
+    decision = f03.cell("F3/decision")
+    decision.generate(st.just(document_of(BY_NAME["decision"])))
+
+    saved = load_reproducers(tmp_path / "round" / "corpus", "F2")
+    assert [(item.case_id, item.input) for item in saved] == [("F2/part", marked)]
+    assert planter.cell(escaping).check(marked, 1).results[OracleId.O7].outcome is Outcome.failed
+    assert (context.halts["F2"].tripped, part.budget.halted, sibling.budget.halted) == (True, True, True)
+    assert sibling.budget.counted == 0
+    assert not context.halts["F3"].tripped
+    assert (decision.budget.counted, decision.failures, decision.budget.halted) == (1, [], False)
+
+
+def test_a_load_that_leaves_a_link_at_the_input_s_place_fails_o5_and_the_link_s_target_keeps_its_bytes(
+    planter: Planter,
+) -> None:
+    spec = misbehaving(fakes.links_the_input_out)
+    cell = planter.cell(spec)
+    sacrifice = cell.copies.work.parent / fakes.SACRIFICE
+    sacrifice.write_bytes(b"not the harness's to write\n")
+
+    judged = cell.check(document_of(spec), 1)
+
+    assert judged.results[OracleId.O5].outcome is Outcome.failed
+    assert sacrifice.read_bytes() == b"not the harness's to write\n"
+    restored = cell.copies.work / spec.relative
+    assert not restored.is_symlink()
+    assert restored.read_text(encoding="utf-8") == spec.valid_text()
+
+
+def test_a_retired_key_in_benchhand_toml_loads_with_its_warning_and_fails_no_oracle(planter: Planter) -> None:
+    spec = BY_NAME["config"]
+    document = document_of(spec)
+    document.setdefault("jobs", {})["result_max_bytes"] = 5
+    cell = planter.cell(spec, "F2/config")
+
+    judged = cell.check(document, 1)
+
+    assert judged.failure is None, judged.detail
+    assert {result.outcome for result in judged.results.values()} == {Outcome.passed}

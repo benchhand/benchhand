@@ -27,6 +27,7 @@ from release_eval.oracles import (
     applicable_oracles,
     bounded,
     case_status,
+    changed_paths,
     contract,
     declared_limit,
     deterministic,
@@ -273,6 +274,17 @@ def test_o5_fails_a_refusal_that_made_a_file_unreadable(project: Path) -> None:
         refusal_leaves_no_trace(an_envelope(status="refused"), TreeChange(before, after)).outcome
         is Outcome.failed
     )
+
+
+def test_a_fifo_a_call_left_is_recorded_as_special_without_reading_it(project: Path) -> None:
+    """Reading a FIFO waits for a writer: a snapshot that read one would stall the harness after the call."""
+    before = tree_snapshot(project)
+    os.mkfifo(project / "design" / "left.fifo")
+
+    after = tree_snapshot(project)
+
+    assert after["design/left.fifo"] == "special"
+    assert changed_paths(before, after) == {"design/left.fifo"}
 
 
 def test_o5_passes_any_change_by_a_call_that_did_what_was_asked(project: Path) -> None:

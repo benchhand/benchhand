@@ -11,6 +11,7 @@ finding contract and the code registry."""
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import tomllib
@@ -21,7 +22,9 @@ from typing import Any
 
 import tomlkit
 from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_core.codes import CODES
+from benchhand_core.config.load import RETIRED_KEYS
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.load import (
     Loaded,
@@ -247,11 +250,12 @@ def finding_problems(loaded: Loaded[Any]) -> list[str]:
 
 
 def closure_problems(loaded: Loaded[Any]) -> list[str]:
-    """Why a load doesn't fail closed: it has a model exactly when it has no finding, and a model has its document,
-    so the file loaded or is named."""
+    """Why a load doesn't fail closed: it has a model exactly when no error finding stands, and a model has its
+    document, so the file loaded or is named. A warning, such as ``settings.retired_key``, keeps the model."""
     problems = []
-    if (loaded.model is not None) != (not loaded.findings):
-        problems.append(f"model {loaded.model is not None} with {len(loaded.findings)} findings")
+    errors = [finding for finding in loaded.findings if finding.severity == Severity.error]
+    if (loaded.model is not None) != (not errors):
+        problems.append(f"model {loaded.model is not None} with {len(errors)} error findings")
     if loaded.model is not None and loaded.document is None:
         problems.append("a model without its document")
     return problems
@@ -281,10 +285,31 @@ def refusal_expected(kind: Kind, content: bytes) -> str | None:
         RecursionError,
     ) as refusal:  # TOMLDecodeError is a ValueError, as is an overlong integer
         return f"the file isn't TOML: {type(refusal).__name__}"
-    broken = [] if kind.contract is None else list(violations(kind.contract, document))
+    broken = (
+        [] if kind.contract is None else list(violations(kind.contract, without_retired_keys(kind, document)))
+    )
     if broken:
         return f"the document breaks its contract: {broken[0]}"
     return None
+
+
+def without_retired_keys(kind: Kind, document: dict[str, Any]) -> dict[str, Any]:
+    """``document`` as the contract judges it: for ``benchhand.toml``, each key the settings loader retired left out,
+    with a table that holds nothing after that, as the loader leaves them out before its contract check and only
+    warns of them (``RETIRED_KEYS``). Any other kind's document as it is."""
+    if kind.contract != SETTINGS_CONTRACT:
+        return document
+    kept = copy.deepcopy(document)
+    for parts in RETIRED_KEYS:
+        holder: Any = kept
+        for step in parts[:-1]:
+            holder = holder.get(step) if isinstance(holder, dict) else None
+        if isinstance(holder, dict):
+            holder.pop(parts[-1], None)
+    for name in {str(parts[0]) for parts in RETIRED_KEYS if len(parts) == 2}:
+        if kept.get(name) == {}:
+            del kept[name]
+    return kept
 
 
 def check_loaded(loaded: Loaded[Any]) -> None:

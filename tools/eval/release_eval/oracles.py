@@ -293,7 +293,8 @@ def fail_closed(
 
 def tree_snapshot(root: Path) -> dict[str, str]:
     """Each file, link and folder under ``root`` by its POSIX relative path: a file's SHA-256 (``unreadable`` when
-    it can't be read), a link's target, or ``folder``. Links are recorded, never followed."""
+    it can't be read), a link's target, ``folder``, or ``special`` for anything else, such as a FIFO, whose bytes are
+    never read, so a load that leaves one behind can't stall the harness. Links are recorded, never followed."""
     snapshot: dict[str, str] = {}
     for folder, folders, names in os.walk(root):
         for name in [*folders, *names]:
@@ -303,8 +304,10 @@ def tree_snapshot(root: Path) -> dict[str, str]:
                 snapshot[key] = f"link:{os.readlink(path)}"
             elif path.is_dir():
                 snapshot[key] = "folder"
-            else:
+            elif path.is_file() or not path.exists():
                 snapshot[key] = _file_digest(path)
+            else:
+                snapshot[key] = "special"
     return snapshot
 
 

@@ -410,7 +410,11 @@ class ContainedChild:
         while True:
             # One sample before the first ``done``, so a call that ends at once still had its memory observed.
             breach = watch.breach(time.monotonic(), end)
-            if breach is not None or done():
+            if breach is not None:
+                break
+            if done():
+                # A census or scratch scan can run past ``end``: what ``done`` takes after it came too late.
+                breach = Breach.deadline if time.monotonic() >= end else None
                 break
             time.sleep(SAMPLE_SECONDS)
         elapsed, ended_at, monitored = time.monotonic() - start, time.time(), watch.monitored
@@ -470,7 +474,8 @@ class ContainedChild:
         """Write ``line`` to a session child and wait for the first stdout line ``accept`` takes, skipping the
         others, all within ``deadline_seconds``. The write runs on its own thread, so a child that stops reading
         still meets the deadline, and the skipped lines are read in batches with a watchdog sample between two.
-        A breach reaps the child; so does its exit, which ``returncode`` then reports."""
+        A breach reaps the child; so does its exit, which ``returncode`` then reports. A reply taken after the deadline,
+        once a watchdog sample that ran past it returned, is a deadline breach, and the run carries no reply."""
         if self.process.stdin is None:
             raise RuntimeError("Popen gave no stdin")
         replies: list[bytes] = []
@@ -493,7 +498,7 @@ class ContainedChild:
         breach = self._scratch_last(breach)
         _, dropped_out = self._stdout.take()
         stderr, dropped_err = self._stderr.take()
-        reply = replies[0] if replies else b""
+        reply = replies[0] if replies and breach is not Breach.deadline else b""
         return ContainedRun(
             breach,
             elapsed,

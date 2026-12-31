@@ -29,6 +29,7 @@ from release_eval.fuzz import (
     Judged,
     first_failure,
     named_round_dir,
+    not_dispatched,
     replay_roots,
     replay_targets,
 )
@@ -536,3 +537,31 @@ def test_a_skipping_cell_s_example_index_counts_counted_examples_so_a_skipped_dr
     assert (cell.budget.counted, cell.budget.skipped) == (25, 3)
     counted = [index for draw, index in enumerate(indices, 1) if draw not in (1, 11, 21)]
     assert counted == list(range(25))
+
+
+def test_a_cell_that_skips_undispatched_draws_counts_a_sent_call_with_missing_evidence_incomplete() -> None:
+    """Only a draw the harness never sent may be left out: a sent call whose evidence is missing, such as one whose
+    process census failed, is incomplete, and the cell stops once its kept examples reach the budget, unspent."""
+    draws = [0]
+
+    def check(value: Any, index: int) -> Judged:
+        draws[0] += 1
+        if draws[0] == 2:
+            return not_dispatched("TOML can't hold the document")
+        outcome = Outcome.incomplete if draws[0] == 1 else Outcome.passed
+        return Judged({oracle: OracleResult(oracle, outcome, "") for oracle in OracleId})
+
+    cell = FuzzCell(
+        "F2",
+        "F2/part",
+        BudgetCounter().cell("F2/part", 4),
+        check,
+        lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
+        seed=0,
+        skip_undispatched=True,
+    )
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.incomplete, cell.budget.skipped) == (3, 1, 1)
+    assert not cell.budget.spent

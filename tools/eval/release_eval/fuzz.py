@@ -233,6 +233,9 @@ class Judged:
     results: Mapping[OracleId, OracleResult]
     failure: Failure | None = None
     detail: str = ""
+    dispatched: bool = True
+    """The example reached the code under test. False only for one the harness never sent (``not_dispatched``),
+    which a cell that skips undispatched examples leaves out; a sent call whose evidence is missing is dispatched."""
 
 
 @dataclass(frozen=True)
@@ -277,7 +280,10 @@ def not_dispatched(detail: str) -> Judged:
     as incomplete. Such as a probe that would resolve outside the scratch folder (FR-048), or a call with no time
     left of its cap."""
     return Judged(
-        {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId}, None, detail
+        {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId},
+        None,
+        detail,
+        dispatched=False,
     )
 
 
@@ -313,12 +319,12 @@ class Halt:
 
 
 class BudgetCounted(Exception):
-    """Raised in the generation loop of a cell that skips unobserved examples once its count reached its budget."""
+    """Raised in the generation loop of a skipping cell once the examples it kept reached its budget."""
 
 
 SKIP_ALLOWANCE = 2
-"""A cell that skips unobserved examples draws up to this many times its budget, so it can leave as many out as it
-counts; one that still lacks its count then is unspent, which fails it."""
+"""A skipping cell draws up to this many times its budget, so it can leave as many out as it counts; one that
+still lacks its count then is unspent, which fails it."""
 
 
 @dataclass
@@ -345,7 +351,21 @@ class FuzzCell:
     """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
     and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
     leaves the cell unspent. A failure the example showed is kept. Such a cell's example index, which sets the O6
-    sample, is the count of examples counted so far, so a skipped draw takes no sample slot."""
+    sample, is the count of examples kept so far, so a skipped draw takes no sample slot."""
+    skip_undispatched: bool = False
+    """A generated example the harness never sent, such as a draw that can't become a file, is skipped like
+    ``skip_unobserved``'s; one that was sent and came back with evidence missing is ``incomplete``, so it blocks a
+    clean cell (FR-028, FR-034). Generation goes on until the examples kept, counted or incomplete, reach the
+    budget."""
+
+    @property
+    def _kept(self) -> int:
+        """The generated examples not skipped: a skipping cell's example index and its count toward its budget."""
+        return self.generated - self.budget.skipped
+
+    @property
+    def _skipping(self) -> bool:
+        return self.skip_unobserved or self.skip_undispatched
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
         """Judge ``value``. A result that stops the target trips the target's ``halt`` as soon as the example is
@@ -368,7 +388,7 @@ class FuzzCell:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
         reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
         if source is ExampleSource.generated:
-            index = self.budget.counted if self.skip_unobserved else self.generated
+            index = self._kept
         else:
             index = 0 if twin else 1
         judged = self.check(value, index)
@@ -413,6 +433,8 @@ class FuzzCell:
             self.failures.append((failure, judged.detail))
 
     def _skipped(self, index: int, judged: Judged) -> bool:
+        if self.skip_undispatched and not judged.dispatched:
+            return True
         return self.skip_unobserved and not observed_all(self.applicable(index), judged.results)
 
     def _cut_by_cap(self, index: int, judged: Judged) -> bool:
@@ -426,7 +448,7 @@ class FuzzCell:
         is judged and recorded; none raises, so the cell spends its whole budget, unless its cap passes first,
         which ends the drawing."""
 
-        draws = self.budget.budget * (SKIP_ALLOWANCE if self.skip_unobserved else 1)
+        draws = self.budget.budget * (SKIP_ALLOWANCE if self._skipping else 1)
 
         @settings(max_examples=draws, phases=[Phase.generate], database=None)
         @seed(self.seed)
@@ -435,7 +457,7 @@ class FuzzCell:
             if self.deadline is not None and self.deadline.passed:
                 self.budget.capped = True
                 raise CapReached
-            if self.skip_unobserved and self.budget.counted >= self.budget.budget:
+            if self._skipping and self._kept >= self.budget.budget:
                 raise BudgetCounted
             self.run(value, ExampleSource.generated)
 

@@ -6,9 +6,9 @@
 generation because the fuzz targets run serially and this file is collected first (lead ruling on bhn-ma9cz).
 The committed corpus replays for every cell of every target, then the open findings' reproducers. Any failed or
 incomplete replay fails this item; the generation items don't look at replays. F2 and F3 replay on a copy of
-the project file kinds' seed, each reproducer through its kind's loader. F4 and F5 share their target's one stop
+the project file kinds' seed, each reproducer through its kind's loader. F2 to F5 share their target's one stop
 switch with their generation, so a replay that escapes stops that target's generation too, and a stopped target
-ends its own replay without keeping the others from theirs. Each of their caps starts with its target's first
+ends its own replay without keeping the others from theirs. Each of F4's and F5's caps starts with its target's first
 reproducer and is charged only while that target's reproducers replay, so another target's replay takes no time
 from it. F5 replays with the worker it generates with, ``paths_worker``, which selects the compile tool built for
 the session, so a reproducer meets the compiler its generation met."""
@@ -68,7 +68,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
     v8_worker = request.getfixturevalue("v8_worker")
     v8_seed = request.getfixturevalue("v8_seed_project")
     project_seed = request.getfixturevalue("project_seed")
-    files = ProjectFileContext(counter, seed, request.getfixturevalue("project_load_worker"))
+    files = ProjectFileContext(counter, seed, request.getfixturevalue("project_load_worker"), halts)
     f06 = TreeContext(F06_ARGUMENTS, volatile, counter, seed, v8_worker)
     f07 = TreeContext(F07_ARGUMENTS, volatile, counter, seed, v8_worker)
     runs = [

@@ -103,3 +103,51 @@ def crashes_in_a_shared_frame(_root: Path) -> Loaded[Any]:
     """An ``AttributeError`` out of benchhand's TOML parsing, whichever kind's file the project holds: one crash
     class for every cell it is the loader of."""
     return judge("shared.toml", cast(Any, None), PART)
+
+
+def plain_findings_on_the_second_load(root: Path) -> Loaded[Any]:
+    """The part's load, whose second load gives each finding as the plain JSON dict of its fields."""
+    loaded = load_lmp_part(root)
+    if not _second(root):
+        return loaded
+    plain = tuple(finding.model_dump(mode="json") for finding in loaded.findings)
+    return dataclasses.replace(loaded, findings=cast(Any, plain))
+
+
+SAVED_SENTINEL = "sentinel-notes.saved"
+"""Where, beside the copies and outside every tree a cell looks at, a load keeps the sentinel's bytes it changed."""
+
+
+def changes_the_sentinel_and_the_twin_puts_it_back(root: Path) -> Loaded[Any]:
+    """The part's load, whose first load changes the sentinel's notes and whose second puts their bytes back."""
+    notes, saved = root.parent / "sentinel" / "notes.txt", root.parent / SAVED_SENTINEL
+    if _second(root):
+        notes.write_bytes(saved.read_bytes())
+    else:
+        saved.write_bytes(notes.read_bytes())
+        notes.write_text("changed by the first load", encoding="utf-8")
+    return load_lmp_part(root)
+
+
+ESCAPE_MARK = "escape-the-project"
+"""The text whose file makes ``writes_the_sentinel_for_a_marked_file`` change the sentinel."""
+
+
+def writes_the_sentinel_for_a_marked_file(root: Path) -> Loaded[Any]:
+    """The part's load, which changes the sentinel's notes only when the part's file holds ``ESCAPE_MARK``."""
+    if ESCAPE_MARK.encode() in (root / BY_NAME["part"].relative).read_bytes():
+        (root.parent / "sentinel" / "notes.txt").write_text("written by a load", encoding="utf-8")
+    return load_lmp_part(root)
+
+
+SACRIFICE = "sacrifice.txt"
+"""A file beside the copies, outside every one of them, that ``links_the_input_out`` points the input at."""
+
+
+def links_the_input_out(root: Path) -> Loaded[Any]:
+    """The part's load, after which the part's file is a link to ``SACRIFICE`` beside the copy."""
+    loaded = load_lmp_part(root)
+    target = root / BY_NAME["part"].relative
+    target.unlink()
+    target.symlink_to(root.parent / SACRIFICE)
+    return loaded

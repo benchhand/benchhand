@@ -44,10 +44,11 @@ def _loader(reference: str) -> Callable[[Path], Any]:
 
 
 def _plain(value: Any) -> Any:
-    """``value`` as JSON can hold it: a model as its JSON dump, anything else, such as a TOML date, as its type and
-    representation."""
+    """``value`` as JSON can hold it: a model as its type and its JSON dump, so a ``Finding`` never reads as the
+    plain dict of its fields, and anything else, such as a TOML date, as its type and representation."""
     if isinstance(value, BaseModel):
-        return value.model_dump(mode="json")
+        kind = type(value)
+        return {"<model>": f"{kind.__module__}.{kind.__qualname__}", "fields": value.model_dump(mode="json")}
     return f"<{type(value).__name__}> {value!r}"
 
 
