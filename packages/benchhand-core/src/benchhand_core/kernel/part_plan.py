@@ -9,7 +9,8 @@ bhn-ni4ib.1).
 ``model``, made, bought or existing, since the scene places them all, its ``KernelPartRequest``, grouped by the
 kernel that builds it: the part's ``kernel``, else ``benchhand.toml``'s ``[build] kernel``, else build123d (FR-010).
 A part imported as STEP is asked the same way, its STEP file as its model with ``modelFormat`` ``step``, so its
-kernel reads, writes back and measures it (design-v8.7 §2; bead bhn-jathi).
+kernel reads, writes back and measures it (design-v8.7 §2; bead bhn-jathi), with its ``[features]`` table, when it
+states one, as ``recordFeatures`` (bead bhn-4umo9).
 Each request carries:
 
 - **the parameters, exactly** (TOML is authoritative): each ``[parameters]`` value as the file holds it, a long
@@ -314,6 +315,7 @@ def _ask(
         "parameters": _parameters(loaded.document.get("parameters") or {}),
         **({"inputs": {name: ref.model_dump(mode="json") for name, ref in refs.items()}} if refs else {}),
         **_manufacture(part.manufacture),
+        **_record_features(part),
         **listed,
     }
     try:
@@ -325,6 +327,15 @@ def _ask(
     if too_large is not None:
         return [error(SOURCES_TOO_LARGE, part_file(pn), too_large, subject=pn)]
     return _Asked(kernel, request, refs.get(FONT_PARAMETER))
+
+
+def _record_features(part: PartFile) -> dict[str, Any]:
+    """The request's ``recordFeatures``: the ``[features]`` table of a part imported as STEP, which its kernel checks
+    against the STEP it reads back and writes as the part's features (bead bhn-4umo9). Its schema holds the table to
+    a part with ``step``; one sent with a model fails the part with ``kernel.features_invalid``, never dropped."""
+    if part.features is None:
+        return {}
+    return {"recordFeatures": part.features.model_dump(mode="json", exclude_none=True)}
 
 
 def _frame_bytes(request: KernelPartRequest) -> int:

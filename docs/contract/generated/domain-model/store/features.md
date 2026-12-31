@@ -28,6 +28,7 @@ Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| RecordFeature | composition via `patches` | FeaturePatch | 1..4096 |
 | DrawingFeature | composition via `patches` | FeaturePatch | 1..4096 |
 | DrawingFeature | composition via `anchors` | FeatureAnchor | 0..64 |
 | DrawingFeaturesResult | composition via `features` | DrawingFeature | 1..1024 |
@@ -62,7 +63,7 @@ A named feature: its kind, the hook it came from, where it is on the part's STEP
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `kind` | `FeatureSlug` | yes | What the feature is, such as bore or plane_face |
-| `source` | `FeatureSource = drawing_features` | yes |  |
+| `source` | `FeatureSource = drawing_features\|record` | yes |  |
 | `locator` | `FeatureLocator` | yes |  |
 | `relations` | `FeatureRelations` | no |  |
 
@@ -76,19 +77,6 @@ Where a feature is on the part's STEP: a witness point on each face that carries
 |---|---|---|---|
 | `patches` | `FeaturePatch[1..4096]` | yes | One witness for each face of the feature, at least one and at most 4,096 |
 | `anchors` | `FeatureAnchors` | no |  |
-
-### `FeaturePatch`
-
-In diagram 1.
-
-A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `support_type` | `FeatureSupport` | yes |  |
-| `point_mm` | `ProjectVec3` | yes |  |
-| `normal` | `ProjectVec3` | yes | A unit vector: its length is within 1e-6 of 1, which the writer checks |
-| `region` | `FeatureSlug` | no |  |
 
 ### `FeatureAnchor`
 
@@ -125,11 +113,36 @@ One feature as the hook returns it, the prototype's feature locator
 | `anchors` | `FeatureAnchors` | no |  |
 | `relations` | `FeatureRelations` | no |  |
 
+### `RecordFeature`
+
+In diagram 2.
+
+One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `RecordFeatureKind = bore\|shaft\|plane_face` | yes |  |
+| `patches` | `FeaturePatch[1..4096]` | yes |  |
+
+### `FeaturePatch`
+
+In diagram 2.
+
+A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `support_type` | `FeatureSupport` | yes |  |
+| `point_mm` | `ProjectVec3` | yes |  |
+| `normal` | `ProjectVec3` | yes | A unit vector: its length is within 1e-6 of 1, which the writer checks |
+| `region` | `FeatureSlug` | no |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
-| `FeatureSource` | `drawing_features` | The model hook a feature came from |
+| `FeatureSource` | `drawing_features`, `record` | Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP |
 | `FeatureSupport` | `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bezier`, `bspline`, `revolution`, `extrusion`, `offset`, `other` | The surface type of a face, as OCCT names it |
+| `RecordFeatureKind` | `bore`, `shaft`, `plane_face` | The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane |

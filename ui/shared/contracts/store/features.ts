@@ -2,9 +2,9 @@
 // Source: contracts/store/features.tsp
 
 /**
- * The model hook a feature came from
+ * Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP
  */
-export type FeatureSource = "drawing_features";
+export type FeatureSource = "drawing_features" | "record";
 /**
  * The surface type of a face, as OCCT names it
  */
@@ -50,6 +50,10 @@ export type ProjectVec32 = [number, number, number];
  * @maxItems 64
  */
 export type FeatureTargets = [FeatureSlug, ...FeatureSlug[]];
+/**
+ * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+ */
+export type RecordFeatureKind = "bore" | "shaft" | "plane_face";
 
 /**
  * Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm
@@ -123,6 +127,23 @@ export interface FeatureAnchor {
  */
 export interface FeatureRelations {
   [k: string]: FeatureTargets;
+}
+/**
+ * The [features] table of the part.toml of a part imported as STEP, which runs no drawing_features hook: 1 to 1,024 features by id. A part with a model has no such table. The kernel checks each patch as it checks a hook's, that its support_type is its face's surface type, and that each kind's geometry holds, else the part fails with kernel.features_invalid (bead bhn-4umo9)
+ */
+export interface RecordFeatures {
+  [k: string]: RecordFeature;
+}
+/**
+ * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+ */
+export interface RecordFeature {
+  kind: RecordFeatureKind;
+  /**
+   * @minItems 1
+   * @maxItems 4096
+   */
+  patches: [FeaturePatch, ...FeaturePatch[]];
 }
 /**
  * What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, sets an optional member to null, holds a non-unit normal or direction, a relation to an unknown feature or to itself, or a witness point on no face or on more than one face of the part's STEP, fails the part with kernel.features_invalid

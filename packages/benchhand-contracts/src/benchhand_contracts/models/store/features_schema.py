@@ -3,10 +3,19 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
-from enum import Enum
 from benchhand_contracts.base import ContractModel
+
+
+class FeatureSource(Enum):
+    """
+    Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP
+    """
+
+    drawing_features = "drawing_features"
+    record = "record"
 
 
 class FeatureSupport(Enum):
@@ -25,6 +34,16 @@ class FeatureSupport(Enum):
     extrusion = "extrusion"
     offset = "offset"
     other = "other"
+
+
+class RecordFeatureKind(Enum):
+    """
+    The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+    """
+
+    bore = "bore"
+    shaft = "shaft"
+    plane_face = "plane_face"
 
 
 class Frame(Enum):
@@ -86,6 +105,19 @@ class FeatureTargets(
     ]
 
 
+class RecordFeature(ContractModel):
+    """
+    One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: RecordFeatureKind
+    patches: Annotated[list[FeaturePatch], Field(max_length=4096, min_length=1)]
+
+
 class FeatureAnchors(
     RootModel[
         dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)], FeatureAnchor]
@@ -111,6 +143,39 @@ class FeatureRelations(
     ]
     """
     A feature's relations, such as coaxial_with or perpendicular_to, each naming 1 to 64 other features of the same part: at most 16 relations. That each named feature is another of the part's features is the writer's check
+    """
+
+
+class RecordFeatures(
+    RootModel[
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)], RecordFeature]
+    ]
+):
+    root: Annotated[
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)], RecordFeature],
+        Field(
+            examples=[
+                {
+                    "bore": {
+                        "kind": "bore",
+                        "patches": [
+                            {"support_type": "cylinder", "point_mm": [0, 20, 4], "normal": [0, -1, 0]},
+                            {
+                                "support_type": "cone",
+                                "point_mm": [0, 20.25, 0.25],
+                                "normal": [0, -0.7071067811865476, -0.7071067811865476],
+                                "region": "lead_in",
+                            },
+                        ],
+                    }
+                }
+            ],
+            max_length=1024,
+            min_length=1,
+        ),
+    ]
+    """
+    The [features] table of the part.toml of a part imported as STEP, which runs no drawing_features hook: 1 to 1,024 features by id. A part with a model has no such table. The kernel checks each patch as it checks a hook's, that its support_type is its face's surface type, and that each kind's geometry holds, else the part fails with kernel.features_invalid (bead bhn-4umo9)
     """
 
 
@@ -177,10 +242,7 @@ class Feature(ContractModel):
     """
     What the feature is, such as bore or plane_face
     """
-    source: Literal["drawing_features"]
-    """
-    The model hook a feature came from
-    """
+    source: FeatureSource
     locator: FeatureLocator
     relations: FeatureRelations | None = None
 

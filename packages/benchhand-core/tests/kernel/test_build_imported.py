@@ -300,3 +300,83 @@ def test_an_imported_part_whose_step_is_a_link_while_it_is_planned_never_publish
     assert done.failed
     assert not (done.job.folder / "step" / f"{pn}.step").exists()
     assert not (done.job.folder / "receipt.json").exists()
+
+
+FEATURES_TABLE = """
+[features.end_face]
+kind = "plane_face"
+patches = [{ support_type = "plane", point_mm = [0.0, 0.0, 0.5], normal = [0.0, 0.0, 1.0] }]
+
+[features.bore]
+kind = "bore"
+patches = [
+  { support_type = "cylinder", point_mm = [0.0, 2.0, 0.0], normal = [0.0, -1.0, 0.0] },
+  { support_type = "cone", point_mm = [0.0, 2.25, 0.25], normal = [0.0, -0.7071067811865476, -0.7071067811865476], region = "lead_in" },
+]
+"""
+"""A ``[features]`` table of an imported part (bead bhn-4umo9): an end face, and a bore with its lead-in chamfer."""
+
+
+def test_an_imported_part_s_features_table_is_sent_to_its_kernel_as_its_record_features(
+    tmp_path: Path,
+) -> None:
+    """The kernel checks the table against the STEP it reads back and writes it as the part's features, so the build
+    sends it whole, with the part's STEP; an imported part without one is sent none."""
+    project = imported_lamp(tmp_path, LAMP_PARTS)
+    first, *others = LAMP_PARTS
+    toml = project.folder / "parts" / first / "part.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + FEATURES_TABLE, encoding="utf-8")
+    version = saved(project.save("an imported part with its features"))
+
+    _done, kernel = _build(project, version.version)
+
+    sent = _sent(kernel)
+    stated = sent[first].record_features
+    assert stated is not None
+    assert stated.model_dump(mode="json", exclude_none=True) == {
+        "end_face": {
+            "kind": "plane_face",
+            "patches": [{"support_type": "plane", "point_mm": [0.0, 0.0, 0.5], "normal": [0.0, 0.0, 1.0]}],
+        },
+        "bore": {
+            "kind": "bore",
+            "patches": [
+                {"support_type": "cylinder", "point_mm": [0.0, 2.0, 0.0], "normal": [0.0, -1.0, 0.0]},
+                {
+                    "support_type": "cone",
+                    "point_mm": [0.0, 2.25, 0.25],
+                    "normal": [0.0, -0.7071067811865476, -0.7071067811865476],
+                    "region": "lead_in",
+                },
+            ],
+        },
+    }
+    assert [sent[pn].record_features for pn in others] == [None] * len(others)
+
+
+@pytest.mark.parametrize(
+    ("table", "says"),
+    [
+        (FEATURES_TABLE, "dependentRequired"),
+        ('\n[features.end]\nkind = "hole"\npatches = [{ support_type = "plane", point_mm = [0, 0, 0], normal = [0, 0, 1] }]\n',
+         "RecordFeatureKind"),
+    ],
+    ids=["beside a model", "an unchecked kind"],
+)  # fmt: skip
+def test_a_features_table_beside_a_model_or_of_a_kind_the_kernel_doesn_t_check_is_refused(
+    tmp_path: Path, table: str, says: str
+) -> None:
+    """A part with a model takes its features from its drawing_features hook, so its part.toml states no table; and
+    a kind the kernel has no geometry check for would be credited unchecked, so the schema refuses it."""
+    from benchhand_core.project.load import load_part
+
+    project = imported_lamp(tmp_path, [] if "hole" not in table else LAMP_PARTS)
+    pn = LAMP_PARTS[0]
+    toml = project.folder / "parts" / pn / "part.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + table, encoding="utf-8")
+
+    loaded = load_part(project.folder, pn)
+
+    assert loaded.model is None
+    assert [each.code for each in loaded.findings] == ["record.schema"], loaded.findings
+    assert says in loaded.findings[0].message

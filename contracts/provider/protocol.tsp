@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.32.0",
+      note: """
+        `provider/protocol.schema.json` 2.32.0 gives `KernelPartRequest` the optional `recordFeatures`, `store/features`' `RecordFeatures`: the `[features]` table of the `part.toml` of a part imported as STEP (bead `bhn-4umo9`). An imported part runs no `drawing_features` hook, so before this its features document held no feature and no press fit on it could resolve. The worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's, and also that its `support_type` is its face's surface type and that each kind's geometry holds, then writes the features with `source` `record`; a table that fails, or one sent with a `script` part, fails the part with `kernel.features_invalid`. A press fit's bore (`KernelFitFeatures`) may also hold patches of region `lead_in`, coaxial cones such as an entry chamfer that face the axis, hold no apex, lie wholly outside the bore's radius and share an edge with the bore or with such a lead-in, and a component's face of a cone of the shaft's occurrence about the bore's axis that holds no apex is read as a cylinder's is, its facing proved over the whole face (`KernelSurfaceReading`); a cone of the hole's occurrence explains nothing unless it is one of the bore's lead-ins. The wire protocol stays 1.
+        Migration note: a request that 2.31.0 accepted still validates and means what it did, as an omitted `recordFeatures` is none. A provider that predates it drops it, as a receiver drops a field its schema doesn't define (section 9), and writes no feature, so the part's fits stay unresolved with their reason, as in 2.31.0; nothing is credited.
+        """,
+    },
+    #{
       version: "2.31.0",
       note: """
         `provider/protocol.schema.json` 2.31.0 lets a press fit that states its limits explain each of its overlap components (bead `bhn-5ecrd`, the lead's D18). `KernelInterferenceInput`'s `pairs` gain the optional `fits`, at most 64 `KernelInterferenceFit` each, and the input the optional `features`, a features.json holding each named part's entry. A fit names its interface `id`, the pair's occurrence that holds the bore, `hole`, and the two features its ends meet at (`KernelFitFeatures`). The kernel resolves the bore's faces, which must be coaxial cylinders of one radius that face their axis, read as trimmed, and the shaft feature's faces, and lists each fit in the reply pair's optional `fits`, `KernelSurfaceFit`, resolved or with the reason it isn't. Each component of the reply gains the optional `surfaces`, one `KernelSurfaceReading` for each resolved fit: `located` when it touches the bore and the shaft's named feature, every face it takes from the shaft's occurrence comes from that feature, and each point of it lies out from the bore along its radius with nothing between, outside the bore's radius, with `depth_mm`, an upper bound on how far it reaches beyond the bore's radius. The core credits a located component whose depth is within half the largest shaft less the smallest hole. `KernelSweepFit` gains the optional `surfaces`, `KernelSweepSurfaces`, the same features with that `max_depth_mm`, and `KernelJointSweepInput` the optional `features`: at each sample the kernel reads a component as `interference` does, and one it locates within `max_depth_mm` is intended. Such a fit bounds no interval between samples, and a resolved one is listed in `left_out`. The wire protocol stays 1.
@@ -336,7 +343,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.31.0")
+@extension("x-version", "2.32.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

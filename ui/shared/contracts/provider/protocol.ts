@@ -104,6 +104,20 @@ export type KernelCode = string;
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
 /**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec3 = [number, number, number];
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec31 = [number, number, number];
+/**
  * One parameter a model reads: an integer, a number or a vector in project units, a string of at most 256 characters, or a boolean, passed as it is. An integer stays an integer, as part.toml's TOML types it, so a model can count with it (`range(n)`); a number with a fraction or a decimal point, such as `20.0`, stays a number
  */
 export type KernelParameter = number | KernelParameterVector | KernelParameterText | boolean;
@@ -154,13 +168,6 @@ export type KernelPartStatus = "pass" | "fail";
  * An export format
  */
 export type KernelExportFormat = "stl" | "3mf";
-/**
- * A point or direction [x, y, z], in project units
- *
- * @minItems 3
- * @maxItems 3
- */
-export type ProjectVec3 = [number, number, number];
 /**
  * A print plate's name, `<machine>-<n>`: the machine's id and the plate's number, from 1
  */
@@ -982,9 +989,10 @@ export interface KernelPartRequest {
    */
   model: string;
   /**
-   * What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
+   * What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds the features of its `recordFeatures`, none when it has none. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
    */
   modelFormat?: "script" | "step";
+  recordFeatures?: RecordFeatures;
   /**
    * From the part record's model_frame
    */
@@ -1042,6 +1050,52 @@ export interface KernelPartRequest {
     [k: string]: KernelFileRef;
   };
   sources?: KernelPartSources;
+}
+/**
+ * The [features] table of the part.toml of a part imported as STEP, whose `modelFormat` is `step` (store/features RecordFeatures; protocol 2.32.0). When `outputs.features` is given, the worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's: its witness on exactly one face, its normal that face's outward normal and its support_type that face's surface type, and each kind's geometry. It writes them with source `record`, or fails the part with kernel.features_invalid and writes no features file. A `script` part with it fails the same way, as its features are its hook's
+ */
+export interface RecordFeatures {
+  [k: string]: RecordFeature;
+}
+/**
+ * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+ */
+export interface RecordFeature {
+  /**
+   * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+   */
+  kind: "bore" | "shaft" | "plane_face";
+  /**
+   * @minItems 1
+   * @maxItems 4096
+   */
+  patches: [FeaturePatch, ...FeaturePatch[]];
+}
+/**
+ * A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
+ */
+export interface FeaturePatch {
+  /**
+   * The surface type of a face, as OCCT names it
+   */
+  support_type:
+    | "plane"
+    | "cylinder"
+    | "cone"
+    | "sphere"
+    | "torus"
+    | "bezier"
+    | "bspline"
+    | "revolution"
+    | "extrusion"
+    | "offset"
+    | "other";
+  point_mm: ProjectVec3;
+  normal: ProjectVec31;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  region?: string;
 }
 /**
  * The model's source as the saved version holds it: each file below the part's folder but its part.toml, whose values the request carries, and each below `lib/`, `model` among them, with its sha256. The provider reads each once, checks its sha256, writes a verified copy below the part's scratch folder and loads the model from its copy, so the model, its sibling files and its `lib/` helpers are only ever the saved version's bytes, whether or not the part can be cached. A file that is missing or isn't its sha256 fails the part with kernel.source_changed, and so does a `model` that isn't among the files. Omitted, the model is loaded from its path (bead bhn-zr467)
@@ -2725,7 +2779,7 @@ export interface ProjectRotation2 {
   deg: number;
 }
 /**
- * The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed
+ * The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in (protocol 2.32.0), else the fit is unresolved; each is read as it is trimmed
  */
 export interface KernelFitFeatures {
   hole: KernelInstancePath;
@@ -2747,7 +2801,7 @@ export interface KernelSurfaceFit {
   reason?: KernelText;
 }
 /**
- * How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+ * How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, a cylinder about the bore's axis, or a cone of the shaft's occurrence about that axis that holds no apex (protocol 2.32.0), that never faces the axis over the whole face; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
  */
 export interface KernelSurfaceReading {
   id: KernelLabel;

@@ -21,17 +21,29 @@ direction: right
     "relations": "FeatureRelations"
   }
 }
+"store_features__RecordFeature": {
+  class: owned
+  label: "RecordFeature  «type»"
+  shape: sql_table
+  "kind": "RecordFeatureKind = bore|shaft|plane_face" { constraint: "req" }
+  "patches": "FeaturePatch[1..4096]" { constraint: "req" }
+}
+"store_features__FeaturePatch": {
+  class: owned
+  label: "FeaturePatch  «type»"
+  shape: sql_table
+  "support_type": "FeatureSupport" { constraint: "req" }
+  "point_mm": "ProjectVec3" { constraint: "req" }
+  "normal": "ProjectVec3" { constraint: "req" }
+  "region": "FeatureSlug"
+}
 "stub__store_features__FeatureAnchor": {
   class: stub
   label: "FeatureAnchor"
   link: "./features.svg"
 }
-"stub__store_features__FeaturePatch": {
-  class: stub
-  label: "FeaturePatch"
-  link: "./features.svg"
-}
 
-"aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature"."patches" -> "stub__store_features__FeaturePatch": "patches [1..4096]" { class: composition }
+"store_features__RecordFeature"."patches" -> "store_features__FeaturePatch": "patches [1..4096]" { class: composition }
+"aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature"."patches" -> "store_features__FeaturePatch": "patches [1..4096]" { class: composition }
 "aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature"."anchors" -> "stub__store_features__FeatureAnchor": "anchors [0..64]" { class: composition }
 "aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeaturesResult"."features" -> "aggregate__store_features__DrawingFeaturesResult"."store_features__DrawingFeature": "features [1..1024]" { class: composition }

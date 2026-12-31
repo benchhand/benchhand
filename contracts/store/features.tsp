@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/features.schema.json` 0.2.0 adds `record` to `FeatureSource`, and `RecordFeatures`, the `[features]` table a `part.toml` of a part imported as STEP may state (bead `bhn-4umo9`, design note bhn-7m48k section 1). An imported part runs no `drawing_features` hook, so before this its entry held no feature and no press fit on it could resolve. Each `RecordFeature` holds a `kind`, one of `bore`, `shaft` and `plane_face`, and 1 to 4,096 `FeaturePatch`es; a table holds 1 to 1,024 features by lower_snake_case id. The kernel checks them as it checks a hook's, and more: each witness lies on exactly one face of the shape the part's STEP reads back as, with the patch's normal that face's outward normal and its `support_type` that face's surface type, and each kind's geometry holds. A `bore`'s faces are cylinders of one axis and one radius that face it, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in. A `shaft`'s faces are cylinders and cones about one axis that face away from it, which at least one cylinder gives, and planes across that axis or along it that never face it. A `plane_face`'s faces are planes of one plane. A table that fails any of these is `kernel.features_invalid`. The checks hold the table to the shape the current STEP reads back as, not to the STEP it was written against: a STEP file replaced after its table was written fails when a witness, its normal, its support type or its kind no longer validates on it, and a replacement on which all of them still hold is read with the table. The kernel writes the features with `source` `record`. Migration note: a reader that matched `source` against `drawing_features` alone now also meets `record`; a document that 0.1.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/features.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §2 Features, §3 Build tree; bead `bhn-ni4ib.29`). Its root, `FeaturesDocument`, is `features.json`: `format` `benchhand.features/1` and `parts`, at most 5,000 by part number as the kernel build names it, each a `PartFeatures` that holds at most 1,024 `Feature`s by lower_snake_case id. A part whose model has no `drawing_features` hook has an entry with no feature. A `Feature` holds its `kind`, its `source` (`drawing_features`), its `locator` and its optional `relations`. The `locator` holds 1 to 4,096 `patches`, each a face reference: a witness point on the face, the face's unit normal there, its surface type and an optional `region`, and up to 64 named `anchors`, each a point with an optional unit direction. Every point is in the coordinates of the part's STEP file, in mm. `DrawingFeaturesResult` is what the hook returns, wrapped as `{features}`: the prototype's feature locator, with its optional `frame`, which the document doesn't keep. The kernel writer checks what JSON Schema can't: each normal and direction is a unit vector within 1e-6, each relation names another feature of the same part, and each patch's witness point lies on exactly one face of the shape the part's STEP reads back as, within 1e-6 mm. It validates the hook's result, as JSON, against `DrawingFeaturesResult` first, so an optional member set to null is refused rather than dropped. A result that fails any of these is `kernel.features_invalid`, and no features file is written. `provider/protocol.schema.json` gives `KernelPartRequest.outputs` the optional `features` destination, so a request that the schema accepted before still validates. Migration note: none, because the contract is new and the destination optional.
@@ -31,7 +37,7 @@ namespace Store.Features;
 /** Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm */
 @summary("FeaturesDocument")
 @id("https://benchhand.dev/contracts/store/features.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model FeaturesDocument {
   format: "benchhand.features/1";
@@ -59,9 +65,10 @@ model Feature {
   relations?: FeatureRelations;
 }
 
-/** The model hook a feature came from */
+/** Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP */
 union FeatureSource {
   "drawing_features",
+  "record",
 }
 
 /** Where a feature is on the part's STEP: a witness point on each face that carries it, and named points such as a bore's entry. A consumer finds the feature's faces as those that hold its witness points */
@@ -127,6 +134,28 @@ model FeatureTargets is FeatureSlug[];
 @maxLength(64)
 @pattern("^[a-z][a-z0-9_]*$")
 scalar FeatureSlug extends string;
+
+/** The [features] table of the part.toml of a part imported as STEP, which runs no drawing_features hook: 1 to 1,024 features by id. A part with a model has no such table. The kernel checks each patch as it checks a hook's, that its support_type is its face's surface type, and that each kind's geometry holds, else the part fails with kernel.features_invalid (bead bhn-4umo9) */
+@minProperties(1)
+@maxProperties(1024)
+@extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+model RecordFeatures is Record<RecordFeature>;
+
+/** One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm */
+model RecordFeature {
+  kind: RecordFeatureKind;
+
+  @minItems(1)
+  @maxItems(4096)
+  patches: FeaturePatch[];
+}
+
+/** The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane */
+union RecordFeatureKind {
+  "bore",
+  "shaft",
+  "plane_face",
+}
 
 /** What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, sets an optional member to null, holds a non-unit normal or direction, a relation to an unknown feature or to itself, or a witness point on no face or on more than one face of the part's STEP, fails the part with kernel.features_invalid */
 @summary("DrawingFeaturesResult")
@@ -243,6 +272,27 @@ model DrawingFeature {
           }
         ],
       },
+    },
+  }
+);
+@@example(
+  RecordFeatures,
+  #{
+    bore: #{
+      kind: "bore",
+      patches: #[
+        #{
+          support_type: "cylinder",
+          point_mm: #[0.0, 20.0, 4.0],
+          normal: #[0.0, -1.0, 0.0],
+        },
+        #{
+          support_type: "cone",
+          point_mm: #[0.0, 20.25, 0.25],
+          normal: #[0.0, -0.7071067811865476, -0.7071067811865476],
+          region: "lead_in",
+        }
+      ],
     },
   }
 );

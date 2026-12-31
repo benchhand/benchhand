@@ -125,6 +125,9 @@ def _request(
         "manufacture": declared,
         "manufacture_step": part.outputs.manufacture_step,
         "features": part.outputs.features,
+        "record_features": (
+            part.record_features.model_dump(mode="json", exclude_none=True) if part.record_features else None
+        ),
         "parameters": _parameters(part),
         "inputs": bound,
         "font": copy,

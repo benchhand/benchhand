@@ -17,6 +17,7 @@ direction: right
     "mass_target_g": "number"
     "model": "PartFilePath"
     "step": "PartFilePath"
+    "features": "RecordFeatures"
     "density_g_cm3": "number"
     "mass": "PartDeclaredMass"
     "manufacturer": "string"
@@ -127,7 +128,13 @@ direction: right
   label: "ProjectPartDrawing\n(project/drawing)"
   link: "../drawing/projectpartdrawing.svg"
 }
+"stub__store_features__RecordFeature": {
+  class: stub
+  label: "RecordFeature\n(store/features)"
+  link: "../../store/features/drawingfeaturesresult.svg"
+}
 
+"aggregate__project_part"."project_part"."features" -> "stub__store_features__RecordFeature": "features [0..1024]" { class: association }
 "aggregate__project_part"."project_part__PartDeclaredMass"."value" -> "stub__common_quantity__quantity": "value [1]" { class: association }
 "aggregate__project_part"."project_part"."mass" -> "aggregate__project_part"."project_part__PartDeclaredMass": "mass [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."sourcing" -> "aggregate__project_part"."project_part__PartSourcing": "sourcing [0..1]" { class: composition }

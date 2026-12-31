@@ -14,6 +14,7 @@ import "../process/sheet.tsp";
 import "./drawing.tsp";
 import "./shared.tsp";
 import "../record/common.tsp";
+import "../store/features.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -22,6 +23,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.8.0",
+      note: """
+        `project/part.schema.json` 0.8.0 adds the optional `features` table to `PartFile`, `store/features`' `RecordFeatures` (bead `bhn-4umo9`, design note bhn-7m48k section 1): the named features of a part imported as STEP, which runs no `drawing_features` hook, each a `kind` (`bore`, `shaft` or `plane_face`) and a witness on each of its faces. The table needs `step`, so a part with a `model`, whose hook gives its features, has none. The kernel checks the table against the STEP it reads back, and a table that doesn't hold fails the part with `kernel.features_invalid`. Migration note: none, because the field is new.
+        """,
+    },
     #{
       version: "0.7.0",
       note: """
@@ -68,16 +75,19 @@ using TypeSpec.JsonSchema;
 )
 namespace Project.Part;
 
-/** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
+/** Provisional: one part.toml. model and step are exclusive, an mpn needs its manufacturer, and a features table needs step. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
 @extension("then", #{ required: #["process"] })
 @extension("else", #{ not: #{ required: #["process"] } })
-@extension("dependentRequired", #{ mpn: #["manufacturer"] })
+@extension(
+  "dependentRequired",
+  #{ mpn: #["manufacturer"], features: #["step"] }
+)
 model PartFile {
   @minLength(1)
   title: string;
@@ -106,6 +116,9 @@ model PartFile {
 
   /** The STEP file of an imported part, relative to the part's folder */
   step?: PartFilePath;
+
+  /** The named features of a part imported as STEP, by id, which its interfaces' ends and load cases name: it needs step, as a part with a model gets its features from its drawing_features hook. The kernel checks each against the STEP it reads back, else the part fails with kernel.features_invalid (bead bhn-4umo9) */
+  features?: Store.Features.RecordFeatures;
 
   /** The density in g/cm3; omitted, the material's */
   @minValueExclusive(0)
