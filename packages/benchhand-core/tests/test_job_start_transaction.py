@@ -274,8 +274,8 @@ def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: Spawns
 ) -> None:
     """FR-025: an open whose integrity check passes its deadline can't read the key's claim, so a keyed start
-    answers jobs.journal_busy rather than run from memory; an unkeyed one still runs from memory, and the journal
-    stays on, so once the check finishes the keyed start replays the job that holds the claim."""
+    answers jobs.journal_busy rather than run from memory; an unkeyed one does too, and the journal stays on,
+    so once the check finishes the keyed start replays the job that holds the claim."""
     first = open_service(project, services, monkeypatch).start(keyed(python("pass")))
     wait_until(lambda: spawns.alive() == 0, STARTUP_SECONDS, what="spawns.alive() == 0")
     with monkeypatch.context() as patch:
@@ -284,16 +284,19 @@ def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and
         with pytest.raises(JournalBusy):
             later.start(keyed(python("pass")))
         assert (len(spawns.workers), later.list_jobs()) == (1, [])
-        spawns.journaled = False
-        unkeyed = later.start(
-            JobStart(
-                "jobs.start", {"kind": "kernel/build"}, JobSpec("kernel/build", SLEEP), finaliser=EMPTY_RESULT
+        with pytest.raises(JournalBusy):  # so does an unkeyed start (bhn-ewpkx): no row, so nothing spawns
+            later.start(
+                JobStart(
+                    "jobs.start",
+                    {"kind": "kernel/build"},
+                    JobSpec("kernel/build", SLEEP),
+                    finaliser=EMPTY_RESULT,
+                )
             )
-        )
-        assert len(spawns.workers) == 2 and unkeyed.job_id not in rows(project)
-    spawns.journaled = True
+        assert (len(spawns.workers), later.list_jobs()) == (1, [])
     assert later.start(keyed(python("pass"))).job_id == first.job_id
-    assert len(spawns.workers) == 2
+    assert len(spawns.workers) == 1
+    assert set(rows(project)) == {first.job_id}
 
 
 def test_a_keyed_start_whose_arguments_differ_only_as_true_and_1_is_not_a_retry_of_the_unconfirmed_one(

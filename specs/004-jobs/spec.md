@@ -175,7 +175,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
 - **FR-006**: A job's log MUST stay a file under `.benchhand/logs/`, and the journal MUST hold only its path (ADR-0023 §6 and §7).
 - **FR-007**: The journal MUST NOT be needed to run a job. When the state database is missing, torn or read-only, or can't be opened, the service MUST still start, run, ask about, cancel and end jobs from memory, and MUST report that the journal is unavailable (Constitution VI, ADR-0023 §5). Three cases differ:
   - A durable failure (a folder that can't be created, a read-only or torn file, a schema mismatch) turns the journal off for the session.
-  - A transient failure (the writer busy or locked past its wait, one failed write) MUST keep the journal on and queue the write for the next call. A lock counts as contention (critique C5).
+  - A transient failure (the writer busy or locked past its wait, one failed write) MUST keep the journal on and queue the write of a job that already exists, such as its outcome, for the next call. A lock counts as contention (critique C5). A start that meets it, keyed or not, has no job yet, so nothing is queued for it: it spawns nothing, registers nothing and answers `jobs.journal_busy` with the same call as its next action, because a job whose row the journal never took would lose its record at a restart (bhn-ewpkx).
   - An admission refusal (`jobs.too_many_running`, FR-055) refuses one start and leaves the journal's state as it was.
 - **FR-008**: When a journal write fails at a job's end, the service MUST keep the job's outcome in memory and MUST report that real outcome to callers. It MUST write the outcome again on the next call (built behaviour, `test_a_failed_final_write_is_retried_with_the_same_outcome`).
 - **FR-009**: The journal MUST NOT grow without bound. Finished entries MUST be pruned by an age limit, default 30 days (registry entry `jobs.journal_retention_days`; ceiling 480) (assumption A-4).
@@ -293,7 +293,7 @@ A sweep or a solver run records each finished pair, sample or case. After an int
     an error naming the limit, and every such job is finalised with no output. A finalised result over the
     cap isn't kept, and `jobs.result` names it durably (FR-049).
   - `writer_hold_ms` bounds the start transaction of FR-050 step 1, which holds no spawn. A transaction that
-    hasn't committed within it rolls back, and a keyed start, or an unkeyed `model.build` of a version, spawns nothing and answers `jobs.journal_busy`; any other unkeyed start runs from memory (FR-007).
+    hasn't committed within it rolls back, and any start, keyed or not, spawns nothing and answers `jobs.journal_busy`.
 
   The 8 MiB result cap is a constant (ADR-0026, cut 8). `jobs.writer_wait_ms` and
   `jobs.writer_hold_ms` stay settings, because they bound waits (ADR-0024; security review S5).

@@ -21,7 +21,7 @@ is a bug and still raises.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
@@ -51,6 +51,7 @@ from benchhand_core.jobs.journal import JournalBusy, JournalError, JournalUnavai
 from benchhand_core.jobs.keys import JOBS_STATUS_TOOL, JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.kinds import JobKinds
 from benchhand_core.jobs.service import JobService, JobStart
+from benchhand_core.jobs.specs import _retry_call
 from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 from benchhand_core.record.finding import Finding, Severity
 
@@ -59,6 +60,7 @@ JOBS_CANCEL_TOOL = "jobs.cancel"
 JOBS_RESULT_TOOL = "jobs.result"
 UNKNOWN_JOB = "jobs.unknown_job"
 JOURNAL_BUSY = "jobs.journal_busy"
+_BUSY_RETRY = "the journal's writer was busy and nothing was started: make the same call again"
 
 # The errors the finding table answers `refused`; every other one it answers `error`.
 _REFUSALS = (
@@ -163,6 +165,9 @@ def start_job(service: JobService, start: JobStart) -> StartOutcome:
     """Start `start` through `service` (FR-050), or replay the job its key names (FR-021)."""
     try:
         handle, replayed = service.start_or_replay(start)
+    except JournalBusy as busy:
+        # Nothing was written or spawned, so the same validated call can be made again (bhn-ewpkx).
+        return replace(_refused(busy, start.tool), next_actions=(_action(_retry_call(start), _BUSY_RETRY),))
     except _ANSWERED as error:
         return _refused(error, start.tool)
     return Replayed(handle) if replayed else Started(handle)
