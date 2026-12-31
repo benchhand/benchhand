@@ -113,6 +113,7 @@ def _rib_step(i: Inputs, ribs: measured.Ribs | None) -> tuple[Step | None, dict[
         "rays": ribs.rays,
         "sampled_min_mm": ribs.min_mm,
         "limit_mm": limit.quantity.value if limit is not None else None,
+        "limit_basis": limit.basis.value if limit is not None else None,
     }
     if ribs.unresolved:
         report["unresolved"] = list(ribs.unresolved)

@@ -137,7 +137,9 @@ def _skins(found: Any) -> tuple[Skin, ...] | None:
 def _ribs(found: Any, shortest: float | None) -> tuple[Ribs, float | None] | None:
     """A wall entry's rib rays and the shortest of its other rays, or None when it holds none that read: then no ray
     is set apart. A rib minimum, or an other minimum, that the entry gives but can't read as a figure no shorter than
-    its sampled minimum reads as none at all, so no ray is set apart on a figure the kernel's own minimum contradicts."""
+    its sampled minimum reads as none at all, so no ray is set apart on a figure the kernel's own minimum contradicts.
+    So does a partition that contradicts itself: a rib minimum with no rib ray, rib rays without one, or rib rays with
+    no resolved rib set. Then the part's sampled minimum stands for all its rays."""
     if not isinstance(found, Mapping):
         return None
     features, rays = found.get("features"), found.get("rays")
@@ -159,6 +161,8 @@ def _ribs(found: Any, shortest: float | None) -> tuple[Ribs, float | None] | Non
         figures.append(figure)
     if shortest is not None and all(each is None or each > shortest for each in figures):
         return None  # the kernel's shortest ray is in neither part, so the parts don't read
+    if (figures[0] is None) != (rays == 0) or (rays > 0 and not features):
+        return None  # a rib minimum with no rib ray, rib rays with none, or rib rays with no rib set to hold them
     names = tuple(each.get("feature") for each in unresolved if isinstance(each, Mapping))
     if not all(isinstance(each, str) for each in names):
         return None

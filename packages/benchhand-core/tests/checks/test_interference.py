@@ -512,3 +512,38 @@ def test_the_kernel_is_asked_to_read_a_press_fit_only_one_way_round() -> None:
         ]
     }
     assert surface_fits(instances("LMP-0008"), {"IF-002": both}, [("base", "pin")]) == {}
+
+
+RIBBED_FIT = [
+    {"id": "IF-001", "resolved": True, "ribbed": {"ribs": 2, "tip_diameter_mm": 10.0, "seat_diameter_mm": 11.0}}
+]
+"""IF-001 resolved as a ``ribbed_bore`` of 2 ribs (bead bhn-gaqnh)."""
+
+
+def on_ribs(*ribs: int) -> list[dict[str, Any]]:
+    """A component's reading located on IF-001 within its depth, on ``ribs``."""
+    return [{"id": "IF-001", "located": True, "depth_mm": 0.3, **({"ribs": list(ribs)} if ribs else {})}]
+
+
+def test_a_ribbed_fit_credits_each_component_on_ribs_within_its_count() -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply([on_ribs(0), on_ribs(1)], RIBBED_FIT))
+    assert result.status is CheckResultStatus.pass_
+    (row,) = result.report["press_fits"]
+    assert row["ribbed"]["ribs_credited"] == 2
+
+
+@pytest.mark.parametrize(
+    ("first", "fits"),
+    [(on_ribs(), RIBBED_FIT), (on_ribs(2), RIBBED_FIT), (on_ribs(0), RESOLVED)],
+    ids=["ribbed fit, no rib", "rib past the count", "ribs on a bore"],
+)
+def test_a_reading_whose_ribs_contradict_its_fit_explains_nothing(
+    first: list[dict[str, Any]], fits: list[dict[str, Any]]
+) -> None:
+    """F3 review on PR #1718: a ribbed fit's component that names no rib, or a rib past the fit's count, and a plain
+    bore's component that names ribs, explain nothing, though each is located within the depth. The other component,
+    read as its fit's kind says, is still credited."""
+    second = on_ribs(1) if fits is RIBBED_FIT else LOCATED[1]
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply([first, second], fits))
+    assert result.status is CheckResultStatus.fail
+    assert [each["verdict"] for each in result.report["components"]] == ["unintended", "intended"]

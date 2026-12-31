@@ -21,9 +21,9 @@ environment without a kernel. A measurement is a value with its unit in its name
   shape's sample is indeterminate. A sample is a lower-bound witness, never a bound: a region between samples can be
   thinner than every sample. ``Wall.status`` says whether the sample can be read at all. A ``RayKind`` the caller
   gives sorts each ray that hit into ``Wall.apart``, as :mod:`benchhand_kernel.skins` sets a skin's own rays apart.
-  A ``RibOf`` the caller gives names the rib set a face belongs to, and a ray that starts on a face of one and leaves
-  the material through a face of the same one is a rib ray, counted in ``Wall.ribs`` apart from every other
-  (bead bhn-gaqnh).
+  A ``RibOf`` the caller gives names the rib a face belongs to, and a ray that starts on a face of one rib and leaves
+  the material through a face of the same rib is a rib ray, counted in ``Wall.ribs`` apart from every other (bead
+  bhn-gaqnh). A ray between two ribs of one rib set, such as one across a web at their common root, is no rib ray.
 - **Strict Boolean check.** OCCT's ``BOPAlgo_ArgumentAnalyzer`` with every mode on, run on the shape as one Boolean
   argument. It reports what it finds and gates nothing."""
 
@@ -86,8 +86,9 @@ RAY_ACROSS = "across"
 RAY_UP = "up"
 """A ray outside every region, that runs at least as much up or down as across."""
 
-RibOf = Callable[[Any], str | None]
-"""The rib set a face of the sampled shape belongs to, by its feature id, or None for a face of none."""
+RibOf = Callable[[Any], tuple[str, int] | None]
+"""The rib a face of the sampled shape belongs to, by its rib set's feature id and the rib's index in it, or None for a
+face of none."""
 RayKind = Callable[[Any, Any, Vector, Vector], str]
 """What a ray that hit is, from the face it starts on, the face it leaves the material through, and its two ends:
 one of ``RAY_SKIN``, ``RAY_INSIDE``, ``RAY_ACROSS`` and ``RAY_UP``."""
@@ -105,7 +106,7 @@ class Apart:
 
 @dataclass(frozen=True)
 class RibRays:
-    """A wall sample's rays a :data:`RibOf` set apart: how many run between two faces of one rib set, the shortest of
+    """A wall sample's rays a :data:`RibOf` set apart: how many run between two faces of one rib, the shortest of
     them and the shortest of every other ray that hit, each None when no such ray hit."""
 
     rays: int
@@ -741,7 +742,7 @@ class _Tally:
     unribbed: float | None = None
 
     def rib(self, face: Any, out: Any, length: float) -> None:
-        """Count one ray that hit as a rib ray when it starts and ends on faces of one rib set, else as another."""
+        """Count one ray that hit as a rib ray when it starts and ends on faces of one rib, else as another."""
         if self.rib_of is None:
             return
         held = self.rib_of(face)

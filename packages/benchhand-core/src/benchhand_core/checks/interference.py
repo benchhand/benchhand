@@ -202,11 +202,20 @@ class _Measured:
         return self.problem or NOT_READ
 
     def explains(self, index: int, fit: _Fit) -> bool:
-        """Whether the kernel located component ``index`` on ``fit``'s surfaces within its depth."""
+        """Whether the kernel located component ``index`` on ``fit``'s surfaces within its depth. A ``ribbed_bore``
+        fit's component must name at least one rib, each within the rib count the kernel gives for it, and a bore's
+        must name none: a reading whose ribs contradict its fit explains nothing."""
         if fit.depth_mm is None or fit.interface not in self.resolved or index >= len(self.readings):
             return False
         located, depth = self.readings[index].get(fit.interface, (False, None))
-        return located and depth is not None and depth <= fit.depth_mm
+        if not located or depth is None or depth > fit.depth_mm:
+            return False
+        ribs = self.ribs[index].get(fit.interface, ()) if index < len(self.ribs) else ()
+        ribbed = self.ribbed.get(fit.interface)
+        if ribbed is None:
+            return not ribs
+        count = ribbed.get("ribs")
+        return bool(ribs) and isinstance(count, int) and all(0 <= rib < count for rib in ribs)
 
 
 def unordered_sides(fit: ProjectFit | None) -> tuple[str, ...]:

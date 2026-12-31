@@ -949,6 +949,7 @@ def test_a_declared_rib_over_three_quarters_of_the_nozzle_is_held_to_the_rib_lim
         "rays": 40,
         "sampled_min_mm": 0.33,
         "limit_mm": pytest.approx(0.3),
+        "limit_basis": "generic",
     }
     measured_value, limit = typed(found)
     assert (measured_value["value"], limit["value"]) == (2.4, 0.8)
@@ -965,6 +966,7 @@ def test_a_calibrated_min_rib_mm_replaces_the_rib_default_with_basis_calibrated(
     found = judged(tmp_path, ribbed(0.33, 0.33, 2.4), calibrated)
     assert statuses(found) == ("fail", "calibrated", None)
     assert found.report is not None and found.report["ribs"]["limit_mm"] == 0.35
+    assert found.report["ribs"]["limit_basis"] == "calibrated"
 
 
 def test_an_undeclared_thin_wall_beside_declared_ribs_keeps_the_wall_limit(tmp_path: Path) -> None:
@@ -991,14 +993,19 @@ def test_without_rib_rays_every_ray_is_judged_as_a_wall(tmp_path: Path) -> None:
         {"features": ["bearing_seat"], "rays": True, "min_mm": 0.33, "unribbed_min_mm": 2.4},
         {"features": "bearing_seat", "rays": 40, "min_mm": 0.33, "unribbed_min_mm": 2.4},
         {"features": ["bearing_seat"], "rays": 40, "min_mm": "0.3", "unribbed_min_mm": 2.4},
+        {"features": ["bearing_seat"], "rays": 0, "min_mm": 0.33, "unribbed_min_mm": 2.4},
+        {"features": [], "rays": 40, "min_mm": 0.33, "unribbed_min_mm": 2.4},
+        {"features": ["bearing_seat"], "rays": 40, "unribbed_min_mm": 0.33},
     ],
     ids=["rib under the sampled minimum", "neither is the sampled minimum", "bool rays", "features not a list",
-         "text figure"],
+         "text figure", "rib minimum with no rib ray", "rib rays with no rib set", "rib rays with no minimum"],
 )  # fmt: skip
 def test_rib_rays_the_sampled_minimum_contradicts_set_no_ray_apart(
     tmp_path: Path, ribs: dict[str, Any]
 ) -> None:
-    """A rib entry that doesn't read, or whose figures the kernel's own sampled minimum contradicts, is read as none:
+    """A rib entry that doesn't read, that contradicts itself (F3 review on PR #1718: a rib minimum with no rib ray,
+    rib rays with no rib set or with no minimum), or whose figures the kernel's own sampled minimum contradicts, is read
+    as none:
     the 0.33 mm sampled minimum is judged as a wall, and fails, where the same row with its rib rays well formed sets
     them apart and is unknown."""
     well_formed = judged(tmp_path / "well-formed", ribbed(0.33, 0.33, 2.4))

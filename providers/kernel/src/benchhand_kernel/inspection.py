@@ -740,18 +740,21 @@ def _turn(request: KernelWallThicknessInput) -> Any:
 
 @dataclass(frozen=True)
 class _RibSets:
-    """A part's ``ribbed_bore`` features: the B-rep indices of each rib set that resolved on its shape, by feature
-    id, and why each other didn't."""
+    """A part's ``ribbed_bore`` features: the B-rep indices of each rib of each rib set that resolved on its shape, by
+    feature id, and why each other didn't."""
 
-    faces: dict[str, frozenset[int]]
+    faces: dict[str, tuple[frozenset[int], ...]]
     unresolved: dict[str, str]
 
     def rib_of(self, shape: Any) -> measure.RibOf:
-        """The rib set a face of ``shape`` belongs to, by feature id."""
+        """The rib a face of ``shape`` belongs to, by its feature id and its index in that rib set: a ray between two
+        ribs of one set, across whatever joins them, is no rib ray."""
         index = measure.FaceIndex(shape)
-        owners = {face: name for name, held in self.faces.items() for face in held}
+        owners = {
+            face: (name, rib) for name, ribs in self.faces.items() for rib, held in enumerate(ribs) for face in held
+        }
 
-        def owner(face: Any) -> str | None:
+        def owner(face: Any) -> tuple[str, int] | None:
             found = index.of(face)
             return None if found is None else owners.get(found)
 
@@ -778,11 +781,13 @@ def _rib_sets(found: Mapping[str, Any], shape: Any) -> _RibSets | None:
     ribbed = {name: each for name, each in found.items() if each.get("kind") == fit_surface.RIBBED}
     if not ribbed:
         return None
-    faces: dict[str, frozenset[int]] = {}
+    faces: dict[str, tuple[frozenset[int], ...]] = {}
     unresolved: dict[str, str] = {}
     for name, feature in sorted(ribbed.items()):
         try:
-            faces[name] = frozenset(fit_surface.ribbed_bore_of(shape, feature).faces)
+            ribs = fit_surface.ribbed_bore_of(shape, feature).ribs
+            assert ribs is not None  # a ribbed bore has its rib set
+            faces[name] = ribs.groups
         except (fit_surface.Unresolved, measure.MeasureError) as failure:
             unresolved[name] = str(failure) or "its rib set doesn't resolve"
     return _RibSets(faces, unresolved)

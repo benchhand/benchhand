@@ -50,9 +50,12 @@ holds its depth to the fit's limits; ``joint_sweep`` holds it at each sample to 
   radius is R_tip, and it falls into the ``ribs`` groups it states: there is no rib recogniser. Its tip diameter must
   lie within the hole diameters the fit's limits give. A component is located against it when it has a face from a
   tip and one from the shaft's feature, no face from the shaft's other faces, every other face of the hole's
-  occurrence is a plane across the axis in the plane of one of the rib set's trims, and every other face of the
-  shaft's is a cylinder or a cone about the axis that faces away from it or a plane across it: the side opposite the
-  ribs is a surface of revolution, so a lug that presses a flank sideways explains nothing. Membership replaces the
+  occurrence is a plane across the axis, a *cap*, that ends it at the edge of a rib whose tip it meets: in the plane
+  of one of that rib's own trims, on its side of the axis, on the inner side of each of its flanks' planes and no
+  farther from the axis than R_seat (:func:`_caps`), so a ledge joined to a rib, or one in the plane of another rib's
+  trim, explains nothing; and every other face of the shaft's is a cylinder or a cone about the axis that faces away
+  from it or a plane across it: the side opposite the ribs is a surface of revolution, so a lug that presses a flank
+  sideways explains nothing. Membership replaces the
   facing test for the rib set's own faces, so tapered flanks, which face the axis, are allowed, and a seat, which is
   never a mating face, isn't one of them. It lies outside R_tip and along the axis within the rib set's exact extent.
   Its depth is read as a bore's, past R_tip. A ``ribbed_bore`` on the shaft's end, ribs on both ends, is
@@ -111,15 +114,28 @@ class Facing(enum.Enum):
 
 
 @dataclass(frozen=True)
+class RibSection:
+    """One rib of a ``ribbed_bore``, in the bore's frame: its *trims*, the edges that bound only one of its faces, and
+    its cross-section, the plane of each of its flanks with its outward normal and the direction across the axis toward
+    its first tip. A cap credits a rib only when it lies in the plane of one of that rib's trims and within its
+    cross-section (:func:`_caps`)."""
+
+    trims: tuple[Any, ...] = field(compare=False, repr=False)
+    flanks: tuple[tuple[Point, Point], ...]
+    toward: Point
+
+
+@dataclass(frozen=True)
 class Ribs:
     """A ``ribbed_bore``'s rib set beyond its tips, by B-rep index: the tips alone, each rib's faces (its tips, flanks
-    and lead-ins), in the order of each rib's lowest index, the seats' radius, and the rib set's exact extent along
-    the axis, in the bore's frame."""
+    and lead-ins), in the order of each rib's lowest index, the seats' radius, the rib set's exact extent along
+    the axis, in the bore's frame, and each rib's trims and cross-section, in the order of ``groups``."""
 
     tips: frozenset[int]
     groups: tuple[frozenset[int], ...]
     seat_radius: float
     span: tuple[float, float]
+    sections: tuple[RibSection, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -519,7 +535,24 @@ def _rib_set(shape: Any, named: Mapping[str, Sequence[Mapping[str, Any]]], bore:
     members = sorted({*bore.faces, *flanks, *leads})
     groups = _groups(faces, members)
     span = _axial(_framed(measure.compound([faces[index] for index in members]), bore, IDENTITY, 0.0))
-    return Ribs(frozenset(bore.faces), groups, seat_radius, span)
+    sections = tuple(_section(faces, group, frozenset(flanks), bore) for group in groups)
+    return Ribs(frozenset(bore.faces), groups, seat_radius, span, sections)
+
+
+def _section(faces: Sequence[Any], group: frozenset[int], flanks: frozenset[int], bore: Bore) -> RibSection:
+    """The trims and the cross-section of one rib, ``group``, of a ribbed bore whose faces so far are its tips."""
+    planes = []
+    for index in sorted(group & flanks):
+        found = _normal(_as_face(_framed(faces[index], bore, IDENTITY, 0.0)))
+        if found is None:
+            raise Unresolved(f"the ribbed bore's flank face {index} has no normal")
+        planes.append(found)
+    tip = _normal(_as_face(_framed(faces[min(group & frozenset(bore.faces))], bore, IDENTITY, 0.0)))
+    across = math.hypot(tip[0][0], tip[0][1]) if tip is not None else 0.0
+    if tip is None or across <= 0.0:
+        raise Unresolved("a tip of the ribbed bore has no point off its axis")
+    toward = (tip[0][0] / across, tip[0][1] / across, 0.0)
+    return RibSection(_trims([faces[index] for index in sorted(group)], bore), tuple(planes), toward)
 
 
 def ribbed_bore_of(shape: Any, feature: Mapping[str, Any]) -> Bore:
@@ -819,11 +852,10 @@ def _facing_of(face: Any) -> tuple[Facing, Point, Point] | None:
     return None if facing is None else (facing, point, normal)
 
 
-def _at_trim(bore: Bore, point: Point, normal: Point) -> bool:
-    """Whether a cap, the plane through ``point`` with ``normal``, holds one of the bore's trims within the
-    tolerance."""
+def _at_trim(trims: Sequence[Any], point: Point, normal: Point) -> bool:
+    """Whether a cap, the plane through ``point`` with ``normal``, holds one of ``trims`` within the tolerance."""
     level = _dot(point, normal)
-    for trim in bore.trims:
+    for trim in trims:
         low, high = _extent(trim, normal)
         if level - FOOTPRINT_TOLERANCE_MM <= low and high <= level + FOOTPRINT_TOLERANCE_MM:
             return True
@@ -852,7 +884,7 @@ def _explained(face: Any, bore: Bore, placement: Sequence[float], hole_side: boo
     if found is None or found[0] is Facing.TOWARD:
         return False
     facing, point, normal = found
-    return not hole_side or facing is not Facing.ALONG or _at_trim(bore, point, normal)
+    return not hole_side or facing is not Facing.ALONG or _at_trim(bore.trims, point, normal)
 
 
 def _touches(
@@ -884,35 +916,56 @@ def _touches(
     return met == {"bore", "shaft"}
 
 
-def _rib_side(face: Any, bore: Bore, placement: Sequence[float], shaft_side: bool) -> bool:
-    """Whether a face of a component of a ribbed bore's fit, other than the rib set's, bounds it as an explained one:
-    of the shaft's feature, a cylinder or a cone about the axis that faces away from it, or a plane across it, so the
-    side opposite the ribs is a surface of revolution; of the hole's occurrence, a plane across the axis in the plane
-    of one of the rib set's trims, a cap. A seat, a pocket wall or any other face explains nothing."""
+Cap = tuple[Any, Point, Point]
+"""A cap of a component of a ribbed bore's fit: a face of the hole's occurrence, in the bore's frame, that is a plane
+across the axis, with a point of it and its outward normal."""
+
+
+def _rib_side(framed: Any, shaft_side: bool) -> bool | Cap:
+    """Whether ``framed``, a face of a component of a ribbed bore's fit in the bore's frame, other than the rib set's,
+    bounds it as an explained one: of the shaft's feature, a cylinder or a cone about the axis that faces away from it,
+    or a plane across it, so the side opposite the ribs is a surface of revolution. Of the hole's occurrence, a plane
+    across the axis is a cap, given back for a credited rib to explain (:func:`_caps`). A seat, a pocket wall or any
+    other face explains nothing."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
     from OCP.GeomAbs import GeomAbs_Plane  # noqa: PLC0415
 
-    framed = _as_face(_framed(face, bore, placement, 0.0))
     found = _facing_of(framed)
     if found is None:
         return False
     facing, point, normal = found
     if BRepAdaptor_Surface(framed, True).GetType() == GeomAbs_Plane:
-        across = math.hypot(normal[0], normal[1]) < ALONG_SINE
-        return across and (shaft_side or _at_trim(bore, point, normal))
+        if math.hypot(normal[0], normal[1]) >= ALONG_SINE:
+            return False
+        return True if shaft_side else (framed, point, normal)
     return shaft_side and facing is Facing.AWAY
 
 
-def _rib_touches(
+def _caps(cap: Cap, section: RibSection, seat_radius: float) -> bool:
+    """Whether ``cap`` ends a component at the edge of one rib, ``section``: it lies in the plane of one of that rib's
+    own trims, on its side of the axis, on the inner side of each of its flanks' planes and no farther from the axis
+    than its seats, each within the tolerance. Another rib's trim in the same plane, such as one a ledge beside the
+    rib reaches, explains nothing."""
+    face, point, normal = cap
+    if not _at_trim(section.trims, point, normal) or _extent(face, section.toward)[0] <= 0.0:
+        return False
+    if any(
+        _extent(face, outward)[1] > _dot(on, outward) + FOOTPRINT_TOLERANCE_MM for on, outward in section.flanks
+    ):
+        return False
+    return _outer_reach(face) <= seat_radius + FOOTPRINT_TOLERANCE_MM
+
+
+def _rib_faces(
     component: measure.Component,
     found: measure.Overlap,
     occurrences: tuple[Any, Any],
     surfaces: Surfaces,
     placement: Sequence[float],
-) -> tuple[int, ...] | None:
-    """The ribs whose tips ``component`` has a face from, when it also has one from the shaft's feature, no face from
-    the shaft's other faces, and every face beside the rib set's bounds it as an explained one (:func:`_rib_side`);
-    else None."""
+) -> tuple[set[int], list[Cap]] | None:
+    """The ribs whose tips ``component`` has a face from and its caps, when it also has a face from the shaft's
+    feature, none from the shaft's other faces, and every other face beside the rib set's and its caps bounds it as an
+    explained one (:func:`_rib_side`); else None."""
     hole, shaft = occurrences
     ribs = surfaces.bore.ribs
     assert ribs is not None  # only a ribbed bore is read so
@@ -922,6 +975,7 @@ def _rib_touches(
     rib_set = found.images([hole_faces[index] for index in surfaces.bore.faces])
     tips = [found.images([hole_faces[index] for index in group & ribs.tips]) for group in ribs.groups]
     met: set[int] = set()
+    caps: list[Cap] = []
     shafted = False
     for face in measure.faces_of(component.solid):
         if others.Contains(face):
@@ -930,10 +984,34 @@ def _rib_touches(
             met |= {index for index, each in enumerate(tips) if each.Contains(face)}
             continue
         shaft_side = named.Contains(face)
-        if not _rib_side(face, surfaces.bore, placement, shaft_side):
+        side = _rib_side(_as_face(_framed(face, surfaces.bore, placement, 0.0)), shaft_side)
+        if side is False:
             return None
+        if side is not True:
+            caps.append(side)
         shafted = shafted or shaft_side
-    return tuple(sorted(met)) if met and shafted else None
+    return (met, caps) if met and shafted else None
+
+
+def _rib_touches(
+    component: measure.Component,
+    found: measure.Overlap,
+    occurrences: tuple[Any, Any],
+    surfaces: Surfaces,
+    placement: Sequence[float],
+) -> tuple[int, ...] | None:
+    """The ribs whose tips ``component`` has a face from, when its faces are explained (:func:`_rib_faces`) and each of
+    its caps ends it at the edge of one of those ribs (:func:`_caps`); else None."""
+    read = _rib_faces(component, found, occurrences, surfaces, placement)
+    if read is None:
+        return None
+    ribs = surfaces.bore.ribs
+    assert ribs is not None  # only a ribbed bore is read so
+    met, caps = read
+    for cap in caps:
+        if not any(_caps(cap, ribs.sections[index], ribs.seat_radius) for index in sorted(met)):
+            return None
+    return tuple(sorted(met))
 
 
 def _angles(low: Point, high: Point) -> tuple[float, float] | None:
