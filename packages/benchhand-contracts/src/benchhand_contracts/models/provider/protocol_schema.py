@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from enum import Enum, StrEnum
 from benchhand_contracts.base import ContractModel
 from ..viewer import glb_extras_schema
+from ..store import features_schema
 from ..project import drawing_schema, shared_schema
 from ..drawing import annotations_schema, sheet_schema
 from ..common import runtime_schema
@@ -376,7 +377,7 @@ class KernelIdentity(ContractModel):
 
 class ModelFormat(Enum):
     """
-    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
+    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds the features of its `recordFeatures`, none when it has none. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
     """
 
     script = "script"
@@ -1129,7 +1130,7 @@ class KernelInterferenceFit(ContractModel):
 
 class KernelFitFeatures(ContractModel):
     """
-    The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, else the fit is unresolved; each is read as it is trimmed
+    The two mating surfaces of a press fit: `hole`, the instance path of the occurrence that holds the bore, its feature `hole_feature`, and the feature `shaft_feature` of the other occurrence of the pair. The bore's faces must be coaxial cylinders of one radius, facing their axis, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in (protocol 2.32.0), else the fit is unresolved; each is read as it is trimmed
     """
 
     model_config = ConfigDict(
@@ -1172,7 +1173,7 @@ class KernelSurfaceFit(ContractModel):
 
 class KernelSurfaceReading(ContractModel):
     """
-    How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane or a cylinder about the bore's axis that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+    How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, or a cylinder or a cone about the bore's axis that holds no apex (protocol 2.32.0), that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
     """
 
     model_config = ConfigDict(
@@ -4876,7 +4877,11 @@ class KernelPartRequest(ContractModel):
     """
     model_format: Annotated[ModelFormat | None, Field(alias="modelFormat")] = None
     """
-    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
+    What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds the features of its `recordFeatures`, none when it has none. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)
+    """
+    record_features: Annotated[features_schema.RecordFeatures | None, Field(alias="recordFeatures")] = None
+    """
+    The [features] table of the part.toml of a part imported as STEP, whose `modelFormat` is `step` (store/features RecordFeatures; protocol 2.32.0). When `outputs.features` is given, the worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's: its witness on exactly one face, its normal that face's outward normal and its support_type that face's surface type, and each kind's geometry. It writes them with source `record`, or fails the part with kernel.features_invalid and writes no features file. A `script` part with it fails the same way, as its features are its hook's
     """
     model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
     """

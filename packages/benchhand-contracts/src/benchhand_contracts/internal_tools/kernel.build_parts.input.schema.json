@@ -61,6 +61,15 @@
         "kernel-build123d"
       ]
     },
+    "project.shared.ProjectVec3": {
+      "description": "A point or direction [x, y, z], in project units",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "number"
+      }
+    },
     "provider.protocol.KernelAbsPath": {
       "description": "An absolute POSIX path of at most 4,096 characters: AbsPath, bounded",
       "type": "string",
@@ -256,11 +265,15 @@
           "$ref": "#/$defs/provider.protocol.KernelAbsPath"
         },
         "modelFormat": {
-          "description": "What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)",
+          "description": "What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds the features of its `recordFeatures`, none when it has none. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0)",
           "enum": [
             "script",
             "step"
           ]
+        },
+        "recordFeatures": {
+          "description": "The [features] table of the part.toml of a part imported as STEP, whose `modelFormat` is `step` (store/features RecordFeatures; protocol 2.32.0). When `outputs.features` is given, the worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's: its witness on exactly one face, its normal that face's outward normal and its support_type that face's surface type, and each kind's geometry. It writes them with source `record`, or fails the part with kernel.features_invalid and writes no features file. A `script` part with it fails the same way, as its features are its hook's",
+          "$ref": "#/$defs/store.features.RecordFeatures"
         },
         "modelFrame": {
           "description": "From the part record's model_frame",
@@ -444,6 +457,133 @@
       "not": {
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
+    },
+    "store.features.FeaturePatch": {
+      "description": "A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "support_type",
+        "point_mm",
+        "normal"
+      ],
+      "properties": {
+        "support_type": {
+          "$ref": "#/$defs/store.features.FeatureSupport"
+        },
+        "point_mm": {
+          "$ref": "#/$defs/project.shared.ProjectVec3"
+        },
+        "normal": {
+          "description": "A unit vector: its length is within 1e-6 of 1, which the writer checks",
+          "$ref": "#/$defs/project.shared.ProjectVec3"
+        },
+        "region": {
+          "$ref": "#/$defs/store.features.FeatureSlug"
+        }
+      }
+    },
+    "store.features.FeatureSlug": {
+      "description": "A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "store.features.FeatureSupport": {
+      "description": "The surface type of a face, as OCCT names it",
+      "enum": [
+        "plane",
+        "cylinder",
+        "cone",
+        "sphere",
+        "torus",
+        "bezier",
+        "bspline",
+        "revolution",
+        "extrusion",
+        "offset",
+        "other"
+      ]
+    },
+    "store.features.RecordFeature": {
+      "description": "One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "patches"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/store.features.RecordFeatureKind"
+        },
+        "patches": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "items": {
+            "$ref": "#/$defs/store.features.FeaturePatch"
+          }
+        }
+      }
+    },
+    "store.features.RecordFeatureKind": {
+      "description": "The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane",
+      "enum": [
+        "bore",
+        "shaft",
+        "plane_face"
+      ]
+    },
+    "store.features.RecordFeatures": {
+      "description": "The [features] table of the part.toml of a part imported as STEP, which runs no drawing_features hook: 1 to 1,024 features by id. A part with a model has no such table. The kernel checks each patch as it checks a hook's, that its support_type is its face's surface type, and that each kind's geometry holds, else the part fails with kernel.features_invalid (bead bhn-4umo9)",
+      "type": "object",
+      "propertyNames": {
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/store.features.RecordFeature"
+      },
+      "minProperties": 1,
+      "maxProperties": 1024,
+      "examples": [
+        {
+          "bore": {
+            "kind": "bore",
+            "patches": [
+              {
+                "support_type": "cylinder",
+                "point_mm": [
+                  0,
+                  20,
+                  4
+                ],
+                "normal": [
+                  0,
+                  -1,
+                  0
+                ]
+              },
+              {
+                "support_type": "cone",
+                "point_mm": [
+                  0,
+                  20.25,
+                  0.25
+                ],
+                "normal": [
+                  0,
+                  -0.7071067811865476,
+                  -0.7071067811865476
+                ],
+                "region": "lead_in"
+              }
+            ]
+          }
+        }
+      ]
     }
   }
 }

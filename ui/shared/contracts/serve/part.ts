@@ -2,6 +2,20 @@
 // Source: contracts/serve/part.tsp
 
 /**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec3 = [number, number, number];
+/**
+ * A point or direction [x, y, z], in project units
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type ProjectVec31 = [number, number, number];
+/**
  * The mass: a single value, not an interval, above 0. One that isn't sends no motion case
  */
 export type Quantity = {
@@ -143,13 +157,6 @@ export type EdgeLimits = [number, number];
  */
 export type PartParameterVector = [number, ...number[]];
 /**
- * A point or direction [x, y, z], in project units
- *
- * @minItems 3
- * @maxItems 3
- */
-export type ProjectVec3 = [number, number, number];
-/**
  * Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or an operation, body for a decision, or sketches for a round), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry
  */
 export type EntityDocument = EntityFields | EntityRaw;
@@ -259,7 +266,7 @@ export interface ServePart {
   entities: EntityDocument[];
 }
 /**
- * Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
+ * Provisional: one part.toml. model and step are exclusive, an mpn needs its manufacturer, and a features table needs step. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
  */
 export interface PartFile {
   title: string;
@@ -295,6 +302,7 @@ export interface PartFile {
    * The STEP file of an imported part, relative to the part's folder
    */
   step?: string;
+  features?: RecordFeatures;
   /**
    * The density in g/cm3; omitted, the material's
    */
@@ -351,6 +359,52 @@ export interface PartFile {
    * @maxItems 64
    */
   load_case?: LoadCase[];
+}
+/**
+ * The named features of a part imported as STEP, by id, which its interfaces' ends and load cases name: it needs step, as a part with a model gets its features from its drawing_features hook. The kernel checks each against the STEP it reads back, else the part fails with kernel.features_invalid (bead bhn-4umo9)
+ */
+export interface RecordFeatures {
+  [k: string]: RecordFeature;
+}
+/**
+ * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+ */
+export interface RecordFeature {
+  /**
+   * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+   */
+  kind: "bore" | "shaft" | "plane_face";
+  /**
+   * @minItems 1
+   * @maxItems 4096
+   */
+  patches: [FeaturePatch, ...FeaturePatch[]];
+}
+/**
+ * A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
+ */
+export interface FeaturePatch {
+  /**
+   * The surface type of a face, as OCCT names it
+   */
+  support_type:
+    | "plane"
+    | "cylinder"
+    | "cone"
+    | "sphere"
+    | "torus"
+    | "bezier"
+    | "bspline"
+    | "revolution"
+    | "extrusion"
+    | "offset"
+    | "other";
+  point_mm: ProjectVec3;
+  normal: ProjectVec31;
+  /**
+   * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  region?: string;
 }
 /**
  * The part's mass as declared, weighed or reported for the settings it is made with. A motion case runs the part at it, as a known mass, in place of its solid volume times its density, and names it with its source in the verdict. The part still needs a density, its own or its material's: the kernel's inertia at it is scaled to the declared mass (design-v8.8 M6.9c)

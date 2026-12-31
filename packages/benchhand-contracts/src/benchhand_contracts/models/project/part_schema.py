@@ -10,6 +10,7 @@ from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 from ..process import fdm_schema, sheet_schema
 from . import drawing_schema
+from ..store import features_schema
 
 
 class PartSupply(Enum):
@@ -247,7 +248,7 @@ class LoadCase(ContractModel):
 
 class PartFile(ContractModel):
     """
-    Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
+    Provisional: one part.toml. model and step are exclusive, an mpn needs its manufacturer, and a features table needs step. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
     """
 
     model_config = ConfigDict(
@@ -281,6 +282,10 @@ class PartFile(ContractModel):
     step: Annotated[str | None, Field(pattern="^[^/\\\\\\u0000][^\\\\\\u0000]*$")] = None
     """
     The STEP file of an imported part, relative to the part's folder
+    """
+    features: features_schema.RecordFeatures | None = None
+    """
+    The named features of a part imported as STEP, by id, which its interfaces' ends and load cases name: it needs step, as a part with a model gets its features from its drawing_features hook. The kernel checks each against the STEP it reads back, else the part fails with kernel.features_invalid (bead bhn-4umo9)
     """
     density_g_cm3: Annotated[float | None, Field(gt=0.0)] = None
     """

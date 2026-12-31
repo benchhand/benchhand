@@ -30,7 +30,8 @@ each one against the ``fit`` interfaces that name the pair:
   *unintended* unless another fit explains it: such a fit has no one-component allowance, so a shoulder that collides
   beside its ribs fails. When the kernel gives no reading of the fit, as a provider before protocol 2.31.0 doesn't,
   nothing is credited by its surfaces and it keeps the allowance above. When the kernel says it couldn't resolve the
-  fit, what the fit explains is uncertain, so it is credited nothing, not even the allowance (D18). A reply that
+  fit, what the fit explains is uncertain, so it is credited nothing, not even the allowance (D18), and its
+  ``press_fits`` row gives the kernel's ``reason`` (bead bhn-4umo9). A reply that
   gives one id two different readings is ``unknown`` with ``interference.reply_inconsistent``: no reading is chosen.
   A fit whose ends name the pair both ways round says no hole, so it is read as one without limits. A fit whose
   limits on a side run from a lower deviation past the upper states no interval: it is read as one without limits,
@@ -61,7 +62,7 @@ import itertools
 import math
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 from benchhand_contracts import fit_region
@@ -122,6 +123,10 @@ MAX_PAIRS: Final = next(
 VOLUME_REL_TOLERANCE: Final = 1e-9
 """How far a reply's ``overlap_mm3`` may differ, relative to the larger, from the sum of its components' volumes:
 the rounding of a sum taken in another order. A total of zero matches only no volume at all."""
+NO_REASON: Final = "the kernel couldn't resolve its mating surfaces and gave no reason"
+"""A ``press_fits`` row's reason when the kernel says it couldn't resolve the fit and doesn't say why."""
+NOT_READ: Final = "the kernel gave no reading of it"
+"""A ``press_fits`` row's reason when the kernel's reply doesn't list the fit, as a provider before protocol 2.31.0."""
 
 _INTENDED: Final = "intended"
 _BOUNDARY: Final = "boundary"
@@ -167,6 +172,17 @@ class _Measured:
     readings: tuple[Mapping[str, tuple[bool, float | None]], ...] = ()
     unresolved: frozenset[str] = frozenset()
     problem: str | None = None
+    reasons: Mapping[str, str] = field(default_factory=dict)
+    """The kernel's reason for each fit it couldn't resolve, by id, where it gives one."""
+
+    def reason(self, ident: str) -> str | None:
+        """Why the press fit ``ident`` wasn't resolved, None when it was: the kernel's reason, or that the kernel
+        gave none, or gave no reading of it at all, as a provider before protocol 2.31.0 doesn't."""
+        if ident in self.resolved:
+            return None
+        if ident in self.unresolved:
+            return self.reasons.get(ident, NO_REASON)
+        return self.problem or NOT_READ
 
     def explains(self, index: int, fit: _Fit) -> bool:
         """Whether the kernel located component ``index`` on ``fit``'s surfaces within its depth."""
@@ -452,16 +468,27 @@ def _press_report(
     """Add to ``report`` the press fits read by their surfaces and the fits whose limits are unordered, and give the
     latter's sides by interface."""
     if pressed:
-        report["press_fits"] = [
-            {"interface": ident, "max_depth_mm": fit.depth_mm, "resolved": ident in measured.resolved}
-            for ident, fit in sorted(pressed.items())
-        ]
+        report["press_fits"] = [_press_row(ident, fit, measured) for ident, fit in sorted(pressed.items())]
     unordered = {each.interface: each.unordered for each in fits if each.unordered}
     if unordered:
         report["limits_unordered"] = [
             {"interface": ident, "sides": list(sides)} for ident, sides in sorted(unordered.items())
         ]
     return unordered
+
+
+def _press_row(ident: str, fit: _Fit, measured: _Measured) -> dict[str, Any]:
+    """The ``press_fits`` row of the press fit ``ident``: its depth, whether the kernel resolved it and, when it
+    didn't, why (bead bhn-4umo9), so an unresolved fit says what to fix."""
+    row: dict[str, Any] = {
+        "interface": ident,
+        "max_depth_mm": fit.depth_mm,
+        "resolved": ident in measured.resolved,
+    }
+    reason = measured.reason(ident)
+    if reason is not None:
+        row["reason"] = reason
+    return row
 
 
 def interference_result(
@@ -660,4 +687,7 @@ def _measured(row: ReplyPair) -> _Measured:
             return _Measured(problem=message)
         readings.append(read)
     resolved = frozenset(ident for ident, done in fits.items() if done)
-    return _Measured(resolved, tuple(readings), frozenset(fits) - resolved)
+    reasons = {
+        each.id: each.reason for each in row.fits or [] if not each.resolved and each.reason is not None
+    }
+    return _Measured(resolved, tuple(readings), frozenset(fits) - resolved, reasons=reasons)

@@ -8,9 +8,13 @@ holds its depth to the fit's limits; ``joint_sweep`` holds it at each sample to 
 
 - **The bore.** The hole's feature resolves (``features.faces_of_feature``) to faces that are cylinders about one
   axis, of one radius within ``AXIS_TOLERANCE_MM``, each facing that axis at its witnesses, so the hole's material lies
-  outside the radius. Any other bore is unresolved, and nothing is read against it. A face is read as it is trimmed,
-  never as the rectangle of angle and length its parameters span. Its *trims* are its edges other than a seam and
-  other than an edge it shares with another face of the bore.
+  outside the radius. Its patches of region ``lead_in`` (bead bhn-4umo9) are its *lead-ins*, such as an entry
+  chamfer: each is a cone about that axis that faces it, holds no apex, lies wholly outside the radius, less
+  ``FOOTPRINT_TOLERANCE_MM``, and shares an edge with a cylinder of the bore or with a lead-in that does. A lead-in
+  faces the axis but holds no part of a component further from it than the bore does, so it is one of the bore's
+  faces. Any other bore is unresolved, and nothing is read against it. A face is read as it is trimmed, never as the
+  rectangle of angle and length its parameters span. Its *trims* are its edges, a lead-in's among them, other than a
+  seam and other than an edge it shares with another face of the bore.
 - **The shaft.** The shaft's feature resolves to faces of its part, of any type.
 - **Located.** By the Boolean's history (``measure.Overlap.images``), each face of a component comes from a face of
   the shaft's occurrence or of the hole's. A component is located only when all of these hold:
@@ -19,8 +23,9 @@ holds its depth to the fit's limits; ``joint_sweep`` holds it at each sample to 
   - no face comes from a face of the shaft other than its feature's;
   - every other face faces away from the axis or along it, never toward it: its outward normal ``n`` and the
     radial direction ``r`` at each of its points have ``n · r`` of at least ``-FOOTPRINT_TOLERANCE_MM`` (in mm, over
-    the distance to the axis). Only planes and cylinders about the bore's axis are read; a face of any other surface
-    explains nothing;
+    the distance to the axis). Only planes, and cylinders and cones about the bore's axis, are read: over a cone
+    about the axis ``n · r`` has one sign, as over a cylinder, unless the face holds the cone's apex, which is
+    never read (bead bhn-4umo9). A face of any other surface explains nothing;
   - a face of the hole's occurrence other than the bore that lies along the axis, a *cap* such as the hole's end
     face where a rib runs out past the bore's edge, lies in the plane of one of the bore's trims, within the
     tolerance: it is proved to end the component at the bore's edge;
@@ -62,6 +67,8 @@ FACING_COSINE: Final = features.NORMAL_COSINE
 """How near a bore witness's normal must be to pointing at the axis, as a cosine."""
 ANGLE_STEP: Final = 2 * math.pi / 128
 """The widest turn between two frames a depth is read in: over ``cos(step / 2)`` it overstates a radius by 0.03 %."""
+LEAD_IN: Final = "lead_in"
+"""The region of a bore's patch that names a lead-in, such as its entry chamfer."""
 IDENTITY: Final = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
 Point = tuple[float, float, float]
@@ -139,6 +146,17 @@ def _cylinder(face: Any) -> Any:
     return surface.Cylinder()
 
 
+def _about_axis(position: Any) -> bool:
+    """Whether a surface's ``position``, an axis placement in the bore's frame, lies on the bore's axis, z."""
+    location, direction = _triple(position.Location()), _triple(position.Direction())
+    return abs(direction[2]) >= AXIS_COSINE and math.hypot(location[0], location[1]) <= AXIS_TOLERANCE_MM
+
+
+def _holds_apex(face: Any, cone: Any) -> bool:
+    """Whether ``face``, on ``cone``, holds its apex, within the tolerance: there ``n · r`` changes sign."""
+    return measure.distance(measure.vertex(_triple(cone.Apex())), face) <= FOOTPRINT_TOLERANCE_MM
+
+
 def _on_axis(face: Any, first: Any) -> None:
     """``Unresolved`` unless ``face`` lies on the cylinder of ``first``, the bore's first face's: on its axis, at its
     radius."""
@@ -202,8 +220,79 @@ def _trims(faces: Sequence[Any], bore: Bore) -> tuple[Any, ...]:
     )
 
 
-def _bore(shape: Any, feature: Mapping[str, Any]) -> Bore:
-    found = features.faces_of_feature(feature, shape)
+def _lead_in(face: Any, bore: Bore) -> None:
+    """``Unresolved`` unless ``face``, a lead-in of the bore in its part's frame, is a cone about the bore's axis that
+    faces it, holds no apex and lies wholly outside the bore's radius, less the tolerance."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cone  # noqa: PLC0415
+
+    framed = _as_face(_framed(face, bore, IDENTITY, 0.0))
+    if BRepAdaptor_Surface(framed, True).GetType() != GeomAbs_Cone:
+        raise Unresolved("a lead-in of the bore isn't a cone")
+    facing = _facing_of(framed)
+    if facing is None:
+        raise Unresolved("a lead-in of the bore isn't a cone about its axis that holds no apex")
+    if facing[0] is not Facing.TOWARD:
+        raise Unresolved("a lead-in of the bore doesn't face its axis, so it holds no hole")
+    low, high = _box(framed)
+    if _axis_distance(framed, low[2], high[2]) < bore.radius - FOOTPRINT_TOLERANCE_MM:
+        raise Unresolved("a lead-in of the bore reaches inside the bore's radius")
+
+
+def _open_edges(face: Any) -> list[Any]:
+    """The edges of ``face`` other than its seams."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+
+    return [edge for edge in _edges(face) if not BRep_Tool.IsClosed_s(edge, face)]
+
+
+def _adjoined(faces: Sequence[Any], seats: Sequence[int], leads: Sequence[int]) -> None:
+    """``Unresolved`` unless each of ``leads``, B-rep indices of the bore's lead-ins, shares an edge with one of
+    ``seats``, its cylinders, or with a lead-in that does."""
+    reached = measure.shape_map()
+    for index in seats:
+        for edge in _open_edges(faces[index]):
+            reached.Add(edge)
+    left = set(leads)
+    grew = True
+    while left and grew:
+        grew = False
+        for index in sorted(left):
+            edges = _open_edges(faces[index])
+            if any(reached.FindIndex(edge) != 0 for edge in edges):
+                for edge in edges:
+                    reached.Add(edge)
+                left.discard(index)
+                grew = True
+    if left:
+        raise Unresolved(
+            f"the bore's lead-in face {min(left)} shares no edge with the bore or a lead-in that does"
+        )
+
+
+def _lead_ins(shape: Any, patches: Sequence[Mapping[str, Any]], bore: Bore) -> list[int]:
+    """The B-rep indices of the bore's lead-ins, its ``patches`` of region ``lead_in``, each checked
+    (:func:`_lead_in`, :func:`_adjoined`). ``Unresolved`` when one doesn't hold."""
+    if not patches:
+        return []
+    found = features.faces_of_feature({"locator": {"patches": list(patches)}}, shape)
+    if isinstance(found, str):
+        raise Unresolved(f"the bore's lead-ins don't resolve: {found}")
+    faces = measure.faces_of(shape)
+    for index in found:
+        _lead_in(faces[index], bore)
+    _adjoined(faces, bore.faces, found)
+    return found
+
+
+def bore_of(shape: Any, feature: Mapping[str, Any]) -> Bore:
+    """The bore that ``feature``, a stored feature of the hole's part, names on ``shape``, the part's shape in its own
+    frame: its cylinders and its lead-ins, checked. ``Unresolved`` says why there is none."""
+    patches = feature["locator"]["patches"]
+    seats = [patch for patch in patches if patch.get("region") != LEAD_IN]
+    if not seats:
+        raise Unresolved("the bore's feature names no cylinder, only lead-ins")
+    found = features.faces_of_feature({"locator": {"patches": seats}}, shape)
     if isinstance(found, str):
         raise Unresolved(f"the bore's feature doesn't resolve: {found}")
     faces = measure.faces_of(shape)
@@ -218,10 +307,56 @@ def _bore(shape: Any, feature: Mapping[str, Any]) -> Bore:
         float(first.Radius()),
         tuple(found),
     )
-    if not _facing(feature["locator"]["patches"], bore):
+    if not _facing(seats, bore):
         raise Unresolved("the bore's faces don't face their axis, so they hold no hole")
-    trims = _trims([faces[index] for index in found], bore)
-    return Bore(bore.origin, bore.axis, bore.across, bore.radius, bore.faces, trims)
+    leads = [patch for patch in patches if patch.get("region") == LEAD_IN]
+    held = tuple(sorted({*found, *_lead_ins(shape, leads, bore)}))
+    trims = _trims([faces[index] for index in held], bore)
+    return Bore(bore.origin, bore.axis, bore.across, bore.radius, held, trims)
+
+
+def _is_cylinder(face: Any) -> bool:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cylinder  # noqa: PLC0415
+
+    return BRepAdaptor_Surface(face, True).GetType() == GeomAbs_Cylinder
+
+
+def _shaft_face(index: int, face: Any) -> None:
+    """``Unresolved`` unless ``face``, B-rep face ``index`` of a shaft in the frame of its axis, is a cylinder or a cone
+    about that axis, holding no apex, that faces away from it, or a plane across the axis or along it that never faces
+    it."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Plane  # noqa: PLC0415
+
+    found = _facing_of(face)
+    if found is None:
+        raise Unresolved(
+            f"its face {index} isn't a plane, or a cylinder or a cone about its axis that holds no apex"
+        )
+    facing, _point, normal = found
+    if facing is Facing.TOWARD:
+        raise Unresolved(f"its face {index} faces its axis")
+    tilted = math.hypot(normal[0], normal[1]) >= ALONG_SINE and abs(normal[2]) >= ALONG_SINE
+    if tilted and BRepAdaptor_Surface(face, True).GetType() == GeomAbs_Plane:
+        raise Unresolved(f"its face {index} is a plane neither across its axis nor along it")
+
+
+def shaft_of(shape: Any, feature: Mapping[str, Any]) -> None:
+    """``Unresolved`` unless ``feature``, a stored feature of a part, names on ``shape`` a shaft: cylinders and cones
+    about one axis, which its first cylinder gives, that face away from it, and planes across that axis or along it,
+    such as a journal's flats, that never face it (bead bhn-4umo9)."""
+    found = features.faces_of_feature(feature, shape)
+    if isinstance(found, str):
+        raise Unresolved(f"the shaft's feature doesn't resolve: {found}")
+    faces = measure.faces_of(shape)
+    first = next((faces[index] for index in found if _is_cylinder(faces[index])), None)
+    if first is None:
+        raise Unresolved("it names no cylinder to give its axis")
+    axis = _cylinder(first).Position()
+    frame = Bore(_triple(axis.Location()), _triple(axis.Direction()), _triple(axis.XDirection()), 0.0)
+    for index in found:
+        _shaft_face(index, _as_face(_framed(faces[index], frame, IDENTITY, 0.0)))
 
 
 def resolve(
@@ -231,7 +366,7 @@ def resolve(
     features the fit names on each, None for a feature the part lacks. ``Unresolved`` says why there are none."""
     if hole_feature is None or shaft_feature is None:
         raise Unresolved("the features file names no such feature of the part")
-    bore = _bore(hole, hole_feature)
+    bore = bore_of(hole, hole_feature)
     found = features.faces_of_feature(shaft_feature, shaft)
     if isinstance(found, str):
         raise Unresolved(f"the shaft's feature doesn't resolve: {found}")
@@ -302,32 +437,34 @@ def _plane_facing(face: Any, normal: Point) -> Facing:
     return Facing.ALONG if least > -FOOTPRINT_TOLERANCE_MM else Facing.TOWARD
 
 
-def _cylinder_facing(cylinder: Any, point: Point, normal: Point) -> Facing | None:
-    """How a cylinder about the bore's axis faces it, from its outward ``normal`` at ``point``; None for a cylinder
-    about another axis."""
-    position = cylinder.Position()
-    location, direction = _triple(position.Location()), _triple(position.Direction())
-    if abs(direction[2]) < AXIS_COSINE or math.hypot(location[0], location[1]) > AXIS_TOLERANCE_MM:
-        return None
+def _radial_facing(point: Point, normal: Point) -> Facing:
+    """How a surface of revolution about the bore's axis faces it, from its outward ``normal`` at ``point``: ``n · r``
+    has one sign over it."""
     return Facing.AWAY if normal[0] * point[0] + normal[1] * point[1] > 0.0 else Facing.TOWARD
 
 
 def _facing_of(face: Any) -> tuple[Facing, Point, Point] | None:
     """How ``face``, in the bore's frame, faces its axis, with a point of it and its normal there; None for a face that
-    isn't a plane or a cylinder about the axis."""
+    isn't a plane, a cylinder about the axis or a cone about the axis that holds no apex."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
-    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane  # noqa: PLC0415
 
     found = _normal(face)
     if found is None:
         return None
     point, normal = found
     surface = BRepAdaptor_Surface(face, True)
-    if surface.GetType() == GeomAbs_Plane:
+    kind = surface.GetType()
+    if kind == GeomAbs_Plane:
         return _plane_facing(face, normal), point, normal
-    if surface.GetType() == GeomAbs_Cylinder:
-        facing = _cylinder_facing(surface.Cylinder(), point, normal)
-        return None if facing is None else (facing, point, normal)
+    if kind == GeomAbs_Cylinder and _about_axis(surface.Cylinder().Position()):
+        return _radial_facing(point, normal), point, normal
+    if (
+        kind == GeomAbs_Cone
+        and _about_axis(surface.Cone().Position())
+        and not _holds_apex(face, surface.Cone())
+    ):
+        return _radial_facing(point, normal), point, normal
     return None
 
 

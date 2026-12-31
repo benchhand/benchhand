@@ -15,5 +15,8 @@ export declare const validateFeatureAnchor: ValidateFunction;
 export declare const validateFeatureRelations: ValidateFunction;
 export declare const validateFeatureTargets: ValidateFunction;
 export declare const validateFeatureSlug: ValidateFunction;
+export declare const validateRecordFeatures: ValidateFunction;
+export declare const validateRecordFeature: ValidateFunction;
+export declare const validateRecordFeatureKind: ValidateFunction;
 export declare const validateDrawingFeaturesResult: ValidateFunction;
 export declare const validateDrawingFeature: ValidateFunction;

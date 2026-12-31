@@ -361,7 +361,12 @@ def test_a_press_fit_the_kernel_gave_no_reading_of_keeps_todays_one_component() 
         ("unintended", None),
     ]
     assert result.report["press_fits"] == [
-        {"interface": "IF-001", "max_depth_mm": pytest.approx(0.325), "resolved": False}
+        {
+            "interface": "IF-001",
+            "max_depth_mm": pytest.approx(0.325),
+            "resolved": False,
+            "reason": "the kernel gave no reading of it",
+        }
     ]
 
 
@@ -374,6 +379,23 @@ def test_a_press_fit_the_kernel_says_it_could_not_resolve_is_credited_nothing() 
         ("unintended", None),
         ("unintended", None),
     ]
+    assert result.report["press_fits"] == [
+        {
+            "interface": "IF-001",
+            "max_depth_mm": pytest.approx(0.325),
+            "resolved": False,
+            "reason": "the bore's faces aren't of one radius",
+        }
+    ]
+
+
+def test_a_press_fit_the_kernel_could_not_resolve_and_gave_no_reason_says_so() -> None:
+    result = judged({"IF-001": fit(fit=LIMITS)}, reply(LOCATED, [{"id": "IF-001", "resolved": False}]))
+    (row,) = result.report["press_fits"]
+    assert (row["resolved"], row["reason"]) == (
+        False,
+        "the kernel couldn't resolve its mating surfaces and gave no reason",
+    )
 
 
 @pytest.mark.parametrize(

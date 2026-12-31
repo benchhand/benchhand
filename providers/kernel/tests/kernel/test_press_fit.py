@@ -138,10 +138,14 @@ def _pocketed_ring(low: float, high: float) -> Any:
 
 
 def _scene(
-    world: World, collar: tuple[Any, dict[str, Any]], placement: list[float] = IDENTITY, ring: Any = None
+    world: World,
+    collar: tuple[Any, dict[str, Any]],
+    placement: list[float] = IDENTITY,
+    ring: Any = None,
+    bore: dict[str, Any] = BORE,
 ) -> dict[str, Any]:
-    """The geometry, the instances and the features file of a ring and ``collar``, a shape and its ribs feature
-    (:func:`_collar`), both at ``placement``."""
+    """The geometry, the instances and the features file of a ring with its ``bore`` feature and ``collar``, a shape
+    and its ribs feature (:func:`_collar`), both at ``placement``."""
     from benchhand_contracts.models.project.assembly_schema import ProjectRole
     from benchhand_core.kernel.scene import Instance
 
@@ -149,7 +153,7 @@ def _scene(
     path = world.snapshot / "features.json"
     document = {
         "format": "benchhand.features/1",
-        "parts": {RING: {"features": {"bore": BORE}}, COLLAR: {"features": {"ribs": ribs_feature}}},
+        "parts": {RING: {"features": {"bore": bore}}, COLLAR: {"features": {"ribs": ribs_feature}}},
     }
     path.write_text(json.dumps(document), encoding="utf-8")
     return {
@@ -162,14 +166,14 @@ def _scene(
     }
 
 
-def _interfaces(limits: bool = True) -> dict[str, Any]:
+def _interfaces(limits: bool = True, stated: dict[str, Any] = LIMITS) -> dict[str, Any]:
     from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 
     value: dict[str, Any] = {
         "kind": "fit",
         "a": {"occ": "ring", "feature": "bore"},
         "b": {"occ": "collar", "feature": "ribs"},
-        "fit": LIMITS if limits else {"hole": "a"},
+        "fit": stated if limits else {"hole": "a"},
     }
     return {"IF-012": ProjectInterface.model_validate(value)}
 
@@ -260,6 +264,148 @@ def test_a_rib_that_runs_past_the_bore_onto_its_chamfer_is_not_credited_and_one_
         )
 
     assert found == {"square": [("intended", "IF-012")], "chamfered": [("unintended", None)]}
+
+
+LEAD_IN = {"support_type": "cone", "point_mm": [0.0, 5.25, 0.25], "normal": [0.0, -0.5**0.5, -0.5**0.5],
+           "region": "lead_in"}  # fmt: skip
+"""A witness on the 0.5 mm chamfer of the ring's bore, :func:`_ring`'s, at 90 degrees: its lead-in."""
+
+
+@pytest.mark.parametrize(
+    ("lead_in", "credited"),
+    [(LEAD_IN, True), ({**LEAD_IN, "region": "cheek"}, False)],
+    ids=["a lead-in", "no lead-in"],
+)
+def test_a_rib_that_runs_onto_the_bore_s_chamfer_is_credited_when_the_bore_names_it_as_its_lead_in(
+    tmp_path: Any, lead_in: dict[str, Any], credited: bool
+) -> None:
+    """Bead bhn-4umo9, the design note's chamfer case: the rib runs from below the ring onto the chamfer of its bore.
+    Named as the bore's lead-in, the chamfer is one of the bore's faces, so the rib is credited at its reach past the
+    bore's radius. On main a cone in the bore's feature left the fit unresolved, a false fail. A cone patch of another
+    region is still one of the bore's cylinders, and it isn't one, so the fit is unresolved and says why."""
+    world = World(tmp_path)
+    bore = {**BORE, "locator": {"patches": [*BORE["locator"]["patches"], lead_in]}}
+
+    result = _judged(
+        world,
+        _scene(world, _collar([(0.0, SHALLOW, 9.0, -1.0)], flange=False), ring=_ring(0.5), bore=bore),
+        _interfaces(),
+    )
+
+    if credited:
+        assert (result.status.value, _verdicts(result)) == ("pass", [("intended", "IF-012")])
+        assert result.report["press_fits"] == [
+            {"interface": "IF-012", "max_depth_mm": pytest.approx(0.325), "resolved": True}
+        ]
+    else:
+        assert (result.status.value, _verdicts(result)) == ("fail", [("unintended", None)])
+        assert result.report["press_fits"] == [
+            {
+                "interface": "IF-012",
+                "max_depth_mm": pytest.approx(0.325),
+                "resolved": False,
+                "reason": "a face of the bore isn't a cylinder",
+            }
+        ]
+
+
+def test_a_lead_in_that_isn_t_a_cone_of_the_bore_leaves_the_fit_unresolved(tmp_path: Any) -> None:
+    """A ``lead_in`` patch on the ring's lower face, a plane, is no lead-in: the fit is unresolved, credits nothing, and
+    its row says why."""
+    world = World(tmp_path)
+    plane = {
+        "support_type": "plane",
+        "point_mm": [0.0, 7.5, 0.0],
+        "normal": [0.0, 0.0, -1.0],
+        "region": "lead_in",
+    }
+    bore = {**BORE, "locator": {"patches": [*BORE["locator"]["patches"], plane]}}
+
+    result = _judged(
+        world, _scene(world, _collar([(0.0, SHALLOW, 9.0)], flange=False), bore=bore), _interfaces()
+    )
+
+    assert (result.status.value, _verdicts(result)) == ("fail", [("unintended", None)])
+    (row,) = result.report["press_fits"]
+    assert (row["resolved"], row["reason"]) == (False, "a lead-in of the bore isn't a cone")
+
+
+BEARING_BORE = {"kind": "bore", "source": "record", "locator": {"patches": [
+    {"support_type": "cylinder", "point_mm": [0.0, 20.0, 5.0], "normal": [0.0, -1.0, 0.0]}
+]}}  # fmt: skip
+IF_012 = {
+    "hole": "a",
+    "limits": {
+        "a": {"size_mm": 40.0, "lower_mm": -0.012, "upper_mm": 0.0},
+        "b": {"size_mm": 40.5, "lower_mm": -0.5, "upper_mm": 0.5},
+    },
+}
+"""gate-test's IF-012 limits, from v36: the most they explain is half of 41.0 less 39.988, 0.506 mm."""
+
+
+def _bearing() -> Any:
+    """A bearing's inner race, as gate-test's GHA-0101: its bore of radius 20 and its outside of 26, over z 0 to 10."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+
+    return BRepAlgoAPI_Cut(_cylinder(26.0, 0.0, 10.0), _cylinder(20.0, -1.0, 12.0)).Shape()
+
+
+def _flatted_collar() -> tuple[Any, dict[str, Any]]:
+    """A copy of gate-test's GHA-0001 journal: a cylinder of radius 20.25 from z -2 to 8, a 0.8 mm lead-in chamfer at
+    its top, and 12 flats at 19.86 mm between its 12 ribs, so each rib is a tip of radius 20.25 between two flats, and
+    its ``bearing_journal`` feature, a shaft: every tip, every flat and the lead-in cone."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    journal = _cylinder(20.25, -2.0, 10.0)
+    cut = BRepFilletAPI_MakeChamfer(journal)
+    edges = TopExp_Explorer(journal, TopAbs_EDGE)
+    while edges.More():
+        edge = (getattr(TopoDS, "Edge_s", None) or TopoDS.Edge)(edges.Current())
+        curve = BRepAdaptor_Curve(edge)
+        if abs(curve.Value(curve.FirstParameter()).Z() - 8.0) < 1e-9:
+            cut.Add(0.8, edge)
+        edges.Next()
+    shape = cut.Shape()
+    patches = []
+    for rib in range(12):
+        tip, flat = 30.0 * rib + 7.5, 30.0 * rib + 22.5  # clear of the cylinder's seam, at 0 degrees
+        turn = gp_Trsf()
+        turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), math.radians(flat))
+        box = BRepPrimAPI_MakeBox(gp_Pnt(19.86, -15.0, -3.0), gp_Pnt(30.0, 15.0, 9.0)).Shape()
+        shape = BRepAlgoAPI_Cut(shape, BRepBuilderAPI_Transform(box, turn, True).Shape()).Shape()
+        patches += [
+            {"support_type": "cylinder", "point_mm": _turned((20.25, 0.0, 3.0), tip), "normal": _turned((1, 0, 0), tip)},
+            {"support_type": "plane", "point_mm": _turned((19.86, 0.0, 3.0), flat), "normal": _turned((1, 0, 0), flat)},
+        ]  # fmt: skip
+    side = 0.5**0.5
+    cone = {"point_mm": _turned((19.85, 0.0, 7.6), 7.5), "normal": _turned((side, 0.0, side), 7.5)}
+    patches.append({"support_type": "cone", **cone})
+    return shape, {"kind": "shaft", "source": "record", "locator": {"patches": patches}}
+
+
+def test_a_copy_of_if_012_credits_all_12_collar_ribs_with_their_flats_and_lead_in_cone(tmp_path: Any) -> None:
+    """The design note's P2 (bead bhn-4umo9): the 12 ribs of the collar's journal sink 0.25 mm into the bearing's
+    bore, each with its two flats and the lead-in cone above it. The cone faces away from the axis, as a cylinder of
+    the journal does, so all 12 are intended at 0.25 mm against IF-012's 0.506. On main a cone explained nothing, so
+    none was."""
+    world = World(tmp_path)
+
+    scene = _scene(world, _flatted_collar(), ring=_bearing(), bore=BEARING_BORE)
+    result = _judged(world, scene, _interfaces(stated=IF_012))
+
+    assert (result.status.value, result.reason) == ("pass", None), result.message
+    assert _verdicts(result) == [("intended", "IF-012")] * 12
+    assert result.report["press_fits"] == [
+        {"interface": "IF-012", "max_depth_mm": pytest.approx(0.506), "resolved": True}
+    ]
 
 
 def test_a_rib_with_a_face_its_feature_doesnt_name_is_not_credited(tmp_path: Any) -> None:

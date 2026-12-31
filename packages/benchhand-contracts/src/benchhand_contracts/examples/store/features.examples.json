@@ -490,6 +490,103 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/store/features.schema.json#/$defs/RecordFeatures",
+      "valid": [
+        {
+          "bore": {
+            "kind": "bore",
+            "patches": [
+              {
+                "support_type": "cylinder",
+                "point_mm": [
+                  0,
+                  20,
+                  4
+                ],
+                "normal": [
+                  0,
+                  -1,
+                  0
+                ]
+              },
+              {
+                "support_type": "cone",
+                "point_mm": [
+                  0,
+                  20.25,
+                  0.25
+                ],
+                "normal": [
+                  0,
+                  -0.7071067811865476,
+                  -0.7071067811865476
+                ],
+                "region": "lead_in"
+              }
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/bore",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bore": {
+              "kind": "bore",
+              "patches": [
+                {
+                  "support_type": "cylinder",
+                  "point_mm": [
+                    0,
+                    20,
+                    4
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ]
+                },
+                {
+                  "support_type": "cone",
+                  "point_mm": [
+                    0,
+                    20.25,
+                    0.25
+                  ],
+                  "normal": [
+                    0,
+                    -0.7071067811865476,
+                    -0.7071067811865476
+                  ],
+                  "region": "lead_in"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/bore",
+          "instance": {
+            "bore": [
+              "not-an-object"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/store/features.schema.json#/$defs/DrawingFeaturesResult",
       "valid": [
         {

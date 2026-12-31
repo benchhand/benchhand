@@ -36,7 +36,11 @@ runs inside a worker, in the part's scratch folder, and for one request:
 
 An imported part, whose ``model_format`` is ``step`` (design-v8.7 §2), takes step 2's shape from its STEP file,
 the verified copy of its sources, and runs no hook: steps 3 and 6 are the same, step 4 refuses a ``manufacture``
-(``kernel.manufacture_refused``) and step 5 writes no feature (bead bhn-jathi).
+(``kernel.manufacture_refused``) and step 5 writes the features of its part.toml ``[features]`` table, the request's
+``record_features``, none when it has none (bead bhn-jathi). Each is checked as a hook's is, and also against its
+face's surface type and its kind's geometry (``benchhand_kernel.record_features``; bead bhn-4umo9): a table that
+doesn't hold fails the part with ``kernel.features_invalid``, as does one a part with a model is sent, whose features
+are its hook's.
 
 It returns a JSON value, ``{"ok", "record" or "error", "warnings", "logs"}``. A failure is a value, not an exception,
 so the pool's own error, which names the innermost frame of any file, stays for a worker's own faults: the error
@@ -68,6 +72,7 @@ from benchhand_kernel import (
     model,
     quiet,
     readback,
+    record_features,
     sources,
     step,
 )
@@ -238,13 +243,16 @@ def _parameters(request: dict[str, Any], font: str | None) -> model.Parameters:
 def _imported(request: dict[str, Any], path: Path, wanted: bool) -> tuple[Any, None, dict[str, Any] | None]:
     """The shape of an imported part, the one top-level shape of its STEP file at ``path``, its verified copy when
     the request names its sources (design-v8.7 §2). It runs no hook, so it has no manufactured state, which a
-    ``manufacture`` asks for in vain (``kernel.manufacture_refused``), and no feature."""
+    ``manufacture`` asks for in vain (``kernel.manufacture_refused``), and its features are its ``[features]``
+    table's, none when it states none."""
     if request.get("manufacture") is not None:
         raise manufacture.ManufactureRefused(
             f"{request['pn']} is imported as STEP, which has no build_manufacture hook for its manufactured state"
         )
     _name, shape = step.read_shape(path)
-    return shape, None, {} if wanted else None
+    if not wanted:
+        return shape, None, None
+    return shape, None, features.from_record(request.get("record_features") or {})
 
 
 def _shapes(
@@ -261,6 +269,11 @@ def _shapes(
         found = _imported(request, path, wanted)
         params.check()
         return found
+    if request.get("record_features"):
+        raise features.FeaturesInvalid(
+            f"{request['pn']} has a model, whose features are its {features.HOOK} hook's, and {features.TABLE}, which "
+            "only a part imported as STEP states"
+        )
     with fonts.bound(adapter, font):
         module = model.load_model(path)
         declared = request.get("manufacture")
@@ -324,7 +337,10 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]], made: destinatio
         if made_shape is not None:
             made.claim(request["manufacture_step"])
             _manufactured(request, read, made_shape)
-        if found:
+        if found and request.get("model_format") == STEP_FORMAT:
+            features.located(found, read.shape, features.TABLE)
+            record_features.check(found, read.shape)
+        elif found:
             features.located(found, read.shape)
     finally:
         logs += quiet.drain(("warning", "error"))

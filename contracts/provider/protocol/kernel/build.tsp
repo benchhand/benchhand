@@ -5,6 +5,7 @@
 // kernel/build: what a request carries in `input` and a result in `output`. Part of provider/protocol: protocol.tsp imports it, in order.
 
 import "@typespec/json-schema";
+import "../../../store/features.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -44,8 +45,11 @@ model KernelPartRequest {
   /** The part's model.py, or the STEP file of an imported part when `modelFormat` is `step` */
   `model`: KernelAbsPath;
 
-  /** What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds no feature. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0) */
+  /** What `model` is: `script`, a model.py whose hooks the worker calls, or `step`, the STEP file of an imported part (design-v8.7 §2), whose one top-level shape the worker reads as the part's shape, then writes, reads back and measures as it does a built one. An imported part runs no hook: a `manufacture` fails it with kernel.manufacture_refused, and its features document holds the features of its `recordFeatures`, none when it has none. A `step` part's `model` is the path its part.toml declares, it must name its `sources`, else it fails with kernel.source_changed, and the host sends it only to a provider that lists the feature `step-import`. Omitted, `script` (protocol 2.23.0) */
   modelFormat?: "script" | "step";
+
+  /** The [features] table of the part.toml of a part imported as STEP, whose `modelFormat` is `step` (store/features RecordFeatures; protocol 2.32.0). When `outputs.features` is given, the worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's: its witness on exactly one face, its normal that face's outward normal and its support_type that face's surface type, and each kind's geometry. It writes them with source `record`, or fails the part with kernel.features_invalid and writes no features file. A `script` part with it fails the same way, as its features are its hook's */
+  recordFeatures?: Store.Features.RecordFeatures;
 
   /** From the part record's model_frame */
   modelFrame?: "assembly_zero" | "part_local";
