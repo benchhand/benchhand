@@ -34,7 +34,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +42,7 @@ from typing import Any
 import pytest
 from _rc_candidate import Candidate, build_candidate, user_of
 from _rc_mcp import Served
+from _rc_release import ALL_PASS, DXF_HEAD, PDF_HEAD, benchhand_verify, recipient, verdicts
 from _rc_wheels import ROOT, UV
 from benchhand_core.project.ulid import new_ulid
 from freecad_real import real_freecadcmd, wanted_version
@@ -75,67 +75,6 @@ EDIT = "\nAn unsaved line of the owner's, which the restore displaces.\n"
 OWNER = "Sjors"
 BUILD_S = 3600
 POLL_S = 2
-CLI_TIMEOUT_S = 300
-RECIPIENT = r"""
-import hashlib, json, sys, zipfile
-from html.parser import HTMLParser
-from pathlib import Path
-
-archive, folder = Path(sys.argv[1]), Path(sys.argv[2])
-with zipfile.ZipFile(archive) as opened:
-    opened.extractall(folder)
-manifest = json.loads((folder / "manifest.json").read_bytes())
-files = sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
-mismatched = []
-for entry in manifest["entries"]:
-    held = (folder / entry["path"]).read_bytes()
-    if (hashlib.sha256(held).hexdigest(), len(held)) != (entry["sha256"], entry["size"]):
-        mismatched.append(entry["path"])
-
-
-class Links(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.found = []
-
-    def handle_starttag(self, tag, attrs):
-        self.found.extend(value for name, value in attrs if name in ("href", "src") and value)
-
-
-external, broken = [], []
-for page in (path for path in files if path.endswith(".html")):
-    parser = Links()
-    parser.feed((folder / page).read_text(encoding="utf-8"))
-    for link in parser.found:
-        if "://" in link or link.startswith("//"):
-            external.append([page, link])
-        elif not link.startswith(("#", "data:", "blob:", "about:", "javascript:")):
-            target = (folder / page).parent / link.split("#", 1)[0].split("?", 1)[0]
-            if not (target.resolve().is_relative_to(folder.resolve()) and target.exists()):
-                broken.append([page, link])
-heads = {path: (folder / path).read_bytes()[:8].hex() for path in files if path.endswith((".pdf", ".dxf"))}
-bends = {
-    path: sorted({bend["kFactor"] for bend in json.loads((folder / path).read_bytes())["bends"]})
-    for path in files
-    if path.endswith(".bends.json")
-}
-print(json.dumps({
-    "files": files,
-    "listed": sorted(entry["path"] for entry in manifest["entries"]),
-    "mismatched": mismatched,
-    "external": external,
-    "broken": broken,
-    "heads": heads,
-    "bends": bends,
-    "waivers": [[waiver["check"], waiver["subject"]] for waiver in manifest["waivers"]],
-    "approved_by": manifest["approval"]["by"],
-}))
-"""
-"""§10's recipient test with the standard library alone: the zip extracted, each manifest entry held to its sha256
-and size, each page's links local and present, the head bytes of each PDF and DXF, and each bend table's K."""
-PDF_HEAD = b"%PDF-".hex()
-DXF_HEAD = b"  0\r\nSEC".hex(), b"  0\nSECT".hex(), b"0\nSECTIO".hex()
-"""The first bytes of an ASCII DXF: a group code 0 and ``SECTION``, with CRLF or LF line ends."""
 
 
 @dataclass
@@ -285,45 +224,6 @@ def _recovered(served: Served, journey: Journey, version: str) -> None:
     journey.replies["restore"] = served.call("version.restore", {"version": version, "op_id": new_ulid()})
 
 
-def benchhand_verify(candidate: Candidate, folder: Path, env: dict[str, str]) -> tuple[int, dict[str, Any]]:
-    """The installed ``benchhand verify --json``, run in ``folder``: its exit status and envelope."""
-    done = subprocess.run(  # noqa: S603 - the installed console script, with fixed arguments
-        [str(candidate.venv / "bin" / "benchhand"), "verify", "--json"],
-        cwd=folder,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=CLI_TIMEOUT_S,
-    )
-    return done.returncode, json.loads(done.stdout)
-
-
-def recipient(zip_path: Path, scratch: Path) -> dict[str, Any]:
-    """§10's recipient test, as a recipient with no benchhand runs it: an isolated Python of its own, with a home and
-    a working folder of its own and no ``PATH``, extracting a copy of the zip under a path with spaces."""
-    machine = scratch / "the recipient's machine"
-    (machine / "home").mkdir(parents=True)
-    received = machine / "received" / zip_path.name
-    received.parent.mkdir()
-    shutil.copyfile(zip_path, received)
-    script = machine / "open_release.py"
-    script.write_text(RECIPIENT, encoding="utf-8")
-    extracted = machine / "the release (as sent)"
-    extracted.mkdir()
-    done = subprocess.run(  # noqa: S603 - an isolated interpreter on a script of the test's own
-        [sys.executable, "-I", "-S", str(script), str(received), str(extracted)],
-        cwd=machine,
-        env={"HOME": str(machine / "home")},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=CLI_TIMEOUT_S,
-    )
-    assert done.returncode == 0, done.stderr
-    return json.loads(done.stdout)
-
-
 def backed_up_and_restored(folder: Path, scratch: Path) -> Path:
     """§1's rule on the repo that holds the project ``folder``: copied, its git dir included, with no benchhand
     process running, and that backup copied into a clean folder at another path. The restored project folder."""
@@ -370,22 +270,6 @@ def candidate(tmp_path_factory: pytest.TempPathFactory) -> Candidate:
 def bracket(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> Journey:
     """One run of the journey on sheet-bracket, for the module."""
     return run_journey(candidate, tmp_path_factory.mktemp("bracket"), SHEET_BRACKET, BRACKET_BRIEF)
-
-
-ALL_PASS = {
-    "manifest": "pass",
-    "machines": "pass",
-    "build": "pass",
-    "reuse": "pass",
-    "release_tag": "pass",
-    "zip": "pass",
-    "entries": "pass",
-}
-"""Every check ``version.verify`` makes of a built and released version, each passed."""
-
-
-def _verdicts(payload: dict[str, Any]) -> dict[str, str]:
-    return {row["check"]: row["verdict"] for row in payload["checks"]}
 
 
 def test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_writes_the_new_files(
@@ -441,13 +325,13 @@ def test_version_verify_and_the_owner_s_benchhand_verify_pass_every_check_of_the
 ) -> None:
     """The agent's ``version.verify`` and the owner's installed ``benchhand verify`` pass every check, and with
     ``recompose`` the same zlib gives ``zip.recomposed: equal``."""
-    assert _verdicts(bracket.payload("verify")) == ALL_PASS
+    assert verdicts(bracket.payload("verify")) == ALL_PASS
     recomposed = bracket.payload("verify.recompose")
-    assert _verdicts(recomposed) == {**ALL_PASS, "recompose": "pass"}
+    assert verdicts(recomposed) == {**ALL_PASS, "recompose": "pass"}
     assert recomposed["zip"]["recomposed"] == "equal"
     assert bracket.owner is not None
     code, envelope = bracket.owner
-    assert (code, envelope["status"], _verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
 def test_the_recipient_opens_the_bracket_s_zip_with_no_benchhand(bracket: Journey) -> None:
@@ -477,7 +361,7 @@ def test_a_backup_by_the_rule_restored_into_a_clean_folder_keeps_the_recovered_e
     assert [text for text in held if text.endswith(EDIT)], sorted(str(path) for path in slots.rglob("*"))
     assert (bracket.restored_folder / bracket.payload("compose")["zip"]).is_file()
     code, envelope = bracket.restored
-    assert (code, envelope["status"], _verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
     assert envelope["payload"]["zip"]["present"] is True
 
 
@@ -509,4 +393,4 @@ def test_the_lamp_fdm_full_release_holds_its_steps_sheets_and_document_and_the_r
     assert all(found["heads"][f"drawings/{pn}.pdf"].startswith(PDF_HEAD) for pn in made)
     assert lamp.owner is not None and lamp.restored is not None
     assert [lamp.owner[0], lamp.restored[0]] == [0, 0]
-    assert _verdicts(lamp.owner[1]["payload"]) == ALL_PASS
+    assert verdicts(lamp.owner[1]["payload"]) == ALL_PASS

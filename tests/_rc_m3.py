@@ -217,11 +217,12 @@ class Build:
 
 @dataclass
 class M3Run:
-    """The replies of `run_m3`, by step, and its three builds, by name."""
+    """The replies of `run_m3`, by step, and its three builds, by name. `edit` is the input step 4 changes, None for a
+    flow that changes none, such as M4's (tests/_rc_m4.py)."""
 
     project: Path
     facts: Project
-    edit: Consumed
+    edit: Consumed | None
     env: dict[str, str]
     tools: list[dict[str, Any]] = field(default_factory=list)
     replies: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -302,6 +303,7 @@ def _append(project: Path, text: str) -> None:
 
 def _edit_consumed(served: Served, run: M3Run) -> None:
     """`record.read` of the part, then `record.edit` of it with the consumed input changed."""
+    assert run.edit is not None, "M3's flow changes one input"
     read = served.call("record.read", {"path": run.edit.path})["payload"]
     arguments = {"path": run.edit.path, "start": read["sha256"], "text": run.edit.edited(read["text"])}
     run.replies["record.edit"] = served.call("record.edit", arguments)
@@ -570,6 +572,7 @@ def _check_reuse(run: M3Run) -> None:
         )
         role = f"step/{pn}.step"
         assert (b.output(role) or {}).get("sha256") == (a.output(role) or {}).get("sha256"), pn
+    assert run.edit is not None, "M3's flow changes one input"
     assert run.edit.part not in unkeyed, "the consumed edit's part must be keyed on this host"
     for pn, row in c.rows().items():
         if pn == run.edit.part:

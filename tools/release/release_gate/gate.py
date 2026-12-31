@@ -87,6 +87,7 @@ TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
     "gate-m3": ("uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"),
+    "gate-m4": ("uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"),
 }
 
 REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
