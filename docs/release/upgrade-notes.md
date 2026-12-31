@@ -6,7 +6,8 @@ Read these before you install a build over an earlier one. Each note names the c
 
 The shipped feature flags moved from `flags.yaml` to `flags.json` in the installed `benchhand` package, in flagd's JSON format, with the same flags and defaults: `kernel-tools` on, `jobs-start` off (M5.7 slice (g)). No shipped package depends on PyYAML or imports it any more.
 
-- **Edit `flags.json` to turn a flag on.** A checkout or an installed copy that edited `flags.yaml` loses the edit: set the flag's `defaultVariant` to `"on"` in `flags.json` instead.
+- **An upgrade resets both flags to their shipped defaults.** The flags file lives inside the installed package, so any wheel upgrade replaces it, as it always did. An earlier edit to `flags.yaml` doesn't carry over, and nothing converts it: `kernel-tools` is on again and `jobs-start` is off again, whatever you set before. Set each flag again after the upgrade if you want it otherwise.
+- **To set a flag after the upgrade,** open `<venv>/lib/python3.*/site-packages/benchhand/flags.json` (or the `benchhand/flags.json` in your checkout's `packages/benchhand/src`) and change that flag's `defaultVariant` to `"on"` to turn it on or `"off"` to turn it off. `kernel-tools` is `"on"` by default; `"off"` hides the `model.*` tools. `jobs-start` is `"off"` by default; `"on"` lists `jobs.start`. Restart `benchhand mcp` to pick it up. The next wheel upgrade resets the file again.
 - **PyYAML isn't installed with benchhand.** A script that ran in benchhand's environment and imported `yaml` needs PyYAML installed beside it.
 
 ## The prototype layout's storage is gone (0.3.0)

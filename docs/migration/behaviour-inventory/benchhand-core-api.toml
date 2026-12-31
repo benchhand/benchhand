@@ -49,3 +49,15 @@ path = "packages/benchhand-core/tests/api/test_retrieve_dispatch.py"
 disposition = "port"
 bead = "M5.7b"
 reason = "a handle the chain issues is retrieved through the same chain; it reaches the stamp"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_release_view_bound.py"
+disposition = "port"
+bead = "M5.7h"
+reason = "new v8 test module: release.prepare's gate view of the lamp assembly and of the one-part sheet bracket reaches the agent through the shipped chain whole with 1024 bytes to spare or in parts that join to the view its digest names, and an approval of the paged view is refused as release.view_unserved until every part was served, then recorded, and refused for a view with a row no part holds (bhn-06otg); it reaches the M5.7h bundle-manifest model through api/test_build_tools.py, so it moves with that slice"
+
+[[module]]
+path = "packages/benchhand-core/tests/api/test_guide_bound.py"
+disposition = "port"
+bead = "M5.7h"
+reason = "new v8 test module: the live flow.guide of the lamp at every shipped stage and role stays ok, whole and 1024 bytes under the result bound through the shipped chain (FR-063; bhn-bn3w.9.7); it reaches the M5.7h bundle-manifest model through api/test_build_tools.py, so it moves with that slice"

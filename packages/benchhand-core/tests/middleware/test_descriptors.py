@@ -158,7 +158,7 @@ def test_every_failure_of_a_tool_is_reported_and_points_at_its_source() -> None:
     assert {f.severity.value for f in findings} == {"error"}
 
 
-def test_defined_flags_reads_the_keys_of_flags_yaml() -> None:
+def test_defined_flags_reads_the_keys_of_flags_json() -> None:
     flags = defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.json")
     assert "jobs-start" in flags
     assert check_descriptors([declared(flag="jobs-start")], flags) == []

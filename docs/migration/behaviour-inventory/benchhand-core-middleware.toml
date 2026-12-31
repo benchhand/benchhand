@@ -42,3 +42,9 @@ path = "packages/benchhand-core/tests/middleware/test_validation_step.py"
 disposition = "port"
 bead = "M5.7h"
 reason = "the validation step through the chain stays; its seal contract fixtures go with the dead contracts"
+
+[[module]]
+path = "packages/benchhand-core/tests/middleware/test_dispatch.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "dispatch refusals and their audit entries stay; the stamp each refusal carries goes with the provenance step (§13)"

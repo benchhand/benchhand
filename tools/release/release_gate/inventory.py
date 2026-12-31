@@ -24,7 +24,9 @@ What a deletion is. A `[[deleted]]` entry names the modules a slice of M5.7 remo
 packages (`yaml`) is an external package the slice drops; the entry's `import_roots` limit it to the test modules under
 those folders, because the dev tooling that parses CI workflows keeps PyYAML. An `assets` entry names a file the slice
 changes (`flags.json`): a test module whose text, or a helper's, names it depends on the slice. A row may also carry
-`slice` for a dependency no scan sees, such as a subprocess or a docs page.
+`slice` for a dependency no scan sees, such as a subprocess or a docs page. An entry's `tests` names the test modules
+that stay in scope until the slice settles them, for the same reason: the slice's work on them is no import or asset
+a scan finds, so only the entry keeps their rows checked.
 """
 
 from __future__ import annotations
@@ -386,6 +388,7 @@ class Deletion:
     modules: tuple[str, ...]
     assets: tuple[str, ...] = ()
     import_roots: tuple[str, ...] = ()
+    tests: tuple[str, ...] = ()
 
     def covers(self, relative: str) -> bool:
         """Whether an import in this repo-relative file counts: in any file, or only in those under the named folders."""
@@ -513,6 +516,7 @@ def deletions(table: dict[str, Any]) -> list[Deletion]:
             tuple(entry["modules"]),
             tuple(entry.get("assets", ())),
             tuple(entry.get("import_roots", ())),
+            tuple(entry.get("tests", ())),
         )
         for entry in table.get("deleted", [])
     ]
@@ -524,6 +528,9 @@ def derive_scope(repo: Path, resolver: Resolver, index: DeletionIndex) -> dict[s
     for path in test_modules_under(repo, IMPORT_SCOPE_ROOTS):
         if path not in scope and index.touches(resolver, path):
             scope[path] = "imports"
+    for deletion in index.deletions:
+        for path in deletion.tests:
+            scope.setdefault(path, f"slice {deletion.slice}")
     return scope
 
 
@@ -597,12 +604,17 @@ def _bead_problems(beads: dict[str, Any]) -> Iterator[Problem]:
             yield Problem("bead.bad_ledger", bead["id"], ledger)
 
 
-def _deleted_problems(table: dict[str, Any], roots: list[Path], bead_ids: set[str]) -> Iterator[Problem]:
+def _deleted_problems(
+    repo: Path, table: dict[str, Any], roots: list[Path], bead_ids: set[str]
+) -> Iterator[Problem]:
     for entry in table.get("deleted", []):
         for module in entry["modules"]:
             external = module.split(".")[0] not in PROJECT_PACKAGES
             if not external and module_file(roots, module) is None:
                 yield Problem("deleted.no_such_module", module, entry["slice"])
+        for test in entry.get("tests", []):
+            if not (repo / test).is_file():
+                yield Problem("deleted.no_such_test", test, entry["slice"])
         if entry["slice"] not in bead_ids:
             yield Problem("bead.unknown", entry["slice"], "deleted entry")
 
@@ -618,7 +630,7 @@ def check_inventory(repo: Path, table: dict[str, Any], beads: dict[str, Any]) ->
     bead_ids = {bead["id"] for bead in beads.get("bead", [])}
     slices = {d.slice for d in index.deletions}
     scope = derive_scope(repo, resolver, index)
-    problems = [*_bead_problems(beads), *_deleted_problems(table, list(resolver.roots), bead_ids)]
+    problems = [*_bead_problems(beads), *_deleted_problems(repo, table, list(resolver.roots), bead_ids)]
     for row in rows:
         problems.extend(_row_shape_problems(row, bead_ids, slices))
         problems.extend(_keep_problems(repo, resolver, index, row))

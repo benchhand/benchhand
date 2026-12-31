@@ -218,10 +218,19 @@ def numbered(text: str) -> list[tuple[int, str]]:
 
 
 def stage_guides(flow_toml: Path) -> dict[str, dict[str, str]]:
-    """Each stage's guide references by role, from `flow_toml` as the guide reads it (`flow.loader.read_stages`)."""
-    stages = read_stages(flow_toml.name, flow_toml.read_bytes())
+    """Each stage's guide references by role, read from `flow_toml` with tomllib alone: the oracle for what the guide
+    serves, which must not pass through the loader whose output it checks."""
+    document = tomllib.loads(flow_toml.read_text(encoding="utf-8"))
+    return {stage["id"]: dict(stage["guides"]) for stage in document["stages"]}
+
+
+def test_the_guide_reads_the_stages_and_roles_the_flow_file_holds(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """The loader's stages carry every stage, in order, and every role-to-fragment mapping of flow.toml."""
+    stages = read_stages(SHIPPED_FLOW.name, SHIPPED_FLOW.read_bytes())
     assert stages is not None
-    return {stage.id: dict(stage.guides) for stage in stages}
+    assert [(stage.id, dict(stage.guides)) for stage in stages] == list(shipped_guides.items())
 
 
 @pytest.fixture(scope="module")

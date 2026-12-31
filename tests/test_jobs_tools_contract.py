@@ -143,7 +143,7 @@ def compiler_extensions() -> dict[str, list[str]]:
     return {entry["id"]: entry["extensions"] for entry in json.loads(result.stdout)["declarations"]}
 
 
-def test_only_jobs_start_sits_behind_a_flag_and_it_is_one_flags_yaml_defines() -> None:
+def test_only_jobs_start_sits_behind_a_flag_and_it_is_one_flags_json_defines() -> None:
     # Spec 014, FR-035 supersedes spec 004's table: jobs.start waits behind the jobs-start flag, off by default.
     flags = {name: _entries()[name]["descriptor"].get("flag") for name in NAMES}
 

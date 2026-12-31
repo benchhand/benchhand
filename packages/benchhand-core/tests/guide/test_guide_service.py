@@ -9,7 +9,6 @@ with its gate-state reader, its next actions and its checks-by-iteration evaluat
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import tomllib
@@ -21,6 +20,7 @@ from typing import Any, Literal
 import benchhand_core
 import pydantic
 import pytest
+import tomlkit
 from benchhand_contracts import Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.gate_state_schema import GateState
@@ -462,11 +462,12 @@ def copy_of_shipped_data(tmp_path: Path) -> Path:
 
 
 def set_ground_lead(package: Path, reference: str) -> None:
+    """Point the ground stage's lead guide at `reference`, whatever the shipped file writes for it."""
     flow = package / "flow" / "data" / "flow.toml"
-    shipped = 'guides = { lead = "guides/ground.md" }'
-    text = flow.read_text(encoding="utf-8")
-    assert text.count(shipped) == 1
-    flow.write_text(text.replace(shipped, f"guides = {{ lead = {json.dumps(reference)} }}"), encoding="utf-8")
+    document = tomlkit.parse(flow.read_text(encoding="utf-8"))
+    ground = next(stage for stage in document["stages"] if stage["id"] == "ground")
+    ground["guides"]["lead"] = reference
+    flow.write_text(tomlkit.dumps(document), encoding="utf-8")
 
 
 def call_in(package: Path, state: FlowState | NoProject, **request: Any) -> Call:

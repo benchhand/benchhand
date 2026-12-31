@@ -38,6 +38,11 @@ bead = "bhn-hdcaj.36"
 reason = "new v8 test module: the M4 lamp sheets' rc.10 acceptance, benchhand mcp from the release tooling's installed wheels building lamp-fdm-sheets verbatim, with the known unsupported items taken out and once per item, so both reference sheets draw but for the listed items and no listed item is stale"
 
 [[module]]
+path = "tests/test_behaviour_inventory.py"
+disposition = "keep"
+reason = "new v8 test module: a test module with port work for M5.7a or M5.7h stays in the inventory's checked scope through its [[deleted]] entry's tests list, and an entry that names a missing module fails"
+
+[[module]]
 path = "tests/test_install_platforms.py"
 disposition = "keep"
 reason = "new v8 test module: the install page's supported-platforms table is what a wheel-only resolve of 0.3.0's locked runtime closure finds (bhn-vlro3)"

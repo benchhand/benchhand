@@ -13,7 +13,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 ## Command
 
 ```
-PYTHONPATH=tools/limit_measure uv run python -m limit_measure --record-copy <copy of a project with an hw/ folder>
+PYTHONPATH=tools/limit_measure:tools/strict_yaml uv run python -m limit_measure --record-copy <copy of a project with an hw/ folder>
 ```
 
 The run reads the copy and writes nothing in it. It writes its journal measurement in a temp folder of its own. Each timed check is run 3 times and the smallest and largest are shown. The journal rows are 300 starts. Times are observed on a loaded host and are not bounds.

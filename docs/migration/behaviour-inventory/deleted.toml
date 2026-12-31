@@ -30,6 +30,10 @@
 # external package; `import_roots` limits the entry's imports to the test modules under those folders, so dev tooling
 # that keeps PyYAML (tests of CI workflows under tests/) isn't hit. `assets` lists files the slice changes, found by name
 # in a test module or in a helper it imports.
+#
+# `tests` lists the test modules that stay in scope until the slice settles them: its work on them is no import or asset
+# a scan finds (a port that waits for the slice's model), so only the entry keeps their rows checked. Remove a path
+# with the row's port.
 
 [[deleted]]
 slice = "M5.7a"
@@ -40,6 +44,10 @@ modules = [
   "benchhand_core.providers.uses",
   "benchhand_contracts.provenance",
   "benchhand_contracts.models.tool.provenance_schema",
+]
+tests = [
+  "packages/benchhand-core/tests/middleware/test_dispatch.py",
+  "packages/benchhand-core/tests/topopt/test_tool.py",
 ]
 
 [[deleted]]
@@ -67,4 +75,8 @@ modules = [
   "benchhand_contracts.models.flow.impact_schema",
   "benchhand_contracts.models.flow.migration_schema",
   "benchhand_contracts.models.flow.view_schema",
+]
+tests = [
+  "packages/benchhand-core/tests/api/test_guide_bound.py",
+  "packages/benchhand-core/tests/api/test_release_view_bound.py",
 ]
