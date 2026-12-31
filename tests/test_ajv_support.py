@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
-from ajv_support import needs_ajv, run_ajv
+from ajv_support import VALIDATORS, ajv_calls, ajv_verdicts, needs_ajv, run_ajv
 from contracts_gen.typescript import TypeScriptGenerationError
 from contracts_gen.validators import STAMP, ensure_validators, inputs_digest, validators_are_current
 
@@ -35,6 +35,27 @@ def test_a_case_with_nan_infinity_or_a_lone_surrogate_reaches_node_as_it_is() ->
         " cases[1].charCodeAt(0), cases[2][0], Object.is(cases[2][1], -0)]));"
     )
     assert run_ajv(body, cases) == [True, "Infinity", "-Infinity", 0xD800, 1.5, True]
+
+
+@needs_ajv
+def test_a_generated_validator_gives_its_verdict_on_cases_over_the_argv_string_limit() -> None:
+    module = VALIDATORS / "record/policy.validate.js"
+    accepted = {"policy_version": 1, "default": "auto", "decision": "DR-001"}
+    refused = {"policy_version": 1, "gates": {"nonsuch": {"mode": "auto"}}, "padding": "x" * 1000}
+    instances = [accepted, refused] * 200
+    assert len(json.dumps(instances)) > MAX_ARG_STRLEN
+    assert ajv_verdicts(module, instances) == [True, False] * 200
+
+
+@needs_ajv
+def test_ajv_calls_run_each_named_validator_in_order() -> None:
+    module = VALIDATORS / "provider/protocol.validate.js"
+    calls = [
+        (module, "validateHookId", "kernel"),
+        (module, "validateHookId", "kernel\n"),
+        (module, "validateProgressParams", {"id": 1, "fraction": float("nan")}),
+    ]
+    assert ajv_calls(calls) == [True, False, False]
 
 
 def _schemas(tmp_path: Path, schema: dict[str, object]) -> Path:
@@ -68,6 +89,12 @@ def test_validators_are_current_only_when_their_stamp_matches_and_the_check_writ
     (schemas / "demo/widget.schema.json").write_text(json.dumps({"$id": WIDGET_ID, "type": "array"}))
     assert not validators_are_current(out, schemas)
     assert sorted(path.name for path in tmp_path.iterdir()) == ["schemas", "validators"]
+
+
+def test_a_changed_schema_changes_the_digest_the_stamp_is_compared_with(tmp_path: Path) -> None:
+    before = inputs_digest(_schemas(tmp_path / "a", {"type": "object"}))
+    assert inputs_digest(_schemas(tmp_path / "b", {"type": "object"})) == before
+    assert inputs_digest(_schemas(tmp_path / "c", {"type": "array"})) != before
 
 
 @needs_ajv

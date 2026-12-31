@@ -23,6 +23,7 @@ from contracts_gen.emit import TSP
 from contracts_gen.generate import compare, generate
 from contracts_gen.go_types import (
     GO_COMMAND,
+    GO_CONTRACTS,
     GO_VERSION,
     GoTypesError,
     check_go_version,
@@ -36,7 +37,9 @@ from contracts_gen.sources import (
     GO_OUT,
     OUTPUT_DIRS,
     REPO_ROOT,
+    SCHEMAS_OUT,
     Contract,
+    load_contracts,
 )
 from task_support import TaskEnv
 
@@ -346,6 +349,55 @@ def test_go_types_refuse_two_types_with_one_go_name() -> None:
 )
 def test_a_go_file_name_is_never_a_test_file_or_a_build_constraint(rel_path: str, name: str) -> None:
     assert go_file_name(rel_path) == name
+
+
+def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
+    assert dict(GO_CONTRACTS) == {
+        "cel/scope.schema.json": "RuleScopeFile",
+        "cel/profile.schema.json": "EnvironmentProfile",
+        "cel/bundle.schema.json": "RulesBundle",
+        "common/finding.schema.json": "Finding",
+    }
+    files = render_go_types(load_contracts(REPO_ROOT / SCHEMAS_OUT))
+    files["scope_slots.go"] = ""
+    assert sorted(files) == [
+        "cel_bundle_schema.go",
+        "cel_profile_schema.go",
+        "cel_scope_schema.go",
+        "common_finding_schema.go",
+        "common_quantity_schema.go",
+        "doc.go",
+        "provider_protocol_schema.go",
+        "schemas.go",
+        "schemas/cel/bundle.schema.json",
+        "schemas/cel/profile.schema.json",
+        "schemas/cel/scope.schema.json",
+        "schemas/common/finding.schema.json",
+        "schemas/common/quantity.schema.json",
+        "schemas/common/runtime.schema.json",
+        "schemas/common/url.schema.json",
+        "schemas/drawing/annotations.schema.json",
+        "schemas/drawing/sheet.schema.json",
+        "schemas/model/diff.schema.json",
+        "schemas/project/drawing.schema.json",
+        "schemas/project/shared.schema.json",  # kernel/export's print rotation (M3.20a)
+        "schemas/provider/protocol.schema.json",
+        "schemas/record/assembly.schema.json",
+        "schemas/record/common.schema.json",
+        "schemas/record/drawing.schema.json",
+        "schemas/store/features.schema.json",  # kernel/inspect support_map's feature slugs (M6.5b)
+        "schemas/viewer/glb-extras.schema.json",  # the protocol's GLB marks (M6.3a)
+        "scope_slots.go",
+    ]
+    for rel_path in (name for name in files if name.startswith("schemas/")):
+        published = (REPO_ROOT / SCHEMAS_OUT / rel_path.removeprefix("schemas/")).read_text(encoding="utf-8")
+        assert files[rel_path] == published
+    committed = sorted(
+        path.relative_to(REPO_ROOT / GO_OUT).as_posix()
+        for path in (REPO_ROOT / GO_OUT).rglob("*")
+        if path.is_file()
+    )
+    assert committed == sorted(files)
 
 
 @needs_tsp

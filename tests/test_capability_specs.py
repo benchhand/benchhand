@@ -322,6 +322,18 @@ def _build_kernel_interface() -> Any:
     return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "build-kernel-interface")
 
 
+def test_the_specs_index_lists_the_build_kernel_interface_spec_and_not_its_capabilities_as_unspecced() -> (
+    None
+):
+    index = load_index(REPO_ROOT)
+    spec = _build_kernel_interface()
+
+    assert (REPO_ROOT / SPECS_DIR / "build-kernel-interface.md").is_file()
+    assert "build-kernel-interface" in index.specs
+    assert spec.capabilities == KERNEL_CAPABILITIES
+    assert [c for c in KERNEL_CAPABILITIES if c in index.not_yet_specced or c in index.speckit] == []
+
+
 def test_the_generated_page_names_the_build_kernel_interface_spec_for_its_phase_4_capabilities() -> None:
     page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
 
@@ -362,6 +374,15 @@ def _freecad_runtime() -> Any:
     return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "freecad-runtime")
 
 
+def test_the_specs_index_lists_the_freecad_runtime_spec_and_not_its_capability_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _freecad_runtime()
+
+    assert "freecad-runtime" in index.specs
+    assert spec.capabilities == ["freecad-runtime"]
+    assert "freecad-runtime" not in index.not_yet_specced
+
+
 def test_the_specs_page_has_one_row_for_the_freecad_runtime_spec() -> None:
     page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
     rows = [line for line in page.splitlines() if line.startswith("| [freecad-runtime](")]
@@ -388,9 +409,22 @@ def test_the_freecad_runtime_spec_has_the_block_sections_of_its_plan() -> None:
     assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 22)]
 
 
+MCP_CAPABILITIES = ["mcp-server", "project-session"]
+
+
 def _mcp_server_spec() -> Any:
     index = load_index(REPO_ROOT)
     return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "mcp-server")
+
+
+def test_the_specs_index_lists_the_mcp_server_spec_and_not_its_capabilities_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _mcp_server_spec()
+
+    assert "mcp-server" in index.specs
+    assert spec.capabilities == MCP_CAPABILITIES
+    assert [c for c in MCP_CAPABILITIES if c in index.not_yet_specced] == []
+    assert [c for c in MCP_CAPABILITIES if c in index.speckit] == []
 
 
 def test_the_mcp_server_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
