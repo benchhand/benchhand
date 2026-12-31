@@ -43,7 +43,7 @@ import math
 from collections.abc import Sequence
 from typing import Any
 
-from benchhand_kernel.drawing import detail, detail_checks, lint
+from benchhand_kernel.drawing import detail, detail_checks, lint, reference
 from benchhand_kernel.drawing.annotations import (
     FLAG_REACH_MM,
     PROFILE,
@@ -1229,4 +1229,19 @@ def check_sheet(sheet: Sheet) -> list[Finding]:
         + detail_checks.check_details(sheet)
         + reconcile(sheet)
         + check_sections(sheet)
+        + _reference_findings(sheet)
     )
+
+
+def _reference_findings(sheet: Sheet) -> list[Finding]:
+    """Each rear view out of its projected place lettered with its reference arrow (``reference``), its letter taken
+    by no other view of the sheet."""
+    findings = reference.check_reference(detail.ordinary(sheet.views), sheet.references, sheet.annotations)
+    shared = set(sheet.shared_letters())
+    return findings + [
+        Finding(
+            CHARACTERISTIC_MISSING, f"view {r.view}: its letter {r.letter} names another view of the sheet"
+        )
+        for r in sheet.references
+        if r.letter in shared
+    ]

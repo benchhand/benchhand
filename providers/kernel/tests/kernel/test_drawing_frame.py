@@ -41,14 +41,21 @@ from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks  # noqa: E402
 from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
-from benchhand_kernel.drawing.annotations import annotations_from_record, named_features  # noqa: E402
+from benchhand_kernel.drawing import layout as layout_module  # noqa: E402
+from benchhand_kernel.drawing.annotations import (  # noqa: E402
+    FLAG_REACH_MM,
+    annotations_from_record,
+    named_features,
+    requested_datums,
+)
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
+from benchhand_kernel.drawing.extension import leaders  # noqa: E402
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
-from benchhand_kernel.drawing.layout import _datum_marks, tolerance_frame  # noqa: E402
+from benchhand_kernel.drawing.layout import ON_GEOMETRY_MM, _datum_marks, edge_on, tolerance_frame  # noqa: E402
 from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive, Rect, Text  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, resolve_whole_axes  # noqa: E402
 from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
@@ -2217,3 +2224,202 @@ def test_an_auto_refusal_keeps_the_scale_as_its_primary_finding_and_each_frame_w
         )
         for n in range(100)
     ]
+
+
+LAMP_VIEWS = {
+    "LMP-0001": {
+        "boss_diameter": "plan",
+        "seat_diameter": "plan",
+        "seat_perpendicularity": "plan",
+        "cavity_inner_wall_diameter": "underside",
+        "cavity_outer_wall_diameter": "underside",
+        "clip_pocket_diameter": "underside",
+        "rim_diameter": "underside",
+        "cavity_wall_height": "section_profile",
+        "cavity_roof_thickness": "section_profile",
+        "plate_thickness": "section_profile",
+        "datum_A": "section_profile",
+        "datum_B": "plan",
+        "note_flag_3": "plan",
+    },
+    "LMP-0004": {
+        "counterbore_depth": "plan",
+        "knuckle_width": "plan",
+        "seat_diameter": "side",
+        "seat_counterbore_diameter": "side",
+        "seat_perpendicularity": "side",
+        "insert_hole_diameter": "underside",
+        "insert_hole_coaxiality": "underside",
+        "socket_boss_diameter": "underside",
+        "cap_diameter": "section_mid",
+        "insert_floor_thickness": "section_mid",
+        "cable_entry_depth": "section_mid",
+        "cap_inner_depth": "section_mid",
+        "datum_A": "plan",
+        "datum_B": "side",
+        "datum_C": "section_mid",
+        "form_profile_on_neck_transition": "plan",
+        "form_profile_on_shade_profile": "plan",
+    },
+}
+"""The golden of (characteristic, view) on the verbatim blocks with their fits: each placed dimension and frame, each
+profile frame, datum indicator and note flag (``lamp_views``, read from the painted list) in the view the score picks
+for it (design-v8.8 §M6.4d, bead bhn-bn3w.9.14), its feature at true size or edge-on, no hidden
+edge under it, its datum in the same view, ties to the earlier view. A section holds only what no orthographic view
+holds (``section_layout.split``)."""
+
+
+@dataclasses.dataclass(frozen=True)
+class _Fitted:
+    """A lamp sheet with its fits, and each score ``layout.view_score`` gave while it was composed: the view, the
+    features, the datum features and the marks."""
+
+    sheet: Sheet
+    scores: list[tuple[str, tuple[str, ...], tuple[str | None, ...], tuple[bool, bool, bool]]]
+
+
+class _Scored:
+    """``layout.view_score`` that keeps each score it gives."""
+
+    def __init__(self, score: Any) -> None:
+        self.score, self.scores = score, []
+
+    def __call__(self, view: Any, names: Any, datums: Any, features: Any) -> Any:
+        marks = self.score(view, names, datums, features)
+        self.scores.append((view.plan.id, tuple(names), tuple(datums), marks))
+        return marks
+
+
+@pytest.fixture(scope="module")
+def fitted_lamps(shapes: dict[str, Any]) -> dict[str, _Fitted]:
+    """About seven minutes: both lamp sheets with their fits, at auto scale."""
+    out = {}
+    for pn in LAMP_VIEWS:
+        scored = _Scored(layout_module.view_score)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(layout_module, "view_score", scored)
+            out[pn] = _Fitted(_fitted(shapes, pn, REFERENCE_BLOCKS[pn]), scored.scores)
+    return out
+
+
+def _datum_view(sheet: Sheet, datum: Any) -> str | None:
+    """The view a datum's painted triangle stands in: on a plane's edge in a view that sees it edge-on, or on the
+    diameter it hangs from or stands in line with, in that diameter's view."""
+    owner = f"datum_{datum.label}"
+    triangles = checks._triangles(sheet, owner)
+    if len(triangles) != 1:
+        return None
+    feature = sheet.features[datum.feature]
+    if isinstance(feature, PlaneFeature):
+        found = [
+            view.plan.id
+            for view in sheet.drawn_views
+            if edge_on(view, feature) and checks._base_on_edge(view, feature, triangles[0])
+        ]
+    else:
+        sizes = [d for d in sheet.model.dimensions if d.operation == "diameter" and d.detail is None]
+        placed = {d.id: d.view for d in sheet.dimensions}
+        found = [
+            placed[size.id]
+            for size in sizes
+            if checks._hangs_from(sheet, triangles[0], size.id) or checks._in_line(sheet, triangles[0], size)
+        ]
+    return found[0] if len(found) == 1 else None
+
+
+def _anchored_view(sheet: Sheet, owner: str, ends: list[Point], seen: Any, reach: float) -> str | None:
+    """The one view of ``seen``'s views with a point it sees within ``reach`` of one of ``ends``."""
+    found = {
+        view
+        for view in seen.views
+        if view in sheet.views
+        for point in seen.anchors(view)
+        for end in ends
+        if (sheet.views[view].to_sheet(point) - end).length() <= reach
+    }
+    return found.pop() if len(found) == 1 else None
+
+
+def _placed(sheet: Sheet) -> dict[str, str]:
+    return {d.id: d.view for d in sheet.dimensions} | {f.id: f.view for f in sheet.frames}
+
+
+def lamp_views(sheet: Sheet) -> dict[str, str | None]:
+    """Each scored characteristic's view, read from the painted list: each placed dimension and frame; each profile
+    frame by the point its leader ends on; each datum indicator by what its triangle stands on; each note flag by
+    the point of its feature nearest its frame's centre."""
+    out: dict[str, str | None] = {d.id: d.view for d in sheet.dimensions}
+    out |= {f.id: f.view for f in sheet.frames}
+    for profile in sheet.model.profiles:
+        ends = [end for leader in leaders(sheet.annotations, profile.owner) for end in (leader.a, leader.b)]
+        out[profile.owner] = _anchored_view(sheet, profile.owner, ends, profile, ON_GEOMETRY_MM)
+    for datum in requested_datums(sheet.record):
+        out[f"datum_{datum.label}"] = _datum_view(sheet, datum)
+    for flag in sheet.model.flags:
+        boxes = [p.box for p in sheet.annotations if p.owner == flag.owner and isinstance(p, Rect)]
+        centres = [Point((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2) for b in boxes]
+        out[flag.owner] = _anchored_view(sheet, flag.owner, centres, flag, FLAG_REACH_MM + 1e-6)
+    return out
+
+
+def test_each_lamp_characteristic_lands_in_the_view_its_score_picks(fitted_lamps: dict[str, _Fitted]) -> None:
+    for pn, expected in LAMP_VIEWS.items():
+        sheet = fitted_lamps[pn].sheet
+        assert check_sheet(sheet) == [], pn
+        assert lamp_views(sheet) == expected, pn
+
+
+PAINTED_ONLY = {
+    "LMP-0001": ("datum_A", "datum_B", "note_flag_3"),
+    "LMP-0004": (
+        "datum_A",
+        "datum_B",
+        "datum_C",
+        "form_profile_on_neck_transition",
+        "form_profile_on_shade_profile",
+    ),
+}
+"""The golden's characteristics that ``sheet.dimensions`` and ``sheet.frames`` don't hold: the painted list alone says
+where they stand."""
+
+
+@pytest.mark.parametrize(
+    ("pn", "owner"), [(pn, owner) for pn, owners in PAINTED_ONLY.items() for owner in owners]
+)
+def test_a_painted_only_characteristic_moved_to_another_view_fails_the_lamp_golden(
+    fitted_lamps: dict[str, _Fitted], pn: str, owner: str
+) -> None:
+    """Each item the golden reads from the painted list alone, its strokes moved by the offset between its view and
+    another view's origin, no longer reads as in its view, while the placed dimensions and frames, all that round 1's
+    golden compared, read the same."""
+    sheet = fitted_lamps[pn].sheet
+    here = LAMP_VIEWS[pn][owner]
+    assert here is not None
+    views = {v.plan.id: v for v in sheet.drawn_views}
+    for other in (v for v in views if v != here):
+        by = views[other].origin - views[here].origin
+        moved = copy.copy(sheet)
+        moved.annotations = [_shifted(p, by) if p.owner == owner else p for p in sheet.annotations]
+        assert lamp_views(moved)[owner] != here, (owner, other)
+        assert _placed(moved) == _placed(sheet)
+
+
+def test_the_base_plate_s_seat_frame_scores_no_datum_in_the_plan_where_datum_a_cant_stand(
+    fitted_lamps: dict[str, _Fitted],
+) -> None:
+    """``seat_perpendicularity`` refers to A, the bed, which the plan sees face-on and only the section draws: its
+    indicator leaves the orthographic views' annotations. The seat's diameter, which carries the frame, still scores
+    against A, so no orthographic view gets the datum mark for it."""
+    seat = [
+        marks
+        for view, names, datums, marks in fitted_lamps["LMP-0001"].scores
+        if names == ("seat",) and datums
+    ]
+    assert seat
+    assert all(not marks[2] for marks in seat)
+    plan = [
+        marks
+        for view, names, datums, marks in fitted_lamps["LMP-0001"].scores
+        if names == ("seat",) and view == "plan"
+    ]
+    assert plan and all(not marks[2] for marks in plan)

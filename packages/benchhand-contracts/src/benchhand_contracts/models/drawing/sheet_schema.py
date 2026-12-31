@@ -55,6 +55,10 @@ class SheetFieldKey(Enum):
 
 
 class Beside(Enum):
+    """
+    Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>`
+    """
+
     principal = "principal"
     above = "above"
     below = "below"
@@ -301,6 +305,9 @@ class SheetView(ContractModel):
     An id of a view, an annotation or a feature: lower_snake_case, at most 64 characters
     """
     beside: Beside
+    """
+    Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>`
+    """
     direction: Annotated[list[float], Field(max_length=3, min_length=3)]
     """
     From the part toward the viewer, a unit vector in the coordinates of the part's STEP

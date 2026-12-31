@@ -504,6 +504,9 @@ export interface SheetField {
  */
 export interface SheetView {
   id: SheetSlug;
+  /**
+   * Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>`
+   */
   beside: "principal" | "above" | "below" | "left" | "right" | "detail" | "section" | "rear";
   direction: SheetVec3;
   up: SheetVec31;
