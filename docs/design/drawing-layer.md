@@ -141,8 +141,9 @@ Sections with material hatch, detail views and `bind` mode stay in the freecad p
 cd research/drawing-layer
 uv run python -m drawing_layer /tmp/sheet
 uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-decisions.yaml  # APPROVED, with the fixture's legal owner
-uv run pytest
 ```
+
+The spike's tests were removed once the layer was ported (ADR-0029); the drawing tests now live in `providers/kernel/tests/kernel/test_drawing.py`. The test results below were measured with the spike's tests.
 
 The study bracket is t 2 mm, inner bend radius 2 mm, 40 × 30 × 20 mm outside, with one ⌀6 hole; its volume is 2611.9469 mm³. Its record, `fixtures/bracket/part.yaml`, validates against the generated `Part` model. `product.yaml` holds the general tolerance and the drawing defaults, validated by `ProductDrawing`. The sheet carries:
 

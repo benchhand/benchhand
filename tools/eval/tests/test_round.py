@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import release_eval.round as round_module
+from capability_catalogue.catalogue import Catalogue
 from release_eval.agent_tasks import MISSING_TASK, PORTING_BEAD, REQUIRED_TASKS, RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
@@ -390,17 +391,27 @@ def test_a_probe_that_gives_nothing_usable_stops_the_check(tmp_path: Path, outpu
         probe_installed(Path("python"), tmp_path, lambda path: True, lambda argv, cwd: output)
 
 
-def test_the_catalogue_of_the_tree_gives_each_capability_its_tools_and_evidence() -> None:
-    facts = catalogue_facts(Path(__file__).resolve().parents[3] / "docs" / "architecture" / "capabilities")
-
-    assert facts["job-service"].tools == (
-        "jobs.start",
-        "jobs.status",
-        "jobs.result",
-        "jobs.cancel",
-        "jobs.strays",
+def test_a_capability_s_facts_are_its_tools_but_the_dropped_ones_and_its_evidence_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    catalogue = Catalogue(
+        {
+            "capabilities": [{"id": "jobs", "evidence": ["jobs/service.py#JobService"]}, {"id": "build"}],
+            "tools": [
+                {"name": "jobs.start", "capability": "jobs", "status": "main"},
+                {"name": "jobs.gone", "capability": "jobs", "status": "dropped"},
+                {"name": "model.build", "capability": "build", "status": "planned"},
+            ],
+        }
     )
-    assert "packages/benchhand-core/src/benchhand_core/jobs/service.py" in facts["job-service"].evidence
+    monkeypatch.setattr("capability_catalogue.catalogue.load_catalogue", lambda folder: catalogue)
+
+    facts = catalogue_facts(Path("capabilities"))
+
+    assert {name: (fact.tools, fact.evidence) for name, fact in facts.items()} == {
+        "jobs": (("jobs.start",), ("jobs/service.py",)),
+        "build": (("model.build",), ()),
+    }
 
 
 def a_harness(root: Path, task_ids: Sequence[str]) -> Path:

@@ -23,8 +23,3 @@ package = false
 [tool.uv.sources]
 benchhand-contracts = { path = "../../packages/benchhand-contracts", editable = true }
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
-addopts = "-q"
-

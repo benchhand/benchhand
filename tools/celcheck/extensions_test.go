@@ -39,7 +39,6 @@ type extensionCase struct {
 
 type extensionFile struct {
 	Extension string          `json:"extension"`
-	Functions []string        `json:"functions"`
 	Cases     []extensionCase `json:"cases"`
 }
 
@@ -58,6 +57,22 @@ func loadExtensionFiles(t *testing.T) map[string]extensionFile {
 		files[file.Extension] = file
 	}
 	return files
+}
+
+func evaluate(e *cel.Env, expression string) (any, error) {
+	ast, issues := e.Compile(expression)
+	if issues.Err() != nil {
+		return nil, issues.Err()
+	}
+	program, err := e.Program(ast)
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := program.Eval(cel.NoVars())
+	if err != nil {
+		return nil, err
+	}
+	return out.Value(), nil
 }
 
 // caseFailure says why a case fails in the environment: it doesn't check through the tool's own check, or it
@@ -215,16 +230,6 @@ func TestExtensionsEachFunctionTheEnvironmentExposesHasACase(t *testing.T) {
 		for _, function := range functions {
 			if !slices.ContainsFunc(files[name].Cases, func(c extensionCase) bool { return c.Function == function }) {
 				t.Errorf("%s: the environment exposes %s, which has no case", name, function)
-			}
-		}
-	}
-}
-
-func TestExtensionsEveryCaseNamesAListedFunction(t *testing.T) {
-	for name, file := range loadExtensionFiles(t) {
-		for _, c := range file.Cases {
-			if !slices.Contains(file.Functions, c.Function) {
-				t.Errorf("%s: a case names %s, which the file doesn't list", name, c.Function)
 			}
 		}
 	}

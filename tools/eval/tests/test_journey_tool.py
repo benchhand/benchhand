@@ -281,12 +281,6 @@ def test_a_journey_whose_steps_file_misses_a_step_never_passes() -> None:
     assert run_result(passed, ["S1"], []) == "pass"
 
 
-def test_the_committed_steps_files_load() -> None:
-    for name in (J01, "J02-lamp-change-after-release"):
-        journey = load_journey(JOURNEYS_DIR / name)
-        assert [step["id"] for step in journey.steps["steps"]] == list(journey.step_ids)
-
-
 # --- an ok envelope is never a pass; an oracle reads real evidence ----------------------------------------------------
 
 J02 = "J02-lamp-change-after-release"
@@ -323,11 +317,17 @@ def _logged(envelope: dict[str, Any], tool: str = "version.verify") -> dict[str,
     return {"tool": tool, "status": envelope["status"], "envelope": envelope}
 
 
-def _judge_verify(envelope: dict[str, Any], tmp_path: Path) -> list[str]:
-    oracle = _oracle(J01, "S12", "version.verify")
-    # the oracle's own text, with the bindings a run holds at S12
-    bound = json.loads(json.dumps(oracle).replace("${version}", "0.1.0").replace("${zip_sha256}", ZIP_SHA))
-    return judge(bound, _logged(envelope), tmp_path, {})
+def _judge_verify(
+    envelope: dict[str, Any], tmp_path: Path, folder: str = J01, step: str = "S12", nth: int = 0
+) -> list[str]:
+    oracle = _oracle(folder, step, "version.verify", nth)
+    # the oracle's own text, with the bindings a run holds at that step
+    text = json.dumps(oracle)
+    for name in ("version", "retargeted"):
+        text = text.replace(f"${{{name}}}", "0.1.0")
+    for name in ("zip_sha256", "retargeted_zip_sha256"):
+        text = text.replace(f"${{{name}}}", ZIP_SHA)
+    return judge(json.loads(text), _logged(envelope), tmp_path, {})
 
 
 def test_a_sound_verification_passes_the_verify_oracle(tmp_path: Path) -> None:
@@ -369,15 +369,15 @@ def test_an_ok_verification_with_a_failed_or_missing_row_fails_the_verify_oracle
     assert _judge_verify(envelope, tmp_path), envelope
 
 
-def test_every_verify_of_the_journeys_holds_the_release_rows_and_the_composed_zip() -> None:
-    for folder, step in ((J01, "S12"), (J02, "S11")):
-        for oracle in (
-            _oracle(folder, step, "version.verify", nth) for nth in range(1 if folder == J01 else 2)
-        ):
-            text = json.dumps(oracle)
-            assert all(name in text for name in ("release_tag", "zip", "entries", "/payload/zip/sha256")), (
-                text
-            )
+@pytest.mark.parametrize("nth", [0, 1])
+def test_each_j02_verify_oracle_needs_the_release_rows_and_the_composed_zip(tmp_path: Path, nth: int) -> None:
+    def judged(envelope: dict[str, Any]) -> list[str]:
+        return _judge_verify(envelope, tmp_path, J02, "S11", nth)
+
+    assert judged(_verified()) == []
+    for rows in (_row("release_tag", "fail"), _row("zip", "fail"), _row("entries", "not_assessed")):
+        assert judged(_verified(checks=rows)), rows
+    assert judged(_verified(zip={**_verified()["payload"]["zip"], "sha256": "cd" * 32}))
 
 
 def test_an_event_oracle_with_no_condition_refuses_at_load(journeys: Path) -> None:
