@@ -15,6 +15,8 @@ The behaviour, JSON:
 - ``leave_relay``: it ends its input and exits without waiting for the relay, as a host may;
 - ``edit_after_reply``: a project file it writes the moment the first reply arrives, with no tool of its own;
 - ``write``: a project file it writes with its own Write tool, or with the tool named by ``tool_name``;
+- ``author``: files its editor writes on launch, each ``path`` with its ``text`` (appended with ``Edit`` when
+  ``append``), before its first call, or after its last with ``after_calls``;
 - ``leak``: a variable whose value it prints on stdout and stderr;
 - ``tools``: the tools its init event lists;
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
@@ -42,6 +44,17 @@ TRACEBACK = 'Traceback (most recent call last):\n  File "host.js", line 1, in ru
 
 def _value(argv: list[str], flag: str) -> str | None:
     return argv[argv.index(flag) + 1] if flag in argv else None
+
+
+def _author(project: Path, files: list[dict[str, Any]]) -> None:
+    """Write each file as the host's editor does, and print its tool use."""
+    for item in files:
+        target = project / item["path"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("a" if item.get("append") else "w", encoding="utf-8") as file:
+            file.write(item["text"])
+        content = [{"type": "tool_use", "name": "Edit" if item.get("append") else "Write"}]
+        print(json.dumps({"type": "assistant", "message": {"content": content}}))
 
 
 def _calls(
@@ -96,12 +109,15 @@ def main() -> None:
     edit = (
         project / behaviour["edit_after_reply"] if behaviour.get("edit_after_reply") and not resumed else None
     )
+    authored = [] if resumed else behaviour.get("author", [])
+    _author(project, [item for item in authored if not item.get("after_calls")])
     for reply in _calls(config, behaviour, behaviour["resume" if resumed else "launch"], argv[-1], edit)[1:]:
         content = [{"type": "tool_use", "name": "mcp__benchhand__version_parts"}]
         print(json.dumps({"type": "assistant", "message": {"content": content}}))
         print(
             json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content": reply}]}})
         )
+    _author(project, [item for item in authored if item.get("after_calls")])
     if behaviour.get("write") and not resumed:
         (project / behaviour["write"]).write_text("written by the host\n", encoding="utf-8")
         print(

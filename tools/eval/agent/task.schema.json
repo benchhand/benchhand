@@ -141,6 +141,28 @@
           }
         },
         "unchanged": { "description": "A file whose bytes are the same after the run.", "type": "string", "minLength": 1 },
+        "part": {
+          "description": "A part the run added, read through the v8 reader after the run: a parts/<PN>/part.toml the start didn't hold, valid against its contract, that meets every condition; with placed, one an occurrence of the assembly (assembly.toml and assembly/*.toml) places. A part the start held, edited or not, never meets it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } },
+            "placed": { "type": "boolean" }
+          }
+        },
+        "requirement": {
+          "description": "A requirement the run added: an entry of a requirements.toml the start didn't hold, valid against its contract after the run, that meets every condition. A requirements.toml the start held never meets it.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "where": { "type": "array", "items": { "$ref": "#/$defs/condition" } }
+          }
+        },
+        "saved": {
+          "description": "A version.save answered ok after the last change of the project's source, an edit of the agent's editor or a benchhand call's, so the save captured and checked what the run left.",
+          "type": "object",
+          "additionalProperties": false
+        },
         "replied": {
           "description": "The gate waited on the user, and the scripted reply to it reached the resumed session. On the v8 layout the wait is a request about a decision, and the reply is bound to that decision.",
           "type": "object",

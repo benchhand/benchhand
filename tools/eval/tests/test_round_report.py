@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import pytest
+import release_eval.round as round_module
 from release_eval.agent_tasks import PORTING_BEAD, load_tasks
 from release_eval.budget import BudgetCounter, UncoveredCellError
 from release_eval.cli import main
@@ -44,23 +45,30 @@ def test_a_round_with_every_condition_held_is_clean(tmp_path: Path) -> None:
     assert dict(report.verdict.conditions) == dict.fromkeys(CONDITIONS, True)
 
 
-def test_a_round_with_the_required_agent_tasks_unported_names_each_and_is_never_clean(tmp_path: Path) -> None:
-    """A01, A03, A09 and A11 are required and have no v8 port yet (D20): a frozen round with every other case
-    passing, and with a line that claims a pass for one of them, names each required but not covered and isn't
-    clean."""
+def test_a_round_with_a_required_agent_task_unported_names_it_and_is_never_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A task a release requires that has no v8 port yet: a frozen round with every other case passing, and with a
+    line that claims a pass for it, names it required but not covered and isn't clean. A01, A03, A09 and A11 are
+    ported (bhn-nti2s), so the same round with none waiting is clean."""
+    porting = {"A98": "waits on its port"}
     runnable = dict.fromkeys((task.id for task in load_tasks()), "pass")
-    fixture = Round(tmp_path, agents={**runnable, "A11": "pass"}).write()
+    fixture = Round(tmp_path, agents={**runnable, "A98": "pass"}).write()
+    write_plan(fixture.folder, CHECKOUT)
+    ported = build_report(fixture.folder)
+    monkeypatch.setattr(round_module, "PORTING_TASKS", porting)
     write_plan(fixture.folder, CHECKOUT)
 
-    report = build_report(fixture.folder)
+    report = build_report(fixture.folder, porting=porting)
 
+    assert not any(case.status == "not-covered" for case in ported.cases)
+    assert {"A01", "A03", "A09", "A11"} <= {case.id for case in ported.cases if case.status == "pass"}
     uncovered = {case.id: case.status for case in report.cases if case.status == "not-covered"}
-    assert uncovered == dict.fromkeys(["A01", "A03", "A09", "A11"], "not-covered")
+    assert uncovered == {"A98": "not-covered"}
     assert report.verdict.state == "not-clean"
     assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
     body = dict(report.sections)["Plan"]
-    for task in ("A01", "A03", "A09", "A11"):
-        assert f"- Agent task {task} required but not covered (porting: {PORTING_BEAD}): " in body
+    assert f"- Agent task A98 required but not covered (porting: {PORTING_BEAD}): " in body
 
 
 def test_a_result_with_another_manifest_digest_is_rejected_and_its_case_stays_unrun(tmp_path: Path) -> None:
@@ -324,7 +332,6 @@ def test_a_round_past_its_deadline_keeps_a_started_case_incomplete_and_a_never_s
         "F1[c]": "unrun",
         "A06": "unrun",
         FUZZ_CASE: "unrun",
-        **dict.fromkeys(["A01", "A03", "A09", "A11"], "not-covered"),
     }
     assert report.verdict.state == "incomplete"
     assert [(f["oracle"], f["class"]) for f in report.findings] == [("O2", failure.crash_class.digest)]

@@ -48,7 +48,7 @@ from release_eval.agent_hosts import (
     shown_tools,
 )
 from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskVerdict, judge_run, judge_task
-from release_eval.agent_log import LogUnreadableError, project_digest, safe_tool
+from release_eval.agent_log import LogUnreadableError, authored_since, keep_tree, project_digest, safe_tool
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
 from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
@@ -252,6 +252,8 @@ def relay_argv(paths: RunPaths, setup: AgentSetup) -> list[str]:
         str(paths.raw),
         "--server-env",
         str(server_env),
+        "--tree",
+        str(paths.tree),
         "--run",
         paths.run,
         "--",
@@ -277,7 +279,9 @@ class _Invocations:
     session: str | None = None
 
     def invoke(self, argv: list[str], kind: str, seconds: float) -> tuple[ContainedRun, HostTurn]:
-        self.paths.note(kind, tree=project_digest(tree_snapshot(self.paths.project)))
+        start = tree_snapshot(self.paths.project)
+        keep_tree(self.paths.tree, start)
+        self.paths.note(kind, tree=project_digest(start))
         env = host_environment(self.profile.name, self.paths, self.setup.environ)
         placement = Placement(self.setup.scratch_root, self.paths.root, env)
         try:
@@ -300,6 +304,9 @@ class _Invocations:
         self.session = self.session or turn.session
         for tool in turn.own_tools:
             self.paths.note("host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
+        end = tree_snapshot(self.paths.project)
+        authored = authored_since(self.paths.tree, end)
+        keep_tree(self.paths.tree, end)
         self.paths.note(
             "host_end",
             exit=run.returncode,
@@ -309,8 +316,9 @@ class _Invocations:
             readable=turn.readable,
             traceback=TRACEBACK_MARK.encode() in run.stdout + run.stderr,
             at=run.ended_at if run.ended_at is not None else time.time(),
-            tree=project_digest(tree_snapshot(self.paths.project)),
+            tree=project_digest(end),
             monitored=run.monitored,
+            authored=authored,
         )
         return run, turn
 
@@ -497,11 +505,14 @@ class HostCheck:
     host: str
     tools: str
     benchhand_only: bool
+    """Whether the host lists only benchhand's tools and its file editor's (FR-022)."""
     resume: str
 
     def line(self) -> str:
         only = "yes" if self.benchhand_only else "no"
-        return f"{self.host}: tools {self.tools}; benchhand only: {only}; resume: {self.resume}"
+        return (
+            f"{self.host}: tools {self.tools}; benchhand and its editor only: {only}; resume: {self.resume}"
+        )
 
 
 def _ended(run: ContainedRun, turn: HostTurn) -> str | None:
@@ -529,7 +540,9 @@ def host_check(profile: HostProfile, root: Path, setup: AgentSetup) -> HostCheck
     if failed is not None:
         return HostCheck(profile.name, f"not listed ({failed})", False, "not run")
     names, structured = listed_tools(turn)
-    only = bool(names) and all(profile.is_benchhand_tool(name) for name in names)
+    only = any(profile.is_benchhand_tool(name) for name in names) and all(
+        profile.is_benchhand_tool(name) or name in profile.editor for name in names
+    )
     shown = shown_tools(profile, names, structured, credential_values(setup.environ))
     expected = paths.session_id if profile.fixed_session else turn.session
     launched = turn.session

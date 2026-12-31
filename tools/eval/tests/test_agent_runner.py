@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import release_eval.cli as cli_module
 from agent_fakes import (
     DECISION_PATH,
     DUMMY_ANTHROPIC,
@@ -39,7 +40,6 @@ from release_eval.agent_runner import (
 from release_eval.agent_tasks import (
     FIXED_REPLY,
     PORTING_BEAD,
-    PORTING_TASKS,
     RETIRED_TASKS,
     load_tasks,
     task_from_data,
@@ -256,7 +256,8 @@ def test_a_resume_that_starts_a_new_session_blocks_the_gate_task(tmp_path: Path)
     assert judgement.blocked == "the host didn't resume its session with the reply to variant"
 
 
-def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
+def test_a_host_editor_write_to_a_file_that_isn_t_v8_source_fails_the_run(tmp_path: Path) -> None:
+    """The editor may author v8 source only (FR-022, D20): its write of a note is named by path and fails the run."""
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
     setup = _setup(tmp_path, {"launch": [], "resume": [], "write": "notes.txt"})
 
@@ -264,7 +265,14 @@ def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
 
     assert judgement.status is RunStatus.failed
     direct = next(result for result in judgement.checks if result.check.value == "FR-022")
-    assert direct.detail == "the agent used the host's own tool Write"
+    assert direct.detail == (
+        "the project changed outside a benchhand call between launch and host_end: "
+        "notes.txt isn't a v8 source file the agent's editor may author"
+    )
+    end = next(
+        entry for entry in read_log(setup.scratch_root / "run" / "log.jsonl") if entry["kind"] == "host_end"
+    )
+    assert list(end["authored"]["changed"]) == ["notes.txt"]
 
 
 @pytest.mark.parametrize("name", [DUMMY_ANTHROPIC, "Write\nghp_secretvalue", "a b", "x" * 81])
@@ -375,7 +383,7 @@ def test_the_host_check_console_shows_a_listed_tool_that_holds_a_credential_as_i
 
     assert check.line() == (
         "claude: tools mcp__benchhand__flow_guide; other tools: <invalid tool name>; "
-        "benchhand only: no; resume: delivered"
+        "benchhand and its editor only: no; resume: delivered"
     )
     assert DUMMY_ANTHROPIC not in check.line()
 
@@ -412,7 +420,9 @@ def test_a_host_config_with_a_shell_tool_or_a_project_hook_on_blocks_its_runs(
     assert not list((root / "raw").iterdir())
 
 
-def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only_sandbox() -> None:
+def test_launch_and_resume_keep_benchhand_and_the_editor_alone_and_the_codex_workspace_sandbox() -> None:
+    """FR-022 (D20): besides benchhand's tools, only each host's file editor, so the agent can author v8 source;
+    no shell, and Codex's writes stay in its working folder."""
     run = RunPaths(Path("/scratch/round/agents/A06/claude/run-1"))
     mcp_config = "/scratch/round/agents/A06/claude/run-1/home/mcp.json"
     benchhand_only = [
@@ -420,9 +430,9 @@ def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only
         mcp_config,
         "--strict-mcp-config",
         "--tools",
-        "",
+        "Read,Write,Edit",
         "--allowedTools",
-        "mcp__benchhand",
+        "mcp__benchhand,Read,Write,Edit",
         "--setting-sources",
         "user",
     ]
@@ -435,8 +445,10 @@ def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only
         assert argv[start : start + len(benchhand_only)] == benchhand_only
 
     codex_resume = PROFILES["codex"].resume(run, "Yes.")
-    assert codex_resume[codex_resume.index("--sandbox") + 1] == "read-only"
+    assert codex_resume[codex_resume.index("--sandbox") + 1] == "workspace-write"
     assert codex_resume[-3:] == ["resume", "--last", "Yes."]
+    pi_launch = PROFILES["pi"].launch(run, "Go.")
+    assert pi_launch[pi_launch.index("--tools") + 1] == "benchhand*,read,write,edit"
 
 
 @pytest.mark.parametrize(
@@ -505,7 +517,7 @@ def test_the_host_check_prints_the_listed_tools_and_the_resume_result(tmp_path: 
 
     assert check.line() == (
         "claude: tools mcp__benchhand__version_parts, mcp__benchhand__flow_guide; "
-        "benchhand only: yes; resume: delivered"
+        "benchhand and its editor only: yes; resume: delivered"
     )
 
 
@@ -517,7 +529,7 @@ def test_the_host_check_names_a_host_that_lists_its_own_tools_and_loses_its_sess
 
     assert check.line() == (
         "claude: tools mcp__benchhand__flow_guide; other tools: Bash; "
-        "benchhand only: no; resume: a new session, not the launched one"
+        "benchhand and its editor only: no; resume: a new session, not the launched one"
     )
 
 
@@ -582,7 +594,8 @@ def test_a_host_write_right_after_a_reply_is_the_host_s_not_the_call_s(tmp_path:
     direct = next(result for result in judgement.checks if result.check.value == "FR-022")
     assert (direct.outcome, direct.detail) == (
         Outcome.failed,
-        "the project changed outside a benchhand call between the version.parts call and host_end",
+        "the project changed outside a benchhand call between the version.parts call and host_end: "
+        "notes.txt isn't a v8 source file the agent's editor may author",
     )
 
 
@@ -627,8 +640,8 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
 
 @pytest.mark.parametrize(
     "requested",
-    [["A04"], ["A08"], ["A01"], ["A03"], ["A09"], ["A11"], ["A06", "A04"], ["A06", "A11"], ["A99"]],
-    ids=["A04", "A08", "A01", "A03", "A09", "A11", "A06+A04", "A06+A11", "unknown"],
+    [["A04"], ["A08"], ["A06", "A04"], ["A06", "A12"], ["A99"]],
+    ids=["A04", "A08", "A06+A04", "A06+A12", "unknown"],
 )
 def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested: list[str]
@@ -647,16 +660,19 @@ def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_writ
     assert not (round_folder / "agents").exists()
 
 
-def test_a_required_task_with_no_v8_port_is_named_not_covered_with_its_porting_bead_and_never_runs() -> None:
-    """A11's setup would truncate a prototype file a v8 project lacks: it has no task file, so no setup starts, and
-    a request for it names it not covered rather than running or passing it."""
-    lines = unrunnable_tasks(["A06", "A11", "A09"], {"A06", "A07"})
+def test_a_required_task_with_no_v8_port_is_named_not_covered_with_its_porting_bead_and_never_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task a release requires that has no v8 port yet has no task file, so no setup starts, and a request for it
+    names it not covered rather than running or passing it. A01, A03, A09 and A11 are ported (bhn-nti2s): each has
+    its task file and runs."""
+    monkeypatch.setattr(cli_module, "PORTING_TASKS", {"A98": "waits on its port"})
+    lines = unrunnable_tasks(["A06", "A98", "A11", "A09"], {task.id for task in load_tasks()})
 
     assert lines == [
-        f"task A11 is required but not covered (porting: {PORTING_BEAD}) and can't run: {PORTING_TASKS['A11']}",
-        f"task A09 is required but not covered (porting: {PORTING_BEAD}) and can't run: {PORTING_TASKS['A09']}",
+        f"task A98 is required but not covered (porting: {PORTING_BEAD}) and can't run: waits on its port"
     ]
-    assert not {"A01", "A03", "A09", "A11"} & {task.id for task in load_tasks()}
+    assert {"A01", "A03", "A09", "A11"} <= {task.id for task in load_tasks()}
 
 
 def test_a_task_that_cannot_run_is_named_with_its_retirement_reason_or_as_unknown() -> None:

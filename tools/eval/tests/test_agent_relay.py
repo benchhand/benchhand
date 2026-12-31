@@ -219,7 +219,7 @@ def test_claude_s_stream_gives_the_session_the_turns_the_listed_tools_and_its_ow
     assert listed_tools(turn) == (("mcp__benchhand__flow_guide",), True)
 
 
-def test_codex_s_stream_counts_turns_and_names_its_shell_and_patch_items() -> None:
+def test_codex_s_stream_counts_turns_and_names_its_shell_but_not_its_editor_s_patch_items() -> None:
     stream = _stream(
         {"type": "thread.started", "thread_id": "t-1"},
         {
@@ -234,7 +234,7 @@ def test_codex_s_stream_counts_turns_and_names_its_shell_and_patch_items() -> No
 
     turn = PROFILES["codex"].parse(stream)
 
-    assert (turn.session, turn.turns, turn.own_tools) == ("t-1", 1, ("shell", "apply_patch"))
+    assert (turn.session, turn.turns, turn.own_tools) == ("t-1", 1, ("shell",))
     assert listed_tools(turn) == (("flow.guide", "flow.impact"), False)
 
 

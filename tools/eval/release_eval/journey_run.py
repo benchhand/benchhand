@@ -512,11 +512,13 @@ def server_environment(folder: RunFolder, venv: Path, uv: str) -> dict[str, str]
 class RelayOptions:
     """How the relay is started: a scripted client wants the server's exit status passed on (``propagate_exit``); an
     agent host, like the agent suite's, doesn't, and the relay logs the exit instead. ``fields`` are the request
-    fields it logs, and ``run`` the id its entries hold."""
+    fields it logs, and ``run`` the id its entries hold. With ``tree``, the file of the last tree the harness kept,
+    its call entries name what the agent's editor authored before them (FR-022)."""
 
     propagate_exit: bool = True
     fields: Sequence[str] = ()
     run: str | None = None
+    tree: Path | None = None
 
 
 def relay_argv(
@@ -532,6 +534,7 @@ def relay_argv(
         "--log", str(folder.log), "--project", str(folder.project), "--raw", str(folder.raw),
         "--server-env", str(environment), *(["--propagate-exit"] if propagate_exit else []),
         *(["--run", run] if run else []), *(a for name in fields for a in ("--request-field", name)),
+        *(["--tree", str(chosen.tree)] if chosen.tree else []),
         "--", str(venv / "bin" / "benchhand"), "mcp",
     ]  # fmt: skip
 

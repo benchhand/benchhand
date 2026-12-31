@@ -258,14 +258,14 @@ each as `PYTHONPATH=tools/eval uv run python -m release_eval …`, after the pat
   and the job cases turn the flag on per run and record that. The prerequisite fails only when the capability is
   missing, or the flag can't turn it on (lead question Q13).
 - **R12 Agent hosts and the user's replies.** Decision: Claude Code (`claude -p` with `--mcp-config`,
-  `--strict-mcp-config` and its built-in tools off, model `claude-sonnet-5-5`), and Codex (`codex exec`) on
-  `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
-  `tools/probe/run-headless.sh` launches them, with the benchhand server as their only tools. The harness watches
-  the flow state, and when a gate waits on the user it resumes the host's session with the task's scripted reply.
-  The user's replies and the tool events go into one ordered log. Before the cut, a host check starts each host
-  headless, confirms that it lists only benchhand's tools, and resumes a session with a reply. A host that fails
-  the resume marks its gate tasks `blocked` (spec FR-021). Launches, resumes, credentials and host output follow
-  spec FR-022 and FR-047.
+  `--strict-mcp-config` and its built-in tools off but its file editor (spec FR-022), model `claude-sonnet-5-5`),
+  and Codex (`codex exec`) on `gpt-6.2-sol`, or Pi when Codex can't reach that model (lead question Q6), launched as
+  `tools/probe/run-headless.sh` launches them, with the benchhand server and the host's file editor as their only
+  tools. The harness watches the flow state, and when a gate waits on the user it resumes the host's session with
+  the task's scripted reply. The user's replies and the tool events go into one ordered log. Before the cut, a host
+  check starts each host headless, confirms that it lists only benchhand's tools and its file editor, and resumes a
+  session with a reply. A host that fails the resume marks its gate tasks `blocked` (spec FR-021). Launches,
+  resumes, credentials and host output follow spec FR-022 and FR-047.
 - **R13 Inventory sources.** Decision: spec items come from the headings and bullet ids (`### User Story`,
   numbered `**Given**` lines under Acceptance Scenarios, bullets under Edge Cases, `**FR-NNN**`, `**SC-NNN**`). A
   "Superseded by" item keeps its current text, and its "History:" part is cut before the digest. Register items

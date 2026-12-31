@@ -12,7 +12,7 @@ The kinds:
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
   continued, whether that output was ``readable`` as the host's event stream, whether it held a ``traceback``, the
   wall-clock time ``at`` which it ended, the ``tree`` digest, and whether the runner's process census watched its
-  memory throughout, ``monitored``.
+  memory throughout, ``monitored``, and what the agent's editor ``authored`` since the last tree the harness kept.
 - ``relay_start``: a relay the host started is about to start the server; ``relay`` is that relay's own id.
 - ``relay_end``: that relay read the server's stderr to its end and logged every entry of it, so no ``crash``
   marker of its server is still pending, and the server's ``exit`` status. A ``relay_start`` with no ``relay_end``
@@ -24,7 +24,8 @@ The kinds:
   took, the ``before`` and ``after`` tree digests, each path the call ``changed`` with its snapshot values, and
   for each decision file it changed the ``approvals`` digest of that file's approval (``approval_digest``). A
   journey run also holds its ``request``: for each request field the harness named to the relay (``--request-field``),
-  whether the call's arguments held it as boolean true. No other argument, name or value, is logged.
+  whether the call's arguments held it as boolean true. No other argument, name or value, is logged. A run's call
+  also holds what the agent's editor ``authored`` before it.
 - ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
@@ -37,6 +38,12 @@ The kinds:
 - ``end``: why the run ended: ``done``, ``timeout``, ``turns``, ``breach`` (a memory or scratch cap) or ``blocked``.
 
 Every entry the runner or a relay of a run writes also holds the run's ``run`` id, which the harness gives each run.
+``authored`` is how the project, outside ``.benchhand/``, changed since the tree the harness kept last
+(``TREE_FILE``): the digest it changed ``since`` and each ``changed`` path with its two snapshot values. The runner
+keeps the tree at each launch, resume and ``host_end``, and the relay after each call, so a change no call made is
+named by path where the next tree is taken (FR-022). It is left out when the kept tree doesn't read, or when more
+than ``AUTHORED_CAP`` paths changed.
+
 ``load_log`` keeps only the entries of the run it is asked about, so a log that another run left, or that holds rows
 copied from one, supplies none of the run's evidence; it counts the rows it left out."""
 
@@ -71,8 +78,9 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "end": ("reason",),
 }
 
-OPTIONAL: Mapping[str, tuple[str, ...]] = {"call": ("request",)}
-"""The fields a kind may also hold: a log written before the harness named any request field has none."""
+OPTIONAL: Mapping[str, tuple[str, ...]] = {"call": ("request", "authored"), "host_end": ("authored",)}
+"""The fields a kind may also hold: a log written before the harness named any request field, or kept any tree,
+has none."""
 RUN = "run"
 """The field every kind may hold: the id of the run that wrote the entry."""
 
@@ -114,16 +122,53 @@ def approval_digest(project: Path, relative: str) -> str | None:
     return hashlib.sha256(json.dumps(approval, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def project_digest(snapshot: Mapping[str, str]) -> str:
-    """The digest of a ``tree_snapshot`` outside ``.benchhand/``, where the server keeps its own state and a job
-    may write between two calls. The relay and the runner both use it, so a change between two digests that no
-    call made is a change outside the server's tools (FR-022)."""
-    kept = {
+def _outside_state(snapshot: Mapping[str, str]) -> dict[str, str]:
+    return {
         path: value
         for path, value in snapshot.items()
         if path != ".benchhand" and not path.startswith(STATE_PREFIX)
     }
-    return hashlib.sha256(json.dumps(kept, sort_keys=True).encode()).hexdigest()
+
+
+def project_digest(snapshot: Mapping[str, str]) -> str:
+    """The digest of a ``tree_snapshot`` outside ``.benchhand/``, where the server keeps its own state and a job
+    may write between two calls. The relay and the runner both use it, so a change between two digests that no
+    call made is a change outside the server's tools (FR-022)."""
+    return hashlib.sha256(json.dumps(_outside_state(snapshot), sort_keys=True).encode()).hexdigest()
+
+
+TREE_FILE = "tree.json"
+"""The file in a run's folder that holds the last tree the harness kept, outside ``.benchhand/``."""
+AUTHORED_CAP = 1000
+"""The most changed paths an ``authored`` field names; past it the field is left out, and the change is unnamed."""
+
+
+def keep_tree(path: Path, snapshot: Mapping[str, str]) -> None:
+    """Keep ``snapshot``, outside ``.benchhand/``, as the last tree: written whole to a file of its own, then
+    renamed over ``path``, so a reader sees the old tree or the new one."""
+    partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
+    partial.write_text(json.dumps(_outside_state(snapshot), sort_keys=True), encoding="utf-8")
+    os.replace(partial, path)
+
+
+def authored_since(path: Path, snapshot: Mapping[str, str]) -> dict[str, Any] | None:
+    """How ``snapshot``, outside ``.benchhand/``, differs from the last tree kept at ``path``: the kept tree's
+    digest ``since`` and each ``changed`` path with its value there and now. None when no tree reads there or more
+    than ``AUTHORED_CAP`` paths changed, so nothing unnamed reads as named."""
+    try:
+        kept = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(kept, dict) or not all(isinstance(value, str) for value in kept.values()):
+        return None
+    now = _outside_state(snapshot)
+    changed = sorted(name for name in kept.keys() | now.keys() if kept.get(name) != now.get(name))
+    if len(changed) > AUTHORED_CAP:
+        return None
+    return {
+        "since": project_digest(kept),
+        "changed": {name: [kept.get(name), now.get(name)] for name in changed},
+    }
 
 
 def entry(kind: str, **fields: Any) -> dict[str, Any]:

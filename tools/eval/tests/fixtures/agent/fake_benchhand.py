@@ -8,7 +8,9 @@ can check that no credential reached it (FR-047).
 
 Every call is answered as ``version.parts``, with the published example payload, so its envelope validates (O3),
 but for a decision act called as ``record.write_decision`` or ``record.approve_decision``, which answers with the
-v8 writer's own reply.
+v8 writer's own reply, and for ``version.save`` and ``version.diff``, which answer with the envelopes
+``v8-envelopes.json`` holds: the real server's, from a save of a copy of ``lamp-fdm`` that holds an added part, and
+from a diff of ``@working`` after its ``parts/LMP-0001/part.toml`` was cut to 72 bytes.
 ``arguments.act`` picks what the call does:
 
 - ``wait`` leaves a next action waiting on the user at the ``variant`` gate;
@@ -47,6 +49,7 @@ SCHEMA = json.loads(
     files("benchhand_contracts").joinpath("tools/version.parts.output.schema.json").read_text()
 )
 PAYLOAD = SCHEMA["$defs"]["version.parts.VersionPartsPayload"]["examples"][0]
+RECORDED = json.loads((Path(__file__).parent / "v8-envelopes.json").read_text(encoding="utf-8"))
 
 
 def _ok(actions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -76,6 +79,8 @@ def _decision(tool: str, data: bytes) -> dict[str, Any]:
 
 
 def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    if tool in RECORDED:
+        return RECORDED[tool]
     act = arguments.get("act")
     if act == "wait":
         return _ok([_wait("variant")])
