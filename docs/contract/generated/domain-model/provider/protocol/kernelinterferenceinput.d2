@@ -38,6 +38,7 @@ direction: right
     "hole": "KernelInstancePath" { constraint: "req" }
     "hole_feature": "FeatureSlug" { constraint: "req" }
     "shaft_feature": "FeatureSlug" { constraint: "req" }
+    "hole_diameter_mm": "KernelDiameterRange"
   }
 }
 "aggregate__provider_protocol__KernelToolReachInput": {
@@ -94,6 +95,13 @@ direction: right
   "path": "KernelAbsPath" { constraint: "req" }
   "sha256": "Sha256" { constraint: "req" }
 }
+"provider_protocol__KernelDiameterRange": {
+  class: owned
+  label: "KernelDiameterRange  «type»"
+  shape: sql_table
+  "min": "number" { constraint: "req" }
+  "max": "number" { constraint: "req" }
+}
 "stub__provider_protocol__KernelInspectInput": {
   class: stub
   label: "KernelInspectInput"
@@ -112,6 +120,7 @@ direction: right
 "provider_protocol__PartGeometry" -> "provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceFit"."hole_diameter_mm" -> "provider_protocol__KernelDiameterRange": "hole_diameter_mm [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs"."fits" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceFit": "fits [0..64]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInterferenceInput"."provider_protocol__KernelInterferenceInput"."features" -> "provider_protocol__KernelFileRef": "features [0..1]" { class: composition }

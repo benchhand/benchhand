@@ -121,13 +121,16 @@ def _stored(feature: DrawingFeature) -> dict[str, Any]:
 
 def from_record(table: Mapping[str, Any]) -> dict[str, Any]:
     """The part's features, by id, from ``table``, its part.toml ``[features]`` table as the request carries it, which
-    its schema bounds: each stored with source ``record``. ``FeaturesInvalid`` when a normal isn't a unit vector."""
+    its schema bounds: each stored with source ``record``, a ``ribbed_bore`` with its ``ribs``. ``FeaturesInvalid``
+    when a normal isn't a unit vector."""
     stored: dict[str, Any] = {}
     for name, feature in table.items():
         patches = [dict(patch) for patch in feature["patches"]]
         for index, patch in enumerate(patches):
             _unit(patch["normal"], f"{name}.patches.{index}.normal", TABLE)
         stored[name] = {"kind": feature["kind"], "source": RECORD, "locator": {"patches": patches}}
+        if feature.get("ribs") is not None:
+            stored[name]["ribs"] = feature["ribs"]
     return stored
 
 

@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/features.schema.json` 0.3.0 adds `ribbed_bore` to `RecordFeatureKind`, and the optional `ribs`, a rib count from 1 to 1,024, to `RecordFeature` and `Feature` (bead `bhn-gaqnh`, design note bhn-7m48k sections 3 and 4). A `ribbed_bore` is a crush-rib hole: each of its patches has the region `tip`, `seat`, `flank` or `lead_in`, and it states `ribs`, which no other kind states. The kernel checks its geometry: its tips are cylinders of one axis and one radius, R_tip, that face it; its seats are cylinders on that axis of one radius, R_seat, larger than R_tip, that face it; its flanks are planes whose normal isn't along the axis, and its lead-ins cones about the axis that face it and hold no apex. Each flank and lead-in shares an edge with a tip, or with a lead-in that does, and lies wholly between R_tip and R_seat, to 1e-6 mm. Its tips, flanks and lead-ins, its *rib set*, fall into exactly `ribs` groups joined by shared edges. A table that fails any of these is `kernel.features_invalid`. A press fit reads a `ribbed_bore` by its rib set, and `fdm.min_feature` holds the rays that run from one face of the rib set to another against the rib limit, not the wall limit. The kernel writes `ribs` into the stored `Feature`. Migration note: none: a document or a table that 0.2.0 accepted still validates.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `store/features.schema.json` 0.2.0 adds `record` to `FeatureSource`, and `RecordFeatures`, the `[features]` table a `part.toml` of a part imported as STEP may state (bead `bhn-4umo9`, design note bhn-7m48k section 1). An imported part runs no `drawing_features` hook, so before this its entry held no feature and no press fit on it could resolve. Each `RecordFeature` holds a `kind`, one of `bore`, `shaft` and `plane_face`, and 1 to 4,096 `FeaturePatch`es; a table holds 1 to 1,024 features by lower_snake_case id. The kernel checks them as it checks a hook's, and more: each witness lies on exactly one face of the shape the part's STEP reads back as, with the patch's normal that face's outward normal and its `support_type` that face's surface type, and each kind's geometry holds. A `bore`'s faces are cylinders of one axis and one radius that face it, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in. A `shaft`'s faces are cylinders and cones about one axis that face away from it, which at least one cylinder gives, and planes across that axis or along it that never face it. A `plane_face`'s faces are planes of one plane. A table that fails any of these is `kernel.features_invalid`. The checks hold the table to the shape the current STEP reads back as, not to the STEP it was written against: a STEP file replaced after its table was written fails when a witness, its normal, its support type or its kind no longer validates on it, and a replacement on which all of them still hold is read with the table. The kernel writes the features with `source` `record`. Migration note: a reader that matched `source` against `drawing_features` alone now also meets `record`; a document that 0.1.0 accepted still validates.
@@ -37,7 +43,7 @@ namespace Store.Features;
 /** Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm */
 @summary("FeaturesDocument")
 @id("https://benchhand.dev/contracts/store/features.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model FeaturesDocument {
   format: "benchhand.features/1";
@@ -63,6 +69,9 @@ model Feature {
   source: FeatureSource;
   locator: FeatureLocator;
   relations?: FeatureRelations;
+
+  /** A `ribbed_bore`'s rib count, as its part.toml [features] table states it (store/features 0.3.0) */
+  ribs?: FeatureRibCount;
 }
 
 /** Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP */
@@ -141,20 +150,35 @@ scalar FeatureSlug extends string;
 @extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
 model RecordFeatures is Record<RecordFeature>;
 
-/** One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm */
+/** One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm. A `ribbed_bore` states its rib count, `ribs`, and no other kind does */
+@extension(
+  "if",
+  #{ properties: #{ kind: #{ `const`: "ribbed_bore" } }, required: #["kind"] }
+)
+@extension("then", #{ required: #["ribs"] })
+@extension("else", #{ not: #{ required: #["ribs"] } })
 model RecordFeature {
   kind: RecordFeatureKind;
 
   @minItems(1)
   @maxItems(4096)
   patches: FeaturePatch[];
+
+  /** A `ribbed_bore`'s rib count: its tips, flanks and lead-ins must fall into exactly this many groups joined by shared edges. There is no rib recogniser: the count is the author's, and the kernel holds the faces to it */
+  ribs?: FeatureRibCount;
 }
 
-/** The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane */
+/** How many ribs a `ribbed_bore` has, 1 to 1,024 */
+@minValue(1)
+@maxValue(1024)
+scalar FeatureRibCount extends integer;
+
+/** The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane. `ribbed_bore` (store/features 0.3.0): a crush-rib hole whose every patch has the region `tip`, `seat`, `flank` or `lead_in`. Its tips are cylinders of one axis and one radius, R_tip, that face it; its seats cylinders on that axis of one radius, R_seat, over R_tip, that face it; its flanks planes whose normal isn't along the axis; its lead-ins cones about the axis that face it and hold no apex. Each flank and lead-in shares an edge with a tip, or with a lead-in that does, and lies wholly between R_tip and R_seat, and the tips, flanks and lead-ins fall into exactly `ribs` groups joined by shared edges */
 union RecordFeatureKind {
   "bore",
   "shaft",
   "plane_face",
+  "ribbed_bore",
 }
 
 /** What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, sets an optional member to null, holds a non-unit normal or direction, a relation to an unknown feature or to itself, or a witness point on no face or on more than one face of the part's STEP, fails the part with kernel.features_invalid */
@@ -291,6 +315,35 @@ model DrawingFeature {
           point_mm: #[0.0, 20.25, 0.25],
           normal: #[0.0, -0.7071067811865476, -0.7071067811865476],
           region: "lead_in",
+        }
+      ],
+    },
+  }
+);
+@@example(
+  RecordFeatures,
+  #{
+    bearing_seat: #{
+      kind: "ribbed_bore",
+      ribs: 1,
+      patches: #[
+        #{
+          support_type: "cylinder",
+          point_mm: #[25.0, 0.0, 4.0],
+          normal: #[-1.0, 0.0, 0.0],
+          region: "tip",
+        },
+        #{
+          support_type: "cylinder",
+          point_mm: #[0.0, 26.0, 4.0],
+          normal: #[0.0, -1.0, 0.0],
+          region: "seat",
+        },
+        #{
+          support_type: "plane",
+          point_mm: #[25.5, 1.0, 4.0],
+          normal: #[0.0, -1.0, 0.0],
+          region: "flank",
         }
       ],
     },

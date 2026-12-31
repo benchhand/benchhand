@@ -432,7 +432,13 @@ def test_a_press_fit_is_sent_with_its_features_and_a_file_of_both_parts_entries(
     fits = {f"{each['a']}+{each['b']}": each["fits"] for each in asked["pairs"] if "fits" in each}
     assert fits == {
         "base+base-bushing": [
-            {"id": "IF-001", "hole": "base", "hole_feature": "seat", "shaft_feature": "knurl"}
+            {
+                "id": "IF-001",
+                "hole": "base",
+                "hole_feature": "seat",
+                "shaft_feature": "knurl",
+                "hole_diameter_mm": {"min": 5.0, "max": 5.012},
+            }
         ]
     }
     path = Path(asked["features"]["path"])

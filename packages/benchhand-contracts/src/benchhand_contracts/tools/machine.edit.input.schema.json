@@ -53,6 +53,11 @@
           "type": "number",
           "exclusiveMinimum": 0
         },
+        "min_rib_mm": {
+          "description": "The thinnest declared crush rib this machine prints, in millimetres: fdm.min_feature holds the rays between two faces of a part's ribbed_bore rib set to it with basis calibrated, and without it to 0.75 of the nozzle with basis generic",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
         "min_skin_layers": {
           "description": "The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic",
           "type": "integer",

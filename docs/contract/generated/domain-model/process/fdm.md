@@ -158,6 +158,7 @@ The values a machine's calibration prints measured. Each field is omitted until 
 | `hole_offset_mm` | `number` | no | The hole compensation, in millimetres; slicer advice only |
 | `shaft_offset_mm` | `number` | no | The shaft compensation, in millimetres; slicer advice only |
 | `min_feature_mm` | `number` | no | The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated |
+| `min_rib_mm` | `number` | no | The thinnest declared crush rib this machine prints, in millimetres: fdm.min_feature holds the rays between two faces of a part's ribbed_bore rib set to it with basis calibrated, and without it to 0.75 of the nozzle with basis generic |
 | `min_skin_layers` | `integer` | no | The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic |
 | `overhang_max_deg` | `number` | no | The steepest overhang this machine prints without support, in degrees from vertical, from its calibration; fdm.protect_supports maps supports past it with basis calibrated, and without it past 45 with basis generic |
 | `xy_accuracy_mm` | `number` | no | The measured accuracy in X and Y, in millimetres |

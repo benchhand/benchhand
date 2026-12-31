@@ -649,6 +649,10 @@ class _Stage:
             if isinstance(features, Finding):
                 return features
             asked["features"] = features
+        if request.operation == "wall_thickness" and pn in self.given.features:
+            # a ribbed_bore's rib rays are held to the rib limit (bead bhn-gaqnh); without features none is
+            path, digest = self.given.features[pn]
+            asked["features"] = {"path": str(path), "sha256": digest}
         try:
             KernelInspectInput.model_validate(asked)
         except ValidationError as refused:

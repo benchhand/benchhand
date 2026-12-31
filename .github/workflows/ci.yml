@@ -625,6 +625,7 @@ jobs:
               providers/kernel/tests/kernel/test_print_readback_cadquery.py
               providers/kernel/tests/kernel/test_quiet.py
               providers/kernel/tests/kernel/test_record_features.py
+              providers/kernel/tests/kernel/test_ribbed_bore.py
               providers/kernel/tests/kernel/test_sheet_bracket.py
               providers/kernel/tests/kernel/test_solid_measures.py
               providers/kernel/tests/kernel/test_support_map.py

@@ -271,11 +271,13 @@ def _surfaces(
     shaft = fit.b if stated.hole == fit.a else fit.a
     hole_pn, shaft_pn = scene.pn[stated.hole], scene.pn[shaft]
     try:
+        diameter = stated.hole_diameter_mm
         return fit_surface.resolve(
             scene.shape_of(hole_pn),
             features_of(hole_pn).get(stated.hole_feature),
             scene.shape_of(shaft_pn),
             features_of(shaft_pn).get(stated.shaft_feature),
+            None if diameter is None else (diameter.min, diameter.max),
         )
     except (fit_surface.Unresolved, measure.MeasureError):
         return None

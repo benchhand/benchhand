@@ -51,9 +51,13 @@ export type ProjectVec32 = [number, number, number];
  */
 export type FeatureTargets = [FeatureSlug, ...FeatureSlug[]];
 /**
- * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+ * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane. `ribbed_bore` (store/features 0.3.0): a crush-rib hole whose every patch has the region `tip`, `seat`, `flank` or `lead_in`. Its tips are cylinders of one axis and one radius, R_tip, that face it; its seats cylinders on that axis of one radius, R_seat, over R_tip, that face it; its flanks planes whose normal isn't along the axis; its lead-ins cones about the axis that face it and hold no apex. Each flank and lead-in shares an edge with a tip, or with a lead-in that does, and lies wholly between R_tip and R_seat, and the tips, flanks and lead-ins fall into exactly `ribs` groups joined by shared edges
  */
-export type RecordFeatureKind = "bore" | "shaft" | "plane_face";
+export type RecordFeatureKind = "bore" | "shaft" | "plane_face" | "ribbed_bore";
+/**
+ * How many ribs a `ribbed_bore` has, 1 to 1,024
+ */
+export type FeatureRibCount = number;
 
 /**
  * Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm
@@ -86,6 +90,10 @@ export interface Feature {
   source: FeatureSource;
   locator: FeatureLocator;
   relations?: FeatureRelations;
+  /**
+   * A `ribbed_bore`'s rib count, as its part.toml [features] table states it (store/features 0.3.0)
+   */
+  ribs?: number;
 }
 /**
  * Where a feature is on the part's STEP: a witness point on each face that carries it, and named points such as a bore's entry. A consumer finds the feature's faces as those that hold its witness points
@@ -135,7 +143,7 @@ export interface RecordFeatures {
   [k: string]: RecordFeature;
 }
 /**
- * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+ * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm. A `ribbed_bore` states its rib count, `ribs`, and no other kind does
  */
 export interface RecordFeature {
   kind: RecordFeatureKind;
@@ -144,6 +152,10 @@ export interface RecordFeature {
    * @maxItems 4096
    */
   patches: [FeaturePatch, ...FeaturePatch[]];
+  /**
+   * A `ribbed_bore`'s rib count: its tips, flanks and lead-ins must fall into exactly this many groups joined by shared edges. There is no rib recogniser: the count is the author's, and the kernel holds the faces to it
+   */
+  ribs?: number;
 }
 /**
  * What a model's drawing_features(params, shape) returns, wrapped by the kernel as `{features: <the result>}` before it is checked: at least one feature by id. The hook's frame, from the prototype's model_frame, names the coordinates the model builds in, which are the STEP's, so the document doesn't keep it. A result that breaks this shape, sets an optional member to null, holds a non-unit normal or direction, a relation to an unknown feature or to itself, or a witness point on no face or on more than one face of the part's STEP, fails the part with kernel.features_invalid

@@ -37,6 +37,7 @@ direction: right
     "hole": "KernelInstancePath" { constraint: "req" }
     "hole_feature": "FeatureSlug" { constraint: "req" }
     "shaft_feature": "FeatureSlug" { constraint: "req" }
+    "hole_diameter_mm": "KernelDiameterRange"
     "max_depth_mm": "number" { constraint: "req" }
   }
 }
@@ -51,8 +52,14 @@ direction: right
   "samples": "integer" { constraint: "req" }
   "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
 }
+"stub__provider_protocol__KernelDiameterRange": {
+  class: stub
+  label: "KernelDiameterRange"
+  link: "./kernelinterferenceinput.svg"
+}
 
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepSurfaces"."hole_diameter_mm" -> "stub__provider_protocol__KernelDiameterRange": "hole_diameter_mm [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."surfaces" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepSurfaces": "surfaces [0..1]" { class: composition }
 "provider_protocol__KernelSweepRun"."left_out" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }

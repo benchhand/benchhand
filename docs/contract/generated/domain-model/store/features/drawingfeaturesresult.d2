@@ -25,8 +25,9 @@ direction: right
   class: owned
   label: "RecordFeature  «type»"
   shape: sql_table
-  "kind": "RecordFeatureKind = bore|shaft|plane_face" { constraint: "req" }
+  "kind": "RecordFeatureKind = bore|shaft|plane_face|ribbed_bore" { constraint: "req" }
   "patches": "FeaturePatch[1..4096]" { constraint: "req" }
+  "ribs": "FeatureRibCount"
 }
 "store_features__FeaturePatch": {
   class: owned
