@@ -8,9 +8,11 @@ selector (ci-workflows v2.0.0), and heavy jobs that run on the shared plan's `he
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +22,7 @@ import coverage
 import pytest
 import taskfile_support
 import yaml
+from task_support import TaskEnv
 from test_release_workflows import Expression
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1250,21 +1253,24 @@ def queue_checkout(tmp_path: Path) -> tuple[Path, str, str]:
 
 def run_secrets_step(
     tmp_path: Path, checkout: Path, **values: str
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run `lint`'s secret scan step in `checkout` with a stub `task`, and return the calls it made."""
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run `lint`'s secret scan step in `checkout` with a stub `task`, and return the argv of each call it made."""
     step = lint_step("task secrets-range")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     log = tmp_path / "task.log"
     log.write_text("", encoding="utf-8")
     task = bin_dir / "task"
-    task.write_text('#!/bin/sh\necho "$*" >> "$TASK_LOG"\n', encoding="utf-8")
+    task.write_text(
+        f"#!{sys.executable}\nimport json, sys\nopen({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n",
+        encoding="utf-8",
+    )
     task.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TASK_LOG": str(log), **values}
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", **values}
     completed = subprocess.run(
         ["bash", "-e", "-c", step["run"]], cwd=checkout, env=env, capture_output=True, text=True, check=False
     )
-    return completed, log.read_text(encoding="utf-8").splitlines()
+    return completed, [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
 
 def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_ahead(tmp_path: Path) -> None:
@@ -1275,20 +1281,18 @@ def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert calls == [f"secrets-range -- {fork}"]
+    assert calls == [["secrets-range", "--", fork]]
     assert fork != ahead
 
 
 def test_a_dispatch_run_scans_the_dispatched_commits_whole_ancestry_for_secrets(tmp_path: Path) -> None:
-    checkout, _, _ = queue_checkout(tmp_path)
-
     completed, calls = run_secrets_step(
-        tmp_path, checkout, EVENT="workflow_dispatch", BASE_SHA="", MERGE_GROUP_BASE_REF=""
+        tmp_path, tmp_path, EVENT="workflow_dispatch", BASE_SHA="", MERGE_GROUP_BASE_REF=""
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
     # HEAD only: a candidate's evidence must not depend on what other branches hold.
-    assert calls == ["secrets-history -- --log-opts=--full-history HEAD"]
+    assert calls == [["secrets-history", "--", "HEAD"]]
 
 
 @pytest.mark.parametrize("base_ref", ["refs/heads/gone", ""])
@@ -1311,7 +1315,118 @@ def test_a_pull_request_scans_for_secrets_from_its_base(tmp_path: Path) -> None:
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert calls == [f"secrets-range -- {ahead}"]
+    assert calls == [["secrets-range", "--", ahead]]
+
+
+# Built at run time, so the repository's own secret scan finds nothing in this file.
+PLANTED_SECRET = "ghp_" + hashlib.sha256(b"planted").hexdigest()[:36]
+# The test shards install no gitleaks, so the stand-in always runs: the same `git log`, with one fixed pattern.
+STAND_IN_GITLEAKS = """#!/bin/sh
+printf '%s\\n' "$@" > "$GITLEAKS_ARGV"
+for arg; do case $arg in --log-opts=*) opts=${arg#--log-opts=} ;; esac; done
+if git log -p -U0 ${opts:---all} | grep -qE '^\\+.*ghp_[0-9a-f]{36}'; then echo 'leaks found: 1' >&2; exit 1; fi
+"""
+SCANNERS = [
+    "stand-in",
+    pytest.param(
+        "gitleaks", marks=pytest.mark.skipif(shutil.which("gitleaks") is None, reason="needs gitleaks")
+    ),
+]
+needs_task = pytest.mark.skipif(shutil.which("task") is None, reason="needs task")
+
+
+def merged_checkout(tmp_path: Path, branches: dict[str, str], resolution: str | None = None) -> Path:
+    """A repository whose HEAD merges `branches` (name to the line it writes) into `main`. With a `resolution`, the one
+    branch conflicts with `main` and the merge commits that line, which neither parent has."""
+    checkout = tmp_path / "merged"
+    checkout.mkdir()
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(checkout)]
+
+    def commit(name: str, line: str) -> None:
+        (checkout / name).write_text(f"{line}\n", encoding="utf-8")
+        subprocess.run([*git, "add", name], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", line], check=True)
+
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    commit("shared", "base")
+    for branch, line in branches.items():
+        subprocess.run([*git, "checkout", "-q", "-b", branch, "main"], check=True)
+        commit("shared" if resolution else branch, line)
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    commit("shared" if resolution else "main-only", "main")
+    merge = subprocess.run([*git, "merge", "-q", "--no-edit", *branches], capture_output=True, check=False)
+    if resolution:
+        assert merge.returncode != 0, "the merge was expected to conflict"
+        commit("shared", resolution)
+    parents = subprocess.run(
+        [*git, "rev-list", "--parents", "-1", "HEAD"], capture_output=True, text=True, check=True
+    )
+    assert len(parents.stdout.split()) == len(branches) + 2
+    return checkout
+
+
+def run_dispatch_scan(
+    tmp_path: Path, checkout: Path, scanner: str, task_env: TaskEnv
+) -> subprocess.CompletedProcess[str]:
+    """Run `lint`'s secret scan step for a dispatch in `checkout`, with the real `task` and the Taskfile's own secret
+    scan tasks. Only those, so that Task fetches no remote include (bhn-9pdp4)."""
+    tasks = {
+        name: body
+        for name, body in taskfile_support.taskfile()["tasks"].items()
+        if name == "_need" or name.startswith(("secrets-", "_secrets-"))
+    }
+    (checkout / "Taskfile.yml").write_text(yaml.safe_dump({"version": "3", "tasks": tasks}), encoding="utf-8")
+    env = task_env() | {"EVENT": "workflow_dispatch", "GITLEAKS_ARGV": str(tmp_path / "gitleaks-argv")}
+    if scanner == "stand-in":
+        stand_in = tmp_path / "bin" / "gitleaks"
+        stand_in.parent.mkdir()
+        stand_in.write_text(STAND_IN_GITLEAKS, encoding="utf-8")
+        stand_in.chmod(0o755)
+        env["PATH"] = f"{stand_in.parent}:{env['PATH']}"
+    return subprocess.run(
+        ["bash", "-e", "-c", lint_step("task secrets-range")["run"]],
+        cwd=checkout,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@needs_task
+@pytest.mark.parametrize("scanner", SCANNERS)
+def test_a_dispatch_run_fails_on_a_secret_only_a_merge_resolution_adds(
+    tmp_path: Path, task_env: TaskEnv, scanner: str
+) -> None:
+    checkout = merged_checkout(tmp_path, {"side": "side"}, resolution=PLANTED_SECRET)
+
+    completed = run_dispatch_scan(tmp_path, checkout, scanner, task_env)
+
+    assert completed.returncode != 0, completed.stdout + completed.stderr
+    assert "leaks found: 1" in completed.stdout + completed.stderr
+
+
+@needs_task
+def test_a_dispatch_run_passes_a_merge_resolution_without_a_secret(tmp_path: Path, task_env: TaskEnv) -> None:
+    checkout = merged_checkout(tmp_path, {"side": "side"}, resolution="resolved")
+
+    completed = run_dispatch_scan(tmp_path, checkout, "stand-in", task_env)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    argv = (tmp_path / "gitleaks-argv").read_text(encoding="utf-8").splitlines()
+    assert "--log-opts=--diff-merges=remerge HEAD" in argv
+
+
+@needs_task
+def test_a_dispatch_run_refuses_an_octopus_merge_in_the_ancestry(tmp_path: Path, task_env: TaskEnv) -> None:
+    checkout = merged_checkout(tmp_path, {"one": "one", "two": "two"})
+
+    completed = run_dispatch_scan(tmp_path, checkout, "stand-in", task_env)
+
+    assert completed.returncode != 0, completed.stdout + completed.stderr
+    assert "octopus merge" in completed.stderr
+    assert not (tmp_path / "gitleaks-argv").exists()
 
 
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:

@@ -459,32 +459,49 @@ tasks:
         vars: {tool: gitleaks}
       - gitleaks git --pre-commit --staged --redact --no-banner
 
-  # Secrets anywhere in the history: CI, and on demand. Offline. It scans every ref; `task secrets-history --
-  # --log-opts="--full-history HEAD"` scans HEAD's ancestry only, as a dispatch of ci.yml does.
+  # Secrets anywhere in the history: CI, and on demand. Offline. Without an argument it scans every ref;
+  # `task secrets-history -- REV` scans REV's ancestry only, as a dispatch of ci.yml does with HEAD.
   secrets-history:
-    desc: Secrets anywhere in the history.
+    desc: 'Secrets anywhere in the history, or in the ancestry of REV only: `task secrets-history -- [REV]`.'
     cmds:
       - task: _need
         vars: {tool: gitleaks}
-      - gitleaks git --redact --no-banner {{.CLI_ARGS}}
+      - task: _secrets-scan
+        vars: {revs: '{{.CLI_ARGS}}'}
 
   # Secrets in the commits after BASE only: the pull request or merge group range in CI's `lint` job. Offline.
-  # `--diff-merges=remerge` scans what a merge's resolution added, and not the other side's changes again; it handles
-  # two-parent merges only, so an octopus merge in the range is refused. `task secrets-range -- BASE`.
+  # `task secrets-range -- BASE`.
   secrets-range:
     desc: 'Secrets in the commits after BASE only: `task secrets-range -- BASE`.'
     cmds:
       - task: _need
         vars: {tool: gitleaks}
       - cmd: |
-          set -euo pipefail
           set -- {{.CLI_ARGS}}
           [ $# -eq 1 ] || { echo "secrets-range takes one argument: task secrets-range -- BASE" >&2; exit 1; }
-          if [ -n "$(git rev-list --min-parents=3 "$1..HEAD")" ]; then
-              echo "secrets-range: an octopus merge in the range; its resolution can't be scanned" >&2
+        silent: true
+      - task: _secrets-scan
+        vars: {revs: '{{.CLI_ARGS}}..HEAD'}
+
+  # The scan of `secrets-history` and `secrets-range`: the commits `revs` selects, or every ref when it is empty.
+  # With `revs`, `--diff-merges=remerge` also scans what a merge's resolution added, and not the other side's changes
+  # again; it handles two-parent merges only, so an octopus merge among those commits is refused.
+  _secrets-scan:
+    internal: true
+    cmds:
+      - cmd: |
+          set -euo pipefail
+          set -- {{.revs}}
+          if [ $# -eq 0 ]; then
+              gitleaks git --redact --no-banner
+              exit
+          fi
+          octopus=$(git rev-list --min-parents=3 "$@")
+          if [ -n "$octopus" ]; then
+              echo "secrets scan: an octopus merge in $*; its resolution can't be scanned" >&2
               exit 1
           fi
-          gitleaks git --log-opts="--diff-merges=remerge $1..HEAD" --redact --no-banner
+          gitleaks git --log-opts="--diff-merges=remerge $*" --redact --no-banner
         silent: true
 
   # Known vulnerabilities in the locked dependencies. Queries osv.dev, so it fails on a new advisory against a

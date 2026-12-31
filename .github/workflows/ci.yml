@@ -865,7 +865,7 @@ jobs:
         if: matrix.part == 'hooks'
         run: task hooks
       # The full history scan runs nightly, in security.yml. This range scan stays here rather than in the shared
-      # secrets-scan part: `task secrets-range` also scans what a merge's resolution added. A dispatch run scans its
+      # secrets-scan part: both scans here also read what a merge's resolution added. A dispatch run scans its
       # commit's whole ancestry, and no other ref: release.yml takes a candidate's dispatch run as its evidence in place
       # of a merge_group run, so that evidence must not depend on other branches. The nightly run scans every ref.
       - name: Secrets in the pull request's or merge group's commits, or in the dispatched commit's ancestry
@@ -878,7 +878,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT" = workflow_dispatch ]; then
-            task secrets-history -- --log-opts="--full-history HEAD"
+            task secrets-history -- HEAD
             exit
           fi
           # A merge group scans from its merge base with the target branch, not from `merge_group.base_sha`: that is
