@@ -1,127 +1,138 @@
 ---
 title: "Tutorial: a bracket"
-description: A worked example that takes a bracket from requirements to release.
+description: A worked example that takes a bracket from its first questions to a released version.
 sidebar:
   order: 1
 ---
 
-This tutorial takes one printed bracket through every stage of the flow, to a released STEP file.
-It goes further than [A first part](/getting-started/first-part/): it adds bought screws, manufacturing checks, an analysis and the release.
+This tutorial takes one printed bracket through the stages of the flow, to a released version with a STEP AP242 file.
+It goes further than [A first part through to STEP](/getting-started/first-part/): it adds bought screws, a requirement that a check verifies, a static analysis and the release.
 You need benchhand [installed](/getting-started/install/) and registered with your agent host.
 
 ## What you build
 
-A shelf bracket: one printed part that screws to a wall rail and carries a shelf, and the screws that hold it.
-At the end, the record holds:
+A shelf bracket: one printed part that screws to a wall rail and carries a shelf, and the two screws that hold it.
+At the end, the project holds:
 
-- the requirements, and how each one is verified;
-- the bracket's `model.py` and its part record;
-- the screws, as bought standard parts;
-- the manufacturing checks, the analysis and the reviews of one built version;
-- a release with the STEP AP242 file, a GLB and the documentation set.
+- the requirements, and the check that verifies each measurable one;
+- the bracket's `part.toml` and `model.py`, and a `part.toml` for the screws;
+- `assembly.toml`, which places the bracket and the screws;
+- saved versions, each with a kept build and its check results;
+- a release: a zip in `exports/` and a release tag.
 
 The agent does the work through benchhand's tools.
-You answer its questions and decide at the gates.
+You answer its questions, and you approve its decisions and the release.
 
 ## Say what it is for
 
-Open a project in an empty directory and ask the agent to design the bracket.
+Open a project in an empty folder and ask the agent to design the bracket.
 The agent calls `flow.guide` first, and follows its next action from then on.
 [A first project](/getting-started/first-project/) describes how the project starts.
 
 In GROUND the agent asks about the product and its use: what the shelf holds, where the bracket mounts, and how you make parts.
-In INTENT it records what the bracket is for, and the INTENT gate asks you to approve that.
+In INTENT it compares whole manufacturing routes against your answers, such as printing the bracket in PETG, and asks you to choose one.
+It records your choice as a decision, which you approve.
 
 ## Write the requirements
 
 In SPECIFY, tell the agent what the bracket must do, such as:
 
-- carry the shelf and its load at the front edge;
+- carry the shelf and its load at the front edge, and bend no more than a set amount under it;
 - fix to the rail with two screws;
-- fit a shelf of a given thickness;
 - print on your printer, in one material.
 
-The agent records them with `record.add_requirement` in [`design/requirements.yaml`](/reference/contracts/record/requirements/).
-That file keeps four things apart:
+The agent writes them in [`requirements.toml`](/reference/contracts/project/requirements/), one table per `REQ-nnn` id.
+A requirement that a check can measure names its `quantity`, its `limit` and the check that verifies it:
 
-- **Requirements**, which the design must meet. A requirement is never turned into a preference or an assumption to make the design pass.
-- **Preferences**, such as as few screws as possible.
-- **Assumptions**, each with its origin, its bounds, how it will be checked, and an owner. An assumption stays `open` until it is validated or shown wrong.
-- **Open questions**, each with an owner, and whether it changes a design choice or is safety-relevant.
+```toml
+[REQ-001]
+text = "The front edge moves at most 1 mm under a 50 N shelf load."
+priority = "must"
+quantity = "displacement"
+limit = { max = 1, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "BKT-0001/shelf" }]
+```
 
-A value you haven't given stays unknown until you give it.
-
-Each requirement also gets a row in [`design/verification.csv`](/reference/contracts/record/verification-row/), which says how it will be verified: by inspection (`I`), analysis (`A`), demonstration (`D`) or test (`T`).
-The load requirement is verified by analysis, and the hole positions by inspection.
-Each row starts as `planned`, and holds its criteria and, later, its evidence.
+A requirement is credited only by the check it names, never by its own `status`.
+The agent also writes [`interfaces.toml`](/reference/contracts/project/interfaces/): where the bracket meets the rail and the shelf, and the screws' fit in the bracket.
 
 ## Pick a concept
 
-In CONCEPT the agent builds rough variants, such as a plain L with a gusset and an open truss.
-It uses `concept.add_variant` and `concept.set_primitive`, and `concept.snapshot` captures each one.
-`preview.serve` hosts the concept page on a loopback URL, so you can compare them in your browser.
+In CONCEPT the agent writes two to four rough variants from primitive shapes, such as a plain L with a gusset and an open truss.
+It records each round of the comparison with `record.write_exploration` under `explorations/`, and `serve.start` gives you the URL of the companion page, where you can see the rounds.
+[The preview UI](/concepts/clients/preview-ui/) describes that page.
+You choose one, and the agent records the choice as a decision that you approve.
 
-The VARIANT gate asks you to pick one, and records your choice and your words in a decision under `design/decisions/`.
+## Lay it out and model it
 
-## Lay it out
+In LAYOUT the agent writes [`assembly.toml`](/reference/contracts/project/assembly/), which places the bracket once and the screw twice, and a folder under `parts/` for each part number.
 
-In LAYOUT, `layout.from_concept` drafts a layout skeleton from the chosen variant: the envelope, and the interfaces where the bracket meets the rail and the shelf.
-The agent records each interface with `record.add_interface` in [`design/interfaces.yaml`](/reference/contracts/record/interfaces/).
+In PARTS it models the bracket.
+Its [`part.toml`](/reference/contracts/project/part/) says that the part is made, with its material and process, and gives its parameters and its load case:
 
-Every value the skeleton infers is a bounded assumption.
-You accept or change each one at the LAYOUT freeze, so no inferred value is frozen unreviewed.
-The LAYOUT freeze is a [three-step gate](/concepts/process/gates/): PROVISIONAL after the fast checks, then the full check, then your approval.
+```toml
+title = "Shelf bracket"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+mass_target_g = 40
 
-## Model the bracket
+[parameters]
+arm_length = 120.0
+thickness = 5.0
 
-In PARTS, the agent writes the bracket's `model.py` in CadQuery or build123d, and registers it with `record.add_part`.
-Its [part record](/reference/contracts/record/part/), `design/parts/<PN>/part.yaml`, gives the material, the process and the finish, and says that the part is made (`make_buy: make`).
-Which process and material suit it come from your [capabilities](/concepts/manufacturing/capabilities/), and the agent records how it chose them as a [selection](/concepts/manufacturing/selection/).
+[[load_case]]
+id = "shelf"
+fixed = ["rail_face"]
+forces = [{ feature = "shelf_edge", n = [0.0, 0.0, -50.0] }]
+```
 
-The part SDK, `benchhand-sdk`, gives `model.py` its holes, fillets and safe booleans.
-A generator writes the counterbores for the screws as a `model.py` fragment the agent can review.
+`model.py` builds the geometry in CadQuery or build123d, and names the faces that the load case holds and loads, `rail_face` and `shelf_edge`.
+`sdk.describe` lists the functions of `benchhand-sdk` that a model can import, such as its holes and fillets.
 
-The screws are bought, standard parts (`make_buy: buy`).
-Each is identified by a designation: the standard, the size, the length and the property class, such as an ISO 4762 screw.
-The agent takes their dimensions from a standard library, and records which one and which row, as [Standard parts](/concepts/manufacturing/selection/#standard-parts) describes.
-No paywalled standard is needed.
+The screws are bought parts, with `supply = "buy"`.
+A bought part names no process, and is identified by its designation, such as `ISO 4762 M5x12 - 8.8`, or by its manufacturer and part number.
+A bought part that has no identity yet records why in `sourcing`, and the save reports it as unknown until it has one.
 
-While it models, the agent checks its work:
+## Save, build and check
 
-- `preview.part` builds the bracket without making a version, and shows it in the live viewer;
-- `model.measure`, `model.section` and `model.mass_props` inspect the geometry.
+The agent saves the design with `version.save`, as `0.1.0`, and builds it with `model.build`.
+The save checks look at the files: their contracts and their references.
+The build checks look at the built geometry:
 
-`model.build` then builds the design as a version under `.benchhand/sealed/versions/<V>/`, and the PARTS gate approves that version in three steps.
-At PARTS, the full check runs beside a light mechanical review and a light manufacturing review, and a major finding from either voids the version.
+- `mass_target` compares the bracket's mass with `mass_target_g`;
+- `no_interference` checks that the bracket and the screws don't overlap;
+- `fea.strength` and `fea.stiffness` solve the load case, and `fea.stiffness` verifies `REQ-001`;
+- the `fdm.*` checks judge the bracket against your printer, such as whether it fits the build volume.
 
-## Check that it can be made
+The `fdm.*` checks need a machine for the process.
+Without one, the save warns `machine.missing`, and the checks that depend on the machine read unknown.
+`machine.new` adds your printer to your machine library, and `[machines]` in `benchhand.toml` names it.
+A check that doesn't apply reads `not_applicable`, which is separate from unknown: `fdm.enclosure` is `not_applicable` for PETG, which needs no enclosure.
 
-In DETAIL, the bracket gets its fits, its drawing and its assembly steps.
-[Tutorial: a drawing](/guides/tutorials/drawing/) covers the drawing.
+`attach.outcome` in the build's result says whether the version now has a kept build.
+[Versions and the freeze](/concepts/record/versions-and-freeze/#build-a-version) explains each outcome.
 
-The process checks judge each operation of the bracket's route against your capabilities and the shipped [guidelines](/concepts/manufacturing/guidelines-and-checks/).
-For a printed part, the dispatch list picks a handler for each check, such as `process.fdm.orientation`.
-A check that no handler covers is UNKNOWN, never a pass.
-A finding you accept is waived, with a reason and a date it stays valid until.
+Each fix is a new version: the agent edits the files, saves `0.2.0`, and builds it.
+Only the changed parts build again, and the rest are reused.
 
-In BOM, the agent writes a row for the bracket and for the screws with `record.add_bom_row`, in [`design/bom.csv`](/reference/contracts/record/bom-row/).
+## Move through the stages
 
-## Analyse it
+In DETAIL the bracket gets its fits and its drawing, and [Tutorial: a drawing](/guides/tutorials/drawing/) covers the drawing.
+BOM, ANALYSIS, CRITIQUE and RECONCILE follow, each with its own guide.
 
-In ANALYSIS, `fea.case_from_requirement` turns the load requirement into an analysis case.
-The CalculiX solver provider solves it as a static FEA, and the result is the evidence for the load requirement's verification row.
-The ANALYSIS gate approves the analysed version in three steps.
+The agent moves between stages with `flow.advance`.
+A move whose conditions aren't met, such as a build check that doesn't pass, still goes ahead, with the warning `flow.condition_unmet` that names what is missing.
+[Gates](/concepts/process/gates/) lists the conditions.
 
-In CRITIQUE, the mechanical and manufacturing reviewers review that version.
-RECONCILE is the last stage of work before the freeze.
+## Release it
 
-## Freeze and release
+At DESIGN FREEZE the agent shows you the reconciled version, its checks and its open findings, and asks whether it is ready for release.
 
-The DESIGN freeze asks you to approve one built version as the configuration to release.
-It opens only when every three-step gate has passed, the bracket has its manufacturing outputs, and the version's [evidence](/concepts/record/evidence/) forms an acceptance.
-Approving it records the frozen version and its acceptance digest in `design/product.yaml`.
+At RELEASE, `release.prepare` gives the release gate view of that version: each release check, each result that needs a waiver, and every file of the zip.
+The agent shows it to you and asks for your approval and a reason for each waiver.
+`release.approve` records your answer, and `release.compose` writes the zip to `exports/` and tags the release.
 
-The RELEASE gate shows the frozen version, the revision to issue, the contents and their verification.
-When you approve it, the release tool packages the version into `releases/<REV>/`: the STEP AP242 file, the GLB and the documentation set.
-It refuses to package when the version's evidence differs from the digest the freeze recorded.
-[Versions and the freeze](/concepts/record/versions-and-freeze/) lists every check the release makes.
+The zip holds the product's STEP AP242 file, the bracket's STEP and print files, the bill of materials, the viewer, the report and the source of the version.
+[Versions and the freeze](/concepts/record/versions-and-freeze/#the-release) describes each release call.
