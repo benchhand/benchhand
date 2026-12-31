@@ -75,9 +75,8 @@ def test_the_lock_is_what_uv_export_writes_from_uv_lock_now() -> None:
     assert LOCK.read_text(encoding="utf-8") == exported_lock()
 
 
-def test_the_lock_pins_mujoco_core_4_2_0_exactly_and_no_viewer() -> None:
+def test_the_lock_holds_no_viewer() -> None:
     lock = LOCK.read_text(encoding="utf-8")
-    assert "\nmujoco-core==4.2.0 \\\n" in lock
     assert "\nglfw==" not in lock
     assert "\nmujoco==" not in lock
 

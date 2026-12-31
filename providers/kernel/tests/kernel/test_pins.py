@@ -14,19 +14,17 @@ from __future__ import annotations
 import csv
 import importlib.metadata
 import os
-import tomllib
 from collections.abc import Iterator
 from importlib import resources
 
 import pytest
-from repo_support import CHECKOUT
+from manifest_pins import manifest_pins
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d",
     reason="bd_warehouse and bd_materials are in the build123d environment only",
 )
 
-MANIFEST = CHECKOUT / "providers" / "kernel" / "manifests" / "kernel-build123d.toml"
 THIN = "iso4035"
 """The thin (jam) nut of bd_warehouse's HexNut, the type of both bad rows. A corner chamfer takes the box across
 the corners a little under s / cos(30 deg), so the tests read its size as bd_warehouse builds it."""
@@ -50,12 +48,11 @@ def overridden(hex_nut: type, monkeypatch: pytest.MonkeyPatch) -> type:
     return hex_nut
 
 
-def test_the_environment_holds_bd_warehouse_0_4_0_and_bd_materials_0_2_6_as_the_manifest_records() -> None:
-    environment = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["environment"]
+def test_the_environment_holds_bd_warehouse_and_bd_materials_at_the_manifest_s_pins() -> None:
+    pins = manifest_pins()
 
-    assert importlib.metadata.version("bd_warehouse") == "0.4.0"
-    assert importlib.metadata.version("bd_materials") == "0.2.6"
-    assert {"bd_warehouse==0.4.0", "bd_materials==0.2.6"} <= set(environment["dependencies"])
+    assert importlib.metadata.version("bd_warehouse") == pins["bd_warehouse"]
+    assert importlib.metadata.version("bd_materials") == pins["bd_materials"]
 
 
 def test_bd_warehouse_0_4_0_keys_the_m3_thin_nut_under_the_wrong_pitch(hex_nut: type) -> None:

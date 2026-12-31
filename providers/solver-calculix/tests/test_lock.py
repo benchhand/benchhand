@@ -21,15 +21,14 @@ def pins() -> dict[str, str]:
 
 
 def test_the_lock_pins_pyvista_and_vtk_exactly_with_hashes() -> None:
-    found = pins()
-    assert (found["pyvista"], found["vtk"]) == ("0.49.3", "9.7.3")
     text = LOCK.read_text(encoding="utf-8")
-    assert re.search(r"^vtk==9\.7\.3 \\\n(?:    --hash=sha256:[0-9a-f]{64}(?: \\)?\n)+", text, re.MULTILINE)
+    for name in ("pyvista", "vtk"):
+        assert re.search(rf"^{name}==\S+ \\\n    --hash=sha256:[0-9a-f]{{64}}", text, re.MULTILINE), name
 
 
 def test_the_provider_declares_pyvista_and_vtk_as_dependencies_and_no_render_extra() -> None:
     project = tomllib.loads((FOLDER / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert {"pyvista==0.49.3", "vtk==9.7.3"} <= set(project["dependencies"])
+    assert {f"{name}=={pins()[name]}" for name in ("pyvista", "vtk")} <= set(project["dependencies"])
     assert "optional-dependencies" not in project
 
 

@@ -1046,6 +1046,9 @@ EDGE_CASES: list[tuple[str, str, Any, bool]] = [
     ("provider/protocol", "HookId", "kernel", True),
     # Python's re lets $ match before a final newline; ECMAScript doesn't
     ("provider/protocol", "HookId", "kernel\n", False),
+    # C-63: a hook id takes a hyphen and no dot.
+    ("provider/protocol", "HookId", "document-export", True),
+    ("provider/protocol", "HookId", "document.export", False),
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": 0.5}, True),
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": 2}, False),
     ("provider/protocol", "ProgressParams", {"id": 1, "fraction": float("nan")}, False),

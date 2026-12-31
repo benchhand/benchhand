@@ -17,6 +17,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from manifest_pins import manifest_pins
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 OCP = {"cadquery": ("cadquery-ocp", "7.9."), "build123d": ("cadquery-ocp-novtk", "8.0.")}
@@ -59,14 +60,15 @@ def test_the_print_readback_oracles_load_on_every_host_but_linux_arm64() -> None
     import trimesh
     from benchhand_kernel import print_readback
 
-    assert trimesh.__version__ == "5.2.6"
+    pins = manifest_pins()
+    assert trimesh.__version__ == pins["trimesh"]
     if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
         with pytest.raises(importlib.metadata.PackageNotFoundError):
             importlib.metadata.distribution("lib3mf")
         assert print_readback.oracle_available() is False
         return
-    assert importlib.metadata.version("lib3mf") == "2.5.0"
+    assert importlib.metadata.version("lib3mf") == pins["lib3mf"]
     import lib3mf
 
-    assert lib3mf.get_wrapper().GetLibraryVersion() == (2, 5, 0)
+    assert lib3mf.get_wrapper().GetLibraryVersion() == tuple(int(part) for part in pins["lib3mf"].split("."))
     assert print_readback.oracle_available() is True

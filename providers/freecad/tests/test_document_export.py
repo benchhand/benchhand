@@ -488,16 +488,6 @@ def test_the_input_refuses_a_project_that_isnt_a_single_path_segment(name: str) 
     assert contract.check("CadAppDocumentExportInput", given) != []
 
 
-def test_the_manifest_declares_the_hook_and_its_id_has_the_hook_id_grammar() -> None:
-    """The id is ``document-export``: the design plan's ``document.export`` breaks ``HookId`` (C-63)."""
-    manifest = load_manifest(SHIPPED)
-
-    assert manifest["kinds"] == ["cli", "cad-app"]
-    assert {"kind": "cad-app", "id": "document-export"} in manifest["hooks"]
-    assert contract.check("HookDecl", {"kind": "cad-app", "id": "document-export"}) == []
-    assert contract.check("HookDecl", {"kind": "cad-app", "id": "document.export"}) != []
-
-
 def test_the_initialize_reply_lists_the_hook_and_agrees_with_the_manifest(hung: HungKit) -> None:
     report = hung.run("initialize")
 

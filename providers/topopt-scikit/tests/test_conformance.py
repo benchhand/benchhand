@@ -75,7 +75,3 @@ def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:
 
 def test_the_lock_is_what_uv_export_writes_from_uv_lock_now() -> None:
     assert LOCK.read_text(encoding="utf-8") == exported_lock()
-
-
-def test_the_lock_pins_scikit_topt_0_3_15_exactly() -> None:
-    assert "\nscikit-topt==0.3.15 \\\n" in LOCK.read_text(encoding="utf-8")

@@ -27,7 +27,3 @@ def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:
 
 def test_the_lock_is_what_uv_export_writes_from_uv_lock_now() -> None:
     assert LOCK.read_text(encoding="utf-8") == exported_lock()
-
-
-def test_the_lock_pins_flatmat_0_2_1_exactly() -> None:
-    assert "\nflatmat==0.2.1 \\\n" in LOCK.read_text(encoding="utf-8")

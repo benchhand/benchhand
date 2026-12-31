@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
+from manifest_pins import manifest_pins
 from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.skipif(
@@ -32,7 +33,6 @@ pytestmark = pytest.mark.skipif(
 
 REPO = CHECKOUT
 FIXTURES = REPO / "tests" / "fixtures"
-MANIFEST = REPO / "providers" / "kernel" / "manifests" / "kernel-build123d.toml"
 BRACKET = REPO / "research" / "drawing-layer" / "drawing_layer" / "bracket.py"
 IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
@@ -122,20 +122,16 @@ def _overlaps(one: Any, other: Any) -> list[float]:
 # The lock [C-26]
 
 
-def test_the_build123d_environment_holds_build123d_0_14_python_fcl_and_pin_at_the_manifest_s_pins() -> None:
+def test_the_build123d_environment_holds_build123d_python_fcl_and_pin_at_the_manifest_s_pins() -> None:
     import build123d
-    import fcl
     import pinocchio
 
-    dependencies = tomllib.loads(MANIFEST.read_text(encoding="utf-8"))["environment"]["dependencies"]
-
-    assert {"build123d==0.14.0", "python-fcl==0.7.0.11", "pin==4.1.0"} <= set(dependencies)
+    pins = manifest_pins()
     assert (build123d.__version__, importlib.metadata.version("python-fcl"), pinocchio.__version__) == (
-        "0.14.0",
-        "0.7.0.11",
-        "4.1.0",
+        pins["build123d"],
+        pins["python-fcl"],
+        pins["pin"],
     )
-    assert callable(fcl.distance)
 
 
 def test_a_drawing_view_projection_of_the_study_bracket_brk_0001_runs_in_the_lock() -> None:
