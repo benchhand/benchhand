@@ -110,6 +110,10 @@ export interface FdmCalibration {
    */
   min_feature_mm?: number;
   /**
+   * The thinnest declared crush rib this machine prints, in millimetres: fdm.min_feature holds the rays between two faces of a part's ribbed_bore rib set to it with basis calibrated, and without it to 0.75 of the nozzle with basis generic
+   */
+  min_rib_mm?: number;
+  /**
    * The fewest layers a horizontal skin needs, from this machine's calibration; fdm.min_feature fails a top or bottom skin of fewer, with basis calibrated, and without it one of fewer than 3, with basis generic
    */
   min_skin_layers?: number;

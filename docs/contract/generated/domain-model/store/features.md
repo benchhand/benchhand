@@ -66,6 +66,7 @@ A named feature: its kind, the hook it came from, where it is on the part's STEP
 | `source` | `FeatureSource = drawing_features\|record` | yes |  |
 | `locator` | `FeatureLocator` | yes |  |
 | `relations` | `FeatureRelations` | no |  |
+| `ribs` | `FeatureRibCount` | no | A `ribbed_bore`'s rib count, as its part.toml [features] table states it (store/features 0.3.0) |
 
 ### `FeatureLocator`
 
@@ -117,12 +118,13 @@ One feature as the hook returns it, the prototype's feature locator
 
 In diagram 2.
 
-One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm. A `ribbed_bore` states its rib count, `ribs`, and no other kind does
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `kind` | `RecordFeatureKind = bore\|shaft\|plane_face` | yes |  |
+| `kind` | `RecordFeatureKind = bore\|shaft\|plane_face\|ribbed_bore` | yes |  |
 | `patches` | `FeaturePatch[1..4096]` | yes |  |
+| `ribs` | `FeatureRibCount` | no | A `ribbed_bore`'s rib count: its tips, flanks and lead-ins must fall into exactly this many groups joined by shared edges. There is no rib recogniser: the count is the author's, and the kernel holds the faces to it |
 
 ### `FeaturePatch`
 
@@ -145,4 +147,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `FeatureSource` | `drawing_features`, `record` | Where a feature came from: the model's drawing_features hook, or `record`, the part.toml [features] table of a part imported as STEP |
 | `FeatureSupport` | `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bezier`, `bspline`, `revolution`, `extrusion`, `offset`, `other` | The surface type of a face, as OCCT names it |
-| `RecordFeatureKind` | `bore`, `shaft`, `plane_face` | The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane |
+| `RecordFeatureKind` | `bore`, `shaft`, `plane_face`, `ribbed_bore` | The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane. `ribbed_bore` (store/features 0.3.0): a crush-rib hole whose every patch has the region `tip`, `seat`, `flank` or `lead_in`. Its tips are cylinders of one axis and one radius, R_tip, that face it; its seats cylinders on that axis of one radius, R_seat, over R_tip, that face it; its flanks planes whose normal isn't along the axis; its lead-ins cones about the axis that face it and hold no apex. Each flank and lead-in shares an edge with a tip, or with a lead-in that does, and lies wholly between R_tip and R_seat, and the tips, flanks and lead-ins fall into exactly `ribs` groups joined by shared edges |

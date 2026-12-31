@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.33.0",
+      note: """
+        `provider/protocol.schema.json` 2.33.0 reads a press fit whose hole feature is a `ribbed_bore` (`store/features` 0.3.0; bead `bhn-gaqnh`, design note bhn-7m48k sections 3 and 4) by its rib set, its tips, flanks and lead-ins: a component is located when it has a face from a tip and one from the shaft's feature, every other face of the hole's occurrence is a rib-set face or a plane across the axis in the plane of one of the rib set's edges, every face of the shaft's occurrence is of its feature and a cylinder or a cone about the axis that faces away from it or a plane across it, it lies outside R_tip and along the axis within the rib set. Its depth is how far it reaches past R_tip. `KernelFitFeatures` gains the optional `hole_diameter_mm`, the smallest and the largest hole the fit's limits give: a `ribbed_bore` whose measured tip diameter lies outside it, or a request that gives none for one, leaves the fit unresolved. A `ribbed_bore` on the shaft's end is unresolved too. `KernelSurfaceFit` gains `ribbed`, the rib count and the tip diameter of a resolved `ribbed_bore`, and `KernelSurfaceReading` gains `ribs`, the ribs whose tips a component meets. `KernelWallThicknessInput` gains the optional `features`, and `KernelWallThicknessPart` the optional `ribs`: the rays that run from one rib-set face of a part's `ribbed_bore` to another, their shortest, and the shortest of every other ray, so a host holds a declared rib to a rib limit and every other wall to the wall limit.\n
+        Migration note: a request that 2.32.0 accepted still validates. An omitted `hole_diameter_mm` changes nothing for a `bore`; a 2.32.0 host never sends a `ribbed_bore`, which its contract refused in a part.toml. A provider that predates 2.33.0 drops the new fields and reads a `ribbed_bore` as a bore, which its tips alone can't resolve, so the fit stays unresolved and nothing is credited; it gives no `ribs`, so the host judges every ray as a wall. The wire protocol stays 1.
+        """,
+    },
+    #{
       version: "2.32.0",
       note: """
         `provider/protocol.schema.json` 2.32.0 gives `KernelPartRequest` the optional `recordFeatures`, `store/features`' `RecordFeatures`: the `[features]` table of the `part.toml` of a part imported as STEP (bead `bhn-4umo9`). An imported part runs no `drawing_features` hook, so before this its features document held no feature and no press fit on it could resolve. The worker checks each patch against the shape the part's STEP reads back as, as it checks a hook's, and also that its `support_type` is its face's surface type and that each kind's geometry holds, then writes the features with `source` `record`; a table that fails, or one sent with a `script` part, fails the part with `kernel.features_invalid`. A press fit's bore (`KernelFitFeatures`) may also hold patches of region `lead_in`, coaxial cones such as an entry chamfer that face the axis, hold no apex, lie wholly outside the bore's radius and share an edge with the bore or with such a lead-in, and a component's face of a cone of the shaft's occurrence about the bore's axis that holds no apex is read as a cylinder's is, its facing proved over the whole face (`KernelSurfaceReading`); a cone of the hole's occurrence explains nothing unless it is one of the bore's lead-ins. The wire protocol stays 1.
@@ -343,7 +350,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.32.0")
+@extension("x-version", "2.33.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

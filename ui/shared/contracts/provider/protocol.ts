@@ -372,6 +372,10 @@ export type KernelReachEnvelope = KernelPartRef | KernelReachEnvelopeFile;
  */
 export type KernelSupportOrientation = "as-modelled" | ProjectRotation2;
 /**
+ * A rib of a `ribbed_bore`, by its index from 0
+ */
+export type KernelRibIndex = number;
+/**
  * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
  */
 export type KernelStrictBooleanStatus = "pass" | "fail" | "not_run";
@@ -1058,18 +1062,22 @@ export interface RecordFeatures {
   [k: string]: RecordFeature;
 }
 /**
- * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm
+ * One feature of a part.toml [features] table: its kind and a witness on each of its faces, in the coordinates of the part's STEP file, in mm. A `ribbed_bore` states its rib count, `ribs`, and no other kind does
  */
 export interface RecordFeature {
   /**
-   * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane
+   * The kinds a [features] table states, each with the geometry the kernel checks. `bore`: cylinders of one axis and one radius that face it, the hole's material outside, and its patches of region `lead_in` coaxial cones that face the axis, hold no apex, lie wholly outside that radius and share an edge with the bore or with such a lead-in, as an entry chamfer does. `shaft`: cylinders and cones about one axis, which at least one cylinder gives, that face away from it, and planes across that axis or along it that never face it, as a journal's flats do. `plane_face`: planes of one plane. `ribbed_bore` (store/features 0.3.0): a crush-rib hole whose every patch has the region `tip`, `seat`, `flank` or `lead_in`. Its tips are cylinders of one axis and one radius, R_tip, that face it; its seats cylinders on that axis of one radius, R_seat, over R_tip, that face it; its flanks planes whose normal isn't along the axis; its lead-ins cones about the axis that face it and hold no apex. Each flank and lead-in shares an edge with a tip, or with a lead-in that does, and lies wholly between R_tip and R_seat, and the tips, flanks and lead-ins fall into exactly `ribs` groups joined by shared edges
    */
-  kind: "bore" | "shaft" | "plane_face";
+  kind: "bore" | "shaft" | "plane_face" | "ribbed_bore";
   /**
    * @minItems 1
    * @maxItems 4096
    */
   patches: [FeaturePatch, ...FeaturePatch[]];
+  /**
+   * A `ribbed_bore`'s rib count: its tips, flanks and lead-ins must fall into exactly this many groups joined by shared edges. There is no rib recogniser: the count is the author's, and the kernel holds the faces to it
+   */
+  ribs?: number;
 }
 /**
  * A face reference: a point on the face, the face's unit outward normal there, and the type of its surface. The writer checks that the point lies on exactly one face of the part's STEP, within 1e-6 mm. region names a part of the feature, such as one cheek of a split bore
@@ -1879,6 +1887,14 @@ export interface KernelInterferenceFit {
    * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
    */
   shaft_feature: string;
+  hole_diameter_mm?: KernelDiameterRange;
+}
+/**
+ * The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them
+ */
+export interface KernelDiameterRange {
+  min: number;
+  max: number;
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
@@ -1918,6 +1934,7 @@ export interface KernelWallThicknessInput {
    */
   parts?: KernelPartNumber[];
   rotation?: ProjectRotation1;
+  features?: KernelFileRef3;
 }
 /**
  * The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`
@@ -1925,6 +1942,13 @@ export interface KernelWallThicknessInput {
 export interface ProjectRotation1 {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+ */
+export interface KernelFileRef3 {
+  path: KernelAbsPath;
+  sha256: Sha256;
 }
 /**
  * The motion sweep of a scene's joints (design-v8.7 §6 Motion sweeps, §14 M3.11): each revolute or prismatic joint moves through its `range` on its own, one side of `nominal` at a time, with every other joint at `nominal`. The kernel poses the scene from the joint table, runs the exact interference of the moving occurrences against the rest at a pose every 1° or 1 mm, and bounds the poses between two samples by the exact distance and how far the moving occurrences can travel, halving a step it can't certify down to 1/64 of it. It gives one result per side of each joint, and one `not_applicable` for each fixed joint. The provider reads no project file: the joints and interfaces are the host's, from the version's snapshot (FR-037)
@@ -1956,7 +1980,7 @@ export interface KernelJointSweepInput {
    * @maxItems 10000
    */
   fits?: KernelSweepFit[];
-  features?: KernelFileRef3;
+  features?: KernelFileRef4;
 }
 /**
  * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
@@ -2014,12 +2038,20 @@ export interface KernelSweepSurfaces {
    * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
    */
   shaft_feature: string;
+  hole_diameter_mm?: KernelDiameterRange1;
   max_depth_mm: number;
+}
+/**
+ * The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them
+ */
+export interface KernelDiameterRange1 {
+  min: number;
+  max: number;
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef3 {
+export interface KernelFileRef4 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2063,8 +2095,8 @@ export interface KernelDiffInput {
 export interface KernelDrawSheetInput {
   operation: "draw_sheet";
   pn: KernelPartNumber;
-  step: KernelFileRef4;
-  features: KernelFileRef5;
+  step: KernelFileRef5;
+  features: KernelFileRef6;
   drawing: ProjectPartDrawing;
   defaults: ProjectProductDrawing;
   title_block: KernelSheetTitle;
@@ -2078,14 +2110,14 @@ export interface KernelDrawSheetInput {
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef4 {
+export interface KernelFileRef5 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef5 {
+export interface KernelFileRef6 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2588,7 +2620,7 @@ export interface KernelSupportMapInput {
    * @maxItems 5000
    */
   parts?: KernelPartNumber[];
-  features: KernelFileRef6;
+  features: KernelFileRef7;
   /**
    * The feature ids whose faces the map decides exactly, each once: a part's `[hints.fdm]` protect
    *
@@ -2767,7 +2799,7 @@ export interface KernelSupportMapInput {
 /**
  * A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
  */
-export interface KernelFileRef6 {
+export interface KernelFileRef7 {
   path: KernelAbsPath;
   sha256: Sha256;
 }
@@ -2791,6 +2823,21 @@ export interface KernelFitFeatures {
    * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
    */
   shaft_feature: string;
+  hole_diameter_mm?: KernelDiameterRange2;
+}
+/**
+ * The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them
+ */
+export interface KernelDiameterRange2 {
+  min: number;
+  max: number;
+}
+/**
+ * A range of diameters in mm, from `min` to `max`
+ */
+export interface KernelDiameterRange3 {
+  min: number;
+  max: number;
 }
 /**
  * Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it
@@ -2799,6 +2846,23 @@ export interface KernelSurfaceFit {
   id: KernelLabel;
   resolved: boolean;
   reason?: KernelText;
+  ribbed?: KernelRibbedBore;
+}
+/**
+ * For a resolved fit whose hole feature is a `ribbed_bore` (protocol 2.33.0): its rib count, which its rib set's groups were held to, and its measured tip and seat diameters, twice R_tip and R_seat, in mm
+ */
+export interface KernelRibbedBore {
+  ribs: number;
+  tip_diameter_mm: number;
+  seat_diameter_mm: number;
+}
+/**
+ * A resolved `ribbed_bore`: its ribs, and its tip and seat diameters in mm
+ */
+export interface KernelRibbedBore1 {
+  ribs: number;
+  tip_diameter_mm: number;
+  seat_diameter_mm: number;
 }
 /**
  * How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, a cylinder about the bore's axis, or a cone of the shaft's occurrence about that axis that holds no apex (protocol 2.32.0), that never faces the axis over the whole face; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
@@ -2807,6 +2871,12 @@ export interface KernelSurfaceReading {
   id: KernelLabel;
   located: boolean;
   depth_mm?: number;
+  /**
+   * For a located component of a `ribbed_bore` fit (protocol 2.33.0): the ribs whose tips it has a face from, each by its index from 0, in the order of the lowest B-rep index of each rib's faces
+   *
+   * @maxItems 1024
+   */
+  ribs?: KernelRibIndex[];
 }
 /**
  * A press fit's mating surfaces in a sweep, with the most penetration it explains, in mm
@@ -2821,6 +2891,7 @@ export interface KernelSweepSurfaces1 {
    * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
    */
   shaft_feature: string;
+  hole_diameter_mm?: KernelDiameterRange1;
   max_depth_mm: number;
 }
 export interface KernelMeasureOutput {
@@ -2993,6 +3064,7 @@ export interface KernelWallThicknessPart {
    */
   unskinned_min_mm?: number;
   rays_outside_skins?: KernelWallRaysOutside;
+  ribs?: KernelWallRibs;
   sampled_min_mm?: number;
   /**
    * @minItems 3
@@ -3022,6 +3094,30 @@ export interface KernelWallRaysOutside {
    * The rays that run at least as much up or down as across, as through a curved or sloped skin
    */
   up: number;
+}
+/**
+ * A sampled part's rays set apart by its `ribbed_bore` features (protocol 2.33.0), given when the request names `features` and the part's entry holds one. A *rib ray* starts on a face of a resolved rib set, its tips, flanks and lead-ins, and leaves the material through a face of the same rib set. `features` names the `ribbed_bore`s whose rib sets resolved, and `unresolved` each that didn't, with why: no ray is set apart by one of those. `rays` counts the rib rays, `min_mm` is the shortest of them, and `unribbed_min_mm` the shortest of every other ray that hit, a skin's own too; each is absent when no such ray hit. A consumer holds `min_mm` to a rib limit and `unribbed_min_mm` to the wall limit, and judges every ray as a wall when `ribs` is absent
+ */
+export interface KernelWallRibs {
+  /**
+   * @maxItems 1024
+   *
+   * Items: A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+   */
+  features: string[];
+  /**
+   * @maxItems 1024
+   */
+  unresolved?: {
+    /**
+     * A feature id, kind, region, anchor or relation name: lower_snake_case, at most 64 characters
+     */
+    feature: string;
+    reason: KernelText;
+  }[];
+  rays: number;
+  min_mm?: number;
+  unribbed_min_mm?: number;
 }
 /**
  * What a `joint_sweep` result carries in `values`: one subject for each side of each revolute or prismatic joint, `low` before `high`, and one for each fixed joint, in the request's joint order. A subject is a measurement of the joint's travel and never a verdict over the record: the host reads it (design-v8.7 §6 Motion sweeps)

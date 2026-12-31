@@ -27,6 +27,7 @@ direction: right
     "skins": "KernelWallSkin[0..1000]"
     "unskinned_min_mm": "number"
     "rays_outside_skins": "KernelWallRaysOutside"
+    "ribs": "KernelWallRibs"
     "sampled_min_mm": "number"
     "at": "number[3]"
     "samples": "integer" { constraint: "req" }
@@ -47,6 +48,23 @@ direction: right
     "across": "integer" { constraint: "req" }
     "up": "integer" { constraint: "req" }
   }
+  "provider_protocol__KernelWallRibs": {
+    class: owned
+    label: "KernelWallRibs  «type»"
+    shape: sql_table
+    "features": "FeatureSlug[0..1024]" { constraint: "req" }
+    "unresolved": "object[0..1024]"
+    "rays": "integer" { constraint: "req" }
+    "min_mm": "number"
+    "unribbed_min_mm": "number"
+  }
+  "provider_protocol__KernelWallRibs__unresolved": {
+    class: owned
+    label: "KernelWallRibs.unresolved  «type»"
+    shape: sql_table
+    "feature": "FeatureSlug" { constraint: "req" }
+    "reason": "KernelText" { constraint: "req" }
+  }
 }
 "stub__provider_protocol__KernelIdentity": {
   class: stub
@@ -63,5 +81,7 @@ direction: right
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."skins" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallSkin": "skins [0..1000]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."rays_outside_skins" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallRaysOutside": "rays_outside_skins [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallRibs"."unresolved" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallRibs__unresolved": "unresolved [0..1024]" { class: composition }
+"aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart"."ribs" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallRibs": "ribs [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values"."parts" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessPart": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput"."values" -> "aggregate__provider_protocol__KernelWallThicknessOutput"."provider_protocol__KernelWallThicknessOutput__values": "values [1]" { class: composition }
