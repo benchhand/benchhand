@@ -723,7 +723,7 @@ def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twi
 @dataclass
 class OwnStdio:
     """An F1 run on a stdio host of its own, so the servers it starts are the only ones on its project copies, and
-    ``live``: the servers live on a project's folder after each call, in order."""
+    ``live``: the servers live on the session's project copies after each call, in order."""
 
     context: CellContext
     host: StdioHost
@@ -744,10 +744,12 @@ def own_stdio(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -
     )
     live: list[int] = []
     call = host.caller.call_envelope
+    base = request.getfixturevalue("tmp_path_factory").getbasetemp()
+    others = servers_under(base)
 
     def counted(project: Path, tool: str, arguments: str, deadline_seconds: float) -> Any:
         result = call(project, tool, arguments, deadline_seconds)
-        live.append(servers_under(project.parent))
+        live.append(servers_under(base) - others)
         return result
 
     monkeypatch.setattr(host.caller, "call_envelope", counted)
