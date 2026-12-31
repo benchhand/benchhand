@@ -4,8 +4,8 @@
 
 """Finding drafts of a round (spec 017 FR-030, FR-031, FR-036 to FR-038; plan, Filing findings).
 
-The suites write one draft per crash class: the fuzz cells to ``<round>/findings/<class>.json`` and the agent suite
-to ``<round>/agents/findings/<target>/<class>.json``. This module groups them by class into ``findings.json``,
+The suites write one draft per crash class: each fuzz cell to ``<round>/findings/<class>.<cell>.json`` and the agent
+suite to ``<round>/agents/findings/<target>/<class>.json``. This module groups them by class into ``findings.json``,
 which ``finding.schema.json`` checks, and merges them with the findings of earlier rounds:
 
 - a class that matches an open earlier finding adds its reproducers there, and is no new class;
@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,7 @@ SCHEMA = Path(__file__).resolve().parents[1] / "finding.schema.json"
 TRIAGE_SCHEMA = Path(__file__).resolve().parents[1] / "triage.schema.json"
 FINDINGS_FILE = "findings.json"
 TRIAGE_FILE = "triage.json"
+_CASE_TARGET = re.compile(r"F[0-9]+(?![0-9])")
 SPEC = "specs/017-release-eval-fuzz/spec.md"
 ORACLE_REFERENCE = {"file": SPEC, "id": "FR-034"}
 """Where the oracles are defined, which every draft cites until triage adds the spec it breaks."""
@@ -315,18 +317,28 @@ def findings_document(
 
 def open_reproducer_files(earlier: Sequence[Mapping[str, Any]], folder: Path) -> int:
     """Write each open earlier finding's reproducers to ``folder`` as ``<target>/<class>.json``, the layout of the
-    corpus, for the round to replay before its budget (FR-030). Gives how many files it wrote."""
+    corpus, for the round to replay before its budget (FR-030). Each reproducer goes under the target its case id
+    names, so a class that cells of two targets reached replays in both. Gives how many files it wrote."""
     written = 0
     for digest, finding in sorted(latest_by_class(earlier).items()):
-        items = [
-            {"case_id": item["case_id"], "input": item["input"], "twin": item.get("twin", False)}
-            for item in finding["reproducers"]
-            if item.get("input") is not None
-        ]
-        if finding["status"] == "open" and finding.get("target") and items:
-            path = folder / finding["target"] / f"{digest}.json"
+        if finding["status"] != "open" or not finding.get("target"):
+            continue
+        by_target: dict[str, list[dict[str, Any]]] = {}
+        for item in finding["reproducers"]:
+            if item.get("input") is not None:
+                by_target.setdefault(case_target(item["case_id"], finding["target"]), []).append(
+                    {"case_id": item["case_id"], "input": item["input"], "twin": item.get("twin", False)}
+                )
+        for target, items in sorted(by_target.items()):
+            path = folder / target / f"{digest}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            document = {key: finding[key] for key in ("class", "signature", "target", "severity")}
+            document = {**{key: finding[key] for key in ("class", "signature", "severity")}, "target": target}
             path.write_text(json.dumps({**document, "reproducers": items}, indent=2, sort_keys=True) + "\n")
             written += 1
     return written
+
+
+def case_target(case_id: str, default: str) -> str:
+    """The target a case id names, such as ``F3`` for ``F3/decision``; ``default`` for one that names none."""
+    named = _CASE_TARGET.match(case_id)
+    return named[0] if named else default

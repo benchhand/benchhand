@@ -68,7 +68,7 @@ def test_every_target_s_corpus_replays_before_any_generation(
     v8_worker = request.getfixturevalue("v8_worker")
     v8_seed = request.getfixturevalue("v8_seed_project")
     project_seed = request.getfixturevalue("project_seed")
-    files = ProjectFileContext(counter, seed)
+    files = ProjectFileContext(counter, seed, request.getfixturevalue("project_load_worker"))
     f06 = TreeContext(F06_ARGUMENTS, volatile, counter, seed, v8_worker)
     f07 = TreeContext(F07_ARGUMENTS, volatile, counter, seed, v8_worker)
     runs = [

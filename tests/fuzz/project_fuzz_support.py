@@ -12,6 +12,7 @@ finding contract and the code registry."""
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,8 +37,22 @@ from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "project"
 FINDING = "https://benchhand.dev/contracts/common/finding.schema.json"
+PROJECT_CONTRACTS = "https://benchhand.dev/contracts/project/"
+SETTINGS_CONTRACT = "https://benchhand.dev/contracts/config/benchhand.schema.json"
 DECISION_PATH = "decisions/DR-001-print-the-head-in-petg.md"
 SPLIT_ASSEMBLY = '[subassembly.arm]\ntitle = "Arm"\n'
+FRONT_MATTER = re.compile(r"\A\+\+\+\r?\n(?P<front>.*?)^\+\+\+(?:\r?\n|\Z)", re.DOTALL | re.MULTILINE)
+"""A decision's TOML front matter, between a first line ``+++`` and the next line ``+++`` (design-v8.4 §1)."""
+
+
+def load_lmp_part(root: Path) -> Loaded[Any]:
+    """The part ``LMP-0004``, the part every project of these targets holds."""
+    return load_part(root, "LMP-0004")
+
+
+def load_dr001(root: Path) -> Loaded[Any]:
+    """The decision ``DR-001``, the decision every project of these targets holds."""
+    return load_decision(root, DECISION_PATH)
 
 
 @dataclass(frozen=True)
@@ -58,6 +73,8 @@ class Kind:
     damage but an empty file, which is ``record.empty`` like every other project TOML file."""
     missing_code: str | None = "record.missing"
     """The code of a file that isn't there, or ``None`` where it holds the defaults: ``benchhand.toml`` is optional."""
+    contract: str | None = None
+    """The ``$id`` of the published contract the kind's document must meet, which says what its loader must refuse."""
 
     @property
     def decision(self) -> bool:
@@ -76,8 +93,9 @@ KINDS = [
         "part",
         "parts/LMP-0004/part.toml",
         ("part-fdm.toml", "part-string-parameter.toml"),
-        lambda root: load_part(root, "LMP-0004"),
+        load_lmp_part,
         (("title",), ...),
+        contract=PROJECT_CONTRACTS + "part.schema.json",
     ),
     Kind(
         "requirements",
@@ -85,12 +103,39 @@ KINDS = [
         ("requirements-req-007.toml",),
         load_requirements,
         (("REQ-007", "text"), ...),
+        contract=PROJECT_CONTRACTS + "requirements.schema.json",
     ),
-    Kind("materials", "materials.toml", ("materials.toml",), load_materials, (("petg", "name"), ...)),
-    Kind("interfaces", "interfaces.toml", ("interfaces.toml",), load_interfaces, (("IF-001", "kind"), ...)),
-    Kind("machines", "machines.toml", ("machines-h2d.toml",), load_machines, (("h2d", "nozzle_mm"), "wide")),
     Kind(
-        "flow", "flow.toml", ("flow-graph.toml", "flow-checks.toml"), load_flow, (("stages", 0, "title"), ...)
+        "materials",
+        "materials.toml",
+        ("materials.toml",),
+        load_materials,
+        (("petg", "name"), ...),
+        contract=PROJECT_CONTRACTS + "materials.schema.json",
+    ),
+    Kind(
+        "interfaces",
+        "interfaces.toml",
+        ("interfaces.toml",),
+        load_interfaces,
+        (("IF-001", "kind"), ...),
+        contract=PROJECT_CONTRACTS + "interfaces.schema.json",
+    ),
+    Kind(
+        "machines",
+        "machines.toml",
+        ("machines-h2d.toml",),
+        load_machines,
+        (("h2d", "nozzle_mm"), "wide"),
+        contract=PROJECT_CONTRACTS + "machines.schema.json",
+    ),
+    Kind(
+        "flow",
+        "flow.toml",
+        ("flow-graph.toml", "flow-checks.toml"),
+        load_flow,
+        (("stages", 0, "title"), ...),
+        contract=PROJECT_CONTRACTS + "flow.schema.json",
     ),
     Kind(
         "assembly",
@@ -98,13 +143,15 @@ KINDS = [
         ("assembly-occurrence.toml",),
         load_assembly,
         (("occurrence", "ring-elbow", "pn"), ...),
+        contract=PROJECT_CONTRACTS + "assembly.schema.json",
     ),
     Kind(
         "decision",
         DECISION_PATH,
         ("DR-001-print-the-head-in-petg.md",),
-        lambda root: load_decision(root, DECISION_PATH),
+        load_dr001,
         (("id",), ...),
+        contract=PROJECT_CONTRACTS + "decision.schema.json",
     ),
     Kind(
         "config",
@@ -120,6 +167,7 @@ KINDS = [
             ("fifo", "settings.unreadable"),
         ),
         missing_code=None,
+        contract=SETTINGS_CONTRACT,
     ),
 ]
 KIND_NAMES = [kind.name for kind in KINDS]
@@ -207,6 +255,36 @@ def closure_problems(loaded: Loaded[Any]) -> list[str]:
     if loaded.model is not None and loaded.document is None:
         problems.append("a model without its document")
     return problems
+
+
+def refusal_expected(kind: Kind, content: bytes) -> str | None:
+    """Why the published rules say a file of ``kind`` holding ``content`` must be refused, None when they don't: a
+    file with no bytes is ``record.empty``, one that isn't UTF-8 or TOML can't be parsed, a decision needs its front
+    matter between ``+++`` lines, and a document must meet the kind's published contract. Told from the bytes alone,
+    with the standard library's TOML parser and the contract, never from what the loader gave. Other refusals, such
+    as a nesting past the loaders' depth or a rule the contract can't state, are the loader's to add."""
+    if not content:
+        return "the file has no bytes"
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError:
+        return "the file isn't UTF-8 text"
+    if kind.decision:
+        front = FRONT_MATTER.match(text)
+        if front is None:
+            return "the decision has no front matter between +++ lines"
+        text = front["front"]
+    try:
+        document = tomllib.loads(text)
+    except (
+        ValueError,
+        RecursionError,
+    ) as refusal:  # TOMLDecodeError is a ValueError, as is an overlong integer
+        return f"the file isn't TOML: {type(refusal).__name__}"
+    broken = [] if kind.contract is None else list(violations(kind.contract, document))
+    if broken:
+        return f"the document breaks its contract: {broken[0]}"
+    return None
 
 
 def check_loaded(loaded: Loaded[Any]) -> None:

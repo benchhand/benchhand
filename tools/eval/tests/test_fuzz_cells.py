@@ -509,3 +509,30 @@ def test_a_cell_its_cap_stopped_before_its_budget_still_fails_the_round_s_budget
     line = counter.report()[CELL]
     assert (line["counted"], line["budget"], line["unspent"], line["capped"]) == (0, 25, 25, True)
     assert f"{CELL}: not spent" in Evidence(budgets=counter.report(), planned={CELL: 25}).budget_problems()
+
+
+def test_a_skipping_cell_s_example_index_counts_counted_examples_so_a_skipped_draw_takes_no_o6_slot() -> None:
+    indices: list[int] = []
+    draws = [0]
+
+    def check(value: Any, index: int) -> Judged:
+        draws[0] += 1
+        indices.append(index)
+        outcome = Outcome.incomplete if draws[0] in (1, 11, 21) else Outcome.passed
+        return Judged({oracle: OracleResult(oracle, outcome, "") for oracle in OracleId})
+
+    cell = FuzzCell(
+        "F2",
+        "F2/part",
+        BudgetCounter().cell("F2/part", 25),
+        check,
+        lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
+        seed=0,
+        skip_unobserved=True,
+    )
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.skipped) == (25, 3)
+    counted = [index for draw, index in enumerate(indices, 1) if draw not in (1, 11, 21)]
+    assert counted == list(range(25))

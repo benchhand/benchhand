@@ -9,7 +9,8 @@ reproducer of the committed corpus ``tests/fuzz/corpus/<target>/*.json`` for the
 findings of earlier rounds. Then it generates its budget. A failing example is recorded and the cell goes on, so
 a first failure doesn't end its budget. When the budget is spent, each new crash class's first input is shrunk,
 and the shrunk input is written with the run's seed to the round's scratch corpus,
-``<round>/corpus/<target>/<class>.json``, with its finding draft at ``<round>/findings/<class>.json``. The committed
+``<round>/corpus/<target>/<class>.json``, beside the reproducers other cells of the target already wrote there, with
+the cell's finding draft at ``<round>/findings/<class>.<cell>.json``. The committed
 corpus is only ever read: a reproducer gets a corpus path only when its reviewed fix promotes it there (FR-030,
 SEC-008).
 
@@ -343,7 +344,8 @@ class FuzzCell:
     skip_unobserved: bool = False
     """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
     and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
-    leaves the cell unspent. A failure the example showed is kept."""
+    leaves the cell unspent. A failure the example showed is kept. Such a cell's example index, which sets the O6
+    sample, is the count of examples counted so far, so a skipped draw takes no sample slot."""
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
         """Judge ``value``. A result that stops the target trips the target's ``halt`` as soon as the example is
@@ -366,7 +368,7 @@ class FuzzCell:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
         reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
         if source is ExampleSource.generated:
-            index = self.generated
+            index = self.budget.counted if self.skip_unobserved else self.generated
         else:
             index = 0 if twin else 1
         judged = self.check(value, index)
@@ -520,9 +522,16 @@ def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Pat
     return round_dir
 
 
+def draft_name(digest: str, cell: str) -> str:
+    """The file name of one cell's draft of one crash class: a class that several cells reach keeps a draft per
+    cell."""
+    return f"{digest}.{re.sub(r'[^A-Za-z0-9.-]+', '_', cell)}.json"
+
+
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:
-    """The finding draft of one crash class, beside its reproducer file, for the lead's triage (FR-037, FR-038):
-    its class, signature, severity, target, cell, what broke, and the reproducer itself, input and seed."""
+    """The finding draft of one crash class from one cell, beside its reproducer file, for the lead's triage (FR-037,
+    FR-038): its class, signature, severity, target, cell, what broke, and the reproducer itself, input and seed.
+    Each cell writes its own, so a class two cells reach keeps both."""
     document = json.loads(reproducer.read_text(encoding="utf-8"))
     draft = {
         "class": document["class"],
@@ -534,7 +543,7 @@ def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: st
         "reproducer_file": reproducer.relative_to(round_dir).as_posix(),
         "reproducers": document["reproducers"],
     }
-    path = round_dir / "findings" / f"{document['class']}.json"
+    path = round_dir / "findings" / draft_name(document["class"], cell)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(draft, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path

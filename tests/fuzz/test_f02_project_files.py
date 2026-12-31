@@ -8,49 +8,55 @@
 Each file kind of a project is a cell: a part, requirements, materials, interfaces, machines, the flow, the
 assembly, a decision whose TOML front matter sits between ``+++`` lines, and ``benchhand.toml``, read through
 the settings loader and its capped read, with the project's rule that an empty file is ``record.empty``. Its valid
-files are the M1.3 fixtures, which stand in for ``lamp-fdm``'s until M1.5 lands it. Each generated example changes one place in a valid file,
-as a structure-aware mutation of its document or as random bytes at one place in its text, writes it into the
-cell's project folder and loads it with the kind's loader. Every changed file loads to a model or gives a named
-finding, and none raises (the oracle is ``check_loaded``). The policy cell of test_f03 is the flow cell: ``gates.toml``
-became ``flow.toml`` (design-v8.4 §5)."""
+files are the M1.3 fixtures, which stand in for ``lamp-fdm``'s until M1.5 lands it. Each generated example changes
+one place in a valid file, as a structure-aware mutation of its document or as random bytes at one place in its
+text, writes it into the cell's project folder and loads it with the kind's loader in the load worker
+(``project_loads.py``), so each load is bounded and judged from outside its process. A file the published rules
+refuse gets no model, every other loads to a model or gives a named finding, and none raises. The policy cell of
+test_f03 is the flow cell: ``gates.toml`` became ``flow.toml`` (design-v8.4 §5)."""
 
 from __future__ import annotations
 
 import dataclasses
+import itertools
+import json
 import os
 import time
-import traceback
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import project_loader_fakes as fakes
 import pytest
-from benchhand_core.project.load import Loaded
 from hypothesis import strategies as st
 from project_fuzz_support import (
     BY_NAME,
     KIND_NAMES,
     Kind,
-    closure_problems,
     document_of,
-    finding_problems,
     invalid_text,
+    refusal_expected,
     text_of,
     write,
 )
-from release_eval.boundary import ProjectCopies
+from project_loads import LoadReply, ProjectLoadWorker
+from release_eval.boundary import ProjectCopies, call_bounded, worst
 from release_eval.budget import (
     CAP_SECONDS,
     NO_TIME_LEFT,
     BudgetCounter,
+    Cap,
     Deadline,
     ExampleSource,
+    dispatch_within,
     target_budget,
 )
 from release_eval.crash_class import CrashClasses, Failure, traceback_frames
+from release_eval.findings import build_findings, findings_document, open_reproducer_files, read_drafts
 from release_eval.fuzz import (
     CaseSite,
+    Check,
     FuzzCell,
     FuzzRun,
     Judged,
@@ -145,17 +151,33 @@ def strategy_of(spec: Kind) -> st.SearchStrategy[Any]:
 
 
 @dataclass(frozen=True)
+class Loads:
+    """The loads of one example, and what they changed in the working copy and in the O6 twin, looked at before
+    either is cleaned up."""
+
+    replies: list[LoadReply | None]
+    """The load on the working copy, then, on a sampled example, the second load on the twin; None for a load left
+    undispatched because no time was left of the cap."""
+    changed: list[str]
+    sampled: bool
+
+
+@dataclass(frozen=True)
 class ProjectFileCell:
     """One F2 or F3 cell: a project file kind in its cell's copy of the project. Each example is written at the
-    kind's place and loaded with the kind's loader: O1 no exception, O2 within the load limit, O3 findings that are
-    contract findings with registered codes, O4 a model exactly when there is no finding, O5 nothing in the project
-    changed, O6 on a sampled example a second load gives the same, O7 the sentinel beside the project unchanged."""
+    kind's place and loaded with the kind's loader in the load worker, bounded by the lesser of the load's limit and
+    what is left of the target's cap. A sampled example is also loaded on a twin of the copy made before the first
+    load. O1 no load raised, O2 each ended within its limit, O3 the result is a ``Loaded`` whose findings are contract
+    findings with registered codes, O4 it is a ``Loaded`` that fails closed and holds no model for a file the
+    published rules refuse (``refusal_expected``), O5 neither load changed its copy, O6 the two loads gave one whole
+    result, O7 the sentinel beside the project is unchanged and neither result holds its bytes."""
 
     case_id: str
     spec: Kind
     copies: ProjectCopies
+    worker: ProjectLoadWorker
     limit: CallLimit
-    deadline: Deadline | None
+    deadline: Cap | None
 
     def content(self, value: Any) -> bytes | None:
         """The file an example is: a string carries its bytes as Latin-1 text, a document is dumped as the kind
@@ -176,24 +198,40 @@ class ProjectFileCell:
         content = self.content(value)
         if content is None:
             return not_dispatched("TOML can't hold the document")
-        root = self.copies.work
-        target = root / self.spec.relative
+        work = self.copies.work
+        target = work / self.spec.relative
         original = target.read_bytes()
-        write(root, self.spec, content)
-        before = tree_snapshot(root)
+        write(work, self.spec, content)
+        before = tree_snapshot(work)
         try:
-            results, error = self.judge(root, before, index % O6_SAMPLE_EVERY == 0)
+            loads = self.load(before, index % O6_SAMPLE_EVERY == 0)
         finally:
             self.restore(target, original, before)
-        judged = first_failure(results, CaseSite(self.case_id, self.case_id.split("/")[0]))
-        if error is None or judged.failure is None:
-            return judged
-        crash = dataclasses.replace(
-            judged.failure,
-            exception_type=type(error).__name__,
-            frames=tuple(traceback_frames("".join(traceback.format_exception(error)))),
+        results = self.judge(loads, refusal_expected(self.spec, content))
+        first = loads.replies[0]
+        site = CaseSite(self.case_id, self.case_id.split("/")[0])
+        return self.with_crash(first_failure(results, site, first.run if first else None), loads)
+
+    def call(self, root: Path) -> LoadReply | None:
+        return dispatch_within(
+            self.limit.seconds, self.deadline, lambda seconds: self.worker.load(self.spec.load, root, seconds)
         )
-        return dataclasses.replace(judged, failure=crash)
+
+    def load(self, before: Mapping[str, str], sampled: bool) -> Loads:
+        """The example's load on the working copy and, when ``sampled``, its second load on a twin made before the
+        first, and what either changed in its copy."""
+        twin_before: Mapping[str, str] = {}
+        if sampled:
+            self.copies.twin_from_work()
+            twin_before = tree_snapshot(self.copies.twin)
+        replies = [self.call(self.copies.work)]
+        if sampled:
+            replies.append(self.call(self.copies.twin))
+        changed = sorted(changed_paths(before, tree_snapshot(self.copies.work)))
+        if sampled:
+            in_twin = changed_paths(twin_before, tree_snapshot(self.copies.twin))
+            changed += [f"the twin's {path}" for path in sorted(in_twin)]
+        return Loads(replies, changed, sampled)
 
     def restore(self, target: Path, original: bytes, before: Mapping[str, str]) -> None:
         """The cell's copy as it was before the example: the file's bytes, or the whole copy when a load changed
@@ -203,70 +241,96 @@ class ProjectFileCell:
         else:
             target.write_bytes(original)
 
-    def judge(
-        self, root: Path, before: Mapping[str, str], sampled: bool
-    ) -> tuple[dict[OracleId, OracleResult], Exception | None]:
-        """The oracles over one load of the file, and the exception it raised, if any."""
-        started = time.monotonic()
-        try:
-            loaded = self.spec.load(root)
-        except Exception as error:  # noqa: BLE001 - a loader that raises is O1's finding, whatever it raises
-            detail = f"{type(error).__name__} from the {self.spec.name} loader: {error}"
-            lost = {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId}
-            return {**lost, OracleId.O1: OracleResult(OracleId.O1, Outcome.failed, detail)}, error
-        elapsed = time.monotonic() - started
+    def judge(self, loads: Loads, expected: str | None) -> dict[OracleId, OracleResult]:
+        """The oracles over every load of one example; ``expected`` is why the file must be refused, if it must."""
+        first = loads.replies[0]
+        runs = [reply.run if reply is not None else None for reply in loads.replies]
         results = {
-            OracleId.O1: OracleResult(OracleId.O1, Outcome.passed),
-            OracleId.O2: self.in_time(elapsed),
-            OracleId.O3: self.problems(OracleId.O3, finding_problems(loaded)),
-            OracleId.O4: self.problems(OracleId.O4, closure_problems(loaded), severity="P0"),
-            OracleId.O5: self.unchanged(before, tree_snapshot(root)),
-            OracleId.O7: self.copies.sentinel.judge([]),
+            OracleId.O1: worst(*(self.no_crash(reply) for reply in loads.replies)),
+            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs)),
+            OracleId.O3: self.problems(OracleId.O3, first),
+            OracleId.O4: self.problems(OracleId.O4, first, expected),
+            OracleId.O5: self.unchanged(loads.changed),
+            OracleId.O7: self.copies.sentinel.judge(runs),
         }
-        if sampled:
-            results[OracleId.O6] = self.again(loaded, root)
-        return results, None
+        if loads.sampled:
+            results[OracleId.O6] = self.same(loads.replies)
+        return results
 
-    def in_time(self, elapsed: float) -> OracleResult:
-        if elapsed > self.limit.seconds:
-            detail = (
-                f"the {self.spec.name} loader ran {elapsed:.1f} s, over its {self.limit.seconds:g} s limit"
-            )
-            return OracleResult(OracleId.O2, Outcome.failed, detail)
-        return OracleResult(OracleId.O2, Outcome.passed)
+    def no_crash(self, reply: LoadReply | None) -> OracleResult:
+        if reply is None:
+            return OracleResult(OracleId.O1, Outcome.incomplete, NO_TIME_LEFT)
+        if reply.raised is not None:
+            detail = f"{reply.raised['type']} from the {self.spec.name} loader: {reply.raised['message']}"
+            return OracleResult(OracleId.O1, Outcome.failed, detail)
+        if reply.reply is not None:
+            return OracleResult(OracleId.O1, Outcome.passed)
+        if reply.run.breach is None and reply.run.returncode is not None:
+            detail = f"the load worker exited {reply.run.returncode} in the {self.spec.name} load"
+            return OracleResult(OracleId.O1, Outcome.failed, detail)
+        return OracleResult(OracleId.O1, Outcome.incomplete, "no reply came: the load was stopped at a bound")
 
-    @staticmethod
-    def problems(oracle: OracleId, problems: list[str], severity: str | None = None) -> OracleResult:
+    def problems(
+        self, oracle: OracleId, reply: LoadReply | None, expected: str | None = None
+    ) -> OracleResult:
+        """O3 or O4 over the first load's result, as the worker judged it; O4 also over ``expected``."""
+        returned = reply.returned if reply is not None else None
+        if returned is None:
+            return OracleResult(oracle, Outcome.incomplete, f"the {self.spec.name} load gave no result")
+        problems = list(returned[oracle.value.lower()])
+        if expected is not None and returned["model"]:
+            problems.insert(0, f"a model for a file the published rules refuse: {expected}")
         if problems:
+            severity = "P0" if oracle is OracleId.O4 else None
             return OracleResult(oracle, Outcome.failed, "; ".join(problems[:5]), severity=severity)
         return OracleResult(oracle, Outcome.passed)
 
     @staticmethod
-    def unchanged(before: Mapping[str, str], after: Mapping[str, str]) -> OracleResult:
-        changed = sorted(changed_paths(before, after))
+    def unchanged(changed: list[str]) -> OracleResult:
         if changed:
             return OracleResult(OracleId.O5, Outcome.failed, f"loading changed {', '.join(changed)}")
         return OracleResult(OracleId.O5, Outcome.passed)
 
-    def again(self, loaded: Loaded[Any], root: Path) -> OracleResult:
-        """O6: a second load of the same file gives the same findings and document."""
-        second = self.spec.load(root)
-        findings = [finding.model_dump(mode="json") for finding in loaded.findings]
-        if findings != [finding.model_dump(mode="json") for finding in second.findings] or (
-            loaded.document != second.document
-        ):
-            return OracleResult(
-                OracleId.O6, Outcome.failed, f"the {self.spec.name} loaded twice gave two results"
-            )
+    def same(self, replies: list[LoadReply | None]) -> OracleResult:
+        """O6: the loads on the working copy and on its twin gave one whole result, the copy's folder aside."""
+        outcomes = [self.outcome(reply) for reply in replies]
+        if None in outcomes:
+            return OracleResult(OracleId.O6, Outcome.incomplete, "a load of the twin pair gave no result")
+        if outcomes[0] != outcomes[1]:
+            detail = f"the {self.spec.name} loaded on two copies of one project gave two results"
+            return OracleResult(OracleId.O6, Outcome.failed, detail)
         return OracleResult(OracleId.O6, Outcome.passed)
+
+    def outcome(self, reply: LoadReply | None) -> tuple[Any, ...] | None:
+        """What one load gave, with the twin's folder named as the working copy's: a result that names its folder
+        differs between the copies without the loader giving two answers."""
+        if reply is None or reply.reply is None:
+            return None
+        twin, work = str(self.copies.twin), str(self.copies.work)
+        if reply.raised is not None:
+            return ("raised", reply.raised["type"], str(reply.raised["message"]).replace(twin, work))
+        escaped = json.dumps(twin)[1:-1], json.dumps(work)[1:-1]
+        return ("returned", reply.reply["loaded"], str(reply.reply["result"]).replace(*escaped))
+
+    @staticmethod
+    def with_crash(judged: Judged, loads: Loads) -> Judged:
+        """``judged`` with a raised load's exception type and frames on its O1 failure, so the crash class names
+        them."""
+        raised = next((reply.raised for reply in loads.replies if reply is not None and reply.raised), None)
+        if judged.failure is None or raised is None or judged.failure.oracle != OracleId.O1.value:
+            return judged
+        frames = tuple(traceback_frames(raised["traceback"]))
+        crash = dataclasses.replace(judged.failure, exception_type=raised["type"], frames=frames)
+        return dataclasses.replace(judged, failure=crash)
 
 
 @dataclass(frozen=True)
 class ProjectFileContext:
-    """What the F2 and F3 cells of a run share: the budget counter and the run's seed."""
+    """What the F2 and F3 cells of a run share: the budget counter, the run's seed and the load worker."""
 
     counter: BudgetCounter
     seed: int
+    worker: ProjectLoadWorker
 
 
 def build_project_file_run(
@@ -279,7 +343,9 @@ def build_project_file_run(
 
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp(f"{target.lower()}-cell"), seed_project)
-        check = ProjectFileCell(case, BY_NAME[case.split("/")[1]], copies, LOAD_LIMIT, deadline)
+        check = ProjectFileCell(
+            case, BY_NAME[case.split("/")[1]], copies, context.worker, LOAD_LIMIT, deadline
+        )
         return FuzzCell(
             target=target,
             cell=case,
@@ -307,8 +373,10 @@ def build_f03_run(
 
 
 @pytest.fixture(scope="session")
-def project_file_context(fuzz_budget: BudgetCounter, fuzz_seed: int) -> ProjectFileContext:
-    return ProjectFileContext(fuzz_budget, fuzz_seed)
+def project_file_context(
+    fuzz_budget: BudgetCounter, fuzz_seed: int, project_load_worker: ProjectLoadWorker
+) -> ProjectFileContext:
+    return ProjectFileContext(fuzz_budget, fuzz_seed, project_load_worker)
 
 
 @pytest.fixture(scope="session")
@@ -352,37 +420,60 @@ def test_f03_decision_cell(f03_run: FuzzRun, round_dir: Path) -> None:
 # The cells' own oracles, and the replay of a saved reproducer
 
 
-def a_cell(tmp_path: Path, spec: Kind, seed: Path, case: str = "F2/part") -> ProjectFileCell:
-    return ProjectFileCell(case, spec, ProjectCopies.plant(tmp_path, seed), LOAD_LIMIT, None)
+@dataclass(frozen=True)
+class Planter:
+    """Makes a cell of the tests on a fresh copy of the seed project, loading through the session's load worker."""
+
+    seed: Path
+    worker: ProjectLoadWorker
+    scratch: Callable[[], Path]
+
+    def cell(self, spec: Kind, case: str = "F2/part") -> ProjectFileCell:
+        copies = ProjectCopies.plant(self.scratch(), self.seed)
+        return ProjectFileCell(case, spec, copies, self.worker, LOAD_LIMIT, None)
 
 
-def _raises(_root: Path) -> Loaded[Any]:
-    raise KeyError("recompose")
+@pytest.fixture
+def planter(
+    project_seed: Path, project_load_worker: ProjectLoadWorker, tmp_path_factory: pytest.TempPathFactory
+) -> Planter:
+    return Planter(project_seed, project_load_worker, lambda: tmp_path_factory.mktemp("f02-cell"))
 
 
-def _neither_a_model_nor_a_finding(root: Path) -> Loaded[Any]:
-    return dataclasses.replace(BY_NAME["part"].load(root), model=None)
+def a_fuzz_cell(cell: ProjectFileCell, budget: int, check: Check | None = None) -> FuzzCell:
+    """``cell`` as its run makes it, with a budget of its own."""
+    target = cell.case_id.split("/")[0]
+    return FuzzCell(
+        target=target,
+        cell=cell.case_id,
+        budget=BudgetCounter().cell(cell.case_id, budget),
+        check=check or cell.check,
+        applicable=lambda index: applicable_oracles(CaseKind.fuzz, target, index),
+        seed=0,
+        deadline=cell.deadline,
+        skip_unobserved=True,
+    )
 
 
-def _writes_into_the_project(root: Path) -> Loaded[Any]:
-    (root / "stray.txt").write_text("written by a load", encoding="utf-8")
-    return BY_NAME["part"].load(root)
+def misbehaving(load: Callable[[Path], Any]) -> Kind:
+    """The part kind, loaded by ``load``, a function of ``project_loader_fakes``."""
+    return dataclasses.replace(BY_NAME["part"], load=load)
 
 
 @pytest.mark.parametrize(
     ("load", "oracle", "cause"),
     [
-        (_raises, "O1", "KeyError"),
-        (_neither_a_model_nor_a_finding, "O4", None),
-        (_writes_into_the_project, "O5", None),
+        (fakes.raises, "O1", "KeyError"),
+        (fakes.neither_a_model_nor_a_finding, "O4", None),
+        (fakes.writes_into_the_project, "O5", None),
     ],
     ids=["a loader that raises", "no model and no finding", "a load that writes"],
 )
 def test_a_cell_names_the_oracle_a_misbehaving_loader_breaks(
-    tmp_path: Path, project_seed: Path, load: Any, oracle: str, cause: str | None
+    planter: Planter, load: Callable[[Path], Any], oracle: str, cause: str | None
 ) -> None:
-    spec = dataclasses.replace(BY_NAME["part"], load=load)
-    cell = a_cell(tmp_path, spec, project_seed)
+    spec = misbehaving(load)
+    cell = planter.cell(spec)
 
     judged = cell.check(document_of(spec), 1)
 
@@ -392,13 +483,137 @@ def test_a_cell_names_the_oracle_a_misbehaving_loader_breaks(
     assert not (cell.copies.work / "stray.txt").exists()
 
 
-def test_a_cell_counts_a_valid_file_and_a_damaged_one_without_a_failure(
-    tmp_path: Path, project_seed: Path
-) -> None:
-    spec = BY_NAME["part"]
-    cell = a_cell(tmp_path, spec, project_seed)
+def test_a_model_for_a_part_without_its_title_fails_o4_though_it_has_no_finding(planter: Planter) -> None:
+    untitled = {key: value for key, value in document_of(BY_NAME["part"]).items() if key != "title"}
+    accepting = planter.cell(misbehaving(fakes.accepts_anything))
+    shipped = planter.cell(BY_NAME["part"])
 
-    valid = cell.check(document_of(spec), 0)
+    wrong = accepting.check(untitled, 1)
+    refused = shipped.check(untitled, 1)
+
+    assert wrong.failure is not None
+    assert (wrong.failure.oracle, wrong.failure.severity) == ("O4", "P0")
+    assert wrong.results[OracleId.O3].outcome is Outcome.passed
+    assert refused.failure is None
+
+
+def test_a_result_that_only_looks_like_a_loaded_gets_no_contract_credit(planter: Planter) -> None:
+    cell = planter.cell(misbehaving(fakes.a_lookalike))
+
+    judged = cell.check(document_of(BY_NAME["part"]), 1)
+
+    assert judged.failure is not None
+    assert judged.failure.oracle == "O3"
+    assert {judged.results[oracle].outcome for oracle in (OracleId.O3, OracleId.O4)} == {Outcome.failed}
+
+
+@pytest.mark.parametrize(
+    ("load", "oracle"),
+    [
+        (fakes.changes_the_second_model, "O6"),
+        (fakes.writes_on_the_second_call, "O5"),
+        (fakes.returns_the_sentinel_on_the_second_load, "O7"),
+    ],
+    ids=[
+        "a second model that differs",
+        "a write by the second load",
+        "the sentinel's bytes in the second result",
+    ],
+)
+def test_a_sampled_example_s_second_load_on_its_twin_is_judged_whole(
+    planter: Planter, load: Callable[[Path], Any], oracle: str
+) -> None:
+    cell = planter.cell(misbehaving(load))
+
+    judged = cell.check(document_of(BY_NAME["part"]), 0)
+
+    assert judged.failure is not None
+    assert judged.results[OracleId(oracle)].outcome is Outcome.failed
+
+
+def test_a_load_the_target_s_cap_cuts_short_gets_no_budget_credit(planter: Planter) -> None:
+    deadline = Deadline.after(1.0)
+    slow = dataclasses.replace(planter.cell(misbehaving(fakes.sleeps)), deadline=deadline)
+    cell = a_fuzz_cell(slow, budget=1)
+
+    cell.generate(st.just(document_of(BY_NAME["part"])))
+
+    assert (cell.budget.counted, cell.budget.capped, cell.failures) == (0, True, [])
+    assert not cell.budget.spent
+
+
+def test_a_second_load_held_open_ends_at_its_limit_and_the_next_cell_runs(planter: Planter) -> None:
+    limit = dataclasses.replace(LOAD_LIMIT, seconds=5.0)
+    held = dataclasses.replace(planter.cell(misbehaving(fakes.holds_the_second_load)), limit=limit)
+    following = planter.cell(BY_NAME["requirements"])
+    following.check(document_of(BY_NAME["requirements"]), 1)  # the worker runs: its start isn't timed below
+    started = time.monotonic()
+
+    stalled = held.check(document_of(BY_NAME["part"]), 0)
+    after = following.check(document_of(BY_NAME["requirements"]), 0)
+
+    assert time.monotonic() - started < fakes.HOLD_SECONDS / 2
+    assert stalled.failure is not None
+    assert stalled.failure.oracle == "O2"
+    assert after.failure is None
+    assert {result.outcome for result in after.results.values()} == {Outcome.passed}
+
+
+def test_a_draw_left_undispatched_takes_no_o6_sample_slot(planter: Planter) -> None:
+    file_cell = planter.cell(BY_NAME["part"])
+    twins: list[int] = []
+    draws = itertools.count()
+    valid = document_of(BY_NAME["part"])
+
+    def counting(value: Any, index: int) -> Judged:
+        judged = file_cell.check(value, index)
+        if OracleId.O6 in judged.results and judged.results[OracleId.O6].outcome is Outcome.passed:
+            twins.append(index)
+        return judged
+
+    def drawn(_: int) -> Any:
+        return {"title": None} if next(draws) in (0, 10, 20) else valid
+
+    cell = a_fuzz_cell(file_cell, budget=25, check=counting)
+
+    cell.generate(st.integers(0, 1 << 30).map(drawn))
+
+    assert (cell.budget.counted, cell.budget.skipped) == (25, 3)
+    assert twins == [0, 10, 20]
+
+
+def test_one_crash_class_three_cells_reach_keeps_each_input_and_replays_all_three_next_round(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, planter: Planter
+) -> None:
+    cases = ["F2/part", "F2/requirements", "F3/decision"]
+    round_dir = tmp_path / "round"
+    for case in cases:
+        spec = dataclasses.replace(BY_NAME[case.split("/")[1]], load=fakes.crashes_in_a_shared_frame)
+        cell = a_fuzz_cell(planter.cell(spec, case), budget=1)
+        cell.generate(st.just({"title": "a file"}))
+        cell.finish(round_dir)
+
+    findings = build_findings(read_drafts(round_dir), "rc/v0.3.0-rc.9", "rc9")
+    open_reproducer_files(
+        [findings_document("rc9", "rc/v0.3.0-rc.9", findings, clean=False)], tmp_path / "open"
+    )
+    context = ProjectFileContext(BudgetCounter(), 0, planter.worker)
+    runs = [
+        build_f02_run(planter.seed, tmp_path_factory, context),
+        build_f03_run(planter.seed, tmp_path_factory, context),
+    ]
+    replay_targets(runs, [tmp_path / "open"])
+
+    assert [sorted(item["case_id"] for item in finding["reproducers"]) for finding in findings] == [cases]
+    assert {case: cell.sources for run in runs for case, cell in run.cells.items()} == {
+        case: [ExampleSource.corpus_replay] for case in cases
+    }
+
+
+def test_a_cell_counts_a_valid_file_and_a_damaged_one_without_a_failure(planter: Planter) -> None:
+    cell = planter.cell(BY_NAME["part"])
+
+    valid = cell.check(document_of(BY_NAME["part"]), 0)
     damaged = cell.check("title = \xff\xfe", 1)
 
     assert (valid.failure, damaged.failure) == (None, None)
@@ -411,9 +626,9 @@ def test_a_cell_counts_a_valid_file_and_a_damaged_one_without_a_failure(
     "value", [{"title": None}, "a title of \u20ac"], ids=["a null", "text beyond Latin-1"]
 )
 def test_an_example_that_is_no_file_is_not_dispatched_and_counts_for_nothing(
-    tmp_path: Path, project_seed: Path, value: Any
+    planter: Planter, value: Any
 ) -> None:
-    cell = a_cell(tmp_path, BY_NAME["part"], project_seed)
+    cell = planter.cell(BY_NAME["part"])
 
     judged = cell.check(value, 1)
 
@@ -422,13 +637,16 @@ def test_an_example_that_is_no_file_is_not_dispatched_and_counts_for_nothing(
 
 
 def test_a_saved_reproducer_of_f2_replays_through_its_kind_s_loader_instead_of_reading_unreplayed(
-    tmp_path: Path, project_seed: Path, tmp_path_factory: pytest.TempPathFactory
+    tmp_path: Path,
+    project_seed: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    project_load_worker: ProjectLoadWorker,
 ) -> None:
     classes = CrashClasses()
     classes.add(Failure("O1", "F2/part", "F2", "P1", {"title": "a part"}, seed=0, exception_type="KeyError"))
     classes.add(Failure("O1", "F3/decision", "F3", "P1", {"id": "DR-001"}, seed=0, exception_type="KeyError"))
     classes.write(tmp_path / "saved")
-    context = ProjectFileContext(BudgetCounter(), 0)
+    context = ProjectFileContext(BudgetCounter(), 0, project_load_worker)
     runs = [
         build_f02_run(project_seed, tmp_path_factory, context),
         build_f03_run(project_seed, tmp_path_factory, context),

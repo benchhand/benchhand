@@ -376,6 +376,18 @@ def project_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
+def project_load_worker(lane: Lane, scratch_root: Path) -> Iterator[Any]:
+    """F2 and F3's load worker (``project_loads.py``) on the session's lane, under the debug-entry worker's bounds."""
+    from project_loads import (
+        ProjectLoadWorker,  # not at import: the guard's copy of this file has no helpers beside it
+    )
+
+    worker = ProjectLoadWorker(lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES))
+    yield worker
+    worker.close()
+
+
+@pytest.fixture(scope="session")
 def v8_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     """The debug-entry worker on ``benchhand mcp``'s edge over a v8 project, with a user configuration folder of its
     own, whose machine library is empty: F6, F7 and F8's v8 cells."""
