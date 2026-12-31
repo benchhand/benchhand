@@ -42,13 +42,16 @@ import os, sys, time
 if sys.argv[1:] == ["--version"]:
     print("uv 0.9.7")
     sys.exit(0)
+if sys.argv[1:3] == ["python", "list"]:  # the supported-range check's version list: none, so uv decides
+    print("[]")
+    sys.exit(0)
 with open({log!r}, "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 while not os.path.exists({released!r}):
     time.sleep(0.02)
 sys.exit(1)
 """
-"""A ``uv`` that logs its arguments, then holds the build open until the release file exists, then fails it."""
+"""A ``uv`` that logs its arguments (but lists no Python), then holds the build open until the release file exists, then fails it."""
 
 MANIFEST = """name = "{name}"
 version = "1.0.0"

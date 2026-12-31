@@ -119,11 +119,10 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
 
     def request_of(provider: DiscoveredProvider) -> BuildRequest | None:
         requested.append(provider.name)
-        return (
-            BuildRequest(provider.name, ">=3.12", ("synthpkg",), lock)
-            if provider.manifest.environment.kind == "uv"
-            else None
-        )
+        environment = provider.manifest.environment
+        if environment.kind != "uv":
+            return None
+        return BuildRequest(provider.name, environment.requires_python, ("synthpkg",), lock)
 
     builder = EnvironmentBuilder(str(fake_uv.path), cache)
     warmer = EnvironmentWarmer(builder, request_of)
