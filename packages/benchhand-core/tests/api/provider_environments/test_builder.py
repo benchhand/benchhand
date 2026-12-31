@@ -537,19 +537,41 @@ def test_build_whose_only_extra_time_is_the_wait_for_the_install_lock_resolves(
     assert resolved.interpreter == sys.executable
 
 
+@dataclass
+class PassingClock:
+    """The clock the tool runner reads: the real one, plus ``skew``, which ``pass_limit`` moves past any limit."""
+
+    skew: float = 0.0
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.skew
+
+    def pass_limit(self, limit: float) -> None:
+        self.skew += limit + 1.0
+
+
 def test_build_whose_python_install_passes_the_time_limit_names_the_install_and_stops(
-    tmp_path: Path, fake_uv: FakeUv
+    tmp_path: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An install the time limit stops is a stopped build whose message names ``uv python install``, with the end of
-    uv's output cut at the tail's limit; it leaves no process."""
+    uv's output cut at the tail's limit; it leaves no process. The limit passes on the clock once the install has
+    written its last line, so the listings and finds before it, which take as long as a loaded host makes them,
+    can't be the step it stops."""
     fake_uv.set(
         FAKE_UV_PYTHON_MARK=str(tmp_path / "managed-python"),
         FAKE_UV_NOISE="python install",
         FAKE_UV_HOLD="python install",
     )
-    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=2.0)
+    builder = builder_in(tmp_path, fake_uv.path)
+    clock = PassingClock()
+    monkeypatch.setattr(runner_module, "time", clock)  # the runner's limit check reads this clock
+
+    def written(line: str) -> None:
+        if line == "END-MARKER":  # the tail holds the line before the callback gets it
+            clock.pass_limit(builder.build_timeout_s)
+
     with pytest.raises(EnvironmentBuildFailure) as failed:
-        builder.build(request("synthpkg"))
+        builder.build(request("synthpkg"), progress=written)
     message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
     assert (failed.value.code, failed.value.state) == ("infra.provider.environment_failed", "stopped")
     assert message == "the build passed its time limit while `uv python install --no-bin '>=3.12,<3.15'` ran"
