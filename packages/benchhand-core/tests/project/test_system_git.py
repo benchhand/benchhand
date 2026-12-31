@@ -19,8 +19,6 @@ import pytest
 from benchhand_core.env.probe import ProbeLimits
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.system_git import (
-    CONFIG_PREFIX,
-    REPOSITORY_OVERRIDES,
     SystemGitFailed,
     SystemGitUnavailable,
     UnavailableReason,
@@ -153,11 +151,25 @@ def test_a_git_killed_by_a_signal_gives_failed_with_a_non_zero_status(tmp_path: 
     assert caught.value.status == -9
 
 
+def _git_local_environment() -> list[str]:
+    """The variables git itself names as repository-local, as this git reports them. `GIT_IMPLICIT_WORK_TREE` is
+    left out: git sets it for the children it starts and never reads it from a caller."""
+    listed = subprocess.run(
+        ["git", "rev-parse", "--local-env-vars"],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={"PATH": os.environ["PATH"]},
+    ).stdout.split()
+    assert "GIT_DIR" in listed, "git no longer lists its repository-local variables"
+    return [name for name in listed if name != "GIT_IMPLICIT_WORK_TREE"]
+
+
 def test_the_variables_that_redirect_git_or_configure_it_are_removed_and_the_others_pass_through(
     tmp_path: Path,
 ) -> None:
     environ = _stub_git(tmp_path / "bin", "env | grep -E '^(GIT_|GNUPGHOME=|SSH_AUTH_SOCK=)' | sort")
-    environ |= {name: "elsewhere" for name in REPOSITORY_OVERRIDES}
+    environ |= {name: "elsewhere" for name in _git_local_environment()}
     configuring = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS")
     environ |= {
         name: "x" for name in (*configuring, "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
@@ -167,14 +179,6 @@ def test_the_variables_that_redirect_git_or_configure_it_are_removed_and_the_oth
     output = run_system_git(_repo(tmp_path), [], ROOMY, environ=environ)
 
     assert output == b"GIT_SSH_COMMAND=ssh -i key\nGNUPGHOME=/gpg\nSSH_AUTH_SOCK=/agent\n"
-    assert CONFIG_PREFIX == "GIT_CONFIG"
-    assert {
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_INDEX_FILE",
-        "GIT_SHALLOW_FILE",
-        "GIT_REPLACE_REF_BASE",
-    } <= set(REPOSITORY_OVERRIDES)
 
 
 @pytest.fixture(autouse=True)

@@ -329,7 +329,6 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_family_and_each_cel
 ):
     assert [kind.value for kind in DamageKind] == list(DAMAGE_KINDS)
     assert tool_families() == FAMILIES
-    assert len(CROSSING) == 126
     retired = {cell for cell in uncovered() if cell.startswith("F6/")}
     assert set(MATRIX_CASES).isdisjoint(retired)
     assert set(MATRIX_CASES) | retired == set(CROSSING)

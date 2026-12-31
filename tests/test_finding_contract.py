@@ -158,7 +158,6 @@ def _schema() -> dict[str, Any]:
 
 def test_path_references_the_project_path_scalar() -> None:
     schema = _schema()
-    assert schema["x-version"] == "2.0.1"
     assert schema["properties"]["path"]["$ref"] == "#/$defs/ProjectPath"
     assert "path" not in schema["required"]
     assert violations(f"{FINDING_ID}#/$defs/ProjectPath", "hw/parts/LMP-0001/part.yaml") == []

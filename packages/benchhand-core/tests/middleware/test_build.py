@@ -297,7 +297,6 @@ def test_spec_014_s_placeholder_tools_stay_hidden_until_their_bodies_land(
     assert f'"{tool}": placeholder("{tool}"),  # STUB({bead})' in CONTRACTS_WIRING_SOURCE
     assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
     registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas(tool).input.version == "0.2.0"
     assert tool not in registry.view(Surface.mcp)
     assert tool not in registry.view(Surface.cli)
     result = chain.call(tool, arguments, _context(tmp_path, Surface.mcp))

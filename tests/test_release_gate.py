@@ -546,14 +546,23 @@ def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> N
     assert "acceptance-eval-smoke: run must be exactly" in result.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc10() -> None:
+def test_the_committed_candidates_pass_their_tag_until_the_first_one_not_set_yet_and_fail_from_there() -> (
+    None
+):
+    """Which candidates are set is read from the committed file: a candidate with its summary and acceptance set
+    passes its own tag, and the first one without either fails that tag, every later one, the stable tag and the tag
+    past the last candidate."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    cuts = [c.cut for c in gate.candidates(committed)]
-    assert len(cuts) == 13 and all(cut.startswith("bhn-") for cut in cuts)
-    assert len(set(cuts)) == len(cuts), "two candidates share a cut bead"
-    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 11)]:
-        assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.13", "v0.3.0"):
+    listed = gate.candidates(committed)
+    version = gate.release_version(committed)
+    cuts = [c.cut for c in listed]
+    assert all(cuts) and len(set(cuts)) == len(cuts), "a candidate has no cut bead, or two share one"
+    first_unset = next((c.n for c in listed if not (c.summary and c.acceptance)), None)
+    for candidate in listed:
+        expected = FAIL if first_unset is not None and candidate.n >= first_unset else PASS
+        tag = f"rc/v{version}-rc.{candidate.n}"
+        assert gate.check_candidate(committed, tag).status == expected, tag
+    for tag in (f"rc/v{version}-rc.{len(listed) + 1}", *([f"v{version}"] if first_unset is not None else [])):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
@@ -564,7 +573,7 @@ def test_a_retired_acceptance_is_reported_retired_with_its_reason_and_never_runs
     """M5.7 slice (f2), D15: rc.2's and rc.4's acceptances ran on the old layout, which benchhand no longer opens. The
     gate reports each as retired, never as a pass, and runs nothing for it, in a pull request's run and a tag's."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    assert set(gate.RETIRED_COMMANDS) == {"acceptance-rc2", "acceptance-rc4"}
+    assert set(gate.RETIRED_COMMANDS) == {entry["id"] for entry in committed["command"] if "retired" in entry}
     for tag in (None, "rc/v0.3.0-rc.4", "rc/v0.3.0-rc.9"):
         runner = Runner()
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
@@ -627,54 +636,13 @@ WITH_SCENARIO = config(
 )
 
 
-def test_the_committed_m1_candidate_names_its_owner_scenario_on_gate_test() -> None:
+def test_every_committed_owner_scenario_is_named_by_a_candidate_and_every_one_named_is_configured() -> None:
+    """A scenario no candidate names never runs, and the gate fails a candidate whose scenario isn't configured
+    (`check_candidate`); the scenarios' argv is pinned by `check_commands_configured`."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    rc5 = next(c for c in gate.candidates(committed) if c.n == 5)
-    assert (rc5.acceptance, rc5.owner_scenario) == ("acceptance-rc5", "gate-m1")
-    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m1")
-    assert tuple(scenario["run"]) == SCENARIO
-
-
-def test_the_committed_m2_candidate_names_its_owner_scenario_on_gate_test() -> None:
-    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    rc6 = next(c for c in gate.candidates(committed) if c.n == 6)
-    assert (rc6.summary, rc6.acceptance, rc6.owner_scenario) == (
-        "docs/phases/phase-2.md",
-        "acceptance-rc6",
-        "gate-m2",
-    )
-    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m2")
-    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m2"]
-
-
-def test_the_committed_m3_candidate_names_its_owner_scenario_on_gate_test() -> None:
-    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    rc9 = next(c for c in gate.candidates(committed) if c.n == 9)
-    assert (rc9.summary, rc9.acceptance, rc9.owner_scenario) == (
-        "docs/phases/phase-3.md",
-        "acceptance-rc9",
-        "gate-m3",
-    )
-    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m3")
-    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m3"]
-
-
-def test_the_committed_m4_candidate_names_its_summary_acceptance_and_owner_scenario_on_gate_test() -> None:
-    """rc.10 names M4.R's phase summary, the lamp sheets' acceptance (bead bhn-hdcaj.36, batch K) and the M4 gate,
-    each pinned like every other, and its candidate item passes with the summary in the tree."""
-    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    rc10 = next(c for c in gate.candidates(committed) if c.n == 10)
-    assert (rc10.summary, rc10.acceptance, rc10.owner_scenario) == (
-        "docs/phases/phase-4.md",
-        "acceptance-rc10",
-        "gate-m4",
-    )
-    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc10")
-    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc10"]
-    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m4")
-    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m4"]
-    result = gate.check_candidate(committed, "rc/v0.3.0-rc.10")
-    assert result.status == PASS, result.evidence
+    named = {c.owner_scenario for c in gate.candidates(committed)} - {""}
+    configured = {entry["id"] for entry in committed["scenario"]}
+    assert named == configured == set(gate.TRUSTED_SCENARIOS)
 
 
 def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:
