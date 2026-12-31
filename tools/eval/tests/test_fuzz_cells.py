@@ -18,7 +18,6 @@ from typing import Any
 import pytest
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
-from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure
 from release_eval.fuzz import (
     CORPUS,
@@ -30,6 +29,7 @@ from release_eval.fuzz import (
     Judged,
     first_failure,
     named_round_dir,
+    not_dispatched,
     replay_roots,
     replay_targets,
 )
@@ -361,12 +361,12 @@ def test_every_target_replays_its_committed_corpus_before_any_target_replays_its
     }
 
 
-@pytest.mark.parametrize(("target", "case"), [("F2", "F2/part"), ("F3", "F3/decision")])
+@pytest.mark.parametrize(("target", "case"), [("F11", "F11/old"), ("F12", "F12/older")])
 def test_a_saved_reproducer_of_a_retired_target_is_named_unreplayed_with_its_reason_never_passed(
     tmp_path: Path, target: str, case: str
 ) -> None:
-    """FR-030: F2 and F3 have no run, so an open finding's reproducer of theirs would go unassessed while the live
-    targets' replay passes. It is named unreplayed, with the retirement's reason, so the replay isn't credited."""
+    """FR-030: a retired target has no run, so an open finding's reproducer of its own would go unassessed while the
+    live targets' replay passes. It is named unreplayed, with the retirement's reason, so the replay isn't credited."""
     committed, open_findings = tmp_path / "corpus", tmp_path / "open"
     committed.mkdir()
     _classes_of("f1-open", A_CELL).write(open_findings)
@@ -382,10 +382,10 @@ def test_a_saved_reproducer_of_a_retired_target_is_named_unreplayed_with_its_rea
     counter = BudgetCounter()
     runs = [FuzzRun("F1", frozenset({A_CELL}), lambda name: cell_of(counter, name, 25, check))]
 
-    problems = replay_targets(runs, [committed, open_findings])
+    problems = replay_targets(runs, [committed, open_findings], {target: "its cells went with a tool"})
 
     assert seen == ["f1-open"]
-    assert problems == {target: {"unreplayed": [case], "retired": RETIRED_TARGETS[target]}}
+    assert problems == {target: {"unreplayed": [case], "retired": "its cells went with a tool"}}
 
 
 def test_the_cap_passing_during_triage_keeps_the_input_as_found_with_no_rerun(tmp_path: Path) -> None:
@@ -510,3 +510,58 @@ def test_a_cell_its_cap_stopped_before_its_budget_still_fails_the_round_s_budget
     line = counter.report()[CELL]
     assert (line["counted"], line["budget"], line["unspent"], line["capped"]) == (0, 25, 25, True)
     assert f"{CELL}: not spent" in Evidence(budgets=counter.report(), planned={CELL: 25}).budget_problems()
+
+
+def test_a_skipping_cell_s_example_index_counts_counted_examples_so_a_skipped_draw_takes_no_o6_slot() -> None:
+    indices: list[int] = []
+    draws = [0]
+
+    def check(value: Any, index: int) -> Judged:
+        draws[0] += 1
+        indices.append(index)
+        outcome = Outcome.incomplete if draws[0] in (1, 11, 21) else Outcome.passed
+        return Judged({oracle: OracleResult(oracle, outcome, "") for oracle in OracleId})
+
+    cell = FuzzCell(
+        "F2",
+        "F2/part",
+        BudgetCounter().cell("F2/part", 25),
+        check,
+        lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
+        seed=0,
+        skip_unobserved=True,
+    )
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.skipped) == (25, 3)
+    counted = [index for draw, index in enumerate(indices, 1) if draw not in (1, 11, 21)]
+    assert counted == list(range(25))
+
+
+def test_a_cell_that_skips_undispatched_draws_counts_a_sent_call_with_missing_evidence_incomplete() -> None:
+    """Only a draw the harness never sent may be left out: a sent call whose evidence is missing, such as one whose
+    process census failed, is incomplete, and the cell stops once its kept examples reach the budget, unspent."""
+    draws = [0]
+
+    def check(value: Any, index: int) -> Judged:
+        draws[0] += 1
+        if draws[0] == 2:
+            return not_dispatched("TOML can't hold the document")
+        outcome = Outcome.incomplete if draws[0] == 1 else Outcome.passed
+        return Judged({oracle: OracleResult(oracle, outcome, "") for oracle in OracleId})
+
+    cell = FuzzCell(
+        "F2",
+        "F2/part",
+        BudgetCounter().cell("F2/part", 4),
+        check,
+        lambda index: applicable_oracles(CaseKind.fuzz, "F2", index),
+        seed=0,
+        skip_undispatched=True,
+    )
+
+    cell.generate(st.integers())
+
+    assert (cell.budget.counted, cell.budget.incomplete, cell.budget.skipped) == (3, 1, 1)
+    assert not cell.budget.spent

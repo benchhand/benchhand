@@ -120,13 +120,18 @@ class CrashClasses:
         return min(failure.severity for failure, _ in self.failures[digest])
 
     def write(self, root: Path) -> list[Path]:
-        """Write each class's reproducer file under ``root`` as ``<target>/<class>.json``."""
+        """Write each class's reproducer file under ``root`` as ``<target>/<class>.json``. A file another cell of the
+        round already wrote for the class keeps its reproducers, and this cell's are added after them, each once; the
+        file is replaced whole, so a crash mid-write never loses the earlier cell's."""
         written = []
         for digest, entries in sorted(self.failures.items()):
             first = entries[0][0]
             path = root / first.target / f"{digest}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(self._document(digest, entries), indent=2, sort_keys=True) + "\n")
+            document = _merged(path, self._document(digest, entries))
+            partial = path.with_name(f"{path.name}.partial")
+            partial.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
+            partial.replace(path)
             written.append(path)
         return written
 
@@ -148,3 +153,20 @@ class CrashClasses:
                 for failure, reruns in entries
             ],
         }
+
+
+def _reproducer_key(reproducer: Mapping[str, Any]) -> str:
+    return json.dumps([reproducer["case_id"], reproducer["input"], reproducer["seed"]], sort_keys=True)
+
+
+def _merged(path: Path, document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """``document`` after the reproducer file already at ``path``, when there is one: its reproducers first, then
+    each of ``document``'s it doesn't hold, at the higher severity of the two."""
+    if not path.is_file():
+        return document
+    earlier = json.loads(path.read_text(encoding="utf-8"))
+    reproducers = {_reproducer_key(item): item for item in earlier["reproducers"]}
+    for item in document["reproducers"]:
+        reproducers.setdefault(_reproducer_key(item), item)
+    severity = min(earlier["severity"], document["severity"])
+    return {**document, "severity": severity, "reproducers": list(reproducers.values())}

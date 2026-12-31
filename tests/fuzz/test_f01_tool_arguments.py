@@ -65,6 +65,7 @@ from release_eval.fuzz import (
     FuzzRun,
     StdioCaller,
     argument_strategies,
+    draft_name,
     gap_report,
     invalid_variants,
     replay_roots,
@@ -776,7 +777,7 @@ def test_a_planted_crash_is_shrunk_and_written_with_its_seed_to_the_round_scratc
     digest = written[0].stem
     assert [path.relative_to(tmp_path / "round").as_posix() for path in written] == [
         f"corpus/F1/{digest}.json",
-        f"findings/{digest}.json",
+        f"findings/{draft_name(digest, PLANTED_CELL)}",
     ]
     reproducer, draft = (json.loads(path.read_text()) for path in written)
     assert reproducer["signature"] == {
