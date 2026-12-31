@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
@@ -311,11 +312,19 @@ def test_goal_paragraph(stage: str, shipped_guides: dict[str, dict[str, str]]) -
 # --- embedded examples (FR-023, SC-009) ------------------------------------------------------------------------------
 
 
+def parse_example(fence: Fence) -> object:
+    """The parsed body of one example, in the language its info string names: TOML, YAML or JSON."""
+    language = fence.info.partition(" ")[0]
+    if language == "toml":
+        return tomllib.loads(fence.body)
+    return parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+
+
 def fence_problems(fence: Fence, name: str) -> list[str]:
     """What is wrong with one fenced block: no contract `$id` after its language, an `$id` no packaged contract has,
     a body that doesn't parse, or an instance its contract refuses."""
     where = f"{name}:{fence.line}"
-    language, _, schema_id = fence.info.partition(" ")
+    schema_id = fence.info.partition(" ")[2]
     schema_id = schema_id.strip()
     if not schema_id:
         return [f"{where}: the block names no contract $id"]
@@ -324,7 +333,7 @@ def fence_problems(fence: Fence, name: str) -> list[str]:
     except UnknownSchemaError:
         return [f"{where}: no packaged contract has the $id {schema_id}"]
     try:
-        instance = parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+        instance = parse_example(fence)
     except (FormatError, ValueError) as error:
         return [f"{where}: the body doesn't parse: {error}"]
     return [
@@ -388,6 +397,19 @@ def test_an_example_the_contract_refuses_fails() -> None:
     problems = example_problems(f"```yaml {REQUIREMENTS}\nrequirements: []\n```\n", "probe")
     assert len(problems) == 1
     assert problems[0].startswith("probe:1: /requirements: ")
+
+
+PART = "https://benchhand.dev/contracts/project/part.schema.json"
+
+
+def test_a_toml_example_is_checked_against_its_contract() -> None:
+    """A part.toml example is TOML, and a field its contract doesn't hold, or a body that isn't TOML, fails."""
+    good = 'title = "Base"\nsupply = "buy"\n'
+    assert example_problems(f"```toml {PART}\n{good}```\n", "probe") == []
+    refused = example_problems(f'```toml {PART}\n{good}make_buy = "buy"\n```\n', "probe")
+    assert len(refused) == 1 and refused[0].startswith("probe:1: /: ")
+    broken = example_problems(f"```toml {PART}\ntitle = \n```\n", "probe")
+    assert len(broken) == 1 and broken[0].startswith("probe:1: the body doesn't parse: ")
 
 
 UNKNOWN_ID = REQUIREMENTS.replace("requirements", "nothing")
@@ -1173,7 +1195,7 @@ def example_values(node: object) -> list[str]:
 
 def foreign_part_numbers(text: str) -> list[str]:
     """The part numbers of the parsed examples of `text` that are not lamp-arm part numbers (LMP-)."""
-    values = [value for fence in fences(text) for value in example_values(parse_yaml(fence.body))]
+    values = [value for fence in fences(text) for value in example_values(parse_example(fence))]
     return sorted(
         {value for value in values if PART_NUMBER.fullmatch(value) and not value.startswith("LMP-")}
     )

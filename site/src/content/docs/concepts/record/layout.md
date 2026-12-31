@@ -1,103 +1,82 @@
 ---
-title: The record layout
-description: The files under design/ and what each one holds.
+title: The project layout
+description: The files of a benchhand project, what each one holds, and where versions, builds and releases are kept.
 sidebar:
   order: 1
 ---
 
-A project's design record is the directory `design/`.
-It is plain YAML, CSV and Markdown, kept beside the project's other files, and every document in it has a contract.
+A benchhand project is a folder, which may be a subfolder of your own git repository.
+Its files are plain TOML, Markdown and Python, and each TOML file has a contract.
+The folder's git repository is the version store.
 Each file below links to the reference page that lists its fields.
 
-## The design/ directory
+## The project's files
 
-### The product and its requirements
+### The project and its brief
 
 | File | What it holds |
 |---|---|
-| [`design/product.yaml`](/reference/contracts/record/product/) | The product's identity, units, drawing regime and general tolerance, its use case, and its design, manufacturing, storage and drawing defaults. Its `flow` block holds the current stage, the frozen configuration, an open engineering change, and your project-start answers. |
-| [`design/requirements.yaml`](/reference/contracts/record/requirements/) | The requirements, preferences, assumptions and open questions, each in its own list. |
-| [`design/policy.yaml`](/reference/contracts/record/policy/) | How each gate asks for approval, and the rigor level. |
-| [`design/decisions/DR-###-<slug>.md`](/reference/contracts/record/decision/) | One decision record per file: a gate decision or a design decision. |
+| [`benchhand.toml`](/reference/contracts/config/benchhand/) | The project's settings, one table each. `[project]` holds its id, title and units, and `[machines]` the machine each process uses. `[build]` holds the default kernel and the files a model opens, `[source]` the extra files a version keeps, and `[git]` the branch mode and tag prefix. `[flow] stage` is the stage the project is at. |
+| [`flow.toml`](/reference/contracts/project/flow/) | The checks of each save, build and release, and optionally the project's own stages and transitions. |
+| `spec.md` | The brief. |
+| [`requirements.toml`](/reference/contracts/project/requirements/) | The requirements, one table per `REQ-nnn` id. |
+| [`decisions/DR-nnn-<slug>.md`](/reference/contracts/project/decision/) | One decision per file: TOML front matter between `+++` lines, then Markdown. |
 
 ### The design
 
 | File | What it holds |
 |---|---|
-| [`design/parts/<PN>/part.yaml`](/reference/contracts/record/part/) | One part: its identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is made, and its design intent. |
-| `design/parts/<PN>/model.py` | The part's geometry, a CadQuery or build123d script. |
-| `design/parts/<PN>/sources/` | Frozen supporting files for the part, such as a supplier datasheet. |
-| [`design/interfaces.yaml`](/reference/contracts/record/interfaces/) | Each interface between two parts, with its type and description. |
-| [`design/assembly.yaml`](/reference/contracts/record/assembly/) | The subassemblies, the occurrences of each part, the joints and assembly operations, and the assembly drawing. |
-| [`design/bom.csv`](/reference/contracts/record/bom-row/) | The engineering bill of materials, with optional procurement columns. |
-| [`design/verification.csv`](/reference/contracts/record/verification-row/) | The verification matrix. |
-| `design/analysis/cases/<ID>` | An analysis case, such as a tolerance stack that an interface names. |
-| `design/motion/cases/<ID>` | A motion scenario that an interface's play refers to. |
+| [`assembly.toml`](/reference/contracts/project/assembly/), `assembly/<sub>.toml` | The subassemblies, the occurrences of each part, the joints, the kit lines, the assembly operations in order, and the motion cases. |
+| [`parts/<PN>/part.toml`](/reference/contracts/project/part/) | One part: its title, whether it is made, bought or existing, its material, process and finish, its model and its parameters, and its process hints. |
+| `parts/<PN>/model.py` | The part's geometry, a CadQuery or build123d script. An imported part has a STEP file in its folder in place of a model. |
+| [`interfaces.toml`](/reference/contracts/project/interfaces/) | Each interface between two parts, `IF-nnn`, with its kind, its fit and its clearance. |
+| [`materials.toml`](/reference/contracts/project/materials/) | The project's own materials. A part can also name a material that its process provides. |
+| [`machines.toml`](/reference/contracts/project/machines/) | The project's overrides of machines in your machine library, `~/.config/benchhand/machines.toml`. |
+| `lib/`, `assets/` | Shared files that every part's build stages beside its model, and files such as fonts. A version keeps both. |
+| `rules/<name>.cel.toml` | The project's own rule lists. |
 
-The part, product and interface records state their drawing intent in one shared form: sheets, views, tolerances, dimension requests, fits and threads.
-Its fields are on the [drawing definitions](/reference/contracts/record/drawing/) page.
+A part number is two to five capital letters, a hyphen and four digits, such as `LMP-0001`.
 
-### Manufacturing
+Some things are derived, never written: the bill of materials, each part's revision, its mass and a decision's superseded status.
 
-| File | What it holds |
+## Edit the files
+
+The agent creates a new file with its own editor.
+`record.list` lists the project's files with their sha256, and `record.read` returns one.
+`record.edit` replaces the text of a file that exists, and writes nothing when the new text breaks the file's contract.
+`record.write_decision` writes a decision, always as `proposed`, and `record.approve_decision` records your approval.
+
+Nothing stops you or the agent from editing a file directly.
+When the agent saves a version after such an edit, its save checks report what breaks a contract or a reference, as findings.
+A file that can't be read as one document per id, such as a TOML parse error, refuses the save with `save.invalid`.
+
+## Versions, builds and releases
+
+| Where | What it holds |
 |---|---|
-| [`design/manufacturing/capabilities.yaml`](/reference/contracts/record/manufacturing-capabilities/) | What your machines, operators and suppliers can do, with their calibrations. |
-| [`design/manufacturing/materials.yaml`](/reference/contracts/record/manufacturing-materials/) | The material profiles that parts and capabilities refer to. |
-| [`design/manufacturing/guidelines/*.yaml`](/reference/contracts/record/manufacturing-guideline/) | Published design-for-manufacturing guidance, one set per file. |
-| [`design/manufacturing/selection.yaml`](/reference/contracts/record/manufacturing-selection/) | The candidate materials, processes and architectures, compared together, and the recommendation. |
-| [`design/manufacturing/evidence.yaml`](/reference/contracts/record/manufacturing-evidence/) | The accepted evidence ledger. |
-| [`design/manufacturing/findings.yaml`](/reference/contracts/record/manufacturing-findings/) | Your dispositions of the findings that checks reported. |
-| `design/manufacturing/sources/` | Frozen source files that the manufacturing records cite. |
+| A git tag `v<semver>`, such as `v0.1.0` | A version that `version.save` saved: a commit of the project's source files. |
+| `.benchhand/version/` | Committed with each version: its `manifest.json`, its `checks.json` and one JSON document per entity under `entities/`. |
+| `refs/benchhand/<project-id>/builds/<version-commit>` | The build kept for a version. |
+| `.benchhand/tmp/job-<ulid>/` | A build job's folder: the STEP, GLB, report and check results of the build. |
+| `.benchhand/exports/<version>/` | The STL and 3MF files that `model.export` writes. |
+| `exports/` | The handover zip of each release. The release tag is `release/<prefix><semver>`. |
+| `.benchhand/recovered/` | Every file a benchhand write displaced. Only you remove it. |
 
-[Manufacturing](/concepts/manufacturing/capabilities/) explains how these files work together.
+The first save adds `.benchhand/*`, `!.benchhand/version/` and `exports/` to the project's `.gitignore`, so everything under `.benchhand/` except `version/` stays out of git.
+[Versions and the freeze](/concepts/record/versions-and-freeze/) explains how versions are saved and checked.
 
-## Versions, checks and releases
+## Results
 
-Generated output lies outside `design/`: benchhand never writes it into the record folder.
-
-| Path | What it holds |
-|---|---|
-| `.benchhand/sealed/versions/<V>/` | A built version: a snapshot of the record documents under `record/`, sealed by its [`manifest.json`](/reference/contracts/record/bundle-manifest/). |
-| `.benchhand/sealed/checks/<V>/<S>/` | A sealed check bundle for version `<V>`, with its own `manifest.json`. A manufacturing check writes its [`result.json`](/reference/contracts/record/manufacturing-check-result/) here. |
-| `releases/<REV>/` | A release: the product STEP AP242 and GLB and the documentation set, packaged from the frozen version. |
-
-These three directories are sealed history.
-A project the prototype made keeps them under `hw/`, where the prototype wrote them, and benchhand never writes there.
-Nothing rewrites them, because a seal or a digest states their exact bytes.
-[Versions and the freeze](/concepts/record/versions-and-freeze/) explains how they are made and checked.
-
-## Documents
-
-Every record document has a JSON Schema, generated from benchhand's contracts, and the record format has one version, `record_version: 3`.
-A document at any other record version is refused, never guessed; migrate's dry run shows what a prototype record needs to reach version 3.
-
-benchhand validates a document before it writes it to disk.
-A violation is an error that names the field and the rule it breaks, and nothing is written.
-The agent changes the record through typed tools, such as `record.add_requirement`, `record.add_part` and `record.add_bom_row`, which validate on write.
-
-A fact in the record is in one of three states:
-
-- **known**, with its sources and its basis;
-- **unknown**, with the reason it is unknown;
-- **not applicable**, with the reason it doesn't apply.
-
-Missing information is never a default, a zero or a pass.
-
-Nothing stops you or the agent from editing a file under `design/` directly.
-Validation reports such an edit, or anything else that breaks a contract, as a finding.
-
-The [contract reference](/reference/contracts/) has the fields of every document, and its domain model shows how the documents refer to each other.
+A check result has one status: `pass`, `fail`, `warn`, `unknown` or `not_applicable`.
+A check that has no evidence reads `unknown`, never `pass`.
+A check that doesn't apply, such as an enclosure check for a material that needs none, reads `not_applicable`, which is not a pass either.
 
 ## Decisions
 
-Each decision record is one Markdown file, `design/decisions/DR-###-<slug>.md`.
-YAML front matter at the top holds the fields benchhand reads, and the Markdown body after it is kept as written.
+Each decision is one Markdown file, `decisions/DR-nnn-<slug>.md`.
+Its TOML front matter holds `id`, `title`, `status` and `date`, and optionally what it supersedes, what it affects and your approval.
+The Markdown body after it is kept as written.
 
-A decision record is one of two kinds:
-
-- **Gate decisions**, `kind: gate`, record a gate's state: `provisional`, `approved` or `void`. The flow engine writes them, and neither you nor the agent edits them by hand.
-- **Design decisions**, `kind: design`, record a design choice: `proposed`, `accepted`, `rejected` or `superseded`. A superseded decision names the decisions that replace it.
-
-Other records cite decisions by id.
-A relaxed gate mode in `design/policy.yaml` cites the decision that records it, and the frozen configuration cites the decision that approved the freeze.
-A decision cited as the approval of a freeze, an engineering change or the project-start answers must be an approved gate decision or an accepted design decision.
+A decision's status is `proposed`, `accepted` or `rejected`.
+The agent writes only `proposed`.
+`accepted` and `rejected` need your approval: who gave it, the channel and your words.
