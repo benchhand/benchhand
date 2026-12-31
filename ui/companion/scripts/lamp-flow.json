@@ -33,7 +33,7 @@
       "title": "Concept",
       "phase": "design",
       "guides": {
-        "lead": "guides/concept.md",
+        "lead": "guides/concept.md#concept",
         "cad-concept-designer": "guides/concept.md#variant-unit"
       },
       "outputs": []
@@ -65,7 +65,7 @@
       "title": "Detail",
       "phase": "develop",
       "guides": {
-        "lead": "guides/detail.md",
+        "lead": "guides/detail.md#detail",
         "cad-part-designer": "guides/detail.md#detail-unit"
       },
       "outputs": []
@@ -75,7 +75,7 @@
       "title": "BOM",
       "phase": "develop",
       "guides": {
-        "lead": "guides/bom.md",
+        "lead": "guides/bom.md#bill-of-materials",
         "cad-clerk": "guides/bom.md#clerk-chore"
       },
       "outputs": []
@@ -85,7 +85,7 @@
       "title": "Analysis",
       "phase": "develop",
       "guides": {
-        "lead": "guides/analysis.md",
+        "lead": "guides/analysis.md#analysis",
         "cad-analyst": "guides/analysis.md#analysis-case"
       },
       "outputs": []
@@ -95,7 +95,7 @@
       "title": "Critique",
       "phase": "develop",
       "guides": {
-        "lead": "guides/critique.md",
+        "lead": "guides/critique.md#critique",
         "cad-mech-reviewer": "guides/critique.md#mechanical-review",
         "cad-dfm-reviewer": "guides/critique.md#dfm-review"
       },
