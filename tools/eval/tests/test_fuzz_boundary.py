@@ -243,7 +243,13 @@ def test_an_object_with_a_value_outside_the_i_json_domain_needs_argument_not_jso
 
 @pytest.mark.parametrize(
     "value",
-    [{"face": 2**53 - 1}, {"face": -(2**53 - 1)}, {"face": True}, {"face": 1.5}, {"name": "caf\u00e9\ufffd"}],
+    [
+        {"face": 2**53 - 1},
+        {"face": -(2**53 - 1)},
+        {"face": True},
+        {"face": 1.5},
+        {"name": "plain \u00e9 text\ufffd"},
+    ],
     ids=["largest", "smallest", "boolean", "float", "ordinary-text"],
 )
 def test_an_object_inside_the_i_json_domain_still_needs_argument_invalid(value: dict[str, Any]) -> None:
