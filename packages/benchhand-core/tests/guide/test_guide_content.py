@@ -269,30 +269,53 @@ def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> s
     return text if not anchor else section(text, anchor) or ""
 
 
-def test_every_line_of_a_stage_guide_is_served_to_some_role(
+def test_each_role_is_served_the_section_that_briefs_it(
     stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """Giving each role its own section drops no rule: what the lead doesn't get, another role does. A heading
-    line, the file's REUSE header and the intro of a file that no lead fragment names are no rule."""
-    files = {reference.partition("#")[0] for reference in shipped_guides[stage].values()}
-    lead_files = {shipped_guides[stage]["lead"].partition("#")[0]}
-    served: list[str] = []
-    for reference in shipped_guides[stage].values():
-        path, _, anchor = reference.partition("#")
-        text = (SHIPPED / path).read_text(encoding="utf-8")
-        served += text.splitlines() if not anchor else (section(text, anchor) or "").splitlines()
+    """A role's anchor names the section that opens with its own brief: the lead's opens with its goal, and a unit's
+    with a line that names the role. Two roles with their anchors swapped each get the other's brief and fail."""
+    wrong: list[str] = []
+    for name, fragment in rendered_fragments(SHIPPED, shipped_guides, (stage,)).items():
+        role = name.partition("/")[2]
+        opening = first_paragraph(fragment).partition(". ")[0]
+        if role == "lead":
+            ok = opening.startswith("Goal: ")
+        else:
+            ok = opening.startswith("You are ") and f"`{role}`" in opening
+        if not ok:
+            wrong.append(f"{name}: opens with {opening[:70]!r}")
+    assert wrong == []
+
+
+def unit_roles(text: str) -> dict[str, list[str]]:
+    """The roles that each unit section of a guide file briefs, by the anchor of the section. A unit section is one
+    that opens with `You are`, and it briefs the roles that its first sentence names."""
+    briefed: dict[str, list[str]] = {}
+    for mark in headings(text):
+        opening = first_paragraph(section(text, slug(mark.text)) or "").partition(". ")[0]
+        if opening.startswith("You are "):
+            briefed[slug(mark.text)] = re.findall(r"`(cad-[a-z-]+)`", opening)
+    return briefed
+
+
+def test_every_unit_section_of_a_stage_guide_is_served_to_each_role_it_briefs(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """Giving each role its own section drops no rule: a unit's section stays in its file, and the stage names it as
+    the guide of every role it briefs. The lead's section is the one that no unit section is part of."""
+    roles = shipped_guides[stage]
+    lead = lead_fragment(shipped_guides, stage)
     unserved: list[str] = []
-    for path in sorted(files):
+    for path in sorted({reference.partition("#")[0] for reference in roles.values()}):
         text = (SHIPPED / path).read_text(encoding="utf-8")
-        marks = headings(text)
-        skipped = {mark.line for mark in marks} | set(range(1, text.splitlines().index("-->") + 2))
-        if path not in lead_files:
-            skipped |= set(range(marks[0].line, marks[1].line))
-        unserved += [
-            line
-            for number, line in enumerate(text.splitlines(), start=1)
-            if line.strip() and number not in skipped and line not in served
-        ]
+        for anchor, briefed in unit_roles(text).items():
+            unserved += [
+                f"{stage}: {path}#{anchor} briefs {role}, whose guide is {roles.get(role)}"
+                for role in briefed
+                if roles.get(role) != f"{path}#{anchor}"
+            ]
+            if (section(text, anchor) or "") in lead:
+                unserved.append(f"{stage}: the lead's section holds {path}#{anchor}")
     assert unserved == []
 
 
