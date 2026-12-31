@@ -999,7 +999,10 @@ def test_rib_rays_the_sampled_minimum_contradicts_set_no_ray_apart(
     tmp_path: Path, ribs: dict[str, Any]
 ) -> None:
     """A rib entry that doesn't read, or whose figures the kernel's own sampled minimum contradicts, is read as none:
-    the 0.33 mm sampled minimum is judged as a wall, and fails."""
-    found = judged(tmp_path, {**thin(0.33), "at": [0.0, 0.0, 0.0], "ribs": ribs})
+    the 0.33 mm sampled minimum is judged as a wall, and fails, where the same row with its rib rays well formed sets
+    them apart and is unknown."""
+    well_formed = judged(tmp_path / "well-formed", ribbed(0.33, 0.33, 2.4))
+    assert statuses(well_formed) == ("unknown", None, "wall.sampled")
+    found = judged(tmp_path / "malformed", {**thin(0.33), "at": [0.0, 0.0, 0.0], "ribs": ribs})
     assert statuses(found) == ("fail", "machine", None)
     assert found.report is not None and "ribs" not in found.report

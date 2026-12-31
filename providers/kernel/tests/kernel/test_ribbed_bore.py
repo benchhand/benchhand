@@ -473,7 +473,8 @@ def test_ribs_on_both_ends_of_one_fit_are_unresolved(tmp_path: Any) -> None:
 
 def test_a_ribbed_bore_s_unordered_limits_still_explain_no_depth(tmp_path: Any) -> None:
     """F7: limits whose lower deviation exceeds the upper on the hole's side state no interval, so no surfaces are
-    read, every rib's component is unexplained and the result names the unordered side."""
+    read, every rib's component is unexplained and the result names the unordered side, where the same ribs under
+    ordered limits pass."""
     from benchhand_contracts.models.project.interfaces_schema import ProjectInterface
 
     world = World(tmp_path)
@@ -482,8 +483,10 @@ def test_a_ribbed_bore_s_unordered_limits_still_explain_no_depth(tmp_path: Any) 
     value = {**_interfaces()["IF-011"].model_dump(mode="json"), "fit": {"hole": "b", "limits": inverted}}
     interfaces = {"IF-011": ProjectInterface.model_validate(value)}
 
+    ordered = _judged(world, scene)
     result = _judged(world, scene, interfaces)
 
+    assert ordered.status.value == "pass"
     assert (result.status.value, result.reason) == ("fail", "interference.fit_limits_unordered")
     assert "press_fits" not in result.report
 
