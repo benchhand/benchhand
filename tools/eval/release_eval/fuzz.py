@@ -29,6 +29,7 @@ import json
 import os
 import re
 import sys
+import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
@@ -218,17 +219,34 @@ class StdioCaller:
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """The tool's envelope within ``deadline_seconds`` of the call, a new server's start and ``initialize``
+        included: the call gets what is left of it, and its run reports the whole call's deadline and time, so a cut
+        at the cell's cap is told from one at the call's limit. A server that ends or is cut while it starts leaves
+        no session behind, and a deadline that passes during the start sends nothing."""
+        started = time.monotonic()
         session = self._sessions.get(project)
         if session is None:
-            argv = stdio_server_argv(self._benchhand, project)
             session = self._sessions[project] = McpStdioSession(
-                self._lane, argv, self._placement, self._limits
+                self._lane, stdio_server_argv(self._benchhand, project), self._placement, self._limits
             )
-            session.initialize()
-        reply = session.call_tool(tool, json.loads(arguments), deadline_seconds)
+            opened = session.initialize(deadline_seconds).run
+            if opened.breach is not None or opened.returncode is not None:
+                self._sessions.pop(project).__exit__(None, None, None)
+                return _whole(opened, started, deadline_seconds), None
+        left = deadline_seconds - (time.monotonic() - started)
+        if left <= 0:
+            return ContainedRun.unsent(deadline_seconds, time.monotonic() - started), None
+        reply = session.call_tool(tool, json.loads(arguments), left)
         if reply.run.breach is not None or reply.run.returncode is not None:
             self._sessions.pop(project).__exit__(None, None, None)
-        return reply.run, reply.envelope
+        return _whole(reply.run, started, deadline_seconds), reply.envelope
+
+
+def _whole(run: ContainedRun, started: float, deadline_seconds: float) -> ContainedRun:
+    """``run`` as the whole call's: its deadline and the time since ``started``."""
+    return dataclasses.replace(
+        run, deadline_seconds=deadline_seconds, elapsed_seconds=time.monotonic() - started
+    )
 
 
 def exception_type(stderr: bytes) -> str | None:

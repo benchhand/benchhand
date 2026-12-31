@@ -192,6 +192,21 @@ class ContainedRun:
     """Every census until the call ended succeeded, and at least one did: its memory was watched throughout. A
     census in the shutdown grace can still find a memory breach, but never makes a call monitored."""
 
+    @classmethod
+    def unsent(cls, deadline_seconds: float, elapsed_seconds: float) -> ContainedRun:
+        """The run of a call whose deadline passed before it was sent, while its child started: a deadline breach,
+        its bounds unobserved."""
+        return cls(
+            Breach.deadline,
+            elapsed_seconds,
+            0,
+            b"",
+            b"",
+            0,
+            deadline_seconds=deadline_seconds,
+            monitored=False,
+        )
+
 
 class _BoundedStream:
     """One child stream, read on a daemon thread, keeping at most ``bound`` bytes per window, the span between two

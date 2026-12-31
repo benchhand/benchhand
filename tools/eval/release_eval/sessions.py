@@ -85,9 +85,9 @@ class McpStdioSession:
             message = None
         return McpReply(run, message if isinstance(message, dict) else None)
 
-    def initialize(self) -> McpReply:
+    def initialize(self, deadline_seconds: float = INITIALIZE_SECONDS) -> McpReply:
         params = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO}
-        reply = self._send("initialize", params, INITIALIZE_SECONDS)
+        reply = self._send("initialize", params, deadline_seconds)
         if reply.message is not None and "result" in reply.message:
             note = {"jsonrpc": "2.0", "method": "notifications/initialized"}
             stdin = self._child.process.stdin

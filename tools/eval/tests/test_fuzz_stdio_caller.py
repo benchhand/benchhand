@@ -4,27 +4,33 @@
 
 """F1's stdio share keeps a server per project copy; a cell or a write tool's seed that is done with its copy ends
 the server (spec 017 R2). A scripted server in place of ``benchhand`` writes its process id into the project it
-serves, so a test can tell a server that ended from one that runs."""
+serves, so a test can tell a server that ended from one that runs. A file in the project holds the seconds the server
+takes to answer ``initialize`` (``initialize_seconds``) and a tool call (``call_seconds``)."""
 
 from __future__ import annotations
 
 import os
 import stat
 import sys
+import time
 from pathlib import Path
 
 from release_eval.fuzz import StdioCaller
-from release_eval.runner import ChildLimits, Lane, Placement
+from release_eval.runner import Breach, ChildLimits, Lane, Placement
 
 CAP = 1 << 30
 SERVER = f"""#!{sys.executable}
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 Path(sys.argv[3], "pid").write_text(str(os.getpid()))
+def take(name):
+    delay = Path(sys.argv[3], name)
+    return float(delay.read_text()) if delay.is_file() else 0.0
 for line in sys.stdin:
     message = json.loads(line)
     if "id" not in message:
         continue
+    time.sleep(take("initialize_seconds" if message["method"] == "initialize" else "call_seconds"))
     if message["method"] == "initialize":
         result = {{"protocolVersion": message["params"]["protocolVersion"], "capabilities": {{}}}}
     else:
@@ -95,3 +101,44 @@ def test_closing_a_project_that_has_no_server_does_nothing(tmp_path: Path) -> No
     caller = caller_of(tmp_path)
 
     caller.close_project(project(tmp_path, "never-called"))
+
+
+def test_a_start_that_runs_past_the_deadline_sends_nothing_and_leaves_no_server_for_the_next_call(
+    tmp_path: Path,
+) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "slow-start")
+    (folder / "initialize_seconds").write_text("60", encoding="utf-8")
+
+    run, envelope = caller.call_envelope(folder, "version.list", "{}", 0.3)
+
+    assert envelope is None
+    assert (run.breach, run.deadline_seconds) == (Breach.deadline, 0.3)
+    assert not runs(server_of(folder))
+    (folder / "initialize_seconds").unlink()
+    first = server_of(folder)
+    try:
+        _, envelope = caller.call_envelope(folder, "version.list", "{}", 30.0)
+        assert envelope == {"status": "ok", "tool": "version.list"}
+        assert server_of(folder) != first
+    finally:
+        caller.close()
+
+
+def test_a_call_gets_what_is_left_of_its_deadline_after_the_start_and_reports_the_whole(
+    tmp_path: Path,
+) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "slow-both")
+    (folder / "initialize_seconds").write_text("0.4", encoding="utf-8")
+    (folder / "call_seconds").write_text("0.4", encoding="utf-8")
+    started = time.monotonic()
+
+    try:
+        run, envelope = caller.call_envelope(folder, "version.list", "{}", 0.6)
+    finally:
+        caller.close()
+
+    assert envelope is None
+    assert (run.breach, run.deadline_seconds) == (Breach.deadline, 0.6)
+    assert 0.4 <= run.elapsed_seconds <= time.monotonic() - started

@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from release_eval.runner import Breach, ChildLimits, ContainedChild, ContainedRun, Lane, Placement
+from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 
 WORKER = Path(__file__).with_name("project_load_worker.py")
 _REPLY = b'{"load": '
@@ -79,7 +79,7 @@ class ProjectLoadWorker:
             child = self._child = self._lane.start(argv, self._placement, self._limits, session=True)
         left = deadline_seconds - (time.monotonic() - started)
         if left <= 0:
-            return LoadReply(self._late(deadline_seconds, time.monotonic() - started), None)
+            return LoadReply(ContainedRun.unsent(deadline_seconds, time.monotonic() - started), None)
         run = child.request(request, left, accept=lambda line: line.startswith(_REPLY))
         if run.breach is not None or run.returncode is not None:
             self.close()
@@ -87,13 +87,6 @@ class ProjectLoadWorker:
             run, deadline_seconds=deadline_seconds, elapsed_seconds=time.monotonic() - started
         )
         return LoadReply(whole, _payload(run.stdout))
-
-    @staticmethod
-    def _late(deadline_seconds: float, elapsed: float) -> ContainedRun:
-        """The run of a load whose deadline passed while its worker started: never sent, its bounds unobserved."""
-        return ContainedRun(
-            Breach.deadline, elapsed, 0, b"", b"", 0, deadline_seconds=deadline_seconds, monitored=False
-        )
 
 
 def _payload(stdout: bytes) -> dict[str, Any] | None:
