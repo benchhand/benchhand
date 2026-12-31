@@ -26,7 +26,8 @@ import pytest
 from _builds import part
 from provider_driver import provider
 from repo_support import CHECKOUT
-from test_drawing import SUITE, Built, draw, refusal
+from test_drawing import FEATURES, SUITE, Built, _ref, _staged, draw, refusal
+from test_drawing import TITLE as TITLE_BLOCK
 
 if SUITE != "build123d":
     pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
@@ -284,13 +285,10 @@ def _off_line(point: Point, segment: Segment) -> float:
 CAPPED = 1000  # serve.MAX_FINDINGS, the most findings a refused sheet's reply carries
 
 
-def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousand_unsupported(
-    brk_0001: Built, tmp_path: Path
-) -> None:
-    """A counted radius on 1,000 features on a cone, each ``drawing.unsupported``, and after them in id order one that
-    the part's ``features.json`` doesn't hold, ``drawing.feature_unknown``: the reply carries 1,000 findings, the hard
-    one last but for the finding that counts the omitted, so the core never reads the refusal as all
-    ``drawing.unsupported`` and waives a failed sheet."""
+def _counted_radius(brk_0001: Built, tmp_path: Path) -> tuple[Built, dict[str, Any]]:
+    """BRK-0001 with 1,000 features on a cone, and a table whose counted radius names them, each
+    ``drawing.unsupported``, and after them in id order ``zz_missing``, which the part's ``features.json`` doesn't
+    hold: ``drawing.feature_unknown``."""
     document = json.loads(brk_0001.features.read_text(encoding="utf-8"))
     entry = document["parts"]["BRK-0001"]["features"]
     cone = copy.deepcopy(entry["ramp_face"])
@@ -302,13 +300,59 @@ def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousa
     table = copy.deepcopy(TABLE)
     many = {"id": "many", "operation": "radius", "count": True, "features": [*cones, "zz_missing"]}
     table["dimensions"] = [*table["dimensions"], many]
-    result = draw(tmp_path / "drawn", "BRK-0001", Built(brk_0001.step, features), table, defaults=DEFAULTS)
+    return Built(brk_0001.step, features), table
+
+
+def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousand_unsupported(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """A counted radius on 1,000 features on a cone, each ``drawing.unsupported``, and after them in id order one that
+    the part's ``features.json`` doesn't hold, ``drawing.feature_unknown``: the reply carries 1,000 findings, the hard
+    one last but for the finding that counts the omitted, so the core never reads the refusal as all
+    ``drawing.unsupported`` and waives a failed sheet."""
+    built, table = _counted_radius(brk_0001, tmp_path)
+    result = draw(tmp_path / "drawn", "BRK-0001", built, table, defaults=DEFAULTS)
     found = refusal(result)
     assert len(found) == CAPPED
     assert {code for code, _ in found[:-2]} == {"drawing.unsupported"}
     assert found[-2][0] == "drawing.feature_unknown"
     assert "zz_missing" in found[-2][1]
     assert found[-1][1].startswith("2 further findings are omitted: ")
+
+
+def test_a_refusal_the_reply_s_bytes_cut_before_its_hard_finding_counts_every_omitted_and_takes_its_code(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """The counted radius of 1,000 cone features and ``zz_missing``, as above, under the least ``maxMessageBytes``,
+    65,536: the findings past ``MAX_FINDINGS`` (``bounded`` keeps the hard one among the 999 it lets through) and then
+    the bytes cut it, so the hard finding no longer fits the reply. The last finding counts every finding the reply
+    omits, those the limit and those the bytes drop, 1,001 in all less the kept, and has the hard finding's code, so
+    the core never reads the cut refusal as all ``drawing.unsupported`` (GPT r1 on PR #1685, P2)."""
+    least = 65536
+    built, table = _counted_radius(brk_0001, tmp_path)
+    (tmp_path / "project").mkdir()
+    (tmp_path / "tmp").mkdir()
+    staged = _staged(built, tmp_path / "project")
+    request = {
+        "operation": "draw_sheet",
+        "pn": "BRK-0001",
+        "step": _ref(staged.step),
+        "features": _ref(staged.features),
+        "drawing": table,
+        "defaults": DEFAULTS,
+        "title_block": TITLE_BLOCK,
+    }
+    with provider(tmp_path, tmp_path / "tmp", FEATURES, limit=least) as host:
+        answer = host.inspect(tmp_path / "out", request)
+    assert len(answer.body) <= least
+    found = refusal(answer.result)
+    kept, (code, message) = found[:-1], found[-1]
+    assert 0 < len(kept) < CAPPED - 1
+    assert {each for each, _ in kept} == {"drawing.unsupported"}
+    assert (code, message) == (
+        "drawing.feature_unknown",
+        f"{1001 - len(kept)} further findings are omitted: a reply holds {least - 4096} bytes and {CAPPED} findings",
+    )
 
 
 # --- two pads on a rail: a section holds only what its kept side draws --------------------------------------------
