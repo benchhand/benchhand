@@ -677,6 +677,32 @@ def test_the_committed_m4_candidate_names_its_summary_acceptance_and_owner_scena
     assert result.status == PASS, result.evidence
 
 
+def test_the_committed_m6_candidate_names_its_summary_acceptance_and_owner_scenario_on_gate_test() -> None:
+    """rc.12 names M6.R's phase summary, serve from MCP from installed wheels and the M6 gate, each pinned like every
+    other. Its acceptance installs every wheel, so only a gate whose tag covers rc.12 runs it. The candidate still
+    fails while rc.11, M5's, isn't set: a tag covers every earlier candidate."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc12 = next(c for c in gate.candidates(committed) if c.n == 12)
+    assert (rc12.summary, rc12.acceptance, rc12.owner_scenario) == (
+        "docs/phases/phase-6.md",
+        "acceptance-rc12",
+        "gate-m6",
+    )
+    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc12")
+    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc12"]
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m6")
+    assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m6"]
+    assert gate.CANDIDATE_COMMANDS["acceptance-rc12"] == 12
+    for tag in (None, "rc/v0.3.0-rc.10"):
+        runner = Runner()
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert (
+            gate.TRUSTED_COMMANDS["acceptance-rc12"] not in runner.ran and "acceptance-rc12" not in results
+        ), tag
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.12")
+    assert result.status == FAIL and "rc.11" in result.evidence, result.evidence
+
+
 def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:
     """rc.10's acceptance fails on purpose while bead bhn-hdcaj.36's list holds an entry, so a pull request's run
     without a tag and rc.9's gate never invoke it, and rc.10's gate does, and fails (review r1 of #1605)."""

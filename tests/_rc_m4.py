@@ -40,12 +40,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import shutil
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
@@ -74,6 +75,8 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_EMAIL": "m4-gate@example.com",
 }
 
+MAX_PARTS = 64
+"""More parts than any gate view here needs: a retrieve loop that never ends fails instead."""
 Waivers = Sequence["Waiver"]
 """The owner's waivers, one per release pair (`Waiver`)."""
 
@@ -114,14 +117,22 @@ class Evidence:
         return found or None
 
 
+WALL_ROUNDING_MM = 1e-9
+"""How far under its limit a sampled minimum may read and still count as at it: the float round-off of a wall drawn
+at the limit, such as the push tube's 0.8 mm nose, which the build reads as 0.7999999999999999 mm and judges not
+thin."""
+
+
 def _wall_sampled(evidence: Evidence, waiver: Waiver) -> str | None:
-    """A sampled wall is waived only on a sampled minimum at or above the limit it was judged by."""
+    """A sampled wall is waived only on a sampled minimum at or above the limit it was judged by, to its round-off."""
     result = evidence.result("fdm.min_feature", waiver.subject)
     measured = (result.get("measured") or {}).get("value")
     limit = (result.get("limit") or {}).get("value")
     if not isinstance(measured, int | float) or not isinstance(limit, int | float):
         return f"the build states no sampled minimum and limit (measured {measured}, limit {limit})"
-    return None if measured >= limit else f"the sampled minimum {measured} mm is under the {limit} mm limit"
+    if measured >= limit or math.isclose(measured, limit, rel_tol=0.0, abs_tol=WALL_ROUNDING_MM):
+        return None
+    return f"the sampled minimum {measured} mm is under the {limit} mm limit"
 
 
 def _not_measured(evidence: Evidence, waiver: Waiver) -> str | None:
@@ -292,13 +303,53 @@ def host_freecad(host: Host) -> tuple[dict[str, str], list[Waiver]]:
     return {}, [Waiver("cad.document", "project", "unknown", ("fcstd.freecad_missing",), reason)]
 
 
+class Caller(Protocol):
+    """What `whole_prepare` calls a tool on: a served `benchhand mcp` session, or a test's stand-in."""
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
+
+
+def whole_prepare(served: Caller, reply: Mapping[str, Any]) -> dict[str, Any]:
+    """`reply`, a `release.prepare` envelope, with its whole gate view: a view over the MCP result bound comes cut, a
+    prefix of each `x-bounded` list, and `result.retrieve` gives the rest in parts (`release/view` 0.1.1, #1629). Each
+    part's lists are joined on in order, and every other field must equal the first part's. A part that is lossy,
+    names another digest or whole status, or a cut that never ends fails, so a cut view is never read as whole."""
+    whole = json.loads(json.dumps(reply))
+    assert whole["status"] == "ok", whole
+    payload = whole["payload"]
+    handle = (whole.get("truncated") or {}).get("handle")
+    parts = 1
+    while handle is not None:
+        parts += 1
+        assert parts <= MAX_PARTS, f"release.prepare's view takes more than {MAX_PARTS} parts"
+        part = served.call("result.retrieve", {"handle": handle})
+        assert part["status"] == "ok", part
+        body = part["payload"]
+        assert "lossy" not in body and body["whole_status"] == "ok", body
+        if "payload" in body:
+            sliced = body["payload"]
+            assert sliced["view_sha256"] == payload["view_sha256"], (
+                sliced["view_sha256"],
+                payload["view_sha256"],
+            )
+            for key, value in sliced["view"].items():
+                if isinstance(value, list):
+                    payload["view"][key] += value
+                else:
+                    assert value == payload["view"][key], key
+        handle = (part.get("truncated") or {}).get("handle")
+    whole.pop("truncated", None)
+    whole["parts"] = parts
+    return whole
+
+
 def _released(served: Served, run: M4Run, stated: Waivers) -> None:
-    """Steps 3 to 6 on the server: compose unapproved, prepare, the two refused approvals, the approval, compose,
-    compose again, and verify plain and with `recompose`."""
+    """Steps 3 to 6 on the server: compose unapproved, prepare, with every part of a cut view (`whole_prepare`), the
+    two refused approvals, the approval, compose, compose again, and verify plain and with `recompose`."""
     version = run.builds["A"].version
     run.replies["compose.unapproved"] = served.call("release.compose", {"version": version})
     run.exports_unapproved = _exports(run.project)
-    run.replies["prepare"] = served.call("release.prepare", {"version": version})
+    run.replies["prepare"] = whole_prepare(served, served.call("release.prepare", {"version": version}))
     prepared = run.payload("prepare")
     failed = [f"{pair['check']} {pair['subject']}: {pair['message']}" for pair in prepared["view"]["failed"]]
     evidence = Evidence(run.project, run.builds["A"].checks)

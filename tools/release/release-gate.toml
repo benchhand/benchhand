@@ -111,8 +111,12 @@ cut = "bhn-bn3w.11"
 
 [[candidate]]
 n = 12
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-6.md"
+# M6.1d's serve from MCP and the companion at `/`, from installed wheels on a copy of lamp-fdm (bead bhn-bn3w.9.4).
+acceptance = "acceptance-rc12"
+# The M6 gate (design-v8.8-m6 §14): serve, a build and a waived release on a copy of the same private gate-test record,
+# extended by hand in M6.R, run by the lead from the release tooling's wheels with BENCHHAND_GATE_TEST naming the copy.
+owner_scenario = "gate-m6"
 cut = "bhn-bn3w.12"
 
 [[candidate]]
@@ -164,6 +168,11 @@ title = "rc.10 acceptance: the installed wheels draw both lamp reference sheets,
 run = ["uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"]
 
 [[command]]
+id = "acceptance-rc12"
+title = "rc.12 acceptance: the installed wheels start serve from benchhand mcp on lamp-fdm, serve the companion at / and its read API, and stop it"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc12", "-p", "no:cacheprovider"]
+
+[[command]]
 id = "acceptance-eval-smoke"
 title = "eval smoke: the simple suite and the fuzz corpus replay"
 run = ["uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"]
@@ -190,3 +199,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovid
 id = "gate-m4"
 title = "M4 gate: the installed wheels release a copy of the owner's gate-test record, verify it and open the zip as a recipient (BENCHHAND_GATE_TEST)"
 run = ["uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"]
+
+[[scenario]]
+id = "gate-m6"
+title = "M6 gate: the installed wheels serve, build and release a copy of the owner's gate-test record, extended by hand in M6.R (BENCHHAND_GATE_TEST)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m6_gate", "-p", "no:cacheprovider"]
