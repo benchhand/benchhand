@@ -32,7 +32,9 @@ A later decision supersedes an earlier one, and the earlier file stays.
 
 `flow.loop_back` moves the project back to an earlier stage at any time, with a reason.
 It records the move as a proposed decision with `affects = ["flow"]`, and you approve it like any other decision.
-The move and the decision are written together, so a call that stops partway leaves neither half on its own.
+It writes the decision and the new stage in `benchhand.toml`, one file after the other.
+A call stopped between the two can leave the proposed decision in place while the stage still reads the old one.
+The next open reports that as `write.interrupted`, and `write.replay` with resume or abort settles both files: resume finishes the move, and abort removes the decision and keeps the old stage.
 
 ## A release
 
@@ -40,7 +42,7 @@ The release approval binds one version, its kept build and the exact release gat
 
 - `release.approve` takes `view_sha256`, the digest of the view `release.prepare` returned. A view that changed since then is refused with `release.stale`.
 - It takes who gave the approval, the channel and your words, and a reason for each result you waive.
-- Each waiver names one result that reads `warn` or `unknown`. A result that fails can't be waived, and an unwaived result blocks the approval.
+- Each waiver names one (check, subject) pair from the `waivable` list of the view: a pair that reads `warn` or `unknown`, or one that a check expected and has no result for. A pair in the `failed` list can't be waived, and an unwaived waivable pair blocks the approval.
 
 The approval is stored with the release until `release.compose` issues it, and then it is part of the release tag's message.
 [Versions and the freeze](/concepts/record/versions-and-freeze/#the-release) describes the release calls.
@@ -49,4 +51,4 @@ The approval is stored with the release until `release.compose` issues it, and t
 
 A version is never changed after its save.
 A change to the design after you approved a release is a new version, with its own save, its own build and its own release approval.
-A part whose inputs haven't changed reuses its earlier build from the part cache, so only the changed parts build again.
+A part whose inputs haven't changed can reuse its earlier build from the part cache when the cache holds a valid entry for it, so often only the changed parts build again.

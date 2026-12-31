@@ -41,8 +41,8 @@ Writing a decision doesn't stop the agent's work: a proposed decision is a quest
 
 `release.prepare` shows you the release gate view of one version: each release check with its results, what needs a waiver and what fails.
 `release.approve` records your approval of that exact view, with a reason for each waiver.
-Nothing is released without it: `release.compose` refuses a version with no stored approval, with `release.not_approved`.
-A result that fails can't be waived.
+Nothing is released without it: `release.compose` refuses a version that isn't released yet and has no stored approval, with `release.not_approved`. A version whose release tag exists is `release.released` instead.
+A pair that fails can't be waived.
 
 The agent asks you at the release gate in the conversation, and records your words as you gave them.
 Silence, a passing check or a successful build is never an approval.
