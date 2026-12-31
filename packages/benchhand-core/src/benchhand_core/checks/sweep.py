@@ -64,7 +64,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 
 from benchhand_core.checks.expected import JOINT_FIXED, SWEEP_SIDES, sweep_subject
-from benchhand_core.checks.interference import max_penetration_mm
+from benchhand_core.checks.interference import hole_diameter_mm, max_penetration_mm
 from benchhand_core.kernel.scene import Instance
 
 __all__ = [
@@ -194,12 +194,16 @@ def _surfaces(interface: ProjectInterface, a: str, b: str, depth: float) -> dict
     assert interface.fit is not None
     hole_is_a = interface.fit.hole is ProjectFitEnd.a
     hole, shaft = (interface.a, interface.b) if hole_is_a else (interface.b, interface.a)
-    return {
+    found: dict[str, Any] = {
         "hole": a if hole_is_a else b,
         "hole_feature": hole.feature,
         "shaft_feature": shaft.feature,
         "max_depth_mm": depth,
     }
+    diameter = hole_diameter_mm(interface.fit)
+    if diameter is not None:
+        found["hole_diameter_mm"] = diameter
+    return found
 
 
 def not_run(

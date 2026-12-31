@@ -540,6 +540,7 @@ def test_in_a_sweep_the_engaged_ribs_are_left_out_and_the_collar_slipping_off_ce
             "hole": "ring",
             "hole_feature": "bore",
             "shaft_feature": "ribs",
+            "hole_diameter_mm": {"min": 10.0, "max": 10.015},
             "max_depth_mm": pytest.approx(0.325),
         },
     }

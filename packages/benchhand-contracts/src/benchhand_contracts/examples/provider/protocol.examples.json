@@ -6957,11 +6957,58 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelDiameterRange",
+      "valid": [
+        {
+          "min": 51,
+          "max": 52
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/min",
+          "instance": {
+            "max": 52
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "min": 51,
+            "max": 52,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/min",
+          "instance": {
+            "min": "not-a-number",
+            "max": 52
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelSurfaceFit",
       "valid": [
         {
           "id": "IF-012",
           "resolved": true
+        },
+        {
+          "id": "IF-011",
+          "resolved": true,
+          "ribbed": {
+            "ribs": 10,
+            "tip_diameter_mm": 51.5,
+            "seat_diameter_mm": 53
+          }
         },
         {
           "id": "IF-012",
@@ -7002,12 +7049,54 @@
           "mutation": "remove-property",
           "pointer": "/id",
           "instance": {
+            "resolved": true,
+            "ribbed": {
+              "ribs": 10,
+              "tip_diameter_mm": 51.5,
+              "seat_diameter_mm": 53
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-011",
+            "resolved": true,
+            "ribbed": {
+              "ribs": 10,
+              "tip_diameter_mm": 51.5,
+              "seat_diameter_mm": 53
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "resolved": true,
+            "ribbed": {
+              "ribs": 10,
+              "tip_diameter_mm": 51.5,
+              "seat_diameter_mm": 53
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
             "resolved": false,
             "reason": "the bore's faces aren't coaxial cylinders of one radius"
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -7018,13 +7107,55 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/id",
           "instance": {
             "id": 12345,
             "resolved": false,
             "reason": "the bore's faces aren't coaxial cylinders of one radius"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelRibbedBore",
+      "valid": [
+        {
+          "ribs": 10,
+          "tip_diameter_mm": 51.5,
+          "seat_diameter_mm": 53
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/ribs",
+          "instance": {
+            "tip_diameter_mm": 51.5,
+            "seat_diameter_mm": 53
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "ribs": 10,
+            "tip_diameter_mm": 51.5,
+            "seat_diameter_mm": 53,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/ribs",
+          "instance": {
+            "ribs": "not-a-number",
+            "tip_diameter_mm": 51.5,
+            "seat_diameter_mm": 53
           }
         }
       ]
@@ -11715,6 +11846,119 @@
           "instance": {
             "across": "not-a-number",
             "up": 0
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelWallRibs",
+      "valid": [
+        {
+          "features": [
+            "bearing_seat"
+          ],
+          "rays": 120,
+          "min_mm": 0.33,
+          "unribbed_min_mm": 1.8
+        },
+        {
+          "features": [],
+          "unresolved": [
+            {
+              "feature": "bearing_seat",
+              "reason": "the ribbed bore names no seat"
+            }
+          ],
+          "rays": 0,
+          "unribbed_min_mm": 0.33
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/features",
+          "instance": {
+            "rays": 120,
+            "min_mm": 0.33,
+            "unribbed_min_mm": 1.8
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "features": [
+              "bearing_seat"
+            ],
+            "rays": 120,
+            "min_mm": 0.33,
+            "unribbed_min_mm": 1.8,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/features",
+          "instance": {
+            "features": {
+              "not": "an-array"
+            },
+            "rays": 120,
+            "min_mm": 0.33,
+            "unribbed_min_mm": 1.8
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/features",
+          "instance": {
+            "unresolved": [
+              {
+                "feature": "bearing_seat",
+                "reason": "the ribbed bore names no seat"
+              }
+            ],
+            "rays": 0,
+            "unribbed_min_mm": 0.33
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "features": [],
+            "unresolved": [
+              {
+                "feature": "bearing_seat",
+                "reason": "the ribbed bore names no seat"
+              }
+            ],
+            "rays": 0,
+            "unribbed_min_mm": 0.33,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/features",
+          "instance": {
+            "features": {
+              "not": "an-array"
+            },
+            "unresolved": [
+              {
+                "feature": "bearing_seat",
+                "reason": "the ribbed bore names no seat"
+              }
+            ],
+            "rays": 0,
+            "unribbed_min_mm": 0.33
           }
         }
       ]

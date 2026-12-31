@@ -163,6 +163,18 @@ model KernelFitFeatures {
   hole: KernelInstancePath;
   hole_feature: Store.Features.FeatureSlug;
   shaft_feature: Store.Features.FeatureSlug;
+
+  /** The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them */
+  hole_diameter_mm?: KernelDiameterRange;
+}
+
+/** A range of diameters in mm, from `min` to `max` */
+model KernelDiameterRange {
+  @minValueExclusive(0)
+  min: float64;
+
+  @minValueExclusive(0)
+  max: float64;
 }
 
 /** Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it */
@@ -170,6 +182,22 @@ model KernelSurfaceFit {
   id: KernelLabel;
   resolved: boolean;
   reason?: KernelText;
+
+  /** For a resolved fit whose hole feature is a `ribbed_bore` (protocol 2.33.0): its rib count, which its rib set's groups were held to, and its measured tip and seat diameters, twice R_tip and R_seat, in mm */
+  ribbed?: KernelRibbedBore;
+}
+
+/** A resolved `ribbed_bore`: its ribs, and its tip and seat diameters in mm */
+model KernelRibbedBore {
+  @minValue(1)
+  @maxValue(1024)
+  ribs: integer;
+
+  @minValueExclusive(0)
+  tip_diameter_mm: float64;
+
+  @minValueExclusive(0)
+  seat_diameter_mm: float64;
 }
 
 /** How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, a cylinder about the bore's axis, or a cone of the shaft's occurrence about that axis that holds no apex (protocol 2.32.0), that never faces the axis over the whole face; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius */
@@ -179,7 +207,17 @@ model KernelSurfaceReading {
 
   @minValue(0)
   depth_mm?: float64;
+
+  /** For a located component of a `ribbed_bore` fit (protocol 2.33.0): the ribs whose tips it has a face from, each by its index from 0, in the order of the lowest B-rep index of each rib's faces */
+  @maxItems(1024)
+  @uniqueItems
+  ribs?: KernelRibIndex[];
 }
+
+/** A rib of a `ribbed_bore`, by its index from 0 */
+@minValue(0)
+@maxValue(1023)
+scalar KernelRibIndex extends integer;
 
 model KernelInspectPartsInput {
   operation: "inspect";
@@ -195,6 +233,9 @@ model KernelWallThicknessInput {
 
   /** The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid` */
   rotation?: Project.Shared.ProjectRotation;
+
+  /** A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256 (protocol 2.33.0). Each `ribbed_bore` of a part's entry whose rib set resolves on its STEP sets its rays apart, as `KernelWallRibs`. Absent, no ray is set apart */
+  features?: KernelFileRef;
 }
 
 /** Where a part's FDM supports would go, in each orientation the request names (design-v8.8 §14 M6.5): the faces past `overhang_max_deg` that need support and, by rays cast from them along -z, the faces those supports land on. The provider resolves each `protect` feature id to the faces of the part's STEP that hold its witness points in `features`, as `draw_sheet` does, and decides those faces exactly or names them unclassified. It measures and never judges: which face may take support is the host's */
@@ -740,6 +781,8 @@ model KernelWallThicknessPart {
   /** With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall */
   rays_outside_skins?: KernelWallRaysOutside;
 
+  ribs?: KernelWallRibs;
+
   @minValue(0)
   sampled_min_mm?: float64;
 
@@ -776,6 +819,27 @@ model KernelWallRaysOutside {
   /** The rays that run at least as much up or down as across, as through a curved or sloped skin */
   @minValue(0)
   up: integer;
+}
+
+/** A sampled part's rays set apart by its `ribbed_bore` features (protocol 2.33.0), given when the request names `features` and the part's entry holds one. A *rib ray* starts on a face of one rib of a resolved rib set, its tips, flanks and lead-ins, and leaves the material through a face of the same rib: a ray between two ribs, such as one across a web at their common root, is no rib ray. `features` names the `ribbed_bore`s whose rib sets resolved, and `unresolved` each that didn't, with why: no ray is set apart by one of those. `rays` counts the rib rays, `min_mm` is the shortest of them, and `unribbed_min_mm` the shortest of every other ray that hit, a skin's own too; each is absent when no such ray hit. A consumer holds `min_mm` to a rib limit and `unribbed_min_mm` to the wall limit, and judges every ray as a wall when `ribs` is absent */
+model KernelWallRibs {
+  @maxItems(1024)
+  features: Store.Features.FeatureSlug[];
+
+  @maxItems(1024)
+  unresolved?: {
+    feature: Store.Features.FeatureSlug;
+    reason: KernelText;
+  }[];
+
+  @minValue(0)
+  rays: integer;
+
+  @minValue(0)
+  min_mm?: float64;
+
+  @minValue(0)
+  unribbed_min_mm?: float64;
 }
 
 model KernelWallThicknessOutput {
@@ -2480,6 +2544,39 @@ model KernelQueryInvalidOutput {
 );
 
 @@example(KernelSurfaceFit, #{ id: "IF-012", resolved: true });
+@@example(
+  KernelSurfaceFit,
+  #{
+    id: "IF-011",
+    resolved: true,
+    ribbed: #{ ribs: 10, tip_diameter_mm: 51.5, seat_diameter_mm: 53.0 },
+  }
+);
+@@example(KernelDiameterRange, #{ min: 51.0, max: 52.0 });
+@@example(
+  KernelRibbedBore,
+  #{ ribs: 10, tip_diameter_mm: 51.5, seat_diameter_mm: 53.0 }
+);
+@@example(
+  KernelWallRibs,
+  #{
+    features: #["bearing_seat"],
+    rays: 120,
+    min_mm: 0.33,
+    unribbed_min_mm: 1.8,
+  }
+);
+@@example(
+  KernelWallRibs,
+  #{
+    features: #[],
+    unresolved: #[
+      #{ feature: "bearing_seat", reason: "the ribbed bore names no seat" }
+    ],
+    rays: 0,
+    unribbed_min_mm: 0.33,
+  }
+);
 @@example(
   KernelSurfaceFit,
   #{

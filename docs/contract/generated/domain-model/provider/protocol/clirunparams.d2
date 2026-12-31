@@ -70,6 +70,7 @@ direction: right
   "hole": "KernelInstancePath" { constraint: "req" }
   "hole_feature": "FeatureSlug" { constraint: "req" }
   "shaft_feature": "FeatureSlug" { constraint: "req" }
+  "hole_diameter_mm": "KernelDiameterRange"
 }
 "provider_protocol__SolverDensityOutput": {
   class: owned
@@ -110,5 +111,11 @@ direction: right
   "obstacles": "KernelInstancePath[0..5000]" { constraint: "req" }
   "obstacles_omitted": "integer"
 }
+"stub__provider_protocol__KernelDiameterRange": {
+  class: stub
+  label: "KernelDiameterRange"
+  link: "./kernelinterferenceinput.svg"
+}
 
+"provider_protocol__KernelFitFeatures"."hole_diameter_mm" -> "stub__provider_protocol__KernelDiameterRange": "hole_diameter_mm [0..1]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

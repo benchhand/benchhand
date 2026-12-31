@@ -6,7 +6,7 @@
 
 The core runs the plugin's :class:`~benchhand_core.process.plugin.MeasureRequest` and hands back, under each request's
 key, that part's entry of the kernel operation's output: ``inspect``'s ``bounds_mm``, ``wall_thickness``'s status,
-``sampled_min_mm``, ``samples``, ``coverage`` and ``skins``, and ``mass_props``'s ``mass_g``. The row's
+``sampled_min_mm``, ``samples``, ``coverage``, ``skins`` and ``ribs``, and ``mass_props``'s ``mass_g``. The row's
 ``unskinned_min_mm`` and ``rays_outside_skins`` are information, and nothing here reads them. A reader gives None for
 an entry that is missing, or whose figure isn't a finite number, so a check records ``unknown`` and never reads a
 malformed figure as a pass."""
@@ -24,6 +24,7 @@ __all__ = [
     "BOUNDS",
     "MASS",
     "WALL",
+    "Ribs",
     "Skin",
     "Wall",
     "bounds",
@@ -59,17 +60,31 @@ class Skin:
 
 
 @dataclass(frozen=True)
+class Ribs:
+    """A part's rib rays, which ``wall_thickness`` set apart by its ``ribbed_bore`` features (bead bhn-gaqnh): the
+    features whose rib sets resolved and those that didn't, how many rays ran between two faces of one rib set, and
+    the shortest of them, None when none hit."""
+
+    features: tuple[str, ...]
+    unresolved: tuple[str, ...]
+    rays: int
+    min_mm: float | None
+
+
+@dataclass(frozen=True)
 class Wall:
     """A part's sampled wall: whether the sampling ``sampled`` it (else it is indeterminate), the shortest ray
     ``min_mm`` when a ray hit, the ``samples`` cast and the ``coverage`` of them that hit, and its horizontal ``skins``,
     thinnest first: none when the kernel listed none or listed ones that don't read. A skin can only fail a part, so
-    ``min_mm`` is over every ray, a skin's own too."""
+    ``min_mm`` is over every ray, a skin's own too. With ``ribs``, ``min_mm`` is over every ray but the rib rays,
+    which ``ribs`` holds apart."""
 
     sampled: bool
     min_mm: float | None
     samples: int | None
     coverage: float | None
     skins: tuple[Skin, ...] = field(default=())
+    ribs: Ribs | None = None
 
 
 def _number(value: Any) -> float | None:
@@ -119,20 +134,58 @@ def _skins(found: Any) -> tuple[Skin, ...] | None:
     )
 
 
+def _ribs(found: Any, shortest: float | None) -> tuple[Ribs, float | None] | None:
+    """A wall entry's rib rays and the shortest of its other rays, or None when it holds none that read: then no ray
+    is set apart. A rib minimum, or an other minimum, that the entry gives but can't read as a figure no shorter than
+    its sampled minimum reads as none at all, so no ray is set apart on a figure the kernel's own minimum contradicts.
+    So does a partition that contradicts itself: a rib minimum with no rib ray, rib rays without one, or rib rays with
+    no resolved rib set. Then the part's sampled minimum stands for all its rays."""
+    if not isinstance(found, Mapping):
+        return None
+    features, rays = found.get("features"), found.get("rays")
+    unresolved = found.get("unresolved", [])
+    if (
+        not isinstance(features, list)
+        or not all(isinstance(each, str) for each in features)
+        or not isinstance(rays, int)
+        or isinstance(rays, bool)
+        or not isinstance(unresolved, list)
+    ):
+        return None
+    figures = []
+    for key in ("min_mm", "unribbed_min_mm"):
+        value = found.get(key)
+        figure = _number(value)
+        if value is not None and (figure is None or shortest is None or figure < shortest):
+            return None
+        figures.append(figure)
+    if shortest is not None and all(each is None or each > shortest for each in figures):
+        return None  # the kernel's shortest ray is in neither part, so the parts don't read
+    if (figures[0] is None) != (rays == 0) or (rays > 0 and not features):
+        return None  # a rib minimum with no rib ray, rib rays with none, or rib rays with no rib set to hold them
+    names = tuple(each.get("feature") for each in unresolved if isinstance(each, Mapping))
+    if not all(isinstance(each, str) for each in names):
+        return None
+    return Ribs(tuple(features), tuple(str(each) for each in names), rays, figures[0]), figures[1]
+
+
 def wall(measured: PartMeasurements) -> Wall | None:
-    """The part's sampled wall thickness."""
+    """The part's sampled wall thickness. With rib rays that read (:func:`_ribs`), its ``min_mm`` is the shortest of
+    its other rays, and its rib rays are its ``ribs``."""
     found = _entry(measured, WALL)
     if found is None or found.get("status") not in {"sampled", "indeterminate"}:
         return None
     samples = found.get("samples")
     shortest = _number(found.get("sampled_min_mm"))
     skins = _skins(found.get("skins"))
+    ribbed = _ribs(found.get("ribs"), shortest) if found["status"] == "sampled" else None
     return Wall(
         found["status"] == "sampled",
-        shortest,
+        ribbed[1] if ribbed is not None else shortest,
         samples if isinstance(samples, int) and not isinstance(samples, bool) else None,
         _number(found.get("coverage")),
         skins or (),
+        ribbed[0] if ribbed is not None else None,
     )
 
 

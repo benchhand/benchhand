@@ -43,7 +43,23 @@ holds its depth to the fit's limits; ``joint_sweep`` holds it at each sample to 
   that range, each box gives the most the component reaches along that frame's x. A point of the component lies
   between two of those directions, so it is no farther from the axis than the larger of the two over
   ``cos(step / 2)``. The rounding of the boxes, ``FOOTPRINT_TOLERANCE_MM``, is added once. Penetration is radial:
-  the core compares it with half the largest shaft less the smallest hole, whose sizes are diameters."""
+  the core compares it with half the largest shaft less the smallest hole, whose sizes are diameters.
+- **A ribbed bore** (bead bhn-gaqnh; design note bhn-7m48k sections 3 and 4, which amend D18). A hole feature of kind
+  ``ribbed_bore`` names its patches by region: ``tip``, ``seat``, ``flank`` and ``lead_in``
+  (:func:`ribbed_bore_of`). Its *rib set*, its tips, flanks and lead-ins, takes the place of the bore's faces, its
+  radius is R_tip, and it falls into the ``ribs`` groups it states: there is no rib recogniser. Its tip diameter must
+  lie within the hole diameters the fit's limits give. A component is located against it when it has a face from a
+  tip and one from the shaft's feature, no face from the shaft's other faces, every other face of the hole's
+  occurrence is a plane across the axis, a *cap*, that ends it at the edge of a rib whose tip it meets: in the plane
+  of one of that rib's own trims, on its side of the axis, on the inner side of each of its flanks' planes and no
+  farther from the axis than R_seat (:func:`_caps`), so a ledge joined to a rib, or one in the plane of another rib's
+  trim, explains nothing; and every other face of the shaft's is a cylinder or a cone about the axis that faces away
+  from it or a plane across it: the side opposite the ribs is a surface of revolution, so a lug that presses a flank
+  sideways explains nothing. Membership replaces the
+  facing test for the rib set's own faces, so tapered flanks, which face the axis, are allowed, and a seat, which is
+  never a mating face, isn't one of them. It lies outside R_tip and along the axis within the rib set's exact extent.
+  Its depth is read as a bore's, past R_tip. A ``ribbed_bore`` on the shaft's end, ribs on both ends, is
+  unresolved."""
 
 from __future__ import annotations
 
@@ -73,6 +89,13 @@ REVOLUTION_SAMPLES: Final = 128
 """The steps along each ``v`` bound of a cylinder's or a cone's face its facing is proved over."""
 LEAD_IN: Final = "lead_in"
 """The region of a bore's patch that names a lead-in, such as its entry chamfer."""
+RIBBED: Final = "ribbed_bore"
+"""The kind of a crush-rib hole's feature, read by its rib set (bead bhn-gaqnh)."""
+TIP: Final = "tip"
+SEAT: Final = "seat"
+FLANK: Final = "flank"
+RIB_REGIONS: Final = (TIP, SEAT, FLANK, LEAD_IN)
+"""The regions a ``ribbed_bore``'s patches name: each patch names one."""
 IDENTITY: Final = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
 
 Point = tuple[float, float, float]
@@ -91,9 +114,35 @@ class Facing(enum.Enum):
 
 
 @dataclass(frozen=True)
+class RibSection:
+    """One rib of a ``ribbed_bore``, in the bore's frame: its *trims*, the edges that bound only one of its faces, and
+    its cross-section, the plane of each of its flanks with its outward normal and the direction across the axis toward
+    its first tip. A cap credits a rib only when it lies in the plane of one of that rib's trims and within its
+    cross-section (:func:`_caps`)."""
+
+    trims: tuple[Any, ...] = field(compare=False, repr=False)
+    flanks: tuple[tuple[Point, Point], ...]
+    toward: Point
+
+
+@dataclass(frozen=True)
+class Ribs:
+    """A ``ribbed_bore``'s rib set beyond its tips, by B-rep index: the tips alone, each rib's faces (its tips, flanks
+    and lead-ins), in the order of each rib's lowest index, the seats' radius, the rib set's exact extent along
+    the axis, in the bore's frame, and each rib's trims and cross-section, in the order of ``groups``."""
+
+    tips: frozenset[int]
+    groups: tuple[frozenset[int], ...]
+    seat_radius: float
+    span: tuple[float, float]
+    sections: tuple[RibSection, ...]
+
+
+@dataclass(frozen=True)
 class Bore:
     """The hole's resolved bore, in its part's frame: its axis, an x direction across it, its radius, its faces by
-    B-rep index, and its trims, in the bore's frame (:func:`_framed`)."""
+    B-rep index, and its trims, in the bore's frame (:func:`_framed`). A ``ribbed_bore``'s radius is R_tip, its faces
+    are its rib set and ``ribs`` holds the rest; a bore's ``ribs`` is None."""
 
     origin: Point
     axis: Point
@@ -101,6 +150,7 @@ class Bore:
     radius: float
     faces: tuple[int, ...] = ()
     trims: tuple[Any, ...] = field(default=(), compare=False, repr=False)
+    ribs: Ribs | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -117,6 +167,8 @@ class Reading:
 
     located: bool
     depth_mm: float | None = None
+    ribs: tuple[int, ...] = ()
+    """For a located component of a ``ribbed_bore``, the ribs whose tips it has a face from, by index."""
 
 
 def _dot(one: Sequence[float], other: Sequence[float]) -> float:
@@ -161,9 +213,9 @@ def _holds_apex(face: Any, cone: Any) -> bool:
     return measure.distance(measure.vertex(_triple(cone.Apex())), face) <= FOOTPRINT_TOLERANCE_MM
 
 
-def _on_axis(face: Any, first: Any) -> None:
-    """``Unresolved`` unless ``face`` lies on the cylinder of ``first``, the bore's first face's: on its axis, at its
-    radius."""
+def _coaxial(face: Any, first: Any) -> float:
+    """The radius of ``face``'s cylinder; ``Unresolved`` unless it lies on the axis of ``first``, the cylinder of the
+    bore's first face."""
     cylinder = _cylinder(face)
     position, axis = cylinder.Position(), first.Position()
     z, origin = _triple(axis.Direction()), _triple(axis.Location())
@@ -173,7 +225,13 @@ def _on_axis(face: Any, first: Any) -> None:
         or math.hypot(*_cross(offset, z)) > AXIS_TOLERANCE_MM
     ):
         raise Unresolved("the bore's faces aren't on one axis")
-    if abs(cylinder.Radius() - first.Radius()) > AXIS_TOLERANCE_MM:
+    return float(cylinder.Radius())
+
+
+def _on_axis(face: Any, first: Any) -> None:
+    """``Unresolved`` unless ``face`` lies on the cylinder of ``first``, the bore's first face's: on its axis, at its
+    radius."""
+    if abs(_coaxial(face, first) - first.Radius()) > AXIS_TOLERANCE_MM:
         raise Unresolved("the bore's faces aren't of one radius")
 
 
@@ -252,9 +310,10 @@ def _open_edges(face: Any) -> list[Any]:
     return [edge for edge in _edges(face) if not BRep_Tool.IsClosed_s(edge, face)]
 
 
-def _adjoined(faces: Sequence[Any], seats: Sequence[int], leads: Sequence[int]) -> None:
+def _adjoined(faces: Sequence[Any], seats: Sequence[int], leads: Sequence[int]) -> Any:
     """``Unresolved`` unless each of ``leads``, B-rep indices of the bore's lead-ins, shares an edge with one of
-    ``seats``, its cylinders, or with a lead-in that does."""
+    ``seats``, its cylinders, or with a lead-in that does. The edges of all of them, in a map (:func:`measure.shape_map`),
+    when they do."""
     reached = measure.shape_map()
     for index in seats:
         for edge in _open_edges(faces[index]):
@@ -274,6 +333,7 @@ def _adjoined(faces: Sequence[Any], seats: Sequence[int], leads: Sequence[int]) 
         raise Unresolved(
             f"the bore's lead-in face {min(left)} shares no edge with the bore or a lead-in that does"
         )
+    return reached
 
 
 def _lead_ins(shape: Any, patches: Sequence[Mapping[str, Any]], bore: Bore) -> list[int]:
@@ -319,6 +379,232 @@ def bore_of(shape: Any, feature: Mapping[str, Any]) -> Bore:
     held = tuple(sorted({*found, *_lead_ins(shape, leads, bore)}))
     trims = _trims([faces[index] for index in held], bore)
     return Bore(bore.origin, bore.axis, bore.across, bore.radius, held, trims)
+
+
+def _named(shape: Any, patches: Sequence[Mapping[str, Any]], what: str) -> list[int]:
+    """The B-rep indices of the faces a ribbed bore's ``patches`` of one region name; ``Unresolved`` when one doesn't
+    resolve."""
+    if not patches:
+        return []
+    found = features.faces_of_feature({"locator": {"patches": list(patches)}}, shape)
+    if isinstance(found, str):
+        raise Unresolved(f"the ribbed bore's {what} don't resolve: {found}")
+    return found
+
+
+def _regions(patches: Sequence[Mapping[str, Any]]) -> dict[str, list[Mapping[str, Any]]]:
+    """A ribbed bore's patches by region; ``Unresolved`` for a patch whose region isn't one of ``RIB_REGIONS``, or
+    with no tip or no seat."""
+    found: dict[str, list[Mapping[str, Any]]] = {name: [] for name in RIB_REGIONS}
+    for index, patch in enumerate(patches):
+        region = patch.get("region")
+        if region not in found:
+            raise Unresolved(f"the ribbed bore's patch {index} names no region tip, seat, flank or lead_in")
+        found[region].append(patch)
+    for needed in (TIP, SEAT):
+        if not found[needed]:
+            raise Unresolved(f"the ribbed bore names no {needed}")
+    return found
+
+
+def _seat_radius(faces: Sequence[Any], seats: Sequence[int], first: Any, bore: Bore) -> float:
+    """The radius of a ribbed bore's ``seats``, R_seat: ``Unresolved`` unless they are cylinders on the tips' axis of
+    one radius, larger than R_tip."""
+    radii = [_coaxial(faces[index], first) for index in seats]
+    if max(radii) - min(radii) > AXIS_TOLERANCE_MM:
+        raise Unresolved("the ribbed bore's seats aren't of one radius")
+    if radii[0] <= bore.radius + AXIS_TOLERANCE_MM:
+        raise Unresolved("the ribbed bore's seats don't lie outside its tips")
+    return radii[0]
+
+
+def _flank(face: Any, bore: Bore, index: int) -> None:
+    """``Unresolved`` unless ``face``, a flank of a ribbed bore in its part's frame, is a plane whose normal isn't
+    along the bore's axis."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Plane  # noqa: PLC0415
+
+    surface = BRepAdaptor_Surface(_as_face(_framed(face, bore, IDENTITY, 0.0)), True)
+    if surface.GetType() != GeomAbs_Plane:
+        raise Unresolved(f"the ribbed bore's flank face {index} isn't a plane")
+    normal = _triple(surface.Plane().Position().Direction())
+    if math.hypot(normal[0], normal[1]) < ALONG_SINE:
+        raise Unresolved(f"the ribbed bore's flank face {index} lies across its axis")
+
+
+def _cylinder_face(radius: float, low: float, high: float) -> Any:
+    """A cylinder face of ``radius`` about z, from ``low`` to ``high`` along it."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # noqa: PLC0415
+    from OCP.gp import gp_Ax3, gp_Cylinder, gp_Dir, gp_Pnt  # noqa: PLC0415
+
+    surface = gp_Cylinder(gp_Ax3(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, 1.0)), radius)
+    return BRepBuilderAPI_MakeFace(surface, 0.0, 2 * math.pi, low, high).Face()
+
+
+def _plane_face(level: float, low: Point, high: Point) -> Any:
+    """A plane face across z at ``level``, past the box from ``low`` to ``high`` across it."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # noqa: PLC0415
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt  # noqa: PLC0415
+
+    plane = gp_Pln(gp_Pnt(0.0, 0.0, level), gp_Dir(0.0, 0.0, 1.0))
+    return BRepBuilderAPI_MakeFace(plane, low[0] - 1.0, high[0] + 1.0, low[1] - 1.0, high[1] + 1.0).Face()
+
+
+def _outer_reach(framed: Any) -> float:
+    """The exact largest distance of the axis, z, to ``framed``, a shape in the bore's frame: the radius of a
+    cylinder about z past the box that holds it, less the shape's exact distance to that cylinder."""
+    low, high = _box(framed)
+    outer = math.hypot(max(abs(low[0]), abs(high[0])), max(abs(low[1]), abs(high[1]))) + 1.0
+    return outer - measure.distance(_cylinder_face(outer, low[2] - 1.0, high[2] + 1.0), framed)
+
+
+def _axial(framed: Any) -> tuple[float, float]:
+    """The exact extent along the axis, z, of ``framed``, a shape in the bore's frame: from planes across z past the
+    box that holds it, less the shape's exact distance to each."""
+    low, high = _box(framed)
+    bottom, top = low[2] - 1.0, high[2] + 1.0
+    return (
+        bottom + measure.distance(_plane_face(bottom, low, high), framed),
+        top - measure.distance(_plane_face(top, low, high), framed),
+    )
+
+
+def _in_annulus(face: Any, bore: Bore, seat_radius: float, index: int) -> None:
+    """``Unresolved`` unless ``face``, a flank or a lead-in of a ribbed bore, lies wholly between R_tip and R_seat,
+    within the tolerance, by its exact distances to the axis."""
+    framed = _as_face(_framed(face, bore, IDENTITY, 0.0))
+    low, high = _box(framed)
+    if (
+        _axis_distance(framed, low[2], high[2]) < bore.radius - FOOTPRINT_TOLERANCE_MM
+        or _outer_reach(framed) > seat_radius + FOOTPRINT_TOLERANCE_MM
+    ):
+        raise Unresolved(f"the ribbed bore's face {index} doesn't lie wholly between its tips and its seats")
+
+
+def _flanks_adjoined(faces: Sequence[Any], flanks: Sequence[int], reached: Any) -> None:
+    """``Unresolved`` unless each of ``flanks`` shares an edge with a tip, or with a lead-in that does: one of
+    ``reached``'s edges."""
+    for index in flanks:
+        if not any(reached.FindIndex(edge) != 0 for edge in _open_edges(faces[index])):
+            raise Unresolved(
+                f"the ribbed bore's flank face {index} shares no edge with a tip or a lead-in that does"
+            )
+
+
+def _groups(faces: Sequence[Any], members: Sequence[int]) -> tuple[frozenset[int], ...]:
+    """``members``, B-rep indices, in the groups their shared edges join, each in the order of its lowest index."""
+    edges, owners = measure.shape_map(), {index: index for index in members}
+
+    def root(index: int) -> int:
+        while owners[index] != index:
+            owners[index] = owners[owners[index]]
+            index = owners[index]
+        return index
+
+    first: dict[int, int] = {}
+    for index in members:
+        for edge in _open_edges(faces[index]):
+            key = edges.FindIndex(edge) or edges.Add(edge)
+            if key in first:
+                owners[root(index)] = root(first[key])
+            else:
+                first[key] = index
+    grouped: dict[int, set[int]] = {}
+    for index in members:
+        grouped.setdefault(root(index), set()).add(index)
+    return tuple(sorted((frozenset(each) for each in grouped.values()), key=min))
+
+
+def _rib_set(shape: Any, named: Mapping[str, Sequence[Mapping[str, Any]]], bore: Bore, first: Any) -> Ribs:
+    """A ribbed bore's rib set past its tips, ``bore``'s faces, each part of it checked; ``Unresolved`` says why it
+    doesn't hold."""
+    faces = measure.faces_of(shape)
+    seats = _named(shape, named[SEAT], "seats")
+    seat_radius = _seat_radius(faces, seats, first, bore)
+    if not _facing(named[SEAT], bore):
+        raise Unresolved("the ribbed bore's seats don't face their axis")
+    flanks = _named(shape, named[FLANK], "flanks")
+    leads = _named(shape, named[LEAD_IN], "lead-ins")
+    for index in flanks:
+        _flank(faces[index], bore, index)
+    for index in leads:
+        _lead_in(faces[index], bore)
+    for index in (*flanks, *leads):
+        _in_annulus(faces[index], bore, seat_radius, index)
+    _flanks_adjoined(faces, flanks, _adjoined(faces, bore.faces, leads))
+    members = sorted({*bore.faces, *flanks, *leads})
+    groups = _groups(faces, members)
+    span = _axial(_framed(measure.compound([faces[index] for index in members]), bore, IDENTITY, 0.0))
+    sections = tuple(_section(faces, group, frozenset(flanks), bore) for group in groups)
+    return Ribs(frozenset(bore.faces), groups, seat_radius, span, sections)
+
+
+def _section(faces: Sequence[Any], group: frozenset[int], flanks: frozenset[int], bore: Bore) -> RibSection:
+    """The trims and the cross-section of one rib, ``group``, of a ribbed bore whose faces so far are its tips."""
+    planes = []
+    for index in sorted(group & flanks):
+        found = _normal(_as_face(_framed(faces[index], bore, IDENTITY, 0.0)))
+        if found is None:
+            raise Unresolved(f"the ribbed bore's flank face {index} has no normal")
+        planes.append(found)
+    tip = _normal(_as_face(_framed(faces[min(group & frozenset(bore.faces))], bore, IDENTITY, 0.0)))
+    across = math.hypot(tip[0][0], tip[0][1]) if tip is not None else 0.0
+    if tip is None or across <= 0.0:
+        raise Unresolved("a tip of the ribbed bore has no point off its axis")
+    toward = (tip[0][0] / across, tip[0][1] / across, 0.0)
+    return RibSection(_trims([faces[index] for index in sorted(group)], bore), tuple(planes), toward)
+
+
+def ribbed_bore_of(shape: Any, feature: Mapping[str, Any]) -> Bore:
+    """The ribbed bore that ``feature``, a stored ``ribbed_bore`` of the hole's part, names on ``shape``, the part's
+    shape in its own frame (bead bhn-gaqnh; design note bhn-7m48k section 3): its tips, cylinders of one axis and one
+    radius, R_tip, that face it; its seats, cylinders on that axis of one radius, R_seat, over R_tip, that face it;
+    its flanks, planes whose normal isn't along the axis, and its lead-ins, cones about it that face it and hold no
+    apex, each sharing an edge with a tip or with a lead-in that does and lying wholly between R_tip and R_seat. Its
+    tips, flanks and lead-ins, the rib set, fall into exactly the ``ribs`` groups it states. ``Unresolved`` says why
+    it doesn't hold. The bore's radius is R_tip and its faces the rib set; seats are never mating faces."""
+    ribs = feature.get("ribs")
+    if not isinstance(ribs, int) or isinstance(ribs, bool) or ribs < 1:
+        raise Unresolved("the ribbed bore states no rib count")
+    named = _regions(feature["locator"]["patches"])
+    shape_faces = measure.faces_of(shape)
+    tips = _named(shape, named[TIP], "tips")
+    first = _cylinder(shape_faces[tips[0]])
+    for index in tips:
+        _on_axis(shape_faces[index], first)
+    axis = first.Position()
+    bore = Bore(
+        _triple(axis.Location()),
+        _triple(axis.Direction()),
+        _triple(axis.XDirection()),
+        float(first.Radius()),
+        tuple(tips),
+    )
+    if not _facing(named[TIP], bore):
+        raise Unresolved("the ribbed bore's tips don't face their axis, so they hold no hole")
+    rib_set = _rib_set(shape, named, bore, first)
+    if len(rib_set.groups) != ribs:
+        raise Unresolved(
+            f"the ribbed bore's tips, flanks and lead-ins fall into {len(rib_set.groups)} groups joined by shared "
+            f"edges, not the {ribs} ribs it states"
+        )
+    members = sorted(set().union(*rib_set.groups))
+    trims = _trims([shape_faces[index] for index in members], bore)
+    return Bore(bore.origin, bore.axis, bore.across, bore.radius, tuple(members), trims, rib_set)
+
+
+def _sized(bore: Bore, diameter: tuple[float, float] | None) -> None:
+    """``Unresolved`` unless a ribbed ``bore``'s tip diameter, twice R_tip, lies within ``diameter``, the smallest and
+    the largest hole its fit's limits give, within the tolerance."""
+    if diameter is None:
+        raise Unresolved("the request gives no hole diameter to hold the ribbed bore's tips to")
+    low, high = diameter
+    measured = 2 * bore.radius
+    if not low - FOOTPRINT_TOLERANCE_MM <= measured <= high + FOOTPRINT_TOLERANCE_MM:
+        raise Unresolved(
+            f"the ribbed bore's measured tip diameter, {measured:.6f} mm, lies outside the {low:g} to {high:g} mm "
+            "its fit's limits give"
+        )
 
 
 def _is_cylinder(face: Any) -> bool:
@@ -367,13 +653,25 @@ def shaft_of(shape: Any, feature: Mapping[str, Any]) -> None:
 
 
 def resolve(
-    hole: Any, hole_feature: Mapping[str, Any] | None, shaft: Any, shaft_feature: Mapping[str, Any] | None
+    hole: Any,
+    hole_feature: Mapping[str, Any] | None,
+    shaft: Any,
+    shaft_feature: Mapping[str, Any] | None,
+    hole_diameter: tuple[float, float] | None = None,
 ) -> Surfaces:
     """The surfaces of a press fit, from the shapes of the hole's and the shaft's parts in their own frames and the
-    features the fit names on each, None for a feature the part lacks. ``Unresolved`` says why there are none."""
+    features the fit names on each, None for a feature the part lacks. A ``ribbed_bore`` hole is read by its rib set
+    (:func:`ribbed_bore_of`), its tips held to ``hole_diameter``, the smallest and the largest hole the fit's limits
+    give; one on the shaft's end, ribs on both ends, is unresolved. ``Unresolved`` says why there are none."""
     if hole_feature is None or shaft_feature is None:
         raise Unresolved("the features file names no such feature of the part")
-    bore = bore_of(hole, hole_feature)
+    if shaft_feature.get("kind") == RIBBED:
+        raise Unresolved("the shaft's feature is a ribbed bore, so the fit has ribs on both ends")
+    if hole_feature.get("kind") == RIBBED:
+        bore = ribbed_bore_of(hole, hole_feature)
+        _sized(bore, hole_diameter)
+    else:
+        bore = bore_of(hole, hole_feature)
     found = features.faces_of_feature(shaft_feature, shaft)
     if isinstance(found, str):
         raise Unresolved(f"the shaft's feature doesn't resolve: {found}")
@@ -554,11 +852,10 @@ def _facing_of(face: Any) -> tuple[Facing, Point, Point] | None:
     return None if facing is None else (facing, point, normal)
 
 
-def _at_trim(bore: Bore, point: Point, normal: Point) -> bool:
-    """Whether a cap, the plane through ``point`` with ``normal``, holds one of the bore's trims within the
-    tolerance."""
+def _at_trim(trims: Sequence[Any], point: Point, normal: Point) -> bool:
+    """Whether a cap, the plane through ``point`` with ``normal``, holds one of ``trims`` within the tolerance."""
     level = _dot(point, normal)
-    for trim in bore.trims:
+    for trim in trims:
         low, high = _extent(trim, normal)
         if level - FOOTPRINT_TOLERANCE_MM <= low and high <= level + FOOTPRINT_TOLERANCE_MM:
             return True
@@ -587,7 +884,7 @@ def _explained(face: Any, bore: Bore, placement: Sequence[float], hole_side: boo
     if found is None or found[0] is Facing.TOWARD:
         return False
     facing, point, normal = found
-    return not hole_side or facing is not Facing.ALONG or _at_trim(bore, point, normal)
+    return not hole_side or facing is not Facing.ALONG or _at_trim(bore.trims, point, normal)
 
 
 def _touches(
@@ -617,6 +914,105 @@ def _touches(
         if shaft_side:
             met.add("shaft")
     return met == {"bore", "shaft"}
+
+
+Cap = tuple[Any, Point, Point]
+"""A cap of a component of a ribbed bore's fit: a face of the hole's occurrence, in the bore's frame, that is a plane
+across the axis, with a point of it and its outward normal."""
+
+
+def _rib_side(framed: Any, shaft_side: bool) -> bool | Cap:
+    """Whether ``framed``, a face of a component of a ribbed bore's fit in the bore's frame, other than the rib set's,
+    bounds it as an explained one: of the shaft's feature, a cylinder or a cone about the axis that faces away from it,
+    or a plane across it, so the side opposite the ribs is a surface of revolution. Of the hole's occurrence, a plane
+    across the axis is a cap, given back for a credited rib to explain (:func:`_caps`). A seat, a pocket wall or any
+    other face explains nothing."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Plane  # noqa: PLC0415
+
+    found = _facing_of(framed)
+    if found is None:
+        return False
+    facing, point, normal = found
+    if BRepAdaptor_Surface(framed, True).GetType() == GeomAbs_Plane:
+        if math.hypot(normal[0], normal[1]) >= ALONG_SINE:
+            return False
+        return True if shaft_side else (framed, point, normal)
+    return shaft_side and facing is Facing.AWAY
+
+
+def _caps(cap: Cap, section: RibSection, seat_radius: float) -> bool:
+    """Whether ``cap`` ends a component at the edge of one rib, ``section``: it lies in the plane of one of that rib's
+    own trims, on its side of the axis, on the inner side of each of its flanks' planes and no farther from the axis
+    than its seats, each within the tolerance. Another rib's trim in the same plane, such as one a ledge beside the
+    rib reaches, explains nothing."""
+    face, point, normal = cap
+    if not _at_trim(section.trims, point, normal) or _extent(face, section.toward)[0] <= 0.0:
+        return False
+    if any(
+        _extent(face, outward)[1] > _dot(on, outward) + FOOTPRINT_TOLERANCE_MM
+        for on, outward in section.flanks
+    ):
+        return False
+    return _outer_reach(face) <= seat_radius + FOOTPRINT_TOLERANCE_MM
+
+
+def _rib_faces(
+    component: measure.Component,
+    found: measure.Overlap,
+    occurrences: tuple[Any, Any],
+    surfaces: Surfaces,
+    placement: Sequence[float],
+) -> tuple[set[int], list[Cap]] | None:
+    """The ribs whose tips ``component`` has a face from and its caps, when it also has a face from the shaft's
+    feature, none from the shaft's other faces, and every other face beside the rib set's and its caps bounds it as an
+    explained one (:func:`_rib_side`); else None."""
+    hole, shaft = occurrences
+    ribs = surfaces.bore.ribs
+    assert ribs is not None  # only a ribbed bore is read so
+    faces, hole_faces = measure.faces_of(shaft), measure.faces_of(hole)
+    named = found.images([face for index, face in enumerate(faces) if index in surfaces.shaft_faces])
+    others = found.images([face for index, face in enumerate(faces) if index not in surfaces.shaft_faces])
+    rib_set = found.images([hole_faces[index] for index in surfaces.bore.faces])
+    tips = [found.images([hole_faces[index] for index in group & ribs.tips]) for group in ribs.groups]
+    met: set[int] = set()
+    caps: list[Cap] = []
+    shafted = False
+    for face in measure.faces_of(component.solid):
+        if others.Contains(face):
+            return None
+        if rib_set.Contains(face):
+            met |= {index for index, each in enumerate(tips) if each.Contains(face)}
+            continue
+        shaft_side = named.Contains(face)
+        side = _rib_side(_as_face(_framed(face, surfaces.bore, placement, 0.0)), shaft_side)
+        if side is False:
+            return None
+        if side is not True:
+            caps.append(side)
+        shafted = shafted or shaft_side
+    return (met, caps) if met and shafted else None
+
+
+def _rib_touches(
+    component: measure.Component,
+    found: measure.Overlap,
+    occurrences: tuple[Any, Any],
+    surfaces: Surfaces,
+    placement: Sequence[float],
+) -> tuple[int, ...] | None:
+    """The ribs whose tips ``component`` has a face from, when its faces are explained (:func:`_rib_faces`) and each of
+    its caps ends it at the edge of one of those ribs (:func:`_caps`); else None."""
+    read = _rib_faces(component, found, occurrences, surfaces, placement)
+    if read is None:
+        return None
+    ribs = surfaces.bore.ribs
+    assert ribs is not None  # only a ribbed bore is read so
+    met, caps = read
+    for cap in caps:
+        if not any(_caps(cap, ribs.sections[index], ribs.seat_radius) for index in sorted(met)):
+            return None
+    return tuple(sorted(met))
 
 
 def _angles(low: Point, high: Point) -> tuple[float, float] | None:
@@ -668,11 +1064,29 @@ def read(
 ) -> Reading:
     """How ``component`` of the overlap ``found`` reads against ``surfaces``: ``occurrences`` are the hole's and the
     shaft's occurrences as the Boolean was given them, and ``placement`` the world placement of the hole's."""
-    if not _touches(component, found, occurrences, surfaces, placement):
-        return Reading(located=False)
     bore = surfaces.bore
+    ribs: tuple[int, ...] = ()
+    if bore.ribs is None:
+        if not _touches(component, found, occurrences, surfaces, placement):
+            return Reading(located=False)
+    else:
+        met = _rib_touches(component, found, occurrences, surfaces, placement)
+        if met is None or not _within_span(component.solid, bore, placement):
+            return Reading(located=False)
+        ribs = met
     start, turn, low, high = _footprint(component.solid, bore, placement)
     framed = _framed(component.solid, bore, placement, 0.0)
     if _axis_distance(framed, low, high) < bore.radius - FOOTPRINT_TOLERANCE_MM:
         return Reading(located=False)
-    return Reading(located=True, depth_mm=_depth(component.solid, bore, placement, start, turn))
+    return Reading(located=True, depth_mm=_depth(component.solid, bore, placement, start, turn), ribs=ribs)
+
+
+def _within_span(solid: Any, bore: Bore, placement: Sequence[float]) -> bool:
+    """Whether ``solid``, a component of a ribbed bore's fit, lies along the axis within the rib set's exact extent,
+    within the tolerance."""
+    assert bore.ribs is not None  # only a ribbed bore has a span
+    low, high = _axial(_framed(solid, bore, placement, 0.0))
+    return (
+        bore.ribs.span[0] - FOOTPRINT_TOLERANCE_MM <= low
+        and high <= bore.ribs.span[1] + FOOTPRINT_TOLERANCE_MM
+    )

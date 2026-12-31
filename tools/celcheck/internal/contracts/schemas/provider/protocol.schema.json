@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.32.0",
+  "x-version": "2.33.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -3795,6 +3795,10 @@
         },
         "shaft_feature": {
           "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "hole_diameter_mm": {
+          "description": "The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them",
+          "$ref": "#/$defs/KernelDiameterRange"
         }
       },
       "required": [
@@ -3825,6 +3829,10 @@
         },
         "shaft_feature": {
           "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "hole_diameter_mm": {
+          "description": "The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them",
+          "$ref": "#/$defs/KernelDiameterRange"
         }
       },
       "required": [
@@ -3841,6 +3849,31 @@
         }
       ]
     },
+    "KernelDiameterRange": {
+      "description": "A range of diameters in mm, from `min` to `max`",
+      "type": "object",
+      "properties": {
+        "min": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "max": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "min": 51,
+          "max": 52
+        }
+      ]
+    },
     "KernelSurfaceFit": {
       "description": "Whether the kernel resolved a press fit of a pair to its bore and its shaft's faces: `resolved` false with the `reason` when it didn't, and then no component has a reading of it",
       "type": "object",
@@ -3853,6 +3886,10 @@
         },
         "reason": {
           "$ref": "#/$defs/KernelText"
+        },
+        "ribbed": {
+          "description": "For a resolved fit whose hole feature is a `ribbed_bore` (protocol 2.33.0): its rib count, which its rib set's groups were held to, and its measured tip and seat diameters, twice R_tip and R_seat, in mm",
+          "$ref": "#/$defs/KernelRibbedBore"
         }
       },
       "required": [
@@ -3866,9 +3903,50 @@
           "resolved": true
         },
         {
+          "id": "IF-011",
+          "resolved": true,
+          "ribbed": {
+            "ribs": 10,
+            "tip_diameter_mm": 51.5,
+            "seat_diameter_mm": 53
+          }
+        },
+        {
           "id": "IF-012",
           "resolved": false,
           "reason": "the bore's faces aren't coaxial cylinders of one radius"
+        }
+      ]
+    },
+    "KernelRibbedBore": {
+      "description": "A resolved `ribbed_bore`: its ribs, and its tip and seat diameters in mm",
+      "type": "object",
+      "properties": {
+        "ribs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "tip_diameter_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "seat_diameter_mm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "ribs",
+        "tip_diameter_mm",
+        "seat_diameter_mm"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "ribs": 10,
+          "tip_diameter_mm": 51.5,
+          "seat_diameter_mm": 53
         }
       ]
     },
@@ -3885,6 +3963,15 @@
         "depth_mm": {
           "type": "number",
           "minimum": 0
+        },
+        "ribs": {
+          "description": "For a located component of a `ribbed_bore` fit (protocol 2.33.0): the ribs whose tips it has a face from, each by its index from 0, in the order of the lowest B-rep index of each rib's faces",
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/KernelRibIndex"
+          },
+          "uniqueItems": true
         }
       },
       "required": [
@@ -3903,6 +3990,12 @@
           "located": false
         }
       ]
+    },
+    "KernelRibIndex": {
+      "description": "A rib of a `ribbed_bore`, by its index from 0",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1023
     },
     "KernelInspectPartsInput": {
       "type": "object",
@@ -3978,6 +4071,10 @@
         "rotation": {
           "description": "The print orientation, a part's `[hints.fdm]` orientation: each part is turned by it about the origin before its horizontal skins are listed, so a face is horizontal when its normal is along z in the turned part. Absent, the parts are as modelled. The wall sample is of the part as modelled. A rotation about an axis of no length is refused with `kernel.query_invalid`",
           "$ref": "../project/shared.schema.json#/$defs/ProjectRotation"
+        },
+        "features": {
+          "description": "A features.json (store/features FeaturesDocument) that holds each requested part's entry, with its sha256 (protocol 2.33.0). Each `ribbed_bore` of a part's entry whose rib set resolves on its STEP sets its rays apart, as `KernelWallRibs`. Absent, no ray is set apart",
+          "$ref": "#/$defs/KernelFileRef"
         }
       },
       "required": [
@@ -4512,6 +4609,10 @@
         },
         "shaft_feature": {
           "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+        },
+        "hole_diameter_mm": {
+          "description": "The smallest and the largest hole diameter the fit's limits give, in mm (protocol 2.33.0). A `ribbed_bore`'s measured tip diameter, twice R_tip, must lie within them, to 1e-6 mm, or the fit is unresolved; so is a `ribbed_bore` fit sent without them. A `bore` isn't held to them",
+          "$ref": "#/$defs/KernelDiameterRange"
         },
         "max_depth_mm": {
           "type": "number",
@@ -6228,6 +6329,9 @@
           "description": "With `skins`: the rays of the sample, besides each listed skin's own, that lie in no listed skin. The provider gives it with every `skins`; a consumer that finds `skins` without it sets no ray apart and judges every ray as a wall",
           "$ref": "#/$defs/KernelWallRaysOutside"
         },
+        "ribs": {
+          "$ref": "#/$defs/KernelWallRibs"
+        },
         "sampled_min_mm": {
           "type": "number",
           "minimum": 0
@@ -6391,6 +6495,77 @@
         {
           "across": 0,
           "up": 0
+        }
+      ]
+    },
+    "KernelWallRibs": {
+      "description": "A sampled part's rays set apart by its `ribbed_bore` features (protocol 2.33.0), given when the request names `features` and the part's entry holds one. A *rib ray* starts on a face of one rib of a resolved rib set, its tips, flanks and lead-ins, and leaves the material through a face of the same rib: a ray between two ribs, such as one across a web at their common root, is no rib ray. `features` names the `ribbed_bore`s whose rib sets resolved, and `unresolved` each that didn't, with why: no ray is set apart by one of those. `rays` counts the rib rays, `min_mm` is the shortest of them, and `unribbed_min_mm` the shortest of every other ray that hit, a skin's own too; each is absent when no such ray hit. A consumer holds `min_mm` to a rib limit and `unribbed_min_mm` to the wall limit, and judges every ray as a wall when `ribs` is absent",
+      "type": "object",
+      "properties": {
+        "features": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "type": "object",
+            "properties": {
+              "feature": {
+                "$ref": "../store/features.schema.json#/$defs/FeatureSlug"
+              },
+              "reason": {
+                "$ref": "#/$defs/KernelText"
+              }
+            },
+            "required": [
+              "feature",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rays": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "min_mm": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unribbed_min_mm": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "features",
+        "rays"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "features": [
+            "bearing_seat"
+          ],
+          "rays": 120,
+          "min_mm": 0.33,
+          "unribbed_min_mm": 1.8
+        },
+        {
+          "features": [],
+          "unresolved": [
+            {
+              "feature": "bearing_seat",
+              "reason": "the ribbed bore names no seat"
+            }
+          ],
+          "rays": 0,
+          "unribbed_min_mm": 0.33
         }
       ]
     },

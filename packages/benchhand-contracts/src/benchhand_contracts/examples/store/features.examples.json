@@ -525,6 +525,56 @@
               }
             ]
           }
+        },
+        {
+          "bearing_seat": {
+            "kind": "ribbed_bore",
+            "ribs": 1,
+            "patches": [
+              {
+                "support_type": "cylinder",
+                "point_mm": [
+                  25,
+                  0,
+                  4
+                ],
+                "normal": [
+                  -1,
+                  0,
+                  0
+                ],
+                "region": "tip"
+              },
+              {
+                "support_type": "cylinder",
+                "point_mm": [
+                  0,
+                  26,
+                  4
+                ],
+                "normal": [
+                  0,
+                  -1,
+                  0
+                ],
+                "region": "seat"
+              },
+              {
+                "support_type": "plane",
+                "point_mm": [
+                  25.5,
+                  1,
+                  4
+                ],
+                "normal": [
+                  0,
+                  -1,
+                  0
+                ],
+                "region": "flank"
+              }
+            ]
+          }
         }
       ],
       "invalid": [
@@ -580,6 +630,72 @@
           "pointer": "/bore",
           "instance": {
             "bore": [
+              "not-an-object"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "bearing_seat": {
+              "kind": "ribbed_bore",
+              "ribs": 1,
+              "patches": [
+                {
+                  "support_type": "cylinder",
+                  "point_mm": [
+                    25,
+                    0,
+                    4
+                  ],
+                  "normal": [
+                    -1,
+                    0,
+                    0
+                  ],
+                  "region": "tip"
+                },
+                {
+                  "support_type": "cylinder",
+                  "point_mm": [
+                    0,
+                    26,
+                    4
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ],
+                  "region": "seat"
+                },
+                {
+                  "support_type": "plane",
+                  "point_mm": [
+                    25.5,
+                    1,
+                    4
+                  ],
+                  "normal": [
+                    0,
+                    -1,
+                    0
+                  ],
+                  "region": "flank"
+                }
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/bearing_seat",
+          "instance": {
+            "bearing_seat": [
               "not-an-object"
             ]
           }

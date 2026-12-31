@@ -60,6 +60,9 @@ _LAYER_MIN = 0.25
 _WALL_WARN_NOZZLES = 2
 # A horizontal skin of fewer layers than this prints with holes or sags, where the machine's calibration gives none.
 _SKIN_LAYERS = 3
+# A declared crush rib is one extruded line, and a nozzle lays a line down to about 0.75 of its diameter: Cura's
+# Minimum Wall Line Width defaults to 0.3 mm for its 0.4 mm nozzle (bead bhn-gaqnh; docs/phases/rc-12-ribbed-bore.md).
+_RIB_NOZZLES = 0.75
 
 
 def _nozzle(i: Inputs) -> float | None:
@@ -85,6 +88,48 @@ def _wall_limits(i: Inputs) -> tuple[Limit | None, Limit | None]:
         fail = Limit(mm(nozzle), _MACHINE) if nozzle is not None else None
     warn = Limit(mm(_WALL_WARN_NOZZLES * nozzle), _MACHINE) if nozzle is not None else None
     return fail, warn
+
+
+def _rib_limit(i: Inputs) -> Limit | None:
+    """The limit a declared rib must reach to not fail: the machine's calibrated ``min_rib_mm``, else 0.75 of the
+    nozzle with basis ``generic``; None when neither is known."""
+    machine, nozzle = i.machine, _nozzle(i)
+    if machine is None:
+        return None
+    calibrated = machine.calibrated.min_rib_mm if machine.calibrated is not None else None
+    if calibrated is not None:
+        return Limit(mm(calibrated), _CALIBRATED)
+    return Limit(mm(_RIB_NOZZLES * nozzle), _GENERIC) if nozzle is not None else None
+
+
+def _rib_step(i: Inputs, ribs: measured.Ribs | None) -> tuple[Step | None, dict[str, object] | None]:
+    """The fail of the thinnest rib ray when it is under the rib limit, or unknown when no source gives that limit,
+    else None, with the ribs' report. A rib only adds a fail: one over its limit is no evidence about the walls."""
+    if ribs is None:
+        return None, None
+    limit = _rib_limit(i)
+    report: dict[str, object] = {
+        "features": list(ribs.features),
+        "rays": ribs.rays,
+        "sampled_min_mm": ribs.min_mm,
+        "limit_mm": limit.quantity.value if limit is not None else None,
+        "limit_basis": limit.basis.value if limit is not None else None,
+    }
+    if ribs.unresolved:
+        report["unresolved"] = list(ribs.unresolved)
+    if ribs.min_mm is None:
+        return None, report
+    if limit is None:
+        return unknown(
+            f"no machine nozzle or calibration gives {i.part.pn} a rib limit", LIMIT_MISSING
+        ), report
+    under = _below(ribs.min_mm, limit)
+    if isinstance(under, Unknown):
+        return unknown_of(under, "the rib can't be judged"), report
+    if not under:
+        return None, report
+    message = f"a sampled rib of {ribs.min_mm:g} mm is under the {limit.quantity.value:g} mm rib limit"
+    return Step(CheckResultStatus.fail, message, limit.basis), report
 
 
 def _below(figure_mm: float, limit: Limit | None) -> bool | Unknown:
@@ -199,7 +244,10 @@ def min_feature(i: Inputs) -> CheckResult:
     thinner than any of them. The wall is judged over every sampled ray, a horizontal skin's own too. A skin can only
     add a fail: the thinnest listed skin fails when it holds fewer whole layers than the calibrated
     ``min_skin_layers``, else 3 with basis ``generic``, counted in the hinted ``layer_height_mm`` or the machine's
-    ``layer_max_mm``; the result is the worst of the two. An indeterminate measurement is unknown with
+    ``layer_max_mm``; the result is the worst of the two. A part whose ``ribbed_bore`` rib sets set rays apart (bead
+    bhn-gaqnh) has its walls judged without them, and its rib rays held to the rib limit instead: the calibrated
+    ``min_rib_mm``, else 0.75 of the nozzle with basis ``generic``; a rib under it fails, and one over it adds
+    nothing. An undeclared thin wall keeps the wall limit. An indeterminate measurement is unknown with
     ``wall.indeterminate`` before any limit is judged, so it blocks until waived; its report still holds the
     sample."""
     pn = i.part.pn
@@ -218,8 +266,11 @@ def min_feature(i: Inputs) -> CheckResult:
     if wall.skins:
         report["skins"] = {"count": len(wall.skins), "thinnest_mm": wall.skins[0].thickness_mm}
     skin = _skin_step(i, wall.skins)
+    rib, ribbed = _rib_step(i, wall.ribs)
+    if ribbed is not None:
+        report["ribs"] = ribbed
     step, limit = _wall_step(i, wall)
-    steps = ([skin] if skin is not None else []) + [step]
+    steps = [each for each in (skin, rib) if each is not None] + [step]
     return finish(pn, MIN_FEATURE, steps, report, _judged(wall, limit))
 
 

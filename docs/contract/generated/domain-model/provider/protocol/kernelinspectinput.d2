@@ -43,6 +43,7 @@ direction: right
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "parts": "KernelPartNumber[0..5000]"
     "rotation": "ProjectRotation"
+    "features": "KernelFileRef"
   }
   "provider_protocol__KernelJointSweepInput": {
     class: owned
@@ -189,6 +190,7 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."rotation" -> "stub__project_shared__ProjectRotation": "rotation [0..1]" { class: association }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."features" -> "stub__provider_protocol__KernelFileRef": "features [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."occurrences" -> "stub__provider_protocol__KernelInterferenceOccurrence": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelJointSweepInput"."joints" -> "provider_protocol__KernelSweepJoint": "joints [1..5000]" { class: composition }
