@@ -8,7 +8,8 @@ The wheels are installed into a fresh venv and its `benchhand mcp --project <cop
 scripted stdio client of tests/_rc_mcp.py. `serve.start` gives a URL on 127.0.0.1 whose read API answers; a second
 `serve.start` gives the same URL and starts nothing; `serve.status` reports it; after `serve.stop` it reports none
 running and the URL no longer answers. Then `benchhand mcp --serve` serves the project at once, and ending the
-client's input ends the server and its serve. The release gate runs it as `pytest -m wheel`."""
+client's input ends the server and its serve. The release gate runs it as `pytest -m wheel`, and as rc.12's
+acceptance, `pytest -m rc12`."""
 
 from __future__ import annotations
 
@@ -23,7 +24,12 @@ from _rc_wheels import ROOT, UV, install_wheels
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
 WAIT_S = 60.0
 
-pytestmark = [pytest.mark.wheel, pytest.mark.enable_socket, pytest.mark.skipif(UV is None, reason="needs uv")]
+pytestmark = [
+    pytest.mark.wheel,
+    pytest.mark.rc12,
+    pytest.mark.enable_socket,
+    pytest.mark.skipif(UV is None, reason="needs uv"),
+]
 
 
 def _answers(url: str) -> int | None:

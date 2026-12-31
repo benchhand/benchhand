@@ -397,7 +397,7 @@ title = "Merge of named versions"
 
 [[bead]]
 id = "M6.6b"
-title = "OKH-LOSH export of the release manifest: `okh.toml` in the handover zip (§§10, M6.6)"
+title = "OKH-LOSH export of the release manifest: `okh.toml` in the handover zip (§§10, M6.6; #1499)"
 ledger = "bhn-bn3w.9.19"
 
 [[bead]]
@@ -465,10 +465,160 @@ ledger = "bhn-hdcaj.36"
 
 [[bead]]
 id = "bhn-bn3w.9.18"
-title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back"
+title = "M6.6a: print-bed layouts in the release, print/plates/<machine>-<n>.3mf and .step, each read back (#1500)"
 ledger = "bhn-bn3w.9.18"
 
 [[bead]]
 id = "bhn-ph5oq"
 title = "Fresh-install findings from the owner's rc.9 test: the kernel, the doctor's fixes and the ground guide"
 ledger = "bhn-ph5oq"
+
+[[bead]]
+id = "bhn-bn3w.9.1"
+title = "M6.1a: `serve` read API over the v8 record (#1491)"
+ledger = "bhn-bn3w.9.1"
+
+[[bead]]
+id = "bhn-bn3w.9.2"
+title = "M6.1b: per-version model and geometry diff for compare (#1514, #1533)"
+ledger = "bhn-bn3w.9.2"
+
+[[bead]]
+id = "bhn-bn3w.9.3"
+title = "M6.1c: event source for live updates (#1514, #1533)"
+ledger = "bhn-bn3w.9.3"
+
+[[bead]]
+id = "bhn-bn3w.9.4"
+title = "M6.1d: `serve` from MCP, serve.start, serve.status, serve.stop and `benchhand mcp --serve` (#1514, #1533)"
+ledger = "bhn-bn3w.9.4"
+
+[[bead]]
+id = "bhn-bn3w.9.5"
+title = "M6.2a: companion port, shell, packaging and checks (#1548)"
+ledger = "bhn-bn3w.9.5"
+
+[[bead]]
+id = "bhn-bn3w.9.6"
+title = "M6.2b: companion workbench, model, timeline, compare and tabs (#1580)"
+ledger = "bhn-bn3w.9.6"
+
+[[bead]]
+id = "bhn-bn3w.9.7"
+title = "M6.2c: phase pages and the flow view (#1602)"
+ledger = "bhn-bn3w.9.7"
+
+[[bead]]
+id = "bhn-bn3w.9.8"
+title = "M6.2d: phone layout and accessibility (#1617)"
+ledger = "bhn-bn3w.9.8"
+
+[[bead]]
+id = "bhn-bn3w.9.9"
+title = "M6.3a: viewer roles and single-part view (#1456)"
+ledger = "bhn-bn3w.9.9"
+
+[[bead]]
+id = "bhn-bn3w.9.10"
+title = "M6.3b: joint playback in the viewer (#1477)"
+ledger = "bhn-bn3w.9.10"
+
+[[bead]]
+id = "bhn-bn3w.9.11"
+title = "M6.4a: sheets, concave fillet radius, `2x R3` and off-axis arc centre (#1492)"
+ledger = "bhn-bn3w.9.11"
+
+[[bead]]
+id = "bhn-bn3w.9.12"
+title = "M6.4b: sheets, axis datum for turned parts (#1509)"
+ledger = "bhn-bn3w.9.12"
+
+[[bead]]
+id = "bhn-bn3w.9.13"
+title = "M6.4c: sheets, depth between parallel inclined planes (#1520)"
+ledger = "bhn-bn3w.9.13"
+
+[[bead]]
+id = "bhn-bn3w.9.14"
+title = "M6.4d: sheets, each characteristic in its best view (#1687)"
+ledger = "bhn-bn3w.9.14"
+
+[[bead]]
+id = "bhn-bn3w.9.15"
+title = "M6.5a: thin horizontal skin judged by layer count (#1330)"
+ledger = "bhn-bn3w.9.15"
+
+[[bead]]
+id = "bhn-bn3w.9.16"
+title = "M6.5b: orientation that keeps supports off protected faces (#1373)"
+ledger = "bhn-bn3w.9.16"
+
+[[bead]]
+id = "bhn-bn3w.9.17"
+title = "M6.5c: infill suggestion per part from its load cases (#1341)"
+ledger = "bhn-bn3w.9.17"
+
+[[bead]]
+id = "bhn-bn3w.9.20"
+title = "M6.7a: kernel `tool_reach` over the collision model (#1267)"
+ledger = "bhn-bn3w.9.20"
+
+[[bead]]
+id = "bhn-bn3w.9.21"
+title = "M6.7b: `assembly.tool_reach` replaces `access.reach_unknown` (#1462)"
+ledger = "bhn-bn3w.9.21"
+
+[[bead]]
+id = "bhn-bn3w.9.22"
+title = "M6.8a: PyVista trial in `solver-calculix` (#1232)"
+ledger = "bhn-bn3w.9.22"
+
+[[bead]]
+id = "bhn-bn3w.9.23"
+title = "M6.8b: FEA field images in the build, report and zip (#1415)"
+ledger = "bhn-bn3w.9.23"
+
+[[bead]]
+id = "bhn-bn3w.9.24"
+title = "M6.9a: motion cases, record, contract and `motion.hold` (#1261)"
+ledger = "bhn-bn3w.9.24"
+
+[[bead]]
+id = "bhn-bn3w.9.25"
+title = "M6.9b: `dynamics-mujoco` provider and the lamp case (#1310)"
+ledger = "bhn-bn3w.9.25"
+
+[[bead]]
+id = "bhn-bn3w.9.26"
+title = "M6.R: reconcile and gate, the M6 gate's release candidate rc.12 and its owner scenario"
+ledger = "bhn-bn3w.9.26"
+
+[[bead]]
+id = "bhn-bn3w.9.27"
+title = "M6.10a: exploration contract, capture, entities and save checks (#1229)"
+ledger = "bhn-bn3w.9.27"
+
+[[bead]]
+id = "bhn-bn3w.9.28"
+title = "M6.10b: `record.write_exploration` and the concept guide (#1260)"
+ledger = "bhn-bn3w.9.28"
+
+[[bead]]
+id = "bhn-bn3w.9.29"
+title = "M6.10c: `serve` route `explorations` (#1514, #1533)"
+ledger = "bhn-bn3w.9.29"
+
+[[bead]]
+id = "bhn-bn3w.9.30"
+title = "M6.10d: design page, round strip, open round and phone list (#1628)"
+ledger = "bhn-bn3w.9.30"
+
+[[bead]]
+id = "bhn-bn3w.9.31"
+title = "M6.1a0: serve read-API contracts in TypeSpec, contracts/serve/ (#1245)"
+ledger = "bhn-bn3w.9.31"
+
+[[bead]]
+id = "bhn-bn3w.9.32"
+title = "M6.2a0: the companion in typed TypeScript under ui/companion, on fixture data (#1231)"
+ledger = "bhn-bn3w.9.32"

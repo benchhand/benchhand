@@ -445,6 +445,12 @@ bead = "bhn-hdcaj.24"
 reason = "new v8 test module: the M4 gate's owner scenario, M4's release flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
+path = "tests/test_gate_m6.py"
+disposition = "keep"
+bead = "bhn-bn3w.9.26"
+reason = "new v8 test module: the M6 gate's owner scenario, serve, a build's sheet, tool reach, FEA picture and motion result, and a waived release with its bed layouts and okh.toml, from the release tooling's installed wheels on a copy of the private gate-test record, extended by hand in M6.R, that BENCHHAND_GATE_TEST names"
+
+[[module]]
 path = "tests/test_hold_cost.py"
 disposition = "keep"
 bead = "bhn-v5uvu"
@@ -735,6 +741,7 @@ reason = "selection contract; record/selection dropped"
 [[module]]
 path = "tests/test_serve_contracts.py"
 disposition = "keep"
+bead = "bhn-bn3w.9.31"
 reason = "new v8 test module: the serve read API's route bodies and events (M6.1a, bhn-bn3w.9.31), and the bodies that would give false credit, such as a requirement credited without requirements_met or a compare answer with no kept build"
 
 [[module]]
@@ -833,6 +840,7 @@ reason = "M2.14 ported it to <name>.cel.toml: each finding of a bad rule list na
 [[module]]
 path = "tests/test_acceptance_serve_mcp.py"
 disposition = "keep"
+bead = "bhn-bn3w.9.4"
 reason = "new v8 test module: M6.1d's acceptance from installed wheels, serve.start giving a loopback URL that answers, a second start giving the same URL, serve.status and serve.stop, and benchhand mcp --serve ending its serve with the server"
 
 [[module]]
@@ -842,6 +850,13 @@ bead = "bhn-hdcaj.24"
 reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only PDF and a blank viewer"
 
 [[module]]
+path = "tests/test_rc_m6.py"
+disposition = "keep"
+bead = "bhn-bn3w.9.26"
+reason = "new v8 test module: what the M6 gate refuses before it credits a step, on synthetic replies: read API bodies of another save or build, a sheet or field picture the receipt lists and the job directory lacks, a held joint without a finite drift of its unit, and a release refused at release.prepare that applies a waiver"
+
+[[module]]
 path = "tests/test_rc_mcp.py"
 disposition = "keep"
+bead = "bhn-bn3w.9.4"
 reason = "new v8 test module: the wheel tests' stdio client fails within its reply wait on a server that never answers, and kills it"

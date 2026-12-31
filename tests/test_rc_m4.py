@@ -34,6 +34,7 @@ from _rc_m4 import (
     host_freecad,
     unused,
     waivers_for,
+    whole_prepare,
 )
 from _rc_pdf import PdfError, page_texts
 from _rc_release import chrome, open_viewer, recipient
@@ -110,6 +111,90 @@ def test_a_wall_waiver_needs_a_sampled_minimum_at_or_above_its_limit(
 
     assert approved == []
     assert len(refused) == 1 and why in refused[0], refused
+
+
+def test_a_wall_drawn_at_its_limit_is_waived_through_its_round_off_and_one_a_micron_under_isnt(
+    tmp_path: Path,
+) -> None:
+    """M6.R: the push tube's 0.8 mm nose reads 0.7999999999999999 mm, which the build judges not thin. A minimum a
+    float's round-off under the limit counts as at it; one a micron under it is still refused."""
+    view = {"waivable": [pair("fdm.min_feature", "GHA-0001", ("wall.sampled",))]}
+
+    at_limit = waivers_for(view, [SAMPLED], Evidence(tmp_path, [wall("GHA-0001", 0.7999999999999999)]))
+    under = waivers_for(view, [SAMPLED], Evidence(tmp_path, [wall("GHA-0001", 0.799999)]))
+
+    assert (len(at_limit[0]), at_limit[1]) == (1, [])
+    assert under[0] == [] and "under the 0.8 mm limit" in under[1][0], under
+
+
+class Parts:
+    """A server that answers `result.retrieve` with the parts of a cut gate view, in order, and records each call."""
+
+    def __init__(self, parts: list[dict[str, Any]]) -> None:
+        self.parts = parts
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        self.calls.append((tool, arguments))
+        return self.parts.pop(0)
+
+
+def _view(**lists: list[Any]) -> dict[str, Any]:
+    keys = ("checks", "waivable", "failed", "payload", "missing", "mates_with")
+    return {"version": "0.1.1", **{key: lists.get(key, []) for key in keys}}
+
+
+def _part(view: dict[str, Any], handle: str | None, digest: str = "d1", **body: Any) -> dict[str, Any]:
+    part: dict[str, Any] = {
+        "status": "ok",
+        "payload": {"tool": "release.prepare", "whole_status": "ok", "part": 2, **body},
+    }
+    if view:
+        part["payload"]["payload"] = {"view_sha256": digest, "view": view}
+    if handle:
+        part["truncated"] = {"handle": handle}
+    return part
+
+
+def test_a_cut_gate_view_is_joined_from_every_part_so_a_failed_pair_in_a_later_part_is_read() -> None:
+    """M6.R found the seam on gate-test: release.prepare's view came cut (#1629), with `failed` empty in the first
+    part, and the M4 flow read the first part as the whole view, so the failure it raised named no failed pair."""
+    failed = pair("fdm.min_feature", "GHA-0002", status="fail")
+    cut = {
+        "status": "ok",
+        "payload": {"view_sha256": "d1", "view": _view(waivable=[pair("cad.document", "project")])},
+        "truncated": {"handle": "h1"},
+    }
+    served = Parts(
+        [
+            _part(_view(waivable=[pair("readback", "GHA-0001")]), "h2"),
+            _part(_view(failed=[failed]), None),
+        ]
+    )
+
+    whole = whole_prepare(served, cut)
+
+    view = whole["payload"]["view"]
+    assert view["failed"] == [failed]
+    assert [p["check"] for p in view["waivable"]] == ["cad.document", "readback"]
+    assert served.calls == [("result.retrieve", {"handle": "h1"}), ("result.retrieve", {"handle": "h2"})]
+    assert "truncated" not in whole and cut["payload"]["view"]["failed"] == []
+
+
+@pytest.mark.parametrize(
+    ("part", "why"),
+    [
+        (_part(_view(), None, lossy=True), "lossy"),
+        (_part(_view(), None, digest="d2"), "d2"),
+        (_part(_view(), None, whole_status="refused"), "refused"),
+    ],
+    ids=["lossy", "another digest", "another whole status"],
+)
+def test_a_part_that_is_lossy_or_of_another_view_is_never_joined(part: dict[str, Any], why: str) -> None:
+    cut = {"status": "ok", "payload": {"view_sha256": "d1", "view": _view()}, "truncated": {"handle": "h1"}}
+
+    with pytest.raises(AssertionError, match=why):
+        whole_prepare(Parts([part]), cut)
 
 
 def test_a_waiver_is_refused_for_a_pair_of_another_status_or_codes(tmp_path: Path) -> None:
