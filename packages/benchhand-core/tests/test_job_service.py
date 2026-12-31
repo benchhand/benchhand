@@ -401,9 +401,7 @@ def test_progress_after_the_command_exited_is_dropped_even_if_nobody_reaped_it(
 def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     target = project / "out"
     target.mkdir()
-    handle = service.start(
-        unkeyed(JobSpec("model/build", python("pass"), result_path=target), "model.build")
-    )
+    handle = service.start(unkeyed(JobSpec("model/build", python("pass"), result_path=target), "model.build"))
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):
         service.result(handle.job_id)

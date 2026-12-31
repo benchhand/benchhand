@@ -59,7 +59,9 @@ def _example_names() -> list[tuple[str, str]]:
     pairs: set[tuple[str, str]] = set()
     for path in sorted(EXAMPLES.rglob("*.examples.json")):
         cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
-        pairs.update((str(path.relative_to(EXAMPLES)), name) for case in cases for name in _names(case["valid"]))
+        pairs.update(
+            (str(path.relative_to(EXAMPLES)), name) for case in cases for name in _names(case["valid"])
+        )
     return sorted(pairs)
 
 
@@ -96,4 +98,3 @@ def test_an_own_tool_job_kind_reads_as_a_tool_the_registry_holds() -> None:
     """The tool of a kind is the kind with ``/`` read as ``.``, and ``jobs.start`` refuses the kind with a next action
     that calls it."""
     assert [kind for kind in _own_tool_kinds() if kind.replace("/", ".") not in SHIPPED | INTERNAL] == []
-
