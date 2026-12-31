@@ -38,6 +38,6 @@ Every compiled list ends with an unconditional choice, so the interpreter can't 
 
 When the flow loads, the interpreter refuses a requirement for a gate that `flow.yaml` doesn't declare, or for a step that the gate doesn't have.
 
-`tests/test_policy_contract.py` runs this merge on the prototype's lists, with a test for each kind and each reserved value.
+No shipped test runs this merge: the contribution contract it served is removed, and `tests/test_policy_contract.py` now holds only the policy file's rigor and commitment-gate cases. The merge is archived design, not shipped behaviour.
 
 **Decided:** the owner confirmed this composition on 2026-11-27, at the Phase 0 and 1 gate ([ADR-0020](../adr/0020-cel-rule-pipeline.md), "Open items"). Each list compiles to its own CheckedExpr and ends with an unconditional choice, so an evaluation order alone doesn't stop an earlier list's default from masking every later list. The merge order, the three no-match values and the rigor union above avoid that. Phase 2 builds the merge.

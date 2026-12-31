@@ -962,7 +962,7 @@ tasks:
         vars: {tool: go}
       - PYTHONPATH=tools/gen uv run python -m contracts_gen check
       - PYTHONPATH=tools/gen uv run python -m contracts_gen breaking
-      - PYTHONPATH=tools/gen uv run python -m contracts_gen bump
+      - PYTHONPATH=tools/gen:tools/release uv run python -m contracts_gen bump
       - uv run pytest -q -p no:cacheprovider packages/benchhand-contracts/tests/test_schema_self_contained.py
 
   # The contract errors that need no regeneration: unformatted TypeSpec, a TypeSpec warning, a schema that fails
@@ -1073,7 +1073,7 @@ tasks:
               exit 1
           fi
           echo "contracts: no drift"
-          PYTHONPATH=tools/gen uv run python -m contracts_gen bump
+          PYTHONPATH=tools/gen:tools/release uv run python -m contracts_gen bump
         silent: true
 
   # The pre-push hook's drift check: a fresh generation in a scratch directory against the tree. It writes nothing

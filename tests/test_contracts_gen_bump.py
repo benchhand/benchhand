@@ -226,13 +226,53 @@ def test_deleting_a_contract_that_a_stable_tag_released_fails_and_names_it(tmp_p
     assert "x-version 1.0.0 is in a release tag, and a stable release tag is reachable" in problem
 
 
-def test_a_stable_tag_after_release_candidates_brings_the_refusal_back(repo: Path) -> None:
-    """Lead decision D23: once any non-prerelease v* tag is reachable, the old refusal applies unchanged."""
-    _git(repo, "tag", "v0.3.0")
+def test_a_stable_tag_after_release_candidates_brings_the_refusal_back(tmp_path: Path) -> None:
+    """Lead decision D23: once any stable tag is reachable, a contract that any release tag held can't go, also
+    when the stable tag's own tree never held it (only the candidate did)."""
+    _git(tmp_path, "init", "-q", "-b", "main")
+    gadget = tmp_path / SCHEMAS_OUT / "record" / "gadget.schema.json"
+    gadget.parent.mkdir(parents=True)
+    gadget.write_text(json.dumps({"$id": "https://example.invalid/g.json", "x-version": "0.1.0"}))
+    _add_history(tmp_path, "record/gadget.schema.json", "0.1.0")
+    _commit(tmp_path, "stable, without the widget")
+    _git(tmp_path, "tag", "v0.3.0")
+    _write(tmp_path, OBJECT, "1.0.0", _history("1.0.0"))
+    _commit(tmp_path, "the widget")
+    _git(tmp_path, "tag", "rc/v0.4.0-rc.1")
+    _git(tmp_path, "switch", "-q", "-c", "feature")
+    _drop_widget(tmp_path, keep="record/other.schema.json")
+    _archive_widget(tmp_path, tag="rc/v0.4.0-rc.1")
+    [problem] = _check(tmp_path)
+    assert "a released contract can't be removed or renamed" in problem
+
+
+def test_a_tag_that_is_not_a_release_tag_is_no_evidence_either_way(repo: Path) -> None:
+    """``rc/v0.3.0`` is neither a candidate nor a stable tag (release_gate.tags): it is not the last holder of the
+    widget, though it sorts after ``rc/v0.3.0-rc.10`` by name, and it is no stable tag."""
+    _git(repo, "switch", "-q", "main")
+    _commit_empty_then_tag(repo, "rc/v0.3.0-rc.10")
+    _git(repo, "tag", "rc/v0.3.0")
+    _git(repo, "tag", "v0.3.0-rc.11")
+    _git(repo, "switch", "-q", "feature")
+    _git(repo, "merge", "-q", "--ff-only", "main")
     _drop_widget(repo)
-    _archive_widget(repo)
+    _archive_widget(repo, tag="rc/v0.3.0")
+    [problem] = _check(repo)
+    assert "release tag rc/v0.3.0-rc.10 held it" in problem
+    assert "the last tag that held it, `rc/v0.3.0-rc.10`" in problem
+    _archive_widget(repo, tag="rc/v0.3.0-rc.10")
+    assert _check(repo) == []
+    _git(repo, "tag", "v0.3.0")
     [problem] = _check(repo)
     assert "a released contract can't be removed or renamed" in problem
+
+
+def test_names_that_are_no_release_tag_leave_the_gate_without_release_tags(tmp_path: Path) -> None:
+    repo = _release(tmp_path, OBJECT, "1.0.0", tag="rc/v0.3.0")
+    _git(repo, "tag", "v0.3.0-rc.1")
+    _drop_widget(repo)
+    with pytest.raises(BumpGateError, match="no release tag"):
+        _check(repo)
 
 
 def test_renaming_a_stably_released_contract_fails_as_a_removal(tmp_path: Path) -> None:
@@ -243,12 +283,50 @@ def test_renaming_a_stably_released_contract_fails_as_a_removal(tmp_path: Path) 
 
 
 def _archive_widget(
-    repo: Path, entry: str = "Removed by bead `bhn-dvcjf.7`. The last tag that held it is `rc/v0.3.0-rc.2`."
+    repo: Path,
+    entry: str = "",
+    tag: str = "rc/v0.3.0-rc.2",
+    wrap: str = "{}",
 ) -> Path:
+    """The widget's archived page. ``wrap`` surrounds the ``## Removed`` section, where ``{}`` stands for it."""
+    entry = entry or f"Removed by bead `bhn-dvcjf.7`. The last tag that held it is `{tag}`."
     archive = repo / REMOVED_DIR / "record" / "widget.md"
     archive.parent.mkdir(parents=True, exist_ok=True)
-    archive.write_text(f"# `record/widget` version history\n\n## Removed\n\n{entry}\n\n## 1.0.0\n\nNotes.\n")
+    section = wrap.format(f"## Removed\n\n{entry}\n")
+    archive.write_text(f"# `record/widget` version history\n\n{section}\n## 1.0.0\n\nNotes.\n")
     return archive
+
+
+HIDDEN_FROM_A_READER = {
+    "backtick-fence": "```markdown\n{}```",
+    "tilde-fence": "~~~\n{}~~~",
+    "html-comment": "<!--\n{}-->",
+}
+
+
+@pytest.mark.parametrize("wrap", HIDDEN_FROM_A_READER.values(), ids=HIDDEN_FROM_A_READER.keys())
+def test_a_removal_entry_a_reader_does_not_see_gives_no_credit(repo: Path, wrap: str) -> None:
+    _drop_widget(repo)
+    _archive_widget(repo, wrap=wrap)
+    [problem] = _check(repo)
+    assert "needs a `## Removed` entry" in problem
+    _archive_widget(repo)
+    assert _check(repo) == []
+
+
+def test_a_version_heading_a_reader_does_not_see_does_not_keep_the_history(repo: Path) -> None:
+    _git(repo, "switch", "-q", "main")
+    page = repo / DOCS_OUT / "versions" / "record" / "widget.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("# `record/widget` version history\n\n## 1.0.0\n\nNotes.\n")
+    _commit(repo, "the generated page")
+    _git(repo, "switch", "-q", "feature")
+    _git(repo, "merge", "-q", "--ff-only", "main")
+    _drop_widget(repo)
+    archive = _archive_widget(repo)
+    archive.write_text(archive.read_text().replace("## 1.0.0\n", "```\n## 1.0.0\n```\n"))
+    [problem] = _check(repo)
+    assert problem.endswith("(it lacks the heading of 1.0.0)")
 
 
 def test_while_only_release_candidates_are_reachable_a_released_contract_may_be_removed(repo: Path) -> None:
@@ -448,8 +526,8 @@ def test_a_required_list_with_another_member_still_needs_a_minor_bump(tmp_path: 
     assert "needs at least a minor bump" in problem
 
 
-def test_any_v_tag_counts_as_a_release(tmp_path: Path) -> None:
-    repo = _release(tmp_path, OBJECT, "1.0.0", tag="vfinal")
+def test_a_stable_tag_counts_as_a_release(tmp_path: Path) -> None:
+    repo = _release(tmp_path, OBJECT, "1.0.0", tag="v0.3.0")
     [problem] = _problems(repo, DESCRIBED, "1.0.0")
     assert "which a release tag contains" in problem
 

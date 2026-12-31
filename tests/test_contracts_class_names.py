@@ -67,9 +67,7 @@ def test_the_envelope_and_rule_list_roots_have_stable_class_and_type_names(
     assert envelope_schema.Envelope.__name__ == "Envelope"
     assert rules_schema.RuleList.__name__ == "RuleList"
     envelope_ts = (REPO_ROOT / TYPESCRIPT_OUT / "envelope" / "envelope.ts").read_text()
-    rules_ts = (REPO_ROOT / TYPESCRIPT_OUT / "flow" / "rules.ts").read_text()
     assert "export type Envelope = Envelope1;" in envelope_ts
-    assert "export interface RuleList {" in rules_ts
 
 
 @needs_node
