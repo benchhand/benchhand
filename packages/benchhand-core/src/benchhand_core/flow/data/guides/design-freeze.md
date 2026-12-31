@@ -6,44 +6,41 @@ SPDX-License-Identifier: MPL-2.0
 
 # Design freeze
 
-Goal: Freeze one reconciled version of the design, after the user has seen the design, its analyses and its record and has approved it.
+Goal: Save and build the reconciled design as one version, show it to the user with its checks and open findings, and record the user's agreement that the version is the one to release.
 
-The lead does this stage itself. The design freeze always asks the user. A policy that lets other gates go ahead without asking never applies to it.
+The lead does this stage itself, and it always asks the user. Nothing in benchhand freezes a version: the freeze is the user's agreement, recorded as an accepted decision that names the version. The release approval at the next stage is the one step that blocks.
 
 ## Steps
 
-1. Read the record with `record.read`. Confirm that the human gate of every earlier stage passed, that every critique finding has a disposition, and that the built version is the one that the fixes produced.
-2. Validate the project. Every blocking finding and every required unknown stays unresolved until applicable evidence resolves it. A ledger status word is no evidence.
-3. Confirm that each custom-made part has complete manufacturing outputs. Tell the user of each part with an output that is missing or stale.
-4. Save the version with `version.save` and build it with `model.build`, so that its save and build checks run on it: the bill of materials, the fits and stack-ups, the full sweep, the drawings and the finite-element cases. Never freeze on a changed-only check or a smoke sweep. Never claim a result of an earlier version for this one.
-5. Call `flow.guide` to see what the move to the release still needs. Present the reconciled design, the analyses, the record, the findings with their dispositions, the open unknowns and the version. Give every file as an absolute path on its own line.
-6. Ask the user whether the design is ready for release. Only after the user agrees, call `flow.advance` to move to the release. Nothing is frozen: the release approval is the one step that waits for the user.
+1. Read the record with `record.list` and `record.read`. Confirm that every critique finding has a disposition.
+2. Save the design with `version.save`, with a short `message` and a new `op_id`. It names a version such as `0.1.0`, under the tag `v0.1.0`. The save checks only record. When the reply is `save.no_change`, the newest version already holds the design.
+3. Build that version with `model.build`. Follow the job with `jobs.status` until it ends, then read `attach.outcome` in its `jobs.result`. `attached` and `kept` give the version a build. `failed`, or a result with no `attach`, gives it none, and the release needs a build. Never claim a result of an earlier version for this one.
+4. Read the checks of the save and the build. A check that the build didn't run reads `unknown`, never `pass`. Without a machine for a made part's process, the machine-dependent checks read `unknown`, and the save reports `machine.missing` or `machine.not_found`. A check that doesn't apply reads `not_applicable`, which is no unknown.
+5. Call `flow.guide`. The move to the release warns until the newest build's `outputs_present` passes.
+6. Show the user the version, its build, the checks that aren't `pass` or `not_applicable`, the findings with their dispositions, and the open unknowns. Give every file as an absolute path on its own line.
+7. Write the freeze as a decision with `record.write_decision`: its title names the version. Ask the user whether the version is the design to release.
+8. Only after the user agrees, record their answer with `record.approve_decision`: their name, the channel, their words as the quote, `accepted`, and the `decision_sha256` that the write or `record.read` returned. Then call `flow.advance` to move to the release.
 
-Only the user's explicit approval opens the way past this gate. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
+Only the user's explicit approval opens the way past this stage. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, leave the decision proposed and the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
 
-After the freeze, a change reopens only the affected parts and their dependents, and keeps the evidence of the rest. Build a new version and show it to the user again before another release.
+A change after the freeze needs a new version: save and build it, and ask the user again. An edit to an accepted decision makes it read as proposed again.
 
-```yaml https://benchhand.dev/contracts/record/decision.schema.json
-id: DR-040
-kind: gate
-title: Design freeze of v3, on the manifest the user saw
-date: "2026-11-27"
-status: approved
-gate: design_freeze
-stage: design_freeze
-version: v3
-approval:
-  channel: chat
-  by: the user
-  quote: Freeze v3.
-  manifest_sha256: 0c4f2a9e7d3b1c5a8f6e2d4b9a7c3e1f5d8b2a6c4e9f1d3b7a5c8e2f4d6b9a1c
+```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
+op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0WX
+title: Freeze version 0.1.0 for release
+body: The user agreed that version 0.1.0, as built, is the design to release.
 ```
 
-Report the version, and whether the user agreed.
+Report the version, its build's `attach.outcome`, the checks that aren't `pass`, the decision, and whether the user agreed.
 
 ## Tools
 
+- `record.list`
 - `record.read`
 - `version.save`
+- `jobs.status`
+- `jobs.result`
+- `record.write_decision`
+- `record.approve_decision`
 - `flow.advance`
 - `flow.loop_back`

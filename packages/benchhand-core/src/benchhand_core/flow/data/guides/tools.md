@@ -176,6 +176,26 @@ Use it at the release, after the user approved the release gate; the release ite
 
 Use it at the release stage, after the user has approved the release gate; the release iteration of `checks.run` runs it. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.
 
+## release.prepare
+
+Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
+
+## release.approve
+
+Use it only to record the user's own approval of the release gate view that they read. Pass their name as `by`, the `channel`, their words as the `quote`, and one waiver for each waivable pair with the user's reason. Pass the `view_sha256` of that view. Never approve a release for the user.
+
+## release.compose
+
+Use it after `release.approve` to write the release zip and its release tag: pass the `version`. Call it again after `release.sign_failed` or a crash: it finishes the stored approval.
+
+## release.withdraw
+
+Use it only when the user asks to drop an approval that `release.compose` hasn't issued: pass the `version` and the `pending_commit` that `release.approve` returned.
+
+## version.verify
+
+Use it after `release.compose`, and whenever the user asks whether a version or its release still holds: pass the `version`. It only reads. Report each check whose verdict isn't `pass`.
+
 ## work.init
 
 Use it to open the scratch workspace of one unit of work, and name every part number the unit may change. The unit writes only there, and the shared record stays untouched. If the workspace exists, resume it only for a retry that the brief names. Otherwise open it again clean.
