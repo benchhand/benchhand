@@ -27,8 +27,8 @@ dev = [
   "pytest-xdist==3.8.0",
   "pytest-split==0.11.0",
   "import-linter==2.18",               # `task import-lint`: the import contracts in [tool.importlinter]
-  # hypothesis-jsonschema 0.23.2 calls hypothesis.internal.conjecture.utils.many, which 6.172.0 removed.
-  "hypothesis==6.171.0",
+  # hypothesis-jsonschema 0.23.3 needs hypothesis 6.172.0 or later (0.23.2 called conjecture.utils.many, which 6.172.0 removed).
+  "hypothesis==6.179.0",
   "hypothesis-jsonschema==0.23.3",
   "tzdata==2025.2",
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
