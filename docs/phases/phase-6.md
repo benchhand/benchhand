@@ -127,7 +127,20 @@ Review r1 of #1716 found that the first runs' checker could credit steps 1 and 2
 - `joint_sweep` `j-001/low` and `j-001/high`: `sweep.collision` at 0 deg, from the same overlap (bhn-gaqnh);
 - `fdm.min_feature` `GHA-0002`: a sampled wall of 0.32351 mm under the 0.4 mm limit, the crush ribs (bhn-3hgx2, which waits on bhn-gaqnh's rib rule).
 
-The unwaived `drawing.sheet` is listed too: no proposed waiver names it. Every other waivable pair matched a proposed waiver its evidence bears out, and every proposed waiver matched a pair: 28 on Linux arm64 and 27 on Linux x86-64, where the push tube's `fdm.print_readback` passes. They are the 5 `requirements_met` pairs; `fdm.enclosure`, `fdm.material_supported`, `fdm.nozzle_layer` and `fdm.temperatures` on each of the three made parts; `fdm.print_readback` on the parts the host's waiver names; `fdm.min_feature` `wall.sampled` on GHA-0001 and the push tube; `assembly_order` on `s-bearing` and `s-ring`; `drawing.limit_source`; `fea.stiffness` and `fea.strength` on the load case; and `features_present`. None was applied. The owner hasn't approved them, and the decision is pending until a run reaches `release.approve`. IF-012 passes (`no_interference` `collar+bearing`), as #1694 found. Steps 4 to 7 of the M4 flow, the owner's `benchhand verify` and the recipient didn't run on `gate-test`.
+The unwaived `drawing.sheet` is listed too: no proposed waiver names it. Every other waivable pair matched a proposed waiver its evidence bears out, and every proposed waiver matched a pair. That is 28 on Linux arm64 and 27 on Linux x86-64, where the push tube's `fdm.print_readback` passes.
+
+The proposed waivers cover these pairs:
+
+- the 5 `requirements_met` pairs;
+- `fdm.enclosure`, `fdm.material_supported`, `fdm.nozzle_layer` and `fdm.temperatures` on each of the three made parts;
+- `fdm.print_readback` on the parts the host's waiver names;
+- `fdm.min_feature` `wall.sampled` on GHA-0001 and the push tube;
+- `assembly_order` on `s-bearing` and `s-ring`;
+- `drawing.limit_source`;
+- `fea.stiffness` and `fea.strength` on the load case;
+- `features_present`.
+
+None was applied. The owner hasn't approved them, and the decision is pending until a run reaches `release.approve`. IF-012 passes (`no_interference` `collar+bearing`), as #1694 found. Steps 4 to 7 of the M4 flow, the owner's `benchhand verify` and the recipient didn't run on `gate-test`.
 
 **Owner decision on O-M6R-1 (2026-12-31).** The owner accepted `lamp-fdm-motion`'s result from the same wheels as step 2's motion evidence, and dropped motion from `gate-m6`'s checks on the owner's record. Option (b), a motion case on `gate-test`, isn't taken. After the change `gate-m6` ran again on the private copy on fleet (Linux arm64): step 1 passes, and step 2's only failure is the sheet, `drawing.sheet` `GHA-0002` `unknown` with `drawing.unsupported` (the tool reach, the FEA picture and the motion evidence pass). Step 3 fails at `release.prepare` on the same four pairs as above. The gate as a whole still fails.
 
