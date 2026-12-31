@@ -188,6 +188,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The screenshots of the companion page on a copy of tests/fixtures/lamp-fdm in the M6 phase summary
+# (docs/phases/phase-6/), taken by Playwright from `benchhand serve` of installed wheels. They cannot carry a comment.
+[[annotations]]
+path = "docs/phases/phase-6/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # Third-party files keep their own copyright and licence (NOTICE). Later tables win.
 [[annotations]]
 path = [

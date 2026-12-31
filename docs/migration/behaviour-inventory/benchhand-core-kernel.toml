@@ -29,7 +29,7 @@ reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: ve
 [[module]]
 path = "packages/benchhand-core/tests/preview/test_serve_compare.py"
 disposition = "port"
-bead = "M6.1"
+bead = "bhn-bn3w.9.2"
 reason = "new v8 test module, which reads flags.yaml, an asset M5.7g changes: serve's compare route over two kept builds, LMP-0004 changed by the exact partition and every other part unchanged by hash, unknown with diff.budget_exceeded under no budget and with diff.no_geometry for a build with no STEP, and a cache whose deletion changes nothing else (M6.1b, bhn-bn3w.9.2)"
 
 [[module]]

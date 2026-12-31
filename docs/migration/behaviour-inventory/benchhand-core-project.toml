@@ -35,9 +35,11 @@ reason = "decision writes racing an editor at the one-path write's fault points,
 [[module]]
 path = "packages/benchhand-core/tests/project/test_exploration_write.py"
 disposition = "keep"
+bead = "bhn-bn3w.9.28"
 reason = "record.write_exploration through the chain (bhn-bn3w.9.28, M6.10b): create, add_round with fates, update_round, sketch imports and their names, the save's exploration checks before the write, round history rechecked at the install, strict UTF-8, folders moved or linked during a write (C-17, ADR-0026)"
 
 [[module]]
 path = "packages/benchhand-core/tests/project/test_exploration_write_kills.py"
 disposition = "keep"
+bead = "bhn-bn3w.9.28"
 reason = "record.write_exploration killed at its pause points in a real process (bhn-bn3w.9.28, M6.10b): a create's number kept for its retry, a round plan finished by resume or abort, an abort that keeps a file the plan never published, and a moved round never recreated (C-17)"

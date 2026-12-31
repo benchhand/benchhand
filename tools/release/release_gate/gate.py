@@ -51,6 +51,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
     "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
     "acceptance-rc10": ("uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"),
+    "acceptance-rc12": ("uv", "run", "--locked", "pytest", "-m", "rc12", "-p", "no:cacheprovider"),
     # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
     # with a skip in it, as `task eval-smoke` does.
@@ -61,8 +62,8 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
 # A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
 # until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
 # request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
-# stable tag, runs it.
-CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10, "inventory-check": 10}
+# stable tag, runs it. rc.12's installs every wheel, as the `wheel` tests do, so only a tag that covers rc.12 runs it.
+CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10, "inventory-check": 10, "acceptance-rc12": 12}
 
 # A retired acceptance runs nothing: what it checked went with the old layout, and the row says so, with the reason
 # pinned here, so it is never reported as a pass and an edit to release-gate.toml alone can't retire a live command.
@@ -90,6 +91,7 @@ TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
     "gate-m2": ("uv", "run", "--locked", "pytest", "-m", "m2_gate", "-p", "no:cacheprovider"),
     "gate-m3": ("uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovider"),
     "gate-m4": ("uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"),
+    "gate-m6": ("uv", "run", "--locked", "pytest", "-m", "m6_gate", "-p", "no:cacheprovider"),
 }
 
 REQUIRED_PASSES: dict[str, tuple[str, ...]] = {}
