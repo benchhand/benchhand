@@ -22,6 +22,7 @@ import dataclasses
 import json
 import math
 import os
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,7 @@ from benchhand_kernel.drawing import compose as compose_module  # noqa: E402
 from benchhand_kernel.drawing.annotations import annotations_from_record, named_features  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
 from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
-from benchhand_kernel.drawing.findings import DrawingRefused  # noqa: E402
+from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, DrawingRefused, Finding  # noqa: E402
 from benchhand_kernel.drawing.fits import Fit  # noqa: E402
 from benchhand_kernel.drawing.general import MODEL_NOTE, with_general_sizes  # noqa: E402
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment  # noqa: E402
@@ -53,10 +54,15 @@ from benchhand_kernel.drawing.resolve import resolve_centres, resolve_features, 
 from benchhand_kernel.drawing.resolved import AxisFeature, PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from benchhand_kernel.drawing.titleblock import Title  # noqa: E402
+from benchhand_provider import framing  # noqa: E402
+from benchhand_provider.conformance import messages  # noqa: E402
 from OCP.BOPAlgo import BOPAlgo_Builder  # noqa: E402
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex  # noqa: E402
 from OCP.gp import gp_Pnt  # noqa: E402
 from OCP.TopExp import TopExp  # noqa: E402
+from provider_driver import provider  # noqa: E402
+from test_drawing import TITLE as TITLE_BLOCK  # noqa: E402
+from test_drawing import _ref, refusal  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
 DEFAULTS = ProjectProductDrawing.model_validate(
@@ -1553,10 +1559,12 @@ def test_datum_c_on_an_added_diameter_no_view_draws_is_unsupported_not_unplaced(
 UNSTOOD_C = [
     (
         "drawing.unsupported",
-        "datum C: role axis: cap has no diameter for its indicator to stand on: no view draws its own rim, and no "
-        "section draws its own wall on both sides of its axis for a diameter across the outline",
+        "datum C: role axis: cap has no diameter for its indicator to stand on: no placement on its views passes "
+        "the overlap lint",
     )
 ]
+"""Where a section draws the cap's wall but no place takes its diameter: the placer's reason stands in the datum's
+refusal, which never says no section draws the wall (PR #1667 review r1)."""
 
 
 def test_datum_c_whose_arrows_stand_outside_the_cap_s_extension_lines_is_unsupported_not_unplaced(
@@ -1579,8 +1587,12 @@ def test_auto_refuses_datum_c_as_unsupported_only_when_no_scale_tried_can_draw_i
     annotation was unplaced at one of them, or a scale laid the sheet out but no sheet held it, the sheet stays too
     small."""
     annotations = capped.model
-    cap = "dimension cap_diameter: no placement on its views passes the overlap lint"
-    other = "dimension knuckle_width: no placement on its views passes the overlap lint"
+    cap = [
+        Finding(LAYOUT_UNPLACED, "dimension cap_diameter: no placement on its views passes the overlap lint")
+    ]
+    other = [
+        Finding(LAYOUT_UNPLACED, "dimension knuckle_width: no placement on its views passes the overlap lint")
+    ]
     with pytest.raises(DrawingRefused) as refusal:
         compose_module._refuse_unstood(
             annotations, {"1:5": None, "1:10": None}, [("1:5", cap), ("1:10", cap)]
@@ -2043,4 +2055,165 @@ def test_the_head_s_insert_hole_coaxiality_is_refused_with_its_datum_where_datum
             "drawing.unsupported",
             "tolerance insert_hole_coaxiality: datum C isn't drawn, so neither is its frame",
         ),
+    ]
+
+
+def _unplaced(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> list[tuple[str, str]]:
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, pn, table)
+    return [(f.code, f.message) for f in refusal.value.findings]
+
+
+def test_a_refusal_of_a_diameter_no_view_draws_names_the_frame_beneath_it(shapes: dict[str, Any]) -> None:
+    """Without the side view, no view draws the seat's own rim, so its stated diameter has no leader to end on. The
+    seat's perpendicularity frame hangs beneath that diameter, so the refusal names it beside the dimension."""
+    table = D_HEAD | {
+        "views": [v for v in D_HEAD["views"] if v["id"] != "side"],
+        "features": D_HEAD["features"] | {"seat": {"size": "general"}},
+        "dimensions": [
+            *D_HEAD["dimensions"],
+            {"id": "seat_diameter", "operation": "diameter", "features": ["seat"]},
+        ],
+        "geometric_tolerances": [_tolerance("LMP-0004", "seat_perpendicularity")],
+    }
+    assert _unplaced(shapes, "LMP-0004", table) == [
+        (
+            "drawing.layout_unplaced",
+            "dimension seat_diameter: no view draws seat's own rim, so no leader can end on it",
+        ),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with dimension seat_diameter, which has no place",
+        ),
+    ]
+
+
+def test_a_refusal_of_a_diameter_no_place_takes_names_the_frame_beneath_it(shapes: dict[str, Any]) -> None:
+    """At 1:1 the plan holds no place for the seat's diameter with its frame and datum letter, so the refusal names
+    the dimension and the frame that goes with it."""
+    table = SEAT_PLATE | {"sheet": {"sizes": ["A2"], "scale": "1:1"}}
+    assert _unplaced(shapes, "LMP-0001", table) == [
+        (
+            "drawing.layout_unplaced",
+            "dimension seat_diameter: no placement on its views passes the overlap lint",
+        ),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with dimension seat_diameter, which has no place",
+        ),
+    ]
+
+
+def test_a_refusal_of_a_plane_datum_no_place_takes_names_the_frame_that_refers_to_it(
+    shapes: dict[str, Any],
+) -> None:
+    """At 1:10 the diameter and its frame are placed, but datum A's indicator, which only the section holds, has no
+    place: a frame is drawn with its datums' indicators, so the refusal names the seat's frame beside datum A."""
+    table = SEAT_PLATE | {"sheet": {"sizes": ["A2"], "scale": "1:10"}}
+    assert _unplaced(shapes, "LMP-0001", table) == [
+        ("drawing.layout_unplaced", "datum A: no placement on its views passes the overlap lint"),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with datum A, which has no place",
+        ),
+    ]
+
+
+def _without_side(table: dict[str, Any], diameter: str, frames: list[dict[str, Any]]) -> dict[str, Any]:
+    """``table`` with no side view, so no view draws the seat's own rim, and the seat's diameter ``diameter`` with
+    each of ``frames`` hanging beneath it."""
+    return table | {
+        "views": [v for v in table["views"] if v["id"] != "side"],
+        "features": table["features"] | {"seat": {"size": "general"}},
+        "dimensions": [*table["dimensions"], {"id": diameter, "operation": "diameter", "features": ["seat"]}],
+        "geometric_tolerances": frames,
+    }
+
+
+def _distinct_frames(count: int) -> list[dict[str, Any]]:
+    return [_tolerance("LMP-0004", "seat_perpendicularity") | {"id": f"seat_p{n}"} for n in range(count)]
+
+
+def test_a_refusal_with_more_frames_than_a_reply_holds_keeps_its_cause_and_counts_the_omitted(
+    tmp_path: Path,
+) -> None:
+    """The no-side-view case, with 400 frames of the seat's perpendicularity under a 64-character diameter id: each
+    frame is a finding of its own, and the findings together pass the 65,536 bytes the least ``maxMessageBytes``
+    allows, though the request holds them once and fits. The reply still has the primary finding with the
+    dimension's id and the reason, as many frames as the budget holds, and a last finding that counts the rest
+    (PR #1667 review r1, P0)."""
+    diameter = "d" * 64
+    # no fit reaches the provider here, so the insert hole is no interface size
+    head = D_HEAD | {"features": D_HEAD["features"] | {"insert_hole": {"size": "general"}}}
+    table = _without_side(head, diameter, _distinct_frames(400))
+    (tmp_path / "project").mkdir()
+    (tmp_path / "tmp").mkdir()
+    step, features = (
+        Path(shutil.copy(FIXTURE / name, tmp_path / "project" / name))
+        for name in ("LMP-0004.step", "features.json")
+    )
+    request = {
+        "operation": "draw_sheet",
+        "pn": "LMP-0004",
+        "step": _ref(step),
+        "features": _ref(features),
+        "drawing": table,
+        "defaults": DEFAULTS.model_dump(mode="json", by_alias=True, exclude_none=True),
+        "title_block": TITLE_BLOCK,
+    }
+    least = 65536
+    sent = framing.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "kernel/inspect",
+            "params": messages.hook_params("kernel/inspect", str(tmp_path), str(tmp_path / "out"), request),
+        }
+    )
+    assert len(sent) < least
+    with provider(tmp_path, tmp_path / "tmp", limit=least) as host:
+        assert host.initialized.result["limits"]["maxMessageBytes"] == least
+        answer = host.inspect(tmp_path / "out", request)
+    assert len(answer.body) <= least
+    found = refusal(answer.result)
+    assert found[0] == (
+        "drawing.layout_unplaced",
+        f"dimension {diameter}: no view draws seat's own rim, so no leader can end on it",
+    )
+    frames, (code, last) = found[1:-1], found[-1]
+    assert 0 < len(frames) < 400
+    assert all(
+        m.startswith("tolerance seat_p")
+        and m.endswith(f"drawn with dimension {diameter}, which has no place")
+        for _, m in frames
+    )
+    assert (code, last) == (
+        "drawing.layout_unplaced",
+        f"{400 - len(frames)} further findings are omitted: a reply holds {least - 4096} bytes",
+    )
+    assert answer.result["coverage"]["reason"].startswith(
+        f"the sheet is refused: drawing.layout_unplaced: dimension {diameter}:"
+    )
+
+
+def test_an_auto_refusal_keeps_the_scale_as_its_primary_finding_and_each_frame_whole(
+    shapes: dict[str, Any],
+) -> None:
+    """The no-side-view case at ``auto`` with 100 frames of distinct ids: no scale places the seat's diameter, so the
+    sheet is too small at the first. That finding names the scale and the dimension, and the 100 frames follow it,
+    one finding each and none cut (PR #1667 review r1, P2)."""
+    table = _without_side(D_HEAD, "seat_diameter", _distinct_frames(100)) | {
+        "sheet": {"sizes": ["A2"], "scale": "auto"}
+    }
+    found = _unplaced(shapes, "LMP-0004", table)
+    assert found[0][0] == "drawing.sheet_too_small"
+    assert found[0][1].endswith(
+        "; at 2:1, dimension seat_diameter: no view draws seat's own rim, so no leader can end on it"
+    )
+    assert found[1:] == [
+        (
+            "drawing.layout_unplaced",
+            f"tolerance seat_p{n}: its frame is drawn with dimension seat_diameter, which has no place",
+        )
+        for n in range(100)
     ]

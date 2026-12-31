@@ -305,6 +305,10 @@ class Annotations:
     profiles: tuple[ProfileFrame, ...] = ()
     """The frames of each profile tolerance, one on each surface it controls (ruling D6), which ``compose`` adds
     (``profile``). The contract's annotation model lists each among its frames."""
+    cited: tuple[ToleranceFrame, ...] = ()
+    """The sheet's frames, on the annotations only the section views hold, which have none of their own
+    (``section_layout``): a refusal to place a datum there names the frames that refer to it. Not part of the
+    contract's annotation model."""
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""
