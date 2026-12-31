@@ -5,8 +5,8 @@
 """The call-path rule (spec 011, FR-022, FR-060; research R20): the chain is the only path to a tool.
 
 The import half of the rule, that no edge module reaches a tool body except through ``benchhand_core.middleware``,
-is an import-linter contract in ``pyproject.toml``; ``tests/test_import_contracts.py`` runs it against a forced bad
-import. The contract follows the explicit edges of its graph, so three small static checks over the production
+is an import-linter contract in ``pyproject.toml``; ``tests/test_import_contracts.py`` runs it on the
+workspace. The contract follows the explicit edges of its graph, so three small static checks over the production
 sources cover what it can't see (spec 011 R20), each with a forced fault:
 
 1. A package initializer, or a literal dynamic import (``importlib.import_module("x")`` or ``__import__("x")``) on

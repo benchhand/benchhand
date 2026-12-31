@@ -155,19 +155,17 @@ def test_a_file_that_can_run_the_package_download_is_flagged(path: str, text: st
     assert scan(tmp_path, [path]).get(path)
 
 
-def test_the_checkout_has_files_to_scan() -> None:
-    tracked = set(tracked_files())
+def test_no_tracked_file_can_run_tsp_install_or_tsp_init() -> None:
+    tracked = tracked_files()
     assert {
         "Taskfile.yml",
         "mise.toml",
         "contracts/package.json",
         "contracts/scripts/declarations.mjs",
-    } <= tracked
+    } <= set(tracked)
     assert any(name.startswith(".specify/") for name in tracked)
 
-
-def test_no_tracked_file_can_run_tsp_install_or_tsp_init() -> None:
-    offenders = scan(REPO_ROOT, tracked_files())
+    offenders = scan(REPO_ROOT, tracked)
     assert not offenders, (
         "These tracked files can run `tsp install` or `tsp init`, the compiler's package download through tar, "
         "or run a bare `tsp` (the CLI rejects it; banned as policy so a missing subcommand is never a "

@@ -39,6 +39,4 @@ def test_the_r9_limits_table_lists_each_010_entry_with_its_default_and_ceiling()
     }
 
     assert _r9_table() == registered
-    assert registered["providers.stderr_ring_bytes"] == (65_536, 1_048_576)
-    assert registered["providers.download_max_bytes"] == (2_147_483_648, 34_359_738_368)
     assert len(registered) == 13

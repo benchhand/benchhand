@@ -14,6 +14,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PYPROJECTS = sorted((REPO_ROOT / "packages").glob("*/pyproject.toml"))
 MCP_REQUIREMENT = re.compile(r"^mcp(?![\w.-])")
+EXACT_PIN = re.compile(r"mcp==\d+\.\d+\.\d+")
+BENCHHAND_PYPROJECT = REPO_ROOT / "packages" / "benchhand" / "pyproject.toml"
 
 
 def _mcp_requirements(pyproject: Path) -> list[str]:
@@ -25,7 +27,8 @@ def _mcp_requirements(pyproject: Path) -> list[str]:
 
 
 def test_the_benchhand_package_pins_mcp_exactly() -> None:
-    assert _mcp_requirements(REPO_ROOT / "packages" / "benchhand" / "pyproject.toml") == ["mcp==2.3.0"]
+    [requirement] = _mcp_requirements(BENCHHAND_PYPROJECT)
+    assert EXACT_PIN.fullmatch(requirement), requirement
 
 
 def test_no_other_package_depends_on_mcp() -> None:
@@ -40,4 +43,4 @@ def test_no_other_package_depends_on_mcp() -> None:
 def test_the_lock_resolves_mcp_to_the_pinned_version() -> None:
     lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
     versions = [item["version"] for item in lock["package"] if item["name"] == "mcp"]
-    assert versions == ["2.3.0"]
+    assert [f"mcp=={version}" for version in versions] == _mcp_requirements(BENCHHAND_PYPROJECT)

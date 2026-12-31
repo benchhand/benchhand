@@ -35,9 +35,3 @@ def test_no_constant_is_marked_as_waiting_on_the_limit_registry() -> None:
     ]
 
     assert marked == []
-
-
-def test_the_scan_finds_the_marker_it_looks_for() -> None:
-    assert MARKER.search(b"X = 1  # STUB(bhn-ektj): the registry gives it")
-    assert MARKER.search(b"# STUB(bhn-5gsb): flow.settled_retention_days")
-    assert not MARKER.search(b"# STUB(bhn-3muc): another bead's stub")

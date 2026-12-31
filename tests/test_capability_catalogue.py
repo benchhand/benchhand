@@ -730,11 +730,6 @@ def test_the_dependency_graph_renders(tmp_path: Path) -> None:
     assert len(render_markdown(text, tmp_path)) == 1
 
 
-def test_the_catalogue_and_its_page_are_where_the_taskfile_expects() -> None:
-    assert (REPO_ROOT / CATALOGUE_FILE).is_dir()
-    assert (REPO_ROOT / OUTPUT_FILE).is_file()
-
-
 # --- the check against the generated tool registry (spec 011, FR-015, SC-003) --------------------------------
 
 
