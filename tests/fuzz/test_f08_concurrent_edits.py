@@ -42,12 +42,13 @@ from hypothesis import strategies as st
 from release_eval import concurrent_edits
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import (
-    CAP_SECONDS,
     BudgetCounter,
     CellBudget,
     Deadline,
     ExampleSource,
     UncoveredCellError,
+    active_profile,
+    cap_seconds,
     target_budget,
 )
 from release_eval.concurrent_edits import (
@@ -580,7 +581,7 @@ def build_f08_run(
     seed: int,
 ) -> FuzzRun:
     """One random-interleaving cell per seeded write tool, under the target's one cap."""
-    deadline = Deadline.after(CAP_SECONDS["F8"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F8"))
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F8", "interleaving")
 
     def make(case: str) -> FuzzCell:

@@ -42,7 +42,7 @@ from benchhand_core.middleware.findings import VALIDATION_ARGUMENT_INVALID
 from benchhand_core.tools.record_read import PATH_OUTSIDE
 from hypothesis import HealthCheck, given, settings
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, TargetCap, target_budget
+from release_eval.budget import BudgetCounter, TargetCap, active_profile, cap_seconds, target_budget
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun, Halt
 from release_eval.oracles import CaseKind, Outcome, applicable_oracles, declared_limit, tree_snapshot
 from release_eval.paths import (
@@ -296,7 +296,7 @@ def build_f05_run(
 ) -> F05:
     """Every F5 cell, each made on first use on its own project copies, under the target's one 30-minute cap, which
     the replay starts afresh. The cells share the target's stop switch: a sentinel change stops the target."""
-    deadline = TargetCap(CAP_SECONDS["F5"])
+    deadline = TargetCap(cap_seconds(active_profile(), "F5"))
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F5", "path")
     by_cell = {parameter.cell: parameter for parameter in PARAMETERS}
     layouts: dict[str, PathLayout] = {}

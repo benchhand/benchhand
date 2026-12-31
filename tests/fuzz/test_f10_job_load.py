@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from hypothesis import strategies as st
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.budget import BudgetCounter, Deadline, active_profile, cap_seconds, target_budget
 from release_eval.fuzz import CaseSite, FuzzCell, FuzzRun, Judged, first_failure
 from release_eval.job_fuzz import (
     HostPlace,
@@ -299,7 +299,7 @@ def build_f10_run(
     seed: int,
 ) -> FuzzRun:
     """F10's race cell, on its own project copies, under the target's cap."""
-    deadline = Deadline.after(CAP_SECONDS["F10"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F10"))
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F10", "race")
 
     def make(case: str) -> FuzzCell:

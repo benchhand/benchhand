@@ -27,6 +27,7 @@ from release_eval.fuzz import (
     FuzzCell,
     FuzzRun,
     Judged,
+    counted_budget,
     first_failure,
     named_round_dir,
     not_dispatched,
@@ -162,6 +163,42 @@ def test_a_cell_that_exhausts_its_input_space_is_complete_with_its_distinct_inpu
         }
     }
     assert counter.clean()
+
+
+def test_a_heavy_cell_whose_input_space_runs_out_before_its_count_is_unspent_with_what_it_owes() -> None:
+    counter = BudgetCounter(fixed=True)
+    cell = cell_of(counter, CELL, 10, lambda _value, index: judged(index))
+
+    cell.generate(st.sampled_from(["a", "b"]))
+
+    assert (cell.budget.counted, cell.budget.spent, cell.budget.finished) == (2, False, False)
+    assert (counter.report()[CELL]["unspent"], counter.report()[CELL]["exhausted"]) == (8, None)
+    assert (counter.complete(), counter.clean()) == (False, False)
+
+
+def test_a_heavy_cell_s_budget_is_what_its_strategy_supplies_up_to_its_share() -> None:
+    counter = BudgetCounter(fixed=True)
+    three = counted_budget(counter, "F1/a/valid/in_process", 10, st.sampled_from(["a", "b", "c"]))
+    two = counted_budget(counter, "F1/b/valid/in_process", 10, st.sampled_from(["a", "b"]))
+    wide = counted_budget(counter, "F1/c/valid/in_process", 10, st.integers())
+
+    assert (three.budget, three.supplied, two.budget, two.supplied, wide.budget) == (3, 3, 2, 2, 10)
+    assert counter.report()["F1/b/valid/in_process"]["supplied"] == 2
+
+
+def test_a_heavy_cell_whose_strategy_supplies_nothing_fails() -> None:
+    with pytest.raises(AssertionError, match="supplies no input"):
+        counted_budget(BudgetCounter(fixed=True), CELL, 10, st.nothing())
+
+
+def test_a_heavy_cell_that_draws_fewer_than_its_strategy_supplied_is_unspent() -> None:
+    counter = BudgetCounter(fixed=True)
+    budget = counted_budget(counter, CELL, 10, st.sampled_from(["a", "b", "c"]))
+    cell = FuzzCell("F1", CELL, budget, lambda _value, index: judged(index), applicable, seed=0)
+
+    cell.generate(st.sampled_from(["a", "b"]))
+
+    assert (budget.budget, cell.budget.spent, counter.report()[CELL]["unspent"]) == (3, False, 1)
 
 
 def test_a_cell_that_runs_out_of_room_before_its_count_is_unspent() -> None:

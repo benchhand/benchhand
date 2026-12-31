@@ -23,6 +23,12 @@ from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane,
 
 WORKER = Path(__file__).with_name("project_load_worker.py")
 _REPLY = b'{"load": '
+LOAD_OUTPUT_BOUND_BYTES = 8 << 20
+"""The most one load's reply may hold before the runner stops it. A reply carries the whole document and every
+finding, and the huge-list mutation (``mutate.HUGE_LIST``) makes 2000 copies of a place: measured over every place of
+every fixture, the largest reply is 1.4 MB, past the runner's 1 MiB default, which cut such a reply and left its
+oracles unobserved (an ``incomplete`` example no count could reach). 8 MiB is six times that, and still stops a
+loader that prints without end."""
 
 
 def loader_reference(load: Callable[..., Any]) -> str:
