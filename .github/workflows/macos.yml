@@ -29,15 +29,13 @@ name: macos
 # its unit tests use a stand-in hdiutil and behave the same on Linux. The M4.1 report suite is not here: Typst runs with
 # its embedded fonts only and system fonts off (report/__init__.py), so its bytes don't depend on the host's fonts.
 #
-# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
-# on the nightly run (the slot of ci.yml's heavy tier) and on a dispatch, never on a pull request, a merge-queue entry
-# or a candidate tag: hosted macOS capacity is scarce, and waiting for it held up landing (owner, 2026-12-23:
-# macOS moves to nightly and release only; it was path-filtered on pull requests and always run in the queue before,
-# beads bhn-yeg9o and bhn-dc90p). The release workflows run no tests (owner, 2026-12-28), so a tag no longer starts it. A
-# push to `main` doesn't run it either. A regression on the macOS paths shows up in the next nightly run.
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. Nothing
+# gates on it: no pull request, merge group, push to `main` or release candidate waits for it (owner, 2026-12-31: macOS
+# is out of the release candidate's gate). It runs nightly when `main` has a commit since its last green scheduled run
+# (`since-macos`), and on a dispatch. Its red run is the report: a red or missing nightly gets a bead.
 on:
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "53 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -49,8 +47,21 @@ permissions:
   contents: read
 
 jobs:
+  # Nightly only: whether `main` moved since the last successful scheduled run of this workflow, whatever that run's age.
+  since-macos:
+    if: ${{ github.event_name == 'schedule' }}
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+    permissions:
+      contents: read
+      actions: read
+    with:
+      max-age-hours: 0
+
+  # A dispatch skips `since-macos`, so every job runs on it, as on a nightly whose change check read nothing.
   macos:
     name: macos (macOS-specific suites)
+    needs: since-macos
+    if: ${{ !cancelled() && needs.since-macos.outputs.changed != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -104,6 +115,8 @@ jobs:
   # provider environment from its lock, so it takes longer than the job above allows, and runs as a job of its own.
   rc9:
     name: macos (rc.9 acceptance from installed wheels)
+    needs: since-macos
+    if: ${{ !cancelled() && needs.since-macos.outputs.changed != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 120
     steps:
@@ -126,3 +139,21 @@ jobs:
       - name: M5.6 journey from installed wheels
         if: ${{ !cancelled() && steps.journey_ready.outcome == 'success' }}
         run: uv run pytest --timeout=0 -m wheel tests/test_acceptance_journey.py -p no:cacheprovider -rA
+
+  # ci.yml's `celcheck-wheel` job, on macOS: the compile tool's platform wheel builds, installs with benchhand and
+  # compiles a provider's and a project's rule lists.
+  celcheck-wheel:
+    name: celcheck-wheel (macos-latest)
+    needs: since-macos
+    if: ${{ !cancelled() && needs.since-macos.outputs.changed != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+        with:
+          mise-tools: go
+      - name: The wheel builds, installs with benchhand and compiles a provider's and a project's lists
+        run: task celcheck-wheel

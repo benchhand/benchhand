@@ -84,7 +84,7 @@ Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`
    gh workflow run ci.yml --ref rc/v0.3.0-rc.2
    ```
 
-   A dispatch run is a heavy-tier run. It runs the tests the merge queue leaves out, among them the two lamp-fdm wheel tests on the real kernels. `release.yml` publishes no candidate without a successful dispatch run of `ci.yml` at the tagged commit.
+   A dispatch run is a heavy-tier run. It runs the tests the merge queue leaves out, among them the two lamp-fdm wheel tests on the real kernels. `release.yml` publishes no candidate without a successful dispatch run of `ci.yml` at the tagged commit. That run includes no macOS job, and nothing on macOS gates a candidate: macOS coverage is the nightly run of `macos.yml` ([tooling.md](../tooling.md#macos)), and a red or missing nightly gets a bead.
 5. The tag's `release.yml` run starts before that heavy run has finished, so its `validate` job fails. Once the heavy run is green, the lead re-runs the failed jobs of the `release.yml` run.
 
 A candidate is cut only by merging the release PR. A tag pushed by hand has no release-please release, so the workflow below fails its `release` job with `no release-please draft for <tag>; cut candidates by merging the release PR`, and it creates no release. The owner granted agents tagging and releasing on 2026-12-06, so the lead may merge the release PR. The owner's sign-off still gates the next candidate.

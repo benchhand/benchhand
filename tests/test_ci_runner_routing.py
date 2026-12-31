@@ -25,6 +25,10 @@ from test_release_workflows import Expression
 ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
+MACOS = yaml.safe_load((ROOT / ".github" / "workflows" / "macos.yml").read_text(encoding="utf-8"))
+ORACLES = yaml.safe_load((ROOT / ".github" / "workflows" / "print-oracles.yml").read_text(encoding="utf-8"))
+# The jobs of macos.yml that start a macOS runner.
+MACOS_JOBS = {"macos", "rc9", "celcheck-wheel"}
 
 # The jobs the gate checks, each with its plan key.
 GATED = (
@@ -660,47 +664,128 @@ def test_every_wheel_test_and_the_test_modules_it_imports_are_inputs_a_pull_requ
         ("tools/celcheck/main.go",),
     ],
 )
-def test_every_pull_request_plans_the_celcheck_wheel_on_linux_whatever_it_changes(
+def test_every_pull_request_plans_the_celcheck_wheel_whatever_it_changes(
     tmp_path: Path, changed: tuple[str, ...]
 ) -> None:
-    outputs = run_plan(tmp_path, "pull_request", changed=changed)
-
-    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
-    assert json.loads(outputs["celcheck-os"]) == ["ubuntu-latest"]
+    assert json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])["celcheck-wheel"] is True
 
 
-@pytest.mark.parametrize(
-    ("event", "runners"),
-    [
-        ("merge_group", ["ubuntu-latest"]),
-        ("schedule", ["ubuntu-latest", "macos-latest"]),
-        ("workflow_dispatch", ["ubuntu-latest", "macos-latest"]),
-        ("push", ["ubuntu-latest", "macos-latest"]),
-    ],
-)
-def test_every_other_event_plans_the_celcheck_wheel_on_linux_and_adds_macos_outside_the_queue(
-    tmp_path: Path, event: str, runners: list[str]
-) -> None:
-    outputs = run_plan(tmp_path, event, heavy="true", changed=("docs/a.md",))
+@pytest.mark.parametrize("name", ["ci", "macos"])
+def test_the_celcheck_wheel_job_runs_its_task_and_publishes_nothing(name: str) -> None:
+    job, runner = {
+        "ci": (JOBS["celcheck-wheel"], "ubuntu-latest"),
+        "macos": (MACOS["jobs"]["celcheck-wheel"], "macos-latest"),
+    }[name]
 
-    assert json.loads(outputs["plan"])["celcheck-wheel"] is True
-    assert json.loads(outputs["celcheck-os"]) == runners
-
-
-def test_the_celcheck_wheel_job_runs_its_task_on_the_plans_runners_and_publishes_nothing() -> None:
-    job = JOBS["celcheck-wheel"]
-
-    assert JOBS["changes"]["outputs"]["celcheck-os"] == "${{ steps.plan.outputs.celcheck-os }}"
-    assert job["strategy"]["matrix"]["os"] == "${{ fromJSON(needs.changes.outputs.celcheck-os) }}"
-    assert job["strategy"]["fail-fast"] is False
-    assert job["runs-on"] == "${{ matrix.os }}"
+    assert job["runs-on"] == runner
+    assert "strategy" not in job
     assert run_scripts(job) == ["task celcheck-wheel"]
-    # Once the plan runs the job, every step runs and a failure fails the job.
+    # Once the job runs, every step runs and a failure fails the job.
     assert [step for step in job["steps"] if "if" in step or "continue-on-error" in step] == []
     assert "continue-on-error" not in job
     # Nothing is uploaded, released or published from it, and the job needs no write permission.
     assert not [step for step in job["steps"] if "upload" in step.get("uses", "") or "publish" in str(step)]
     assert "permissions" not in job
+
+
+@pytest.mark.parametrize("heavy", ["false", "true"])
+@pytest.mark.parametrize("event", EVENTS)
+def test_no_run_of_ci_starts_a_macos_runner(tmp_path: Path, event: str, heavy: str) -> None:
+    # A dispatch of ci.yml is the release gate's evidence, and `check` is the required check: neither may wait on
+    # or fail with macOS, on any event, with or without the heavy tier (the `ci:heavy` label included).
+    if (event, heavy) != ("push", "false"):
+        assert "macos" not in json.dumps(run_plan(tmp_path, event, heavy, changed=("docs/a.md",)))
+    for name, job in JOBS.items():
+        runners = json.dumps([job.get("runs-on"), job.get("strategy")])
+        assert "macos" not in runners, name
+        # A called local workflow would bring its own runners into this run.
+        assert not job.get("uses", "").startswith("./"), name
+
+
+def macos_jobs_started(event: str, changed: str) -> set[str]:
+    """The jobs of macos.yml a run of `event` starts, with `changed` as `since-macos` reports it (empty when the
+    job is skipped or read nothing)."""
+    if event not in MACOS[True]:
+        return set()
+    context = {"needs.since-macos.outputs.changed": changed}
+    return {
+        name
+        for name, job in MACOS["jobs"].items()
+        if name != "since-macos"
+        and Expression(expression_body(job["if"]), ModeledContext(context), {"cancelled()": False}).value()
+    }
+
+
+@pytest.mark.parametrize(
+    ("event", "changed", "started"),
+    [
+        ("pull_request", "", set()),
+        ("merge_group", "", set()),
+        ("push", "", set()),
+        ("schedule", "true", MACOS_JOBS),
+        # A read that reports nothing runs macOS.
+        ("schedule", "", MACOS_JOBS),
+        ("schedule", "false", set()),
+        # A dispatch of macos.yml by hand skips `since-macos`.
+        ("workflow_dispatch", "", MACOS_JOBS),
+    ],
+)
+def test_macos_runs_on_a_nightly_of_a_changed_main_and_a_dispatch_of_its_own_workflow_only(
+    event: str, changed: str, started: set[str]
+) -> None:
+    assert macos_jobs_started(event, changed) == started
+
+
+def test_a_failed_macos_job_turns_its_run_red() -> None:
+    # The red run is the report: nothing else reads these jobs.
+    assert set(MACOS["jobs"]) == MACOS_JOBS | {"since-macos"}
+    for name in MACOS_JOBS:
+        job = MACOS["jobs"][name]
+        assert job["runs-on"] == "macos-latest", name
+        assert job["needs"] == "since-macos", name
+        assert "continue-on-error" not in job, name
+        assert not [step for step in job["steps"] if "continue-on-error" in step], name
+
+
+@pytest.mark.parametrize("workflow", [MACOS, ORACLES], ids=["macos", "print-oracles"])
+def test_the_macos_change_check_runs_on_the_nightly_alone_and_skips_any_unchanged_main(
+    workflow: dict[str, Any],
+) -> None:
+    job = workflow["jobs"]["since-macos"]
+    runs = [event for event in EVENTS if raw_value(job["if"], {"github.event_name": event})]
+
+    assert runs == ["schedule"]
+    # The shared default reruns an unchanged head after some hours; 0 never does.
+    assert job["with"] == {"max-age-hours": 0}
+
+
+@pytest.mark.parametrize(
+    ("changed", "platforms"),
+    [
+        # A dispatch skips the change check, and a failed read reports nothing: both run every platform.
+        ("", ["linux-aarch64", "macos-arm64"]),
+        ("true", ["linux-aarch64", "macos-arm64"]),
+        ("false", ["linux-aarch64"]),
+    ],
+)
+def test_the_print_oracles_leave_macos_out_of_a_nightly_of_an_unchanged_main(
+    changed: str, platforms: list[str]
+) -> None:
+    job = ORACLES["jobs"]["oracles"]
+    listed = (
+        expression_body(job["strategy"]["matrix"]["platform"]).removeprefix("fromJSON(").removesuffix(")")
+    )
+    matrix = json.loads(
+        str(raw_value("${{ " + listed + " }}", {"needs.since-macos.outputs.changed": changed}))
+    )
+
+    assert matrix == platforms
+    assert [raw_value(job["runs-on"], {"matrix.platform": platform}) for platform in matrix] == [
+        {"linux-aarch64": "ubuntu-24.04-arm", "macos-arm64": "macos-latest"}[platform]
+        for platform in platforms
+    ]
+    assert job["needs"] == "since-macos"
+    assert job["if"] == "${{ !cancelled() }}"
 
 
 @pytest.mark.parametrize("heavy", ["false", ""])
