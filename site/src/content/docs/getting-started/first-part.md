@@ -8,11 +8,13 @@ sidebar:
 This page takes one part from a new project to a built version with a STEP AP242 file.
 It shows the smallest record that `model.build` builds, so you or your agent can check the toolchain before the design work starts.
 The agent does the work through benchhand's tools.
-[MCP tools](/reference/mcp-tools/) describes each tool, and [Tutorial: a bracket](/guides/tutorials/bracket/) goes through a whole design.
+The [contract reference](/reference/contracts/) describes what each tool takes and returns, and [Tutorial: a bracket](/guides/tutorials/bracket/) goes through a whole design.
 
 ## Start the project
 
 The agent calls `project.open` with the absolute path of an empty folder and `init` set to true.
+For this example, use a folder outside any existing git repository.
+A first open of a folder below a repository's root refuses until you confirm that benchhand may adopt that repository.
 The call does three things:
 
 - It creates a git repository in the folder when no repository holds it.
@@ -30,7 +32,7 @@ Its record is plain TOML and Python files in that folder, and each TOML file has
 | File | What it holds |
 |---|---|
 | [`benchhand.toml`](/reference/contracts/config/benchhand/) | The project's id and units, and in `[build]` the default kernel. |
-| `flow.toml` | The checks of each save, build and release. |
+| [`flow.toml`](/reference/contracts/project/flow/) | The checks of each save, build and release. |
 | [`assembly.toml`](/reference/contracts/project/assembly/) | The occurrences: each places one part, by its part number. |
 | [`materials.toml`](/reference/contracts/project/materials/) | The project's own materials. A part can also name a material that its process provides. |
 | [`parts/<PN>/part.toml`](/reference/contracts/project/part/) | One part: its title, whether it is made or bought, its material, process and finish, its model and its parameters. |
@@ -40,7 +42,7 @@ A part number is two to five capital letters, a hyphen and four digits, such as 
 
 The agent creates a new file with its own editor.
 After that, `record.list` lists the record's files and `record.read` returns one with its sha256.
-`record.edit` changes an existing file.
+`record.edit` changes an existing file that has a contract, such as `part.toml` or `assembly.toml`, not `model.py`.
 `record.edit` checks the new text against the file's contract and writes nothing when the text breaks it.
 
 ## A small example
@@ -93,7 +95,8 @@ def build(params):
 The model's `build(params)` returns the part.
 The kernel that runs it is the part's `kernel`, else `[build] kernel` in `benchhand.toml`, else build123d.
 
-`params` holds exactly the part's `[parameters]`: the TOML file is the source of the values.
+For this cube, `params` holds exactly the part's `[parameters]`: the TOML file is the source of the values, and the part binds no inputs.
+In general, a part's `[inputs]` bindings also reach `params`.
 A model that reads a name that `[parameters]` doesn't hold fails with `parameters.missing`, even through `params.get` with a default.
 A parameter that the model never reads gives a `parameters.unused` warning.
 `sdk.describe` lists the functions of `benchhand-sdk` that a model can import, such as its holes, fillets and fonts.
@@ -105,7 +108,8 @@ The agent makes a new ULID for each save and passes it as `op_id`, so a retry af
 
 The save runs the save checks that `flow.toml` lists.
 They record their findings, and they never block the save.
-This project has no machine for its process, so the save warns `machine.missing` and the process checks read unknown.
+This project has no machine for its process, so the save warns `machine.missing` and the machine-dependent checks read unknown.
+A check that doesn't apply reads `not_applicable`, never unknown: for this PETG part, `fdm.enclosure` reads `not_applicable` with or without a machine, because PETG needs no enclosure.
 
 ## Build it
 
@@ -119,8 +123,18 @@ The build writes its outputs to the job's folder, `.benchhand/tmp/job-<ulid>/`:
 - `viewer/product.glb`, for the viewer.
 - `receipt.json`, and `checks.json`, with one result for each check the build expects.
 
-A check that the build didn't run reads unknown, never pass.
-When every part built, benchhand attaches the build to the version as the git ref `refs/benchhand/<project-id>/builds/<version-commit>`, and the result's `attach` reads `attached`.
+A result that is missing for an applicable check reads unknown, never pass, and a check that doesn't apply reads `not_applicable`.
+
+A part reporting `built` doesn't show that the version has a build.
+Attaching also needs `outputs_present` to pass, with every planned output in the job's receipt and folder.
+To see what happened, read `attach.outcome` in the finished job's result:
+
+- `attached`: this job attached a new build, as the git ref `refs/benchhand/<project-id>/builds/<version-commit>`.
+- `kept`: a valid build of the version was there already, so this one was discarded. It is a repeat, not a new attach.
+- `failed`: the build was recorded under `build-failed/`, which leaves `builds/` free for a retry, and the job fails.
+
+A build of some parts, a cancelled build and an attach that stopped carry no `attach`, so the version has no build from that job.
+A missing planned output gives `failed`, never `attached`.
 
 The result can carry warnings that don't stop the build.
 On a machine without FreeCAD, for example, `fcstd.freecad_missing` says that the build made no FreeCAD document.
