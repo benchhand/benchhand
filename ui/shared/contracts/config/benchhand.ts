@@ -271,7 +271,7 @@ export interface EnvelopeSettings {
   handle_max_rows?: number;
 }
 /**
- * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+ * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit
  */
 export interface ServerSettings {
   /**
@@ -279,11 +279,11 @@ export interface ServerSettings {
    */
   max_request_bytes?: number;
   /**
-   * The most calls that run at once (spec 014, FR-039)
+   * The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
    */
   max_in_flight_calls?: number;
   /**
-   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
    */
   max_waiting_calls?: number;
   /**
@@ -651,11 +651,11 @@ export interface ServerSettings1 {
    */
   max_request_bytes?: number;
   /**
-   * The most calls that run at once (spec 014, FR-039)
+   * The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
    */
   max_in_flight_calls?: number;
   /**
-   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
    */
   max_waiting_calls?: number;
   /**

@@ -43,11 +43,12 @@ No module here imports a tool body (FR-014): the server reaches a body only thro
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
-from collections.abc import Callable
-from dataclasses import replace
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -55,8 +56,17 @@ from typing import Any, BinaryIO
 import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
+from benchhand_core.config.in_force import SettingsInForce
 from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
-from benchhand_core.middleware import LimitsRefused, ServerSession, Surface, ToolReport
+from benchhand_core.middleware import (
+    Chain,
+    LimitsRefused,
+    ProjectBinding,
+    ServerSession,
+    Surface,
+    ToolRegistry,
+    ToolReport,
+)
 from benchhand_core.preview import running
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
@@ -73,6 +83,7 @@ from mcp_types import (
     ToolAnnotations,
 )
 
+from benchhand.cli.binding import Bound
 from benchhand.cli.edge import APP_NAME, Edge, bound_project
 from benchhand.cli.output import envelope_wire
 from benchhand.server.alongside import alongside
@@ -200,20 +211,55 @@ class _Handlers:
         return _result(envelope)
 
     def _call(self, name: str, raw: bytes, profile: ClientProfile) -> Envelope:
-        """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root, as a
-        call of the client of ``profile``."""
-        binding = self._edge.session.binding()
-        root = None if binding is None else binding.root
-        context = replace(
-            self._edge.context(Surface.mcp),
-            project_root=root,
-            provider_roots=self._edge.provider_roots_of(root),
-        )
-        with self._client.calling(profile):
-            envelope = self._edge.chain.call(name, raw, context)
-        if root is None:
+        """``name`` through the chain on surface ``mcp`` as a call of the client of ``profile``, on the one snapshot
+        it was admitted under (``admitted``): a binding that a root discovery makes meanwhile reaches the next call,
+        never this one."""
+        with admitted(self._edge) as snapshot:
+            context = replace(
+                self._edge.context(Surface.mcp),
+                project_root=snapshot.root,
+                provider_roots=self._edge.provider_roots_of(snapshot.root),
+            )
+            with self._client.calling(profile):
+                envelope = snapshot.chain.call(name, raw, context)
+        if snapshot.root is None:
             self._bound()  # a call that bound the session, ``project.open``, starts its warm-up
         return envelope
+
+
+@dataclass(frozen=True)
+class CallSnapshot:
+    """What one MCP call runs on, taken once as it is admitted to run (spec 014, FR-040): the session's binding, the
+    settings in force for that binding's project, or their refusal, and the registry and chain. The edge builds the
+    registry and chain once at start and never replaces them, so each call's snapshot shares them."""
+
+    binding: ProjectBinding | None
+    settings: SettingsInForce | LimitsRefused | None
+    """The settings of the binding's project, the refusal of settings that can't be known, or None for an edge that
+    holds no binding snapshots."""
+    registry: ToolRegistry
+    chain: Chain
+
+    @property
+    def root(self) -> Path | None:
+        return None if self.binding is None else self.binding.root
+
+
+@contextlib.contextmanager
+def admitted(edge: Edge) -> Iterator[CallSnapshot]:
+    """Take the snapshot of one call of ``edge``'s server and hold it for the block: every read of the session's
+    binding and of the settings of its project in the call gives the snapshot's, the chain's limits, ``env.doctor``
+    and ``flow.guide`` included, while the root discovery binds the session in force (``ServerSession.admitted``,
+    ``ProjectLimits.admitted``). The call's own ``project.open`` bind changes its binding, not its settings."""
+    session = edge.session
+    if not isinstance(session, ServerSession):
+        raise TypeError("a server's call runs only on a server's session")
+    limits = edge.bound_limits
+    with session.admitted() as binding:
+        root = None if binding is None else binding.root
+        with contextlib.nullcontext(None) if limits is None else limits.admitted(root) as found:
+            settings = found.settings if isinstance(found, Bound) else found
+            yield CallSnapshot(binding, settings, edge.registry, edge.chain)
 
 
 def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002

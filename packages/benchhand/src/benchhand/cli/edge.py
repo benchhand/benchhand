@@ -319,7 +319,8 @@ class EdgeInputs:
     the profile of the client that makes each call (spec 014, FR-029); never read-only for a command."""
     settle_binding: Callable[[Path], tuple[Finding, ...]] | None = None
     """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
-    snapshot (``ProjectLimits.read``): the findings that refuse the folder, or none. None for a command."""
+    snapshot (``ProjectLimits.read``): the errors that refuse the folder, or the warnings of the values the snapshot
+    ignored, with which the binding goes ahead (FR-040). None for a command."""
     reserved_names: frozenset[str] = frozenset()
     """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
     manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
@@ -900,7 +901,14 @@ def _settle_bindings(
     limits.discovery_refusal = lambda: tuple(
         finding for finding in session.refusal() if isinstance(finding, Finding)
     )
-    return lambda folder: tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
+
+    def settled(folder: Path) -> tuple[Finding, ...]:
+        refusals = tuple(finding for finding in session.settle(folder) if isinstance(finding, Finding))
+        if refusals:  # whatever its severity, a refusal refuses: the open reads an error as one
+            return tuple(each.model_copy(update={"severity": Severity.error}) for each in refusals)
+        return limits.ignored_of(Path(os.path.realpath(folder)))
+
+    return settled
 
 
 def _runtime(

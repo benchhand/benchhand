@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -200,7 +201,8 @@ def _unwatched(_folder: Path, _write: SettingsWrite) -> None:
 
 
 Settle = Callable[[Path], Sequence[Finding]]
-"""Read a folder's settings as the snapshot its binding publishes: the findings that refuse its binding, or none."""
+"""Read a folder's settings as the snapshot its binding publishes: the errors that refuse its binding, or none; a
+warning, such as a project value the snapshot ignored, doesn't refuse it, and is among the open's findings."""
 
 
 def _settled(_folder: Path) -> Sequence[Finding]:
@@ -255,18 +257,27 @@ def _opened(
     that takes no binding. A new binding's settings are read before the open writes anything and again just before
     it binds (``settle``)."""
     session, settle = over
-    if bound is None and (refusals := settle(folder)):
+    if bound is None and (refusals := _errors(settle(folder))):
         return _SettingsRefused(refusals)
     opened = open_project(
         folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
     )
     if isinstance(opened, Refused):
         return opened
-    if bound is None and (refusals := settle(folder)):
+    found = () if bound is not None else settle(folder)
+    if refusals := _errors(found):
         return _SettingsRefused(
             refusals
         )  # changed under the open: still unbound, and the next open reads it again
+    opened = replace(
+        opened, findings=(*opened.findings, *(each for each in found if each not in opened.findings))
+    )
     return opened, _bind(session, bound, folder, BoundProject(opened.project_id, opened.worktree_id))
+
+
+def _errors(found: Sequence[Finding]) -> tuple[Finding, ...]:
+    """The findings of ``found`` that refuse a binding: its errors."""
+    return tuple(each for each in found if each.severity == Severity.error)
 
 
 def _bind(

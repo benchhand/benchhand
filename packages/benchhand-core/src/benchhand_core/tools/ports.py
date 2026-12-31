@@ -28,7 +28,8 @@ import contextlib
 import os
 import threading
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
@@ -177,6 +178,18 @@ class _Offer:
     answer: int
 
 
+@dataclass
+class _Admission:
+    """The binding one call of a server was admitted under (``ServerSession.admitted``): what every read of the
+    session's ``binding`` in that call gives, changed only by that call's own bind."""
+
+    session: ServerSession = field(repr=False)
+    binding: ProjectBinding | None
+
+
+_ADMITTED: ContextVar[_Admission | None] = ContextVar("benchhand_admitted_binding", default=None)
+
+
 class ServerSession:
     """The one session of a server process (spec 014, FR-025 to FR-028): bound at start to ``start``, or unbound
     until a ``project.open`` or the root discovery binds it once. While unbound it accepts any folder; once bound only
@@ -203,8 +216,30 @@ class ServerSession:
         """The number of the root discovery's latest answer, an offer or a withdrawal."""
 
     def binding(self) -> ProjectBinding | None:
+        """``ProjectSession.binding``; in a call held by ``admitted``, the binding it was admitted under."""
+        admission = self._admission()
+        if admission is not None:
+            return admission.binding
         with self._lock:
             return self._binding
+
+    @contextlib.contextmanager
+    def admitted(self) -> Iterator[ProjectBinding | None]:
+        """Hold the binding in force now as the one call's snapshot for the block: each read of ``binding`` in it gives
+        that binding, so a call that a root discovery overtakes runs on the project it was admitted on throughout,
+        and never mixes it with the one bound meanwhile (spec 014, FR-040). The call's own ``bind`` changes it. The
+        block's context alone holds it: the root discovery and the job thread read the binding in force."""
+        with self._lock:
+            binding = self._binding
+        token = _ADMITTED.set(_Admission(self, binding))
+        try:
+            yield binding
+        finally:
+            _ADMITTED.reset(token)
+
+    def _admission(self) -> _Admission | None:
+        admission = _ADMITTED.get()
+        return admission if admission is not None and admission.session is self else None
 
     def settle_with(self, settle: Callable[[Path], Settled]) -> None:
         """Have each binding after start read its folder's settings first with ``settle``, which gives the findings
@@ -256,7 +291,10 @@ class ServerSession:
                 raise BindRefused(self._binding)
             elif self._binding.project is None and project is not None:
                 self._binding = replace(self._binding, project=project)
-            return self._binding
+            bound = self._binding
+        if (admission := self._admission()) is not None:
+            admission.binding = bound  # the call's own bind is part of its snapshot
+        return bound
 
     def accepts(self, folder: Path) -> bool:
         with self._lock:

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 
 CODES: Mapping[str, str] = {
     "settings.invalid_value": "a settings value is invalid, or too large or too deep to check",
-    "settings.limit_out_of_range": "a limit given on the command line is out of its range",
+    "settings.limit_out_of_range": "a limit is out of its range, or a bound project's value fails the server's cross-check and is ignored",
     "settings.limit_unknown": "a limit given on the command line isn't a limit",
     "settings.no_project": "a config command names a project, or targets its file, where there is no project with a benchhand.toml",
     "settings.outside_roots": "a settings file leads outside the roots it may be read from, so it isn't read",
