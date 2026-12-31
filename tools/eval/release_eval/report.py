@@ -24,8 +24,9 @@
 Missing or unread evidence is never a pass. A case's status follows its lines (FR-050): a result gives it; a start
 with no result is ``incomplete``, and a planned or required case with no line is ``unrun``. The required cases are
 the frozen plan's simple and fuzz cases, the four journeys of FR-018, each frozen scope capability and each flag the
-manifest froze as planned, and each agent task a release requires that has no v8 port yet, which is
-``not-covered`` and never a pass (``agent_tasks.PORTING_TASKS``); a required case needs ``pass``, and ``not-built``
+manifest froze as planned, and each agent task a release requires that has no v8 port yet, or that the round's
+harness holds no task file for, which is ``not-covered`` and never a pass (``agent_tasks.PORTING_TASKS``,
+``agent_tasks.REQUIRED_TASKS``); a required case needs ``pass``, and ``not-built``
 is ``fail`` there. Elsewhere
 ``not-built`` stands only for a capability outside the frozen scope that the line names with its phase, else it is
 ``fail`` (FR-003). An acceptance never changes a case's status (FR-040).
@@ -201,6 +202,8 @@ class RoundReport:
     verdict: Verdict
     previous: bytes | None = None
     """The bytes of the round's ``findings.json`` as the report read them, None when there was none."""
+    missing: dict[str, str] = field(default_factory=dict)
+    """The agent tasks a release requires that the round's harness held no task file for, with why."""
     sections: list[tuple[str, str]] = field(default_factory=list)
 
     @property
@@ -264,6 +267,21 @@ def read_results(
         lines += [{**line, "kind": kind} for line in found]
         rejected += refused
     return lines, rejected
+
+
+def required_agent_tasks(round_dir: Path) -> dict[str, str]:
+    """The agent tasks the round's plan holds required but with no task file to run, each with why: the round's
+    harness held no file for one a release requires (``round.write_plan``). Each is ``not-covered``."""
+    path = round_dir / "agent-plan" / "plan.jsonl"
+    lines = [line for _, line in _jsonl(path)] if path.is_file() else []
+    return {
+        line["case"]: str(line["missing"])
+        for line in lines
+        if line is not None
+        and isinstance(line.get("case"), str)
+        and line.get("required") is True
+        and isinstance(line.get("missing"), str)
+    }
 
 
 def read_plan(round_dir: Path) -> list[dict[str, str]]:
@@ -574,7 +592,8 @@ def build_report(
     required += [(kind, case) for kind in ("simple", "fuzz") for case in (frozen or {}).get(kind, [])]
     scope = frozen["scope"] if frozen else None
     flags = flags_observed(round_dir, digest, rejected)
-    uncovered = [("agent", task) for task in porting]
+    missing = required_agent_tasks(round_dir)
+    uncovered = [("agent", task) for task in porting] + [("agent", task) for task in missing]
     cases = case_statuses(
         read_plan(round_dir), lines, scope or (), required, uncovered
     ) + _prerequisite_cases(prerequisites, frozen, manifest, flags)
@@ -605,6 +624,7 @@ def build_report(
         accepted,
         compute_verdict(cases, steps, evidence, findings, accepted),
         previous_bytes,
+        missing=missing,
     )
     report.sections = _sections(report)
     return report
@@ -677,7 +697,10 @@ def _plan_body(report: RoundReport) -> str:
     rows += [
         f"- Agent task {case.id} required but not covered (porting: {PORTING_BEAD}): {PORTING_TASKS.get(case.id, '')}"
         for case in report.cases
-        if case.kind == "agent" and case.status == "not-covered"
+        if case.kind == "agent" and case.status == "not-covered" and case.id not in report.missing
+    ]
+    rows += [
+        f"- Agent task {task} required but not covered: {why}" for task, why in sorted(report.missing.items())
     ]
     rows += [f"- Agent task {task} not covered: {why}" for task, why in sorted(RETIRED_TASKS.items())]
     rows += [f"- Earlier findings unreadable: {path}" for path in report.evidence.earlier_unread]

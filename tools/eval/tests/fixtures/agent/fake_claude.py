@@ -12,11 +12,13 @@ The behaviour, JSON:
 - ``launch`` and ``resume``: each a list of acts, one ``version.parts`` call each (``approve`` quotes the prompt);
 - ``mcp_tool``: the tool name its calls send instead of ``version.parts``;
 - ``act_tools``: the tool name the calls of an act send, by act, over ``mcp_tool``;
+- ``act_arguments``: the arguments the calls of an act send, by act, in place of the act and the prompt;
 - ``leave_relay``: it ends its input and exits without waiting for the relay, as a host may;
 - ``edit_after_reply``: a project file it writes the moment the first reply arrives, with no tool of its own;
 - ``write``: a project file it writes with its own Write tool, or with the tool named by ``tool_name``;
 - ``author``: files its editor writes on launch, each ``path`` with its ``text`` (appended with ``Edit`` when
-  ``append``), before its first call, or after its last with ``after_calls``;
+  ``append``), before its first call, or after its last with ``after_calls``; its tool use names the file, or
+  the path ``at`` when given;
 - ``leak``: a variable whose value it prints on stdout and stderr;
 - ``tools``: the tools its init event lists;
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
@@ -53,7 +55,8 @@ def _author(project: Path, files: list[dict[str, Any]]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("a" if item.get("append") else "w", encoding="utf-8") as file:
             file.write(item["text"])
-        content = [{"type": "tool_use", "name": "Edit" if item.get("append") else "Write"}]
+        name = "Edit" if item.get("append") else "Write"
+        content = [{"type": "tool_use", "name": name, "input": {"file_path": str(item.get("at", target))}}]
         print(json.dumps({"type": "assistant", "message": {"content": content}}))
 
 
@@ -72,7 +75,7 @@ def _calls(
     for number, act in enumerate(acts, 1):
         params = {
             "name": behaviour.get("act_tools", {}).get(act, behaviour.get("mcp_tool", "version.parts")),
-            "arguments": {"act": act, "quote": prompt},
+            "arguments": behaviour.get("act_arguments", {}).get(act, {"act": act, "quote": prompt}),
         }
         requests.append({"jsonrpc": "2.0", "id": number, "method": "tools/call", "params": params})
     replies = []

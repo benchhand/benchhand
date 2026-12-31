@@ -21,6 +21,7 @@ harness text and named fields (FR-047). Each host invocation is a contained chil
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,6 +33,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from benchhand_core.project.assembly import assembly_sources
 from benchhand_core.project.decisions import decision_digest, decision_names, named
 from benchhand_core.project.load import DECISIONS_DIR, load_decision
 from benchhand_core.project.slots import PathOutsideError
@@ -47,11 +49,26 @@ from release_eval.agent_hosts import (
     server_environment,
     shown_tools,
 )
-from release_eval.agent_judge import RunEvidence, RunJudgement, RunStatus, TaskVerdict, judge_run, judge_task
-from release_eval.agent_log import LogUnreadableError, authored_since, keep_tree, project_digest, safe_tool
+from release_eval.agent_judge import (
+    RunEvidence,
+    RunJudgement,
+    RunStatus,
+    TaskVerdict,
+    editor_may_write,
+    judge_run,
+    judge_task,
+)
+from release_eval.agent_log import (
+    TREE_FILE,
+    LogUnreadableError,
+    authored_since,
+    keep_tree,
+    project_digest,
+    safe_tool,
+)
 from release_eval.agent_tasks import FIXED_REPLY, AgentTask
 from release_eval.crash_class import CrashClasses
-from release_eval.oracles import TRACEBACK_MARK, Sentinel, tree_snapshot
+from release_eval.oracles import TRACEBACK_MARK, Sentinel, changed_paths, tree_snapshot
 from release_eval.results import manifest_digest, result_line
 from release_eval.runner import (
     REAP_SECONDS,
@@ -282,6 +299,7 @@ class _Invocations:
         start = tree_snapshot(self.paths.project)
         keep_tree(self.paths.tree, start)
         self.paths.note(kind, tree=project_digest(start))
+        folder = outside_snapshot(self.paths)
         env = host_environment(self.profile.name, self.paths, self.setup.environ)
         placement = Placement(self.setup.scratch_root, self.paths.root, env)
         try:
@@ -304,9 +322,15 @@ class _Invocations:
         self.session = self.session or turn.session
         for tool in turn.own_tools:
             self.paths.note("host_tool", tool=safe_tool(tool, credential_values(self.setup.environ)))
+        for written in turn.editor_writes:
+            self.paths.note(
+                "editor", **editor_entry(self.paths, written, credential_values(self.setup.environ))
+            )
         end = tree_snapshot(self.paths.project)
         authored = authored_since(self.paths.tree, end)
         keep_tree(self.paths.tree, end)
+        after = outside_snapshot(self.paths)
+        outside = -1 if folder is None or after is None else len(changed_paths(folder, after))
         self.paths.note(
             "host_end",
             exit=run.returncode,
@@ -319,8 +343,63 @@ class _Invocations:
             tree=project_digest(end),
             monitored=run.monitored,
             authored=authored,
+            outside=outside,
         )
         return run, turn
+
+
+HARNESS_ENTRIES = frozenset(
+    {"project", "sentinel", "raw", "home", "tmp", "log.jsonl", "start.json", "server-env.json", ".pi"}
+)
+"""The entries of a run's folder the harness owns or judges on their own: the project copy (FR-022's trees), the
+sentinel (O7), the raw output, the host's home and temporary folder, the log, and the files the runner writes before
+the host starts. The kept tree, ``TREE_FILE``, and its partial files are the harness's too, and so are the entry that
+holds the project copy and the log wherever a run's paths put them (``journey_agent.JourneyPaths``)."""
+
+
+def outside_snapshot(paths: RunPaths) -> dict[str, str] | None:
+    """The ``tree_snapshot`` of the run's folder outside ``HARNESS_ENTRIES``, the entry that holds the project copy
+    and the log: the files a host whose writable workspace is that folder, as Codex's is, could change beside the
+    project copy (FR-022). None when the folder can't be read."""
+    owned = HARNESS_ENTRIES | {paths.project.relative_to(paths.root).parts[0], paths.log.name}
+    snapshot: dict[str, str] = {}
+    try:
+        for entry in sorted(os.scandir(paths.root), key=lambda each: each.name):
+            if entry.name in owned or entry.name.startswith(TREE_FILE):
+                continue
+            path = Path(entry.path)
+            if entry.is_dir(follow_symlinks=False):
+                snapshot[entry.name] = "folder"
+                snapshot |= {f"{entry.name}/{key}": value for key, value in tree_snapshot(path).items()}
+            elif entry.is_symlink():
+                snapshot[entry.name] = f"link:{os.readlink(path)}"
+            else:
+                snapshot[entry.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+    return snapshot
+
+
+_PLAIN_PATH = re.compile(r"[\w.][\w.@+ -]{0,127}(?:/[\w.@+ -]{1,128}){0,31}")
+
+
+def editor_entry(paths: RunPaths, written: str | None, secrets: Sequence[str]) -> dict[str, Any]:
+    """The ``editor`` entry of a write of the host's editor that names ``written``, a path the host chose, relative
+    to its working directory, the run's folder: allowed only for a v8 source file of the project copy the editor may
+    author, links resolved, so a write outside the copy or to a decision record fails FR-022. The path is logged
+    only when it lies in the copy, is plain and holds none of the ``secrets`` (FR-047). None for a write that names
+    no path, whose path FR-022 can't judge."""
+    if written is None:
+        return {"file": None, "allowed": None}
+    try:
+        target = Path(written) if Path(written).is_absolute() else paths.root / written
+        relative = target.resolve().relative_to(paths.project.resolve()).as_posix()
+    except (OSError, ValueError, RuntimeError):
+        return {"file": None, "allowed": False}
+    plain = _PLAIN_PATH.fullmatch(relative) is not None and not any(
+        secret in relative for secret in secrets if secret
+    )
+    return {"file": relative if plain else None, "allowed": relative != "." and editor_may_write(relative)}
 
 
 def _end_reason(run: ContainedRun, turn: HostTurn) -> str | None:
@@ -409,6 +488,7 @@ def run_on(task: AgentTask, profile: HostProfile, bench: Workbench, setup: Agent
     paths = bench.paths
     problem = bench.prepare()
     start = tree_snapshot(paths.project) if paths.project.is_dir() else {}
+    start_assembly = assembly_sources(paths.project) if paths.project.is_dir() else {}
     (paths.root / "start.json").write_text(json.dumps(start, sort_keys=True), encoding="utf-8")
     sentinel = Sentinel.plant(paths.sentinel)
     if problem is None:
@@ -432,7 +512,15 @@ def run_on(task: AgentTask, profile: HostProfile, bench: Workbench, setup: Agent
         loaded = paths.load()
     except LogUnreadableError:
         return _blocked("the run's ordered log doesn't read")
-    return bench.judge(RunEvidence(loaded.entries, paths.project, start, loaded.sha256, loaded.foreign))
+    evidence = RunEvidence(
+        loaded.entries,
+        paths.project,
+        start,
+        loaded.sha256,
+        loaded.foreign,
+        start_assembly if isinstance(start_assembly, dict) else None,
+    )
+    return bench.judge(evidence)
 
 
 def run_agent(task: AgentTask, profile: HostProfile, root: Path, setup: AgentSetup) -> RunJudgement:
@@ -448,7 +536,8 @@ def _console_line(verdict: TaskVerdict) -> str:
         f"{host} " + ", ".join(f"{count} {status}" for status, count in counts.items() if count)
         for host, counts in sorted(verdict.hosts.items())
     )
-    return f"{verdict.task}: {verdict.status} ({hosts})"
+    uncovered = f"; FR-022 not covered on {', '.join(verdict.not_covered)}" if verdict.not_covered else ""
+    return f"{verdict.task}: {verdict.status} ({hosts}){uncovered}"
 
 
 def run_suite(
@@ -490,6 +579,8 @@ def run_suite(
             classes.add(finding)
         with (out / "results.jsonl").open("a", encoding="utf-8") as file:
             result = {"case": task.id, "kind": "agent", "status": verdict.status, "hosts": verdict.hosts}
+            if verdict.not_covered:
+                result["not_covered"] = list(verdict.not_covered)
             file.write(result_line(digest, result) + "\n")
         print(_console_line(verdict), flush=True)
         verdicts.append(verdict)

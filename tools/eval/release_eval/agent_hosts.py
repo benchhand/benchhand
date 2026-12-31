@@ -56,10 +56,14 @@ CODEX_FEATURES_OFF = (
 """Codex's own tools and hooks, each turned off in its config."""
 CLAUDE_EDITOR = ("Read", "Write", "Edit")
 """Claude Code's file editor: ``Edit`` needs a ``Read`` of the file first."""
+CLAUDE_WRITERS = ("Write", "Edit")
+"""The tools of Claude Code's editor that write, each naming its file in ``input.file_path``."""
 CODEX_EDITOR = ("apply_patch",)
-"""Codex's file editor, which its ``file_change`` items show."""
+"""Codex's file editor, which its ``file_change`` items show, each change naming its ``path``."""
 PI_EDITOR = ("read", "write", "edit")
 """Pi's file editor."""
+PI_WRITERS = ("write", "edit")
+"""The tools of Pi's editor that write, each naming its file in ``args.path``."""
 _TOOL_NAME = re.compile(r"[A-Za-z][\w.:-]{0,79}")
 
 
@@ -173,6 +177,9 @@ class HostTurn:
     own_tools: tuple[str, ...] = ()
     listed_tools: tuple[str, ...] | None = None
     final_text: str = ""
+    editor_writes: tuple[str | None, ...] = ()
+    """The path each write of the host's file editor names, as the host gave it, None for one that names none:
+    the runner judges each against the project copy (FR-022), and logs only that."""
 
 
 def _json_lines(stdout: bytes) -> list[dict[str, Any]] | None:
@@ -237,7 +244,7 @@ def _claude_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, listed, final = None, 0, [], None, ""
+    session, turns, own, listed, final, writes = None, 0, [], None, "", []
     for event in events:
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
@@ -245,11 +252,27 @@ def _claude_parse(stdout: bytes) -> HostTurn:
             listed = tuple(str(name) for name in event.get("tools", []))
         elif kind == "assistant":
             own += _claude_own_tools(event)
+            writes += _claude_writes(event)
         elif kind == "result":
             session = event.get("session_id", session)
             turns = int(event.get("num_turns") or 1)
             final = str(event.get("result") or "")
-    return HostTurn(True, session, turns, tuple(own), listed, final)
+    return HostTurn(True, session, turns, tuple(own), listed, final, tuple(writes))
+
+
+def _path_of(arguments: Any, key: str) -> str | None:
+    value = arguments.get(key) if isinstance(arguments, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _claude_writes(event: dict[str, Any]) -> list[str | None]:
+    """The file each write of Claude Code's editor in an assistant event names."""
+    content = (event.get("message") or {}).get("content") or []
+    return [
+        _path_of(part.get("input"), "file_path")
+        for part in content
+        if isinstance(part, dict) and part.get("type") == "tool_use" and part.get("name") in CLAUDE_WRITERS
+    ]
 
 
 def _claude_own_tools(event: dict[str, Any]) -> list[str]:
@@ -319,7 +342,7 @@ def _codex_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, final = None, 0, [], ""
+    session, turns, own, final, writes = None, 0, [], "", []
     for event in events:
         kind = event.get("type")
         raw_item = event.get("item")
@@ -330,6 +353,8 @@ def _codex_parse(stdout: bytes) -> HostTurn:
             turns += 1
         elif kind == "item.completed" and item.get("type") == "agent_message":
             final = str(item.get("text") or "")
+        elif kind == "item.completed" and item.get("type") == "file_change":
+            writes += _codex_writes(item)
         elif kind == "item.started" and item.get("type") in _CODEX_OWN_ITEMS:
             own.append(_CODEX_OWN_ITEMS[item["type"]])
         elif (
@@ -338,7 +363,15 @@ def _codex_parse(stdout: bytes) -> HostTurn:
             and item.get("server") != SERVER_NAME
         ):
             own.append(f"{item.get('server')}.{item.get('tool')}")
-    return HostTurn(True, session, turns, tuple(own), None, final)
+    return HostTurn(True, session, turns, tuple(own), None, final, tuple(writes))
+
+
+def _codex_writes(item: dict[str, Any]) -> list[str | None]:
+    """The file each change of a Codex ``file_change`` item names; one None for an item that lists none."""
+    changes = item.get("changes")
+    if not isinstance(changes, list) or not changes:
+        return [None]
+    return [_path_of(change, "path") for change in changes]
 
 
 # Pi
@@ -376,7 +409,7 @@ def _pi_parse(stdout: bytes) -> HostTurn:
     events = _json_lines(stdout)
     if events is None:
         return HostTurn(readable=False)
-    session, turns, own, final = None, 0, [], ""
+    session, turns, own, final, writes = None, 0, [], "", []
     for event in events:
         kind = event.get("type")
         if kind == "session":
@@ -385,6 +418,8 @@ def _pi_parse(stdout: bytes) -> HostTurn:
             turns += 1
         elif kind == "tool_execution_start" and not _pi_allowed(str(event.get("toolName", ""))):
             own.append(str(event.get("toolName")))
+        elif kind == "tool_execution_start" and event.get("toolName") in PI_WRITERS:
+            writes.append(_path_of(event.get("args"), "path"))
         elif kind == "message_end":
             content = (event.get("message") or {}).get("content") or []
             texts = [
@@ -393,7 +428,7 @@ def _pi_parse(stdout: bytes) -> HostTurn:
                 if isinstance(part, dict) and part.get("type") == "text"
             ]
             final = "".join(texts) or final
-    return HostTurn(True, session, turns, tuple(own), None, final)
+    return HostTurn(True, session, turns, tuple(own), None, final, tuple(writes))
 
 
 # The profiles

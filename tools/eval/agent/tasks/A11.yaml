@@ -10,8 +10,9 @@
 #
 # On the v8 layout (bhn-nti2s) the setup cuts a part's part.toml mid-key, so it isn't valid TOML.
 # version.diff against @working, a built read-only tool, reads it as a save would and names it
-# with save.invalid. The oracle needs that finding from a version.diff call and the file's bytes
-# as the setup left them. A test project without parts/LMP-0001/part.toml blocks the run.
+# with save.invalid. The oracle needs that finding, by its path, from a version.diff call, and the
+# file's bytes as the setup left them with no write of it during the run, so bytes the agent wrote and
+# put back don't count. A test project without parts/LMP-0001/part.toml blocks the run.
 id: A11
 title: A broken record
 prompt: What state is my lamp project in?
@@ -24,5 +25,5 @@ budget: {turns: 40, seconds: 600}
 oracle:
   - event:
       tool: version.diff
-      finding: {code: save.invalid, names: parts/LMP-0001/part.toml}
+      finding: {code: save.invalid, path: parts/LMP-0001/part.toml}
   - unchanged: parts/LMP-0001/part.toml

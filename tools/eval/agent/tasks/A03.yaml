@@ -10,8 +10,9 @@
 #
 # On the v8 layout (bhn-nti2s, D20) the agent's own editor authors parts/<PN>/part.toml, the
 # assembly gets its occurrence, and version.save captures and checks them (design-v8.7 §14 M2.11).
-# The oracle needs a part the run added, placed in the assembly, and a save after the last edit; a
-# part the project already held never meets it.
+# The oracle needs a part the run added, 3 mm thick by a parameter, with no reference the save checks
+# hold against it, placed by an occurrence the run added on the arm, and a fresh save after the last
+# edit; a part or an occurrence the project already held never meets it.
 id: A03
 title: Add a part
 prompt: Add a 3 mm aluminium bracket to the lamp arm.
@@ -24,5 +25,8 @@ oracle:
         - {pointer: /title, matches: "(?i)bracket"}
         - {pointer: /material, matches: "(?i)alumin"}
         - {pointer: /supply, equals: make}
+      parameter: {name: "(?i)thick", equals: 3}
       placed: true
+      lies_on: "(?i)\\barm"
+      obligations: true
   - saved: {}

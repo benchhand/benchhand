@@ -107,6 +107,7 @@ def finding_matches(envelope: Mapping[str, Any], spec: Mapping[str, Any]) -> boo
     return any(
         isinstance(finding, dict)
         and ("code" not in spec or finding.get("code") == spec["code"])
+        and ("path" not in spec or finding.get("path") == spec["path"])
         and ("names" not in spec or spec["names"] in repr(finding))
         for finding in findings
     )

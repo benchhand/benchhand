@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 import pytest
 import release_eval.round as round_module
-from release_eval.agent_tasks import PORTING_BEAD, load_tasks
+from release_eval.agent_tasks import MISSING_TASK, PORTING_BEAD, REQUIRED_TASKS, TASKS_FOLDER, load_tasks
 from release_eval.budget import BudgetCounter, UncoveredCellError
 from release_eval.cli import main
 from release_eval.coverage import RETIRED_TARGETS, not_covered, uncovered
@@ -69,6 +70,30 @@ def test_a_round_with_a_required_agent_task_unported_names_it_and_is_never_clean
     assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
     body = dict(report.sections)["Plan"]
     assert f"- Agent task A98 required but not covered (porting: {PORTING_BEAD}): " in body
+
+
+def test_a_round_on_a_harness_that_predates_a_required_task_names_each_gap_and_is_never_clean(
+    tmp_path: Path,
+) -> None:
+    """A round frozen against the harness before A01, A03, A09 and A11 were ported (5f6987cdd holds only A06, A07
+    and A13), with every other case passing and lines that claim a pass for the four: each of the four is required
+    but not covered, by name, and the round isn't clean."""
+    harness = tmp_path / "harness"
+    tasks = harness / TASKS_FOLDER.relative_to(CHECKOUT)
+    tasks.mkdir(parents=True)
+    for task in ("A06", "A07", "A13"):
+        shutil.copy(TASKS_FOLDER / f"{task}.yaml", tasks)
+    fixture = Round(tmp_path / "rounds", agents=dict.fromkeys(REQUIRED_TASKS, "pass")).write()
+    write_plan(fixture.folder, harness)
+
+    report = build_report(fixture.folder, porting={})
+
+    uncovered = sorted(case.id for case in report.cases if case.status == "not-covered")
+    assert uncovered == ["A01", "A03", "A09", "A11"]
+    assert report.verdict.state == "not-clean"
+    assert [name for name, held in report.verdict.conditions.items() if not held] == ["agent_tasks"]
+    body = dict(report.sections)["Plan"]
+    assert all(f"- Agent task {task} required but not covered: {MISSING_TASK}" in body for task in uncovered)
 
 
 def test_a_result_with_another_manifest_digest_is_rejected_and_its_case_stays_unrun(tmp_path: Path) -> None:

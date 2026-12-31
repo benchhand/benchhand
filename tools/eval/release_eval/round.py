@@ -40,7 +40,14 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from release_eval import findings as findings_module
-from release_eval.agent_tasks import PORTING_BEAD, PORTING_TASKS, TASKS_FOLDER, load_tasks
+from release_eval.agent_tasks import (
+    MISSING_TASK,
+    PORTING_BEAD,
+    PORTING_TASKS,
+    REQUIRED_TASKS,
+    TASKS_FOLDER,
+    load_tasks,
+)
 from release_eval.install import (
     CHECKOUT,
     MANIFEST_SCHEMA,
@@ -250,12 +257,20 @@ def frozen_plan(
 
 def write_plan(round_dir: Path, worktree: Path) -> None:
     """The agent tasks of the harness worktree, one ``plan.jsonl`` line each: a task the suite never starts is
-    ``unrun`` in the report (FR-050). Each task a release requires that has no v8 port yet is planned too, as
-    required with the bead that ports it, and the report names it not covered (``agent_tasks.PORTING_TASKS``)."""
+    ``unrun`` in the report (FR-050). Each task a release requires is planned whatever task files the harness holds
+    (``agent_tasks.REQUIRED_TASKS``): one the harness has no file for, as an older harness may not, is planned
+    required with why, and so is each that has no v8 port yet, with the bead that ports it
+    (``agent_tasks.PORTING_TASKS``); the report names each required but not covered."""
     folder = round_dir / "agent-plan"
     folder.mkdir(parents=True, exist_ok=True)
     tasks = load_tasks(worktree / TASKS_FOLDER.relative_to(CHECKOUT))
+    held = {task.id for task in tasks}
     lines = [json.dumps({"case": task.id, "kind": "agent"}) for task in tasks]
+    lines += [
+        json.dumps({"case": task, "kind": "agent", "required": True, "missing": MISSING_TASK})
+        for task in REQUIRED_TASKS
+        if task not in held and task not in PORTING_TASKS
+    ]
     lines += [
         json.dumps({"case": task, "kind": "agent", "required": True, "porting": PORTING_BEAD})
         for task in sorted(PORTING_TASKS)

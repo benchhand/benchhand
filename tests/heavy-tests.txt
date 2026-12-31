@@ -361,6 +361,8 @@ tools/eval/tests/test_agent_runner.py::test_the_host_check_needs_a_known_launch_
 tools/eval/tests/test_agent_runner.py::test_the_host_check_needs_the_resumed_session_to_answer_the_reply_it_was_sent  # 2.1 s slowest of 1 case
 tools/eval/tests/test_agent_runner.py::test_the_host_check_prints_the_listed_tools_and_the_resume_result  # 2.2 s slowest of 1 case
 tools/eval/tests/test_agent_v8_tasks.py::test_each_ported_task_passes_a_scripted_run_through_the_runner_and_the_relay  # 1.4 s slowest of 4 cases, a scripted host, the relay and a scripted server per case
+tools/eval/tests/test_agent_v8_tasks.py::test_an_editor_write_to_a_sibling_of_the_project_copy_fails_a_scripted_run  # 1.4 s, a scripted host, the relay and a scripted server; needed for FR-022 beside the project copy, heavy tier
+tools/eval/tests/test_agent_v8_tasks.py::test_the_scripted_server_refuses_a_request_that_matches_no_recorded_case  # 1.4 s slowest of 3 cases, a scripted host, the relay and a scripted server per case; needed so the scripted server tracks the recorded cases, heavy tier
 tools/eval/tests/test_debug_worker.py::test_a_dropped_projects_edge_and_registry_are_freed  # 4.2 s slowest of 1 case
 tools/eval/tests/test_debug_worker.py::test_a_project_served_again_keeps_its_edge_and_is_dropped_last  # 2.8 s slowest of 1 case
 tools/eval/tests/test_debug_worker.py::test_the_worker_keeps_the_edges_of_the_last_eight_projects_only  # 3.6 s slowest of 1 case

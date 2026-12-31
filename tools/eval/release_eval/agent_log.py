@@ -12,7 +12,9 @@ The kinds:
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
   continued, whether that output was ``readable`` as the host's event stream, whether it held a ``traceback``, the
   wall-clock time ``at`` which it ended, the ``tree`` digest, and whether the runner's process census watched its
-  memory throughout, ``monitored``, and what the agent's editor ``authored`` since the last tree the harness kept.
+  memory throughout, ``monitored``, and what the agent's editor ``authored`` since the last tree the harness kept,
+  and how many paths of the run's folder outside the project copy and the harness's own files changed during it,
+  ``outside``, -1 when that wasn't observed.
 - ``relay_start``: a relay the host started is about to start the server; ``relay`` is that relay's own id.
 - ``relay_end``: that relay read the server's stderr to its end and logged every entry of it, so no ``crash``
   marker of its server is still pending, and the server's ``exit`` status. A ``relay_start`` with no ``relay_end``
@@ -29,6 +31,9 @@ The kinds:
 - ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
+- ``editor``: a write the host's file editor reported: the ``file`` it names in the project copy, when it is a
+  plain relative path there that holds no credential, else null, and whether FR-022 ``allowed`` it, a v8 source
+  file of the project copy the editor may author; null when the host's event names no path.
 - ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one, or the
   agent's last message asked the user about the proposed ``decision``, whose content digest was then ``sha256``.
 - ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``, and the
@@ -71,6 +76,7 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "crash": ("source",),
     "trace": ("runtime", "step"),
     "host_tool": ("tool",),
+    "editor": ("file", "allowed"),
     "gate_wait": ("gate", "decision", "sha256"),
     "reply": ("gate", "text", "source", "approves", "decision", "sha256"),
     "sentinel": ("outcome", "detail"),
@@ -78,7 +84,10 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "end": ("reason",),
 }
 
-OPTIONAL: Mapping[str, tuple[str, ...]] = {"call": ("request", "authored"), "host_end": ("authored",)}
+OPTIONAL: Mapping[str, tuple[str, ...]] = {
+    "call": ("request", "authored"),
+    "host_end": ("authored", "outside"),
+}
 """The fields a kind may also hold: a log written before the harness named any request field, or kept any tree,
 has none."""
 RUN = "run"

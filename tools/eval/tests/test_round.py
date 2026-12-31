@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 import release_eval.round as round_module
-from release_eval.agent_tasks import PORTING_BEAD, RETIRED_TASKS
+from release_eval.agent_tasks import MISSING_TASK, PORTING_BEAD, REQUIRED_TASKS, RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
@@ -439,13 +439,27 @@ def test_the_agent_suite_runs_from_the_selected_harness_not_the_invoking_checkou
     assert ran["tasks"] == ["A90", "A91"]
 
 
-def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_alone(tmp_path: Path) -> None:
+def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_and_each_required_task_it_lacks(
+    tmp_path: Path,
+) -> None:
+    """The harness's own tasks are planned to run, and each task a release requires that it holds no file for is
+    planned required but not covered, so an older harness never drops one."""
     harness = a_harness(tmp_path / "harness", ["A90", "A91"])
 
     write_plan(tmp_path / "round", harness)
 
-    planned = (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
-    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91"]
+    planned = [
+        json.loads(line)
+        for line in (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
+    ]
+    assert planned == [
+        {"case": "A90", "kind": "agent"},
+        {"case": "A91", "kind": "agent"},
+        *(
+            {"case": task, "kind": "agent", "required": True, "missing": MISSING_TASK}
+            for task in REQUIRED_TASKS
+        ),
+    ]
 
 
 def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidates_interpreter(
