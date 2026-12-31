@@ -9,7 +9,6 @@ or argument names its subject. The Go tests decode into the generated struct, wh
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -20,6 +19,7 @@ import benchhand_contracts
 import pytest
 import yaml
 from benchhand_contracts import violations
+from celcheck_support import shared_celcheck
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CELCHECK = REPO_ROOT / "tools" / "celcheck"
@@ -33,18 +33,7 @@ pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mi
 
 @pytest.fixture(scope="module")
 def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    binary = tmp_path_factory.mktemp("celcheck-bin") / "benchhand-celcheck"
-    built = subprocess.run(
-        ["go", "build", "-o", str(binary), "."],
-        cwd=CELCHECK,
-        env={**os.environ, "GOTOOLCHAIN": "local"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=600,
-    )
-    assert built.returncode == 0, built.stderr
-    return binary
+    return shared_celcheck(tmp_path_factory)
 
 
 def _scope(tmp_path: Path, edit: Callable[[str], str] = lambda text: text, descriptor: bytes = b"") -> Path:

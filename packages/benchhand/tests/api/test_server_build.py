@@ -281,7 +281,8 @@ def test_a_saved_version_builds_through_the_server_s_own_job_service(
     review r1, P2).
 
     Over 1 s: it starts a provider process. PR tier because it is the one run of model.build through the shipped
-    server's own wiring."""
+    server's own wiring; the ``by_project_open`` variant is heavy tier (``tests/heavy-tests.txt``), as the refusal
+    tests below bind by ``project.open`` on every PR."""
     _initialised(world, served)
     if bound == "at_start":
         server = _serve(world, world.lamp, served)
@@ -546,7 +547,9 @@ def test_a_build_after_flow_advance_in_the_same_session_is_not_refused_as_a_chan
 
     Over 1 s: two builds through a provider process. PR-justified: it is the one run of the host taking the move's
     write through ``benchhand mcp``'s wiring, which journey J01 S5 hit as a refused build until a restart, and the
-    nightly run is too late for a break that locks every user out of building after a stage move."""
+    nightly run is too late for a break that locks every user out of building after a stage move. The
+    ``by_project_open`` variant is heavy tier (``tests/heavy-tests.txt``): the ``by_project_flag`` one runs the same
+    moves on every PR."""
     _initialised(world, served)
     server = _bound_server(world, served, bound)
     moved = _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))

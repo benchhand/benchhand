@@ -58,6 +58,7 @@ from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEn
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.report import ReportRefusedError
 from benchhand_core.tools import model_build, thread_work
+from built_once_support import built_once
 from git_support import git
 from kernel.test_build_job import FakeKernel
 from kernel.test_build_reuse import KEYS, LAMP_PARTS, LINUX, Accessor
@@ -563,9 +564,14 @@ def test_jobs_start_refuses_the_build_kind_which_only_its_own_tool_starts(server
 # ---- the build evidence a success is credited from (PR #1151 review r1, P1: one job identity) -------------------
 
 
+GOLDEN_KEY = "build:golden"
+"""The idempotency key of the golden folder's first build."""
+
+
 @dataclass
 class Built:
-    """Three finished builds of the lamp: ``first`` and ``again`` of its first version, ``second`` of its second."""
+    """Three finished builds of the lamp: ``first`` and ``again`` of its first version, ``second`` of its second.
+    ``first`` is keyed: ``arguments`` replays it."""
 
     server: Server
     first: str
@@ -574,20 +580,74 @@ class Built:
     tmp_path: Path
     project: World
 
+    @property
+    def arguments(self) -> dict[str, Any]:
+        """The ``model.build`` call that started ``first``."""
+        return {"version": self.server.version, "idempotency_key": GOLDEN_KEY}
+
+
+@dataclass(frozen=True)
+class Golden:
+    """The lamp built three times, once for the module, in a folder no test starts a server over: each test gets a
+    copy of it (:func:`built`), so a test that damages the evidence changes only its copy."""
+
+    tmp_path: Path
+    version: str
+    first: str
+    second: str
+    again: str
+
+
+GOLDEN_FOLDER = "golden-build-tools"
+GOLDEN_RECORD = "golden.json"
+"""The golden folder's file of the version and job ids its builds made."""
+
+
+def _build_golden(folder: Path) -> None:
+    """Build the lamp's first version (keyed), its second, and its first again in ``folder``, with each fixture
+    provider launched in its ``LOCKED`` environment, and record the version and job ids."""
+    with pytest.MonkeyPatch.context() as patch:
+        launch_in(patch, dict(LOCKED))
+        folder.mkdir()
+        project: World = world(folder, lamp=True)
+        version = saved(project.save("the lamp")).version
+        server = make_server(folder, project, version)
+        try:
+            first = server.build({"version": version, "idempotency_key": GOLDEN_KEY})
+            assert server.finished(first)["payload"]["status"] == "succeeded"
+            part = project.folder / KNUCKLE
+            part.write_text(part.read_text().replace("knuckle_r = 9.0", "knuckle_r = 9.5"))
+            second_version = saved(project.save("a larger knuckle")).version
+            second = server.build({"version": second_version})
+            again = server.build({"version": version})
+            for job_id in (second, again):
+                assert server.finished(job_id)["payload"]["status"] == "succeeded"
+        finally:
+            server.close()
+    (folder / GOLDEN_RECORD).write_text(json.dumps([version, first, second, again]))
+
+
+@pytest.fixture(scope="session")
+def golden(tmp_path_factory: pytest.TempPathFactory) -> Golden:
+    """The lamp built once for the whole run, for the tests that read or damage finished builds. Read-only: every
+    test that starts a server over a build copies this folder first (:func:`built`). Under xdist the first worker to
+    need it builds it, and the others wait for that build (:func:`built_once`)."""
+    folder = built_once(tmp_path_factory, GOLDEN_FOLDER, _build_golden)
+    version, first, second, again = json.loads((folder / GOLDEN_RECORD).read_text())
+    return Golden(folder, version, first, second, again)
+
 
 @pytest.fixture
-def built(tmp_path: Path, lamp: tuple[World, str], server: Server) -> Built:
-    project, _ = lamp
-    first = server.build({"version": server.version})
-    assert server.finished(first)["payload"]["status"] == "succeeded"
-    part = project.folder / KNUCKLE
-    part.write_text(part.read_text().replace("knuckle_r = 9.0", "knuckle_r = 9.5"))
-    second_version = saved(project.save("a larger knuckle")).version
-    second = server.build({"version": second_version})
-    again = server.build({"version": server.version})
-    for job_id in (second, again):
-        assert server.finished(job_id)["payload"]["status"] == "succeeded"
-    return Built(server, first, second, again, tmp_path, project)
+def built(tmp_path: Path, golden: Golden) -> Iterator[Built]:
+    """A copy of the golden folder, with a server started over it: the test may damage what the copy holds."""
+    shutil.copytree(golden.tmp_path, tmp_path, symlinks=True, dirs_exist_ok=True)
+    repo = tmp_path / "repo"
+    project = World(repo, repo, tmp_path / "config" / "benchhand")
+    server = Server(tmp_path, repo, golden.version).start()
+    try:
+        yield Built(server, golden.first, golden.second, golden.again, tmp_path, project)
+    finally:
+        server.close()
 
 
 def _swap(left: Path, right: Path) -> None:
@@ -700,13 +760,11 @@ def test_a_part_that_isn_t_made_is_credited_only_while_its_step_in_the_kernel_s_
         server.restart()
 
 
-def test_a_same_key_build_replays_a_succeeded_build_only_while_its_evidence_holds(server: Server) -> None:
+def test_a_same_key_build_replays_a_succeeded_build_only_while_its_evidence_holds(built: Built) -> None:
     """The same model.build call under the same key replays the succeeded build's handle while its job directory
     holds its evidence. Once its receipt is removed, the replay is ``build.evidence_missing``, as jobs.status is,
-    before and after a restart, never a succeeded handle. Over 1 s: a provider process."""
-    arguments = {"version": server.version, "idempotency_key": "build:replay:01"}
-    job_id = server.build(arguments)
-    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    before and after a restart, never a succeeded handle. The golden build is the keyed one."""
+    server, job_id, arguments = built.server, built.first, built.arguments
     replayed = server.call("model.build", arguments)
     assert (replayed["status"], replayed["job"]["job_id"], replayed["job"]["status"]) == (
         "pending",
@@ -1049,14 +1107,12 @@ def test_an_assemble_reply_that_isn_t_a_consistent_pass_publishes_no_product_and
 @pytest.mark.parametrize("damage", ["remove", "replace"])
 @pytest.mark.parametrize("name", ["scene.step", "scene.glb"])
 def test_a_succeeded_build_is_credited_only_while_its_scene_files_hold(
-    server: Server, name: str, damage: str
+    built: Built, name: str, damage: str
 ) -> None:
     """PR #1171 review r1 (P1): the receipt lists the scene STEP and GLB the assemble stage kept in its folder.
     Once one is removed or replaced after a keyed build succeeded, jobs.status, jobs.result and the same-key replay
-    are build.evidence_missing, before and after a restart. Over 1 s: a provider process."""
-    arguments = {"version": server.version, "idempotency_key": f"build:scene:{name}:{damage}"}
-    job_id = server.build(arguments)
-    assert server.finished(job_id)["payload"]["status"] == "succeeded"
+    are build.evidence_missing, before and after a restart. The golden build is the keyed one."""
+    server, job_id, arguments = built.server, built.first, built.arguments
     scene = server.job_dir(job_id) / SCENE_FILES / name
     receipt = json.loads((server.job_dir(job_id) / "receipt.json").read_bytes())
     assert f"{SCENE_FILES}/{name}" in [row["role"] for row in receipt["outputs"]]
@@ -1236,13 +1292,10 @@ def test_a_build_whose_viewer_or_report_is_refused_is_never_credited_by_jobs_res
     )  # the key starts a new build; the failed one is never replayed
 
 
-def _keyed(server: Server, key: str) -> tuple[str, dict[str, Any]]:
-    """A keyed build of the server's version that succeeded, and the arguments that replay it."""
-    arguments = {"version": server.version, "idempotency_key": key}
-    job_id = server.build(arguments)
-    assert server.finished(job_id)["payload"]["status"] == "succeeded"
-    assert _credited(server, job_id)
-    return job_id, arguments
+def _keyed(built: Built) -> tuple[Server, str, dict[str, Any]]:
+    """The copy's server, its keyed build, which is credited, and the arguments that replay it."""
+    assert _credited(built.server, built.first)
+    return built.server, built.first, built.arguments
 
 
 def _never_credited(server: Server, job_id: str, arguments: dict[str, Any]) -> None:
@@ -1258,13 +1311,11 @@ def _never_credited(server: Server, job_id: str, arguments: dict[str, Any]) -> N
         server.restart()
 
 
-def test_a_receipt_of_a_build_with_an_assembly_that_lists_no_document_is_never_credited(
-    server: Server,
-) -> None:
+def test_a_receipt_of_a_build_with_an_assembly_that_lists_no_document_is_never_credited(built: Built) -> None:
     """PR #1199 review r1 (P0): a receipt the contract accepts, of the very job, project and checks, but with no
     row of the viewer page or the report, as a build made before them wrote one. Its build reports an assembly, so
-    jobs.result and a same-key replay credit it with no document build. Over 1 s: a provider process."""
-    job_id, arguments = _keyed(server, "build:receipt:no-documents")
+    jobs.result and a same-key replay credit it with no document build. The golden build is the keyed one."""
+    server, job_id, arguments = _keyed(built)
     path = server.job_dir(job_id) / "receipt.json"
     receipt = json.loads(path.read_bytes())
     receipt["outputs"] = [row for row in receipt["outputs"] if row["role"] not in DOCUMENTS]
@@ -1275,12 +1326,12 @@ def test_a_receipt_of_a_build_with_an_assembly_that_lists_no_document_is_never_c
 
 
 def test_a_lamp_fdm_build_s_bom_csv_is_its_report_s_roll_up_and_is_credited_only_while_it_holds(
-    server: Server,
+    built: Built,
 ) -> None:
     """PR #1199 review r1 (P1): the build's report/bom.csv [C-30] has the report's PNs, revisions and quantities,
     LMP-0010 "not orderable", and its receipt row has its sha256 and size. Once it is removed, jobs.result and a
-    same-key replay are build.evidence_missing. Over 1 s: a provider process."""
-    job_id, arguments = _keyed(server, "build:bom-csv")
+    same-key replay are build.evidence_missing. The golden build is the keyed one."""
+    server, job_id, arguments = _keyed(built)
     job = server.job_dir(job_id)
     data = (job / "report" / "bom.csv").read_bytes()
     rows = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
