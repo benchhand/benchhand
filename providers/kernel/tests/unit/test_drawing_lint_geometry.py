@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The two predicates the overlap lint asks millions of times per sheet (bead bhn-d02sq): whether a stroke paints into a
+box, and whether two segments cross. Each answers from the segments' extents when they are far apart and from the
+exact distance otherwise, so these cases sit on both sides of that line, kernel-free, with literal expected values."""
+
+from __future__ import annotations
+
+import pytest
+from benchhand_kernel.drawing.geometry import Box, Point, Segment, segments_cross
+from benchhand_kernel.drawing.lint import covers
+
+BOX = Box(10.0, 10.0, 20.0, 20.0)
+
+
+def seg(ax: float, ay: float, bx: float, by: float) -> Segment:
+    return Segment(Point(ax, ay), Point(bx, by))
+
+
+@pytest.mark.parametrize(
+    ("segment", "width", "expected"),
+    [
+        (seg(0, 15, 30, 15), 0.5, True),  # through the box
+        (seg(12, 12, 14, 14), 0.5, True),  # inside it
+        (seg(0, 9.8, 30, 9.8), 0.5, True),  # 0.2 below it: a 0.25 stroke reaches 0.20 past its centreline
+        (seg(0, 9.7, 30, 9.7), 0.5, False),  # 0.3 below it
+        (seg(0, 9.8, 30, 9.8), 0.1, False),  # the same line, thinner than the touching allowance leaves
+        (seg(20.2, 0, 20.2, 30), 0.5, True),  # beside its right edge, within the stroke
+        (seg(20.4, 0, 20.4, 30), 0.5, False),  # beside it, out of reach
+        (seg(25, 25, 26, 26), 0.5, False),  # far off its corner
+        (seg(0, 45, 45, 0), 0.5, False),  # a diagonal 3.54 off the corner, its extent over the box's
+        (seg(0, 45, 45, 0), 8.0, True),  # the same diagonal, a stroke wide enough to reach the corner
+        (seg(15, 15, 15, 15), 0.5, True),  # a point inside
+        (seg(12, 12, 14, 14), 0.05, False),  # a stroke no wider than the touching allowance paints nowhere
+    ],
+)
+def test_a_stroke_covers_a_box_only_within_its_reach(segment: Segment, width: float, expected: bool) -> None:
+    assert covers(segment, width, BOX) is expected
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (seg(0, 0, 10, 10), seg(0, 10, 10, 0), True),  # an X
+        (seg(0, 0, 10, 0), seg(0, 5, 10, 5), False),  # parallel
+        (seg(0, 0, 10, 0), seg(20, -5, 20, 5), False),  # beyond its end, their extents apart on x
+        (seg(0, 0, 10, 0), seg(5, 1e-8, 5, 5), False),  # a hair off it, their extents 1e-8 apart on y
+        (seg(0, 0, 10, 0), seg(5, 0.5e-9, 5, 5), True),  # an end within 1e-9 of it touches
+        (seg(0, 0, 10, 0), seg(5, 0, 5, 5), True),  # a T onto the middle
+        (seg(0, 0, 10, 0), seg(0, 0, 0, 5), False),  # an end at its trimmed-off end
+        (seg(0, 0, 10, 0), seg(10.02, -5, 10.02, 5), False),  # past its end by less than the trim
+        (seg(0, 0, 0.05, 0), seg(0.02, -5, 0.02, 5), False),  # shorter than its trims
+    ],
+)
+def test_two_segments_cross_only_where_they_meet(first: Segment, second: Segment, expected: bool) -> None:
+    assert segments_cross(first, second) is expected

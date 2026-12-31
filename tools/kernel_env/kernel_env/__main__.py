@@ -27,6 +27,12 @@ tests run a standalone model.py in it (spec 016, FR-050, SC-009)."""
 _SCRUBBED = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 """Variables of the workspace run that would leak its packages or its venv into the suite's interpreter."""
 TEST_TIMEOUT_S = 3600
+TEST_WORKERS = 4
+"""The pytest-xdist workers of a ``kernel-test`` run: one per vCPU of CI's 4-vCPU runners (bead bhn-d02sq). A test
+module runs on one worker (``--dist loadscope``), because its module-scoped fixtures compose sheets and build parts
+that take minutes: spread over workers, each would build them again."""
+SLOWEST_TESTS = 30
+"""How many of the slowest tests a ``kernel-test`` run lists (``--durations``), so a stall names its test."""
 CONFORMANCE_TIMEOUT_S = 1200
 CONFORMANCE_TOOL = REPO_ROOT / "tools" / "provider_conformance"
 CASES = ("initialize", "coverage", "call")
@@ -36,6 +42,13 @@ the declared hooks against the manifest, ``coverage`` that a request the provide
 operation of ``kernel/inspect``. The kit validates every message of the run against the published schemas."""
 CONFORMANCE_FOLDER = KERNEL_ROOT / "conformance"
 """Each kernel's ``<kernel>/conformance-inputs.json`` with its ``model.py``, and the ``geometry/`` they share."""
+
+
+def _workers(text: str) -> int:
+    count = int(text)
+    if count < 1:
+        raise argparse.ArgumentTypeError("needs at least one worker")
+    return count
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -54,6 +67,12 @@ def _parser() -> argparse.ArgumentParser:
     test = commands.add_parser("test", help="run a suite in its environment")
     test.add_argument("suite", choices=sorted(SUITES))
     test.add_argument("paths", nargs="*", help="the test paths, after --; the suite's tests by default")
+    test.add_argument(
+        "--workers",
+        type=_workers,
+        default=TEST_WORKERS,
+        help="pytest-xdist workers; 1 runs the tests in one process (default %(default)s)",
+    )
     conformance = commands.add_parser(
         "conformance",
         help="run the conformance kit's cases against a kernel provider, in its environment",
@@ -72,17 +91,34 @@ def _lock(check: bool, frozen: bool, root: Path) -> int:
     return 1 if problems else 0
 
 
-def _test(suite_name: str, paths: Sequence[str]) -> int:
+def pytest_command(python: Path, paths: Sequence[str], workers: int) -> list[str]:
+    """The suite's pytest run: ``workers`` xdist workers, a module to a worker, and the slowest tests listed."""
+    config = str(KERNEL_ROOT / "pyproject.toml")
+    command = [
+        str(python),
+        "-m",
+        "pytest",
+        "-c",
+        config,
+        "-p",
+        "no:cacheprovider",
+        f"--durations={SLOWEST_TESTS}",
+    ]
+    if workers > 1:
+        command += ["-n", str(workers), "--dist", "loadscope"]
+    return [*command, *paths]
+
+
+def _test(suite_name: str, paths: Sequence[str], workers: int) -> int:
     suite = SUITES[suite_name]
     folder = build_environment(suite, test=True)
     environ = _scrubbed_environment()
     environ[SUITE_VARIABLE] = suite.name
     if suite.manifest is None:
         environ[BARE_VARIABLE] = str(build_environment(suite, test=False))
-    config = str(KERNEL_ROOT / "pyproject.toml")
-    command = [str(folder / "bin" / "python"), "-m", "pytest", "-c", config, "-p", "no:cacheprovider"]
+    command = pytest_command(folder / "bin" / "python", paths or [suite.tests], workers)
     done = subprocess.run(  # noqa: S603 - the environment's own python
-        [*command, *(paths or [suite.tests])], cwd=REPO_ROOT, env=environ, timeout=TEST_TIMEOUT_S, check=False
+        command, cwd=REPO_ROOT, env=environ, timeout=TEST_TIMEOUT_S, check=False
     )
     return done.returncode
 
@@ -129,7 +165,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         if arguments.command == "conformance":
             return _conformance(arguments.suite)
-        return _test(arguments.suite, arguments.paths)
+        return _test(arguments.suite, arguments.paths, arguments.workers)
     except (LockError, EnvironmentBuildFailure) as failure:
         print(f"kernel-env: {failure}", file=sys.stderr)
         return 1

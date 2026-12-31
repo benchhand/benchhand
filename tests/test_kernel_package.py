@@ -466,3 +466,51 @@ def test_kernel_test_standalone_builds_the_bare_environment_beside_the_test_one_
     assert ran[0]["BENCHHAND_STANDALONE_ENV"] == str(tmp_path / "bare-env")
     assert ran[0]["BENCHHAND_KERNEL_SUITE"] == "standalone"
     assert "BENCHHAND_STANDALONE_ENV" not in ran[1]
+
+
+def _pytest_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *arguments: str) -> list[str]:
+    """The pytest command ``kernel_env test`` starts for ``arguments``, with the environment build and the run faked."""
+    ran: list[list[str]] = []
+
+    def run(command: list[str], **options: object) -> subprocess.CompletedProcess[bytes]:
+        ran.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(cli, "build_environment", lambda suite, *, test: tmp_path / "env")
+    monkeypatch.setattr(cli.subprocess, "run", run)
+    assert cli.main(["test", *arguments]) == 0
+    return ran[0]
+
+
+def test_kernel_test_runs_four_xdist_workers_a_module_to_a_worker_and_lists_the_thirty_slowest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-d02sq: CI's runners have four vCPUs. A module's fixtures compose sheets for minutes, so a module
+    stays on one worker, and a stall names its test in the 30 slowest."""
+    command = _pytest_runs(monkeypatch, tmp_path, "build123d")
+
+    assert command[:3] == [str(tmp_path / "env" / "bin" / "python"), "-m", "pytest"]
+    assert command[command.index("-n") + 1] == "4"
+    assert command[command.index("--dist") + 1] == "loadscope"
+    assert "--durations=30" in command
+    assert command[-1] == "providers/kernel/tests/kernel"
+
+
+def test_kernel_test_with_one_worker_starts_no_xdist_workers_and_keeps_the_named_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    command = _pytest_runs(
+        monkeypatch, tmp_path, "cadquery", "--workers", "1", "providers/kernel/tests/kernel/a.py"
+    )
+
+    assert "-n" not in command
+    assert "--dist" not in command
+    assert command[-1] == "providers/kernel/tests/kernel/a.py"
+
+
+def test_kernel_test_refuses_no_workers(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["test", "build123d", "--workers", "0"])
+
+    assert refused.value.code == 2
+    assert "needs at least one worker" in capsys.readouterr().err

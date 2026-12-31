@@ -120,7 +120,18 @@ def strokes(views: Iterable[View]) -> list[Stroke]:
 
 def covers(segment: Segment, width: float, box: Box) -> bool:
     """Whether a stroke of ``width`` along ``segment`` paints into the box by more than the touching allowance."""
-    return segment_box_distance(segment, box) < width / 2 - EPSILON_MM
+    reach = width / 2 - EPSILON_MM
+    a, b = segment.a, segment.b
+    # The distance is at least the gap between the segment's and the box's extents on either axis, so a gap of
+    # ``reach`` or more settles it without the exact distance, which most strokes of a sheet are far enough to skip.
+    if (
+        min(a.x, b.x) - box.x1 >= reach
+        or box.x0 - max(a.x, b.x) >= reach
+        or min(a.y, b.y) - box.y1 >= reach
+        or box.y0 - max(a.y, b.y) >= reach
+    ):
+        return False
+    return segment_box_distance(segment, box) < reach
 
 
 def _apart(first: Text | Rect, second: Text | Rect) -> bool:

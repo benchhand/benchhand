@@ -204,9 +204,24 @@ def distance_to_line(point: Point, segment: Segment) -> float:
     return abs(along.x * (point.y - segment.a.y) - along.y * (point.x - segment.a.x)) / along.length()
 
 
+_TOUCH_MM = 1e-9  # how near an end must lie to the other segment to touch it (``segments_cross``)
+
+
+def _apart(first: Segment, second: Segment, gap: float) -> bool:
+    """Whether the segments' extents on an axis are more than ``gap`` apart, so they can't meet or come within it."""
+    return (
+        max(first.a.x, first.b.x) + gap < min(second.a.x, second.b.x)
+        or max(second.a.x, second.b.x) + gap < min(first.a.x, first.b.x)
+        or max(first.a.y, first.b.y) + gap < min(second.a.y, second.b.y)
+        or max(second.a.y, second.b.y) + gap < min(first.a.y, first.b.y)
+    )
+
+
 def segments_cross(first: Segment, second: Segment, trim: float = EPSILON_MM) -> bool:
     """Whether two segments meet, with `first` trimmed by `trim` at each end, so a touching end is no crossing."""
     if first.length() <= 2 * trim:
+        return False
+    if _apart(first, second, _TOUCH_MM):
         return False
     u = (first.b - first.a).unit()
     trimmed = Segment(first.a + u.scaled(trim), first.b - u.scaled(trim))
@@ -219,4 +234,4 @@ def segments_cross(first: Segment, second: Segment, trim: float = EPSILON_MM) ->
     if d1 * d2 < 0 and d3 * d4 < 0:
         return True
     ends = [(second.a, trimmed), (second.b, trimmed), (trimmed.a, second), (trimmed.b, second)]
-    return any(distance_to_segment(p, s) < 1e-9 for p, s in ends)
+    return any(distance_to_segment(p, s) < _TOUCH_MM for p, s in ends)
