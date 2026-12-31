@@ -41,9 +41,12 @@ from .support import (
     WAIT_SECONDS,
     GatedBuilder,
     answer,
+    assert_command_process_gone,
     assert_no_build_process,
     builder_in,
+    freeze_clock,
     leasing,
+    limit_passing_once_run,
     load,
     locked,
     manifest_toml,
@@ -755,11 +758,21 @@ def test_warm_job_whose_resolver_raises_after_the_close_reads_stopped(
 
 @pytest.mark.hard_timeout(2)
 def test_warm_lease_whose_resolution_passes_its_time_limit_reads_stopped(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+    tmp_path: Path,
+    wheels: Path,
+    fake_uv: FakeUv,
+    warmers: Callable[..., EnvironmentWarmer],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The limit passes on the clock once the find has published its pid, so only the find can be the tool it stops."""
     fake_uv.set(FAKE_UV_HOLD="python find")
-    warmer = warmers(builder_in(tmp_path, fake_uv.path, build_timeout_s=2.0), {})
-    with pytest.raises(EnvironmentBuildFailure) as stopped:
+    builder = builder_in(tmp_path, fake_uv.path)
+    clock = freeze_clock(monkeypatch)
+    warmer = warmers(builder, {})
+    with (
+        limit_passing_once_run(clock, fake_uv, "python find", builder.build_timeout_s),
+        pytest.raises(EnvironmentBuildFailure) as stopped,
+    ):
         warmer.environment(locked(wheels, "1.0", "synthetic"))
     assert "the build passed its time limit" in stopped.value.message
     state = warmer.state("synthetic")
@@ -770,6 +783,7 @@ def test_warm_lease_whose_resolution_passes_its_time_limit_reads_stopped(
         "infra.provider.environment_failed",
     )
     assert fake_uv.commands() == ["python find"]
+    assert_command_process_gone(fake_uv, "python find")
     assert_no_build_process(fake_uv)
 
 
@@ -883,12 +897,20 @@ def test_warm_state_after_the_warm_up_is_finished_with_availability_and_a_failur
 
 @pytest.mark.hard_timeout(2)
 def test_warm_state_is_stopped_after_a_build_passes_its_time_limit(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, warmers: Callable[..., EnvironmentWarmer]
+    tmp_path: Path,
+    wheels: Path,
+    fake_uv: FakeUv,
+    warmers: Callable[..., EnvironmentWarmer],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The limit passes on the clock once the sync has published its pid, so only the sync can be the tool it stops.
+    The fake holds it for a minute: the runner stopped that very pid, not the publication check after the tool."""
     fake_uv.set(FAKE_UV_HOLD="pip sync")
-    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=2.0)
+    builder = builder_in(tmp_path, fake_uv.path)
+    clock = freeze_clock(monkeypatch)
     warmer = warmers(builder, {"synthetic": locked(wheels, "1.0", "synthetic")})
-    assert warmer.start(runnable(tmp_path, "synthetic")).ended.wait(WAIT_SECONDS)
+    with limit_passing_once_run(clock, fake_uv, "pip sync", builder.build_timeout_s):
+        assert warmer.start(runnable(tmp_path, "synthetic")).ended.wait(WAIT_SECONDS)
     stopped = warmer.state("synthetic")
     assert stopped.failure is not None
     assert (stopped.warm_up, stopped.availability, stopped.failure.code) == (
@@ -898,6 +920,7 @@ def test_warm_state_is_stopped_after_a_build_passes_its_time_limit(
     )
     assert "the build passed its time limit" in stopped.failure.message
     assert partial_folders(builder) == []
+    assert_command_process_gone(fake_uv, "pip sync")
 
 
 @pytest.mark.hard_timeout(3)

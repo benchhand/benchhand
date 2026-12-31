@@ -98,6 +98,7 @@ class FakeUv:
     pids: Path
     set: Callable[..., None]
     argv: Path | None = None
+    ready: Path | None = None
 
     def commands(self) -> list[str]:
         """Each build tool command, in order. The ``python list`` that checks a provider's ``requires-python`` against
@@ -117,6 +118,14 @@ class FakeUv:
 
     def processes(self) -> list[int]:
         return [int(line) for line in self.pids.read_text().split()] if self.pids.exists() else []
+
+    def ready_pids(self, command: str) -> list[int]:
+        """The pid of each run of ``command`` that has published its readiness (``FAKE_UV_READY``): its name is in
+        the log and its pid in ``processes()``. A line still being written is not read."""
+        if self.ready is None or not self.ready.exists():
+            return []
+        lines = [line for line in self.ready.read_text().splitlines(keepends=True) if line.endswith("\n")]
+        return [int(pid) for name, pid in (line.split("\t") for line in lines) if name == command]
 
 
 def simple_index(wheels: Path, root: Path) -> str:

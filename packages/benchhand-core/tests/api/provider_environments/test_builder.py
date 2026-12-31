@@ -53,8 +53,11 @@ from .support import (
     WAIT_SECONDS,
     alive,
     answer,
+    assert_command_process_gone,
     assert_no_build_process,
     builder_in,
+    freeze_clock,
+    limit_passing_once_run,
     load,
     partial_folders,
     request,
@@ -537,19 +540,6 @@ def test_build_whose_only_extra_time_is_the_wait_for_the_install_lock_resolves(
     assert resolved.interpreter == sys.executable
 
 
-@dataclass
-class PassingClock:
-    """The clock the tool runner reads: the real one, plus ``skew``, which ``pass_limit`` moves past any limit."""
-
-    skew: float = 0.0
-
-    def monotonic(self) -> float:
-        return time.monotonic() + self.skew
-
-    def pass_limit(self, limit: float) -> None:
-        self.skew += limit + 1.0
-
-
 def test_build_whose_python_install_passes_the_time_limit_names_the_install_and_stops(
     tmp_path: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -563,8 +553,7 @@ def test_build_whose_python_install_passes_the_time_limit_names_the_install_and_
         FAKE_UV_HOLD="python install",
     )
     builder = builder_in(tmp_path, fake_uv.path)
-    clock = PassingClock()
-    monkeypatch.setattr(runner_module, "time", clock)  # the runner's limit check reads this clock
+    clock = freeze_clock(monkeypatch)  # the builder's deadline and the runner's check read this one clock
 
     def written(line: str) -> None:
         if line == "END-MARKER":  # the tail holds the line before the callback gets it
@@ -641,18 +630,62 @@ def test_build_a_failing_build_gives_environment_failed_with_a_short_tail_unknow
 
 
 def test_build_a_build_held_past_its_time_limit_fails_leaves_no_partial_folder_or_process_and_stops(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The limit passes on the clock once the sync has published its pid, so only the sync can be the tool it stops.
+    The fake holds the sync for a minute and it never ends by itself: the runner stopped that very pid, not the
+    publication check after the tool."""
     fake_uv.set(FAKE_UV_HOLD="pip sync")
-    builder = builder_in(tmp_path, fake_uv.path, build_timeout_s=3.0)
-    with pytest.raises(EnvironmentBuildFailure) as raised:
+    builder = builder_in(tmp_path, fake_uv.path)
+    clock = freeze_clock(monkeypatch)
+    with (
+        limit_passing_once_run(clock, fake_uv, "pip sync", builder.build_timeout_s),
+        pytest.raises(EnvironmentBuildFailure) as raised,
+    ):
         builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
     failure = raised.value
     assert (failure.diagnostic, failure.state) == ("provider-environment-failed", "stopped")
     assert "time limit" in failure.message
     assert partial_folders(builder) == []
     assert [path.name for path in environments_folder(builder.cache).iterdir() if path.is_dir()] == []
+    assert_command_process_gone(fake_uv, "pip sync")
     assert_no_build_process(fake_uv)
+
+
+def test_build_the_time_limit_passes_only_once_the_held_tool_has_published_its_pid(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sync has its name in the log but is gated before its pid and readiness: the clock stands and the build
+    runs on. Released, the sync publishes, the limit passes, and the build stops that pid."""
+    release = tmp_path / "release"
+    fake_uv.set(FAKE_UV_HOLD="pip sync", FAKE_UV_GATE="pip sync", FAKE_UV_RELEASE=str(release))
+    builder = builder_in(tmp_path, fake_uv.path)
+    clock = freeze_clock(monkeypatch)
+    start = clock.now
+    outcome: list[BaseException | None] = []
+
+    def build() -> None:
+        try:
+            builder.build(request("synthpkg", lock=lock_for(wheels, "1.0")))
+        except EnvironmentBuildFailure as failure:
+            outcome.append(failure)
+
+    worker = threading.Thread(target=build, daemon=True, name="gated-build")
+    with limit_passing_once_run(clock, fake_uv, "pip sync", builder.build_timeout_s):
+        worker.start()
+        assert wait_until(lambda: "pip sync" in fake_uv.commands(), WAIT_SECONDS)
+        # the old trigger, the name in the log, moved the clock within a few polls of this point
+        assert not wait_until(lambda: clock.now != start, 0.5)
+        assert (worker.is_alive(), fake_uv.ready_pids("pip sync"), outcome) == (True, [], [])
+        release.write_text("go\n", encoding="utf-8")
+        worker.join(WAIT_SECONDS)
+    assert not worker.is_alive()
+    assert len(outcome) == 1
+    assert isinstance(outcome[0], EnvironmentBuildFailure)
+    assert (outcome[0].state, "time limit" in outcome[0].message) == ("stopped", True)
+    assert clock.now > start
+    assert_command_process_gone(fake_uv, "pip sync")
+    assert partial_folders(builder) == []
 
 
 def test_build_a_lock_held_by_another_process_past_the_wait_limit_fails_builds_nothing_and_stops(
@@ -831,14 +864,15 @@ def test_build_a_sync_that_ends_after_a_bound_passed_does_not_publish(
     tmp_path: Path, wheels: Path, monkeypatch: pytest.MonkeyPatch, bound: str
 ) -> None:
     cancel = threading.Event()
-    builder = builder_in(tmp_path, build_timeout_s=3.0)
+    builder = builder_in(tmp_path)
+    clock = freeze_clock(monkeypatch)
     write_marker_of_the_build = builder_module.write_marker
 
     def late_marker(folder: Path, key: EnvironmentKey) -> None:
         if bound == "cancel":
             cancel.set()
         else:
-            time.sleep(builder.build_timeout_s)
+            clock.pass_limit(builder.build_timeout_s)
         write_marker_of_the_build(folder, key)
 
     monkeypatch.setattr(builder_module, "write_marker", late_marker)
