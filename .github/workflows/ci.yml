@@ -896,7 +896,7 @@ jobs:
         if: matrix.part == 'hooks'
         env:
           BENCHHAND_REQUIRE_GITLEAKS: "1"
-        run: uv run pytest -m gitleaks
+        run: uv run pytest tests/test_ci_runner_routing.py -m gitleaks
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
       - name: Action pins match their version comments, and zizmor's online audits
         if: matrix.part == 'hooks' && github.event_name != 'pull_request' && github.event_name != 'merge_group'

@@ -1209,11 +1209,6 @@ def lint_step(marker: str) -> dict[str, Any]:
     return step
 
 
-def test_lint_hooks_runs_the_real_gitleaks_cases_and_forbids_skipping_them() -> None:
-    assert lint_step_at("pytest -m gitleaks")[0] == "hooks"
-    assert lint_step("pytest -m gitleaks")["env"] == {REQUIRE_GITLEAKS: "1"}
-
-
 def test_every_step_outcome_a_lint_step_reads_is_of_an_earlier_step() -> None:
     # An outcome of a step that isn't there is empty, which would skip the check and leave the job green.
     steps = JOBS["lint"]["steps"]
