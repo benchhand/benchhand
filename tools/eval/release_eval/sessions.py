@@ -95,7 +95,9 @@ class McpStdioSession:
             message = None
         return McpReply(run, message if isinstance(message, dict) else None)
 
-    def initialize(self, deadline_seconds: float = INITIALIZE_SECONDS, until: float | None = None) -> McpReply:
+    def initialize(
+        self, deadline_seconds: float = INITIALIZE_SECONDS, until: float | None = None
+    ) -> McpReply:
         """Start the session. A reply with a result is followed by ``notifications/initialized``; an error is not,
         and the caller judges it by ``succeeded``. ``until`` is the monotonic time of an enclosing deadline."""
         params = {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": CLIENT_INFO}

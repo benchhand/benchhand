@@ -220,7 +220,9 @@ def test_a_reply_that_comes_after_the_call_s_deadline_is_a_breach_whatever_momen
     assert results[OracleId.O3].outcome is Outcome.incomplete
 
 
-def test_an_initialize_error_is_a_failed_start_that_sends_no_call_and_leaves_no_server(tmp_path: Path) -> None:
+def test_an_initialize_error_is_a_failed_start_that_sends_no_call_and_leaves_no_server(
+    tmp_path: Path,
+) -> None:
     caller = caller_of(tmp_path)
     folder = project(tmp_path, "init-error")
     (folder / "initialize_error").write_text("", encoding="utf-8")
