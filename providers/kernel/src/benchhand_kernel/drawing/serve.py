@@ -9,7 +9,8 @@ It reads the part's STEP and the ``features.json`` that holds the part's entry, 
 sha256 as every inspection reads its inputs (``benchhand_kernel.inspection``), and draws the sheet from them. A drawn
 sheet answers coverage ``pass`` with the painted list and the annotation model; a refused one answers ``fail`` with
 its findings and no sheet, and so does a sheet whose reply would pass the ``maxMessageBytes`` initialize
-negotiated, or 12 MiB of JSON, with ``drawing.over_budget``. An input file the provider can't use, or a features file
+negotiated, or 12 MiB of JSON, with ``drawing.over_budget``. A refusal's reply is held to the same limit: it keeps its first finding, the cause, and
+as many later ones as fit, then a last finding that counts the rest. An input file the provider can't use, or a features file
 that breaks ``store/features``, gives one ``KernelQueryInvalidOutput`` finding, as any inspection does."""
 
 from __future__ import annotations
@@ -75,12 +76,65 @@ def _values(
         asked = Asked(request.drawing, request.defaults, fitted, fits.FIT_DIAMETER in ctx.features)
         sheet = draw_sheet(shape, features, asked, _title(request))
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
-        _reply_budget(values, min(ctx.max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES))
+        _reply_budget(values, _budget(ctx))
     except DrawingRefused as refusal:
-        findings = [{"code": f.code, "message": f.message[:4000]} for f in bounded(refusal.findings)]
-        reason = f"the sheet is refused: {findings[0]['code']}: {findings[0]['message']}"[:4000]
-        return {"findings": findings}, Coverage(status=Status.fail, reason=reason)
+        values, reason = _refusal(refusal.findings, _budget(ctx))
+        return values, Coverage(status=Status.fail, reason=reason)
     return values, Coverage(status=Status.pass_)
+
+
+def _budget(ctx: Context) -> int:
+    """What a reply's values and reason may take as JSON: the negotiated message limit less the envelope, and no more
+    than ``MAX_REPLY_BYTES``."""
+    return min(ctx.max_message_bytes - REPLY_ENVELOPE_BYTES, MAX_REPLY_BYTES)
+
+
+def _size(value: Any) -> int:
+    """The bytes ``value`` takes in a reply, encoded as the provider sends it."""
+    return len(framing.dumps(value))
+
+
+def _refusal(findings: list[Finding], budget: int) -> tuple[dict[str, Any], str]:
+    """A refusal's reply values and its coverage reason, within ``budget`` bytes, so the transport never replaces a
+    refusal with ``message-too-large``. The first finding is the primary cause and always stays, its message cut to
+    what the budget holds if need be. Each later one, a companion such as a frame drawn with the annotation that has
+    no place, stays while it fits beside a last finding that says how many are omitted."""
+    found = [{"code": f.code, "message": f.message[:4000]} for f in bounded(findings)]
+    primary, reason, used = _primary(found[0], budget)
+    kept = [primary]
+    reserve = _size(_omitted(found, found, budget)) + 1  # the comma before it
+    for each in found[1:]:
+        used += _size(each) + 1
+        if used + reserve > budget:
+            break
+        kept.append(each)
+    if len(kept) < len(found):
+        kept.append(_omitted(kept, found[len(kept) :], budget))
+    return {"findings": kept}, reason
+
+
+def _primary(finding: dict[str, str], budget: int) -> tuple[dict[str, str], str, int]:
+    """The primary finding, its message halved until it, its reason and the findings' wrapper take no more than
+    ``budget``; with the reason, and the bytes they take then."""
+    while True:
+        reason = f"the sheet is refused: {finding['code']}: {finding['message']}"[:4000]
+        used = _size({"findings": [finding]}) + _size(reason)
+        if used <= budget or not finding["message"]:
+            return finding, reason, used
+        finding = finding | {"message": finding["message"][: len(finding["message"]) // 2]}
+
+
+def _omitted(kept: list[dict[str, str]], dropped: list[dict[str, str]], budget: int) -> dict[str, str]:
+    """The finding that says how many findings the reply omits. It has the first finding's code, unless every kept
+    finding is ``drawing.unsupported`` and a dropped one isn't: it has that one's, so the core, which waives a refusal
+    whose every finding is unsupported, never reads a failed sheet as one the layer can't draw."""
+    code = kept[0]["code"]
+    if all(each["code"] == UNSUPPORTED for each in kept):
+        code = next((each["code"] for each in dropped if each["code"] != UNSUPPORTED), code)
+    return {
+        "code": code,
+        "message": f"{len(dropped)} further findings are omitted: a reply holds {budget} bytes",
+    }
 
 
 def bounded(findings: list[Finding]) -> list[Finding]:

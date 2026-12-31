@@ -739,7 +739,7 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
     next size's; ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
     (``drawing.layout_unplaced``) is one the layout doesn't fit at, and the refusal names the first such."""
     layouts: dict[str, _Layout | None] = {}
-    unplaced: list[tuple[str, str]] = []
+    unplaced: list[tuple[str, list[Finding]]] = []
     for size in sizes:
         sheet = _auto_on(part, size, layouts, unplaced)
         if sheet is not None:
@@ -749,13 +749,16 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
         f"no sheet of {', '.join(sizes)} holds the views and annotations at any scale from "
         f"{AUTO_SCALES[0]} to {AUTO_SCALES[-1]}"
     )
-    if unplaced:
-        message += f"; at {unplaced[0][0]}, {unplaced[0][1]}"
-    raise refused(SHEET_TOO_SMALL, message)
+    if not unplaced:
+        raise refused(SHEET_TOO_SMALL, message)
+    scale, found = unplaced[0]
+    # the first finding names the annotation that has no place; each later one names a frame drawn with it, and
+    # is carried whole beside the sheet's, never cut into its message (the reply bounds the findings, not a message)
+    raise DrawingRefused([Finding(SHEET_TOO_SMALL, f"{message}; at {scale}, {found[0].message}"), *found[1:]])
 
 
 def _refuse_unstood(
-    annotations: Annotations, layouts: Mapping[str, object], unplaced: Sequence[tuple[str, str]]
+    annotations: Annotations, layouts: Mapping[str, object], unplaced: Sequence[tuple[str, list[Finding]]]
 ) -> None:
     """``drawing.unsupported`` when no scale tried laid the sheet out and at each the placer left unplaced an axis
     datum's added diameter (``section_layout.unstood_carrier``): no eligible scale can draw it, so its datum is
@@ -763,19 +766,17 @@ def _refuse_unstood(
     if not layouts or any(layout is not None for layout in layouts.values()):
         return
     found = [
-        each
-        for _, message in unplaced
-        if (each := section_layout.unstood_carrier(annotations, [Finding(LAYOUT_UNPLACED, message)]))
+        each for _, findings in unplaced if (each := section_layout.unstood_carrier(annotations, findings))
     ]
     if found and len(found) == len(unplaced):
         raise DrawingRefused(found[0])
 
 
 def _auto_on(
-    part: _Part, size: str, layouts: dict[str, _Layout | None], unplaced: list[tuple[str, str]]
+    part: _Part, size: str, layouts: dict[str, _Layout | None], unplaced: list[tuple[str, list[Finding]]]
 ) -> Sheet | None:
     """The sheet of ``size`` at the largest scale it holds, or None; each layout drawn is kept in ``layouts``, and
-    each scale at which an annotation can't be placed is added to ``unplaced``."""
+    each scale at which an annotation can't be placed is added to ``unplaced``, with the placer's findings."""
     for text in AUTO_SCALES:
         if not _may_fit(part, size, _scale(text)):
             continue
@@ -789,15 +790,15 @@ def _auto_on(
     return None
 
 
-def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[str, str] | None]:
-    """The layout at ``scale_text``, or None with the scale and the placer's message when an annotation can't be
+def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[str, list[Finding]] | None]:
+    """The layout at ``scale_text``, or None with the scale and the placer's findings when an annotation can't be
     placed at it; any other refusal stands."""
     try:
         return _layout(part, scale_text), None
     except DrawingRefused as refusal:
         if any(each.code != LAYOUT_UNPLACED for each in refusal.findings):
             raise
-        return None, (scale_text, "; ".join(each.message for each in refusal.findings))
+        return None, (scale_text, refusal.findings)
 
 
 @dataclass(frozen=True)

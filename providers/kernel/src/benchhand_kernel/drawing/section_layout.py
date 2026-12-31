@@ -184,17 +184,22 @@ def _across_datums(annotations: Annotations, across: set[str]) -> tuple[Datum, .
     return tuple(datum for datum, size in _axis_sizes(annotations) if size.id in across)
 
 
-def _unstood(datum: Datum) -> str:
-    return (
-        f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on: no "
-        "view draws its own rim, and no section draws its own wall on both sides of its axis for a diameter "
+def _unstood(datum: Datum, why: str = "") -> str:
+    """Why the datum has no diameter to stand on: ``why``, the placer's reason the diameter has no place, else that
+    no view draws its own rim and no section its own wall across the outline."""
+    reason = why or (
+        "no view draws its own rim, and no section draws its own wall on both sides of its axis for a diameter "
         "across the outline"
     )
+    return f"datum {datum.label}: role axis: {datum.feature} has no diameter for its indicator to stand on: {reason}"
 
 
-def _unstood_findings(annotations: Annotations, datum: Datum) -> list[Finding]:
+def _unstood_findings(annotations: Annotations, datum: Datum, why: str = "") -> list[Finding]:
     """The datum refused as one with no diameter, and each frame that refers to it (``undrawn_datum_frames``)."""
-    return [Finding(UNSUPPORTED, _unstood(datum)), *undrawn_datum_frames({datum.label}, annotations.frames)]
+    return [
+        Finding(UNSUPPORTED, _unstood(datum, why)),
+        *undrawn_datum_frames({datum.label}, annotations.frames),
+    ]
 
 
 def _refuse_unstood(
@@ -214,12 +219,14 @@ def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> li
     placer's ``drawing.layout_unplaced`` ``findings`` name first, each later one naming a frame drawn with it: a view
     may draw it, but no place takes it, such as where the arrows of a diameter across the outline don't stand between
     its extension lines. Its datum is refused as one with no diameter is, never as an unplaced dimension (lead's D13
-    revised), with each frame that refers to it. Empty for any other refusal."""
+    revised), with each frame that refers to it, and the placer's own reason it has no place. Empty for any other
+    refusal."""
     if not findings or any(each.code != LAYOUT_UNPLACED for each in findings):
         return []
     for datum, size in _axis_sizes(annotations):
-        if size.id in annotations.added and findings[0].message.startswith(f"dimension {size.id}:"):
-            return _unstood_findings(annotations, datum)
+        head = f"dimension {size.id}:"
+        if size.id in annotations.added and findings[0].message.startswith(head):
+            return _unstood_findings(annotations, datum, findings[0].message[len(head) :].strip())
     return []
 
 
