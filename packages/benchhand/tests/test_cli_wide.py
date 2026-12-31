@@ -693,10 +693,10 @@ class TestWriteAllowlist:
             _rows(path)
             return
         _controlled_path(tmp_path, monkeypatch)
-        if row.uv_cache and (uv_cache := host_tool_caches.get("UV_CACHE_DIR")) is not None:
-            monkeypatch.setenv("UV_CACHE_DIR", uv_cache)
-            if (python_dir := host_tool_caches.get("UV_PYTHON_INSTALL_DIR")) is not None:
-                monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", python_dir)
+        if row.uv_cache:
+            for name in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"):
+                if (found := host_tool_caches.get(name)) is not None:
+                    monkeypatch.setenv(name, found)
         for needed, fixture in (
             (row.one_step, "one_step_setup"),
             (row.stdin, "served_empty"),
