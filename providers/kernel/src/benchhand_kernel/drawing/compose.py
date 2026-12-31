@@ -797,7 +797,7 @@ def _placed_layout(part: _Part, scale_text: str) -> tuple[_Layout | None, tuple[
     except DrawingRefused as refusal:
         if any(each.code != LAYOUT_UNPLACED for each in refusal.findings):
             raise
-        return None, (scale_text, refusal.findings[0].message)
+        return None, (scale_text, "; ".join(each.message for each in refusal.findings))
 
 
 @dataclass(frozen=True)

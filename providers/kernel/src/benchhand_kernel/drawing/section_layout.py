@@ -211,11 +211,11 @@ def _refuse_unstood(
 
 def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> list[Finding]:
     """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
-    placer's ``drawing.layout_unplaced`` ``findings`` name: a view may draw it, but no place takes it, such as where the
-    arrows of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with
-    no diameter is, never as an unplaced dimension (lead's D13 revised), with each frame that refers to it. Empty for
-    any other refusal."""
-    if len(findings) != 1 or findings[0].code != LAYOUT_UNPLACED:
+    placer's ``drawing.layout_unplaced`` ``findings`` name first, each later one naming a frame drawn with it: a view
+    may draw it, but no place takes it, such as where the arrows of a diameter across the outline don't stand between
+    its extension lines. Its datum is refused as one with no diameter is, never as an unplaced dimension (lead's D13
+    revised), with each frame that refers to it. Empty for any other refusal."""
+    if not findings or any(each.code != LAYOUT_UNPLACED for each in findings):
         return []
     for datum, size in _axis_sizes(annotations):
         if size.id in annotations.added and findings[0].message.startswith(f"dimension {size.id}:"):
@@ -266,7 +266,15 @@ def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum
     """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary`` and the
     ``datums``."""
     across = tuple(d for d in ordinary.dimensions if d.across)
-    return replace(ordinary, dimensions=(*moved, *across), frames=(), datums=datums, flags=(), profiles=())
+    return replace(
+        ordinary,
+        dimensions=(*moved, *across),
+        frames=(),
+        datums=datums,
+        flags=(),
+        profiles=(),
+        cited=ordinary.frames,
+    )
 
 
 def go_across(

@@ -2044,3 +2044,64 @@ def test_the_head_s_insert_hole_coaxiality_is_refused_with_its_datum_where_datum
             "tolerance insert_hole_coaxiality: datum C isn't drawn, so neither is its frame",
         ),
     ]
+
+
+def _unplaced(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> list[tuple[str, str]]:
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, pn, table)
+    return [(f.code, f.message) for f in refusal.value.findings]
+
+
+def test_a_refusal_of_a_diameter_no_view_draws_names_the_frame_beneath_it(shapes: dict[str, Any]) -> None:
+    """Without the side view, no view draws the seat's own rim, so its stated diameter has no leader to end on. The
+    seat's perpendicularity frame hangs beneath that diameter, so the refusal names it beside the dimension."""
+    table = D_HEAD | {
+        "views": [v for v in D_HEAD["views"] if v["id"] != "side"],
+        "features": D_HEAD["features"] | {"seat": {"size": "general"}},
+        "dimensions": [
+            *D_HEAD["dimensions"],
+            {"id": "seat_diameter", "operation": "diameter", "features": ["seat"]},
+        ],
+        "geometric_tolerances": [_tolerance("LMP-0004", "seat_perpendicularity")],
+    }
+    assert _unplaced(shapes, "LMP-0004", table) == [
+        (
+            "drawing.layout_unplaced",
+            "dimension seat_diameter: no view draws seat's own rim, so no leader can end on it",
+        ),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with dimension seat_diameter, which has no place",
+        ),
+    ]
+
+
+def test_a_refusal_of_a_diameter_no_place_takes_names_the_frame_beneath_it(shapes: dict[str, Any]) -> None:
+    """At 1:1 the plan holds no place for the seat's diameter with its frame and datum letter, so the refusal names
+    the dimension and the frame that goes with it."""
+    table = SEAT_PLATE | {"sheet": {"sizes": ["A2"], "scale": "1:1"}}
+    assert _unplaced(shapes, "LMP-0001", table) == [
+        (
+            "drawing.layout_unplaced",
+            "dimension seat_diameter: no placement on its views passes the overlap lint",
+        ),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with dimension seat_diameter, which has no place",
+        ),
+    ]
+
+
+def test_a_refusal_of_a_plane_datum_no_place_takes_names_the_frame_that_refers_to_it(
+    shapes: dict[str, Any],
+) -> None:
+    """At 1:10 the diameter and its frame are placed, but datum A's indicator, which only the section holds, has no
+    place: a frame is drawn with its datums' indicators, so the refusal names the seat's frame beside datum A."""
+    table = SEAT_PLATE | {"sheet": {"sizes": ["A2"], "scale": "1:10"}}
+    assert _unplaced(shapes, "LMP-0001", table) == [
+        ("drawing.layout_unplaced", "datum A: no placement on its views passes the overlap lint"),
+        (
+            "drawing.layout_unplaced",
+            "tolerance seat_perpendicularity: its frame is drawn with datum A, which has no place",
+        ),
+    ]

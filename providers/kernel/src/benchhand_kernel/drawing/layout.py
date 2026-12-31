@@ -995,6 +995,8 @@ class Item:
     key: str
     places: Callable[[], Iterator[Place]]
     draw: Callable[[Place, dict[str, View]], Layout]
+    frames: tuple[str, ...] = ()
+    """The ids of the frames drawn with it, which a refusal to place it names (``unplaced_findings``)."""
 
 
 def _plane(features: dict[str, Feature], name: str) -> PlaneFeature:
@@ -1034,29 +1036,52 @@ def _frames_on_size(
 LEADER_OPERATIONS = ("diameter", "radius")
 
 
+def _drawn_with(
+    frames: Sequence[ToleranceFrame], on_size: Sequence[ToleranceFrame], datums: Sequence[str]
+) -> tuple[str, ...]:
+    """The ids of the ``frames`` drawn with an annotation: the ``on_size`` ones beneath its diameter, and each that
+    refers to a datum of ``datums``, whose indicator the annotation draws. A frame is drawn with its annotation, or
+    not at all."""
+    sized = {f.id for f in on_size}
+    return tuple(f.id for f in frames if f.id in sized or any(d in datums for d in f.datums))
+
+
+def unplaced_findings(message: str, key: str, frames: Sequence[str]) -> list[Finding]:
+    """``drawing.layout_unplaced`` for the annotation ``key`` names, as ``message`` says, and for each of the
+    ``frames`` drawn with it: the sheet refuses them together, so the refusal names each frame beside it."""
+    return [
+        Finding(LAYOUT_UNPLACED, message),
+        *(
+            Finding(LAYOUT_UNPLACED, f"tolerance {frame}: its frame is drawn with {key}, which has no place")
+            for frame in frames
+        ),
+    ]
+
+
 def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
     """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, flags, the
     linear dimensions from the shortest, then the profile frames, which free leaders place where the rest leave
     room."""
     on_size = _frames_on_size(annotations, features)
+    frames = annotations.cited or annotations.frames  # the section views' hold none of their own
     axis_datums: dict[str, list[str]] = {}
     for datum in annotations.datums:
         if datum.role == "axis":  # drawn on its feature's diameter, which the annotation model requires
             axis_datums.setdefault(datum.feature, []).append(datum.label)
     dimensions = [d for d in annotations.dimensions if d.detail is None]  # a detail's are in detail_layout
     items = [
-        _diameter_item(d, features, views, on_size, axis_datums)
+        _diameter_item(d, features, views, _marks(d, on_size, axis_datums), frames)
         for operation in LEADER_OPERATIONS
         for d in dimensions
         if d.operation == operation and not d.across
     ]
     items += [
-        _across_item(d, features, views, axis_datums)
+        _across_item(d, features, views, axis_datums, frames)
         for d in dimensions
         if d.across and _walled(d, features, views)
     ]
     items += [
-        _datum_item(d.label, _plane(features, d.feature), views)
+        _datum_item(d.label, _plane(features, d.feature), views, frames)
         for d in annotations.datums
         if d.role != "axis"
     ]
@@ -1088,6 +1113,7 @@ def _across_item(
     features: dict[str, Feature],
     views: dict[str, View],
     axis_datums: dict[str, list[str]],
+    frames: Sequence[ToleranceFrame],
 ) -> Item:
     feature = features[dimension.features[0]]
     assert isinstance(feature, AxisFeature)  # _walled
@@ -1097,37 +1123,51 @@ def _across_item(
         assert isinstance(place, LinearPlace | AcrossPlace)
         return across_dimension(dimension, place, placed[place.view], feature, datums)
 
-    return Item(f"dimension {dimension.id}", lambda: _across_places(dimension, feature, views, datums), draw)
+    return Item(
+        f"dimension {dimension.id}",
+        lambda: _across_places(dimension, feature, views, datums),
+        draw,
+        _drawn_with(frames, (), datums),
+    )
+
+
+def _marks(
+    dimension: Dimension, on_size: dict[str, list[ToleranceFrame]], axis_datums: dict[str, list[str]]
+) -> OnSize:
+    """What the leader of ``dimension`` carries: a diameter's frames and axis datums, and a radius's none."""
+    feature = dimension.features[0]
+    if dimension.operation != "diameter":
+        return OnSize()
+    return OnSize(on_size.get(feature, []), axis_datums.get(feature, []))
 
 
 def _diameter_item(
     dimension: Dimension,
     features: dict[str, Feature],
     views: dict[str, View],
-    on_size: dict[str, list[ToleranceFrame]],
-    axis_datums: dict[str, list[str]],
+    marks: OnSize,
+    frames: Sequence[ToleranceFrame],
 ) -> Item:
     feature = features[dimension.features[0]]
     # the annotation model measures a diameter or radius on an axis only
     assert isinstance(feature, AxisFeature)
-    diameter = dimension.operation == "diameter"
-    marks = OnSize(
-        on_size.get(feature.id, []) if diameter else [], axis_datums.get(feature.id, []) if diameter else []
-    )
+    with_it = _drawn_with(frames, marks.frames, marks.datums)
     if not any(sees_rim(view, feature) for view in views.values()):
         message = (
             f"dimension {dimension.id}: no view draws {feature.id}'s own rim, so no leader can end on it"
         )
-        raise refused(LAYOUT_UNPLACED, message)
+        raise DrawingRefused(unplaced_findings(message, f"dimension {dimension.id}", with_it))
 
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, LeaderPlace)
         return diameter_with_frames(dimension, place, placed[place.view], feature, marks)
 
-    return Item(f"dimension {dimension.id}", lambda: _leader_places(feature, views), draw)
+    return Item(f"dimension {dimension.id}", lambda: _leader_places(feature, views), draw, with_it)
 
 
-def _datum_item(label: str, feature: PlaneFeature, views: dict[str, View]) -> Item:
+def _datum_item(
+    label: str, feature: PlaneFeature, views: dict[str, View], frames: Sequence[ToleranceFrame]
+) -> Item:
     def draw(place: Place, placed: dict[str, View]) -> Layout:
         assert isinstance(place, SurfacePlace)
         return datum_indicator(label, place, placed[place.view], feature)
@@ -1136,6 +1176,7 @@ def _datum_item(label: str, feature: PlaneFeature, views: dict[str, View]) -> It
         f"datum {label}",
         lambda: _surface_places(feature, views, DATUM_STEMS, False, DATUM_TRIANGLE_HALF),
         draw,
+        _drawn_with(frames, (), (label,)),
     )
 
 
@@ -1346,18 +1387,18 @@ def place(
                 chosen.append(candidate)
                 break
         else:
-            raise Unplaced(item.key)
+            raise Unplaced(item.key, item.frames)
     return chosen
 
 
 class Unplaced(DrawingRefused):
-    """``drawing.layout_unplaced`` for the annotation ``key`` names, as ``place`` refuses it."""
+    """``drawing.layout_unplaced`` for the annotation ``key`` names, as ``place`` refuses it, and for each of its
+    ``frames`` (``unplaced_findings``)."""
 
-    def __init__(self, key: str) -> None:
+    def __init__(self, key: str, frames: Sequence[str] = ()) -> None:
         self.key = key
-        super().__init__(
-            [Finding(LAYOUT_UNPLACED, f"{key}: no placement on its views passes the overlap lint")]
-        )
+        message = f"{key}: no placement on its views passes the overlap lint"
+        super().__init__(unplaced_findings(message, key, frames))
 
 
 def lay_out(
