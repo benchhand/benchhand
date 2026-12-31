@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.9.3",
       note: """
-        `envelope/envelope.schema.json` 0.9.3 changes one `@@example` finding (bead `bhn-am9yq`; PR #1672 review r1). The refused-record example carried `record.version_unsupported`, which went with the record store in M5.7 slice f3; it carries `record.schema` now. No accepted instance changes and no field or constraint changes.
+        `envelope/envelope.schema.json` 0.9.3 changes one `@@example` finding (bead `bhn-am9yq`; PR #1672 review r1, r2). The refused-record example carried `record.version_unsupported`, which went with the record store in M5.7 slice f3. It is the error `record.edit` returns for a text that breaks `part.toml`'s contract now, with its `record.schema` findings, in place of a refused record. No accepted instance changes and no field or constraint changes.
         """,
     },
     #{
@@ -365,18 +365,20 @@ model EnvelopeNextAction {
       #{
         code: "record.schema",
         severity: "error",
-        path: "design/product.yaml",
-        pointer: "/record_version",
-        message: "record_version 2 is not supported; this release reads record_version 3",
-        action: "Use the benchhand release that wrote this record; nothing was changed.",
-      }
-    ],
-    next_actions: #[
+        path: "parts/LMP-0004/part.toml",
+        pointer: "",
+        message: "/: the value doesn't match the field's rule (project/part.schema.json#/else/not)",
+      },
       #{
-        tool: "project.open",
-        reason: "open a project whose record is at version 3",
-        needs_user: true,
+        code: "record.schema",
+        severity: "error",
+        path: "parts/LMP-0004/part.toml",
+        pointer: "/supply",
+        line: 3,
+        column: 1,
+        message: "/supply: the value doesn't match the field's rule: \"borrow\" (project/part.schema.json#/$defs/PartSupply/enum)",
       }
     ],
+    next_actions: #[],
   }
 );

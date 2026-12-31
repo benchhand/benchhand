@@ -14,7 +14,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "2.0.1",
       note: """
-        `common/finding.schema.json` 2.0.1 names no finding code that M5.7 slice f3 deleted (bead `bhn-am9yq`; PR #1672 review r1). The description of `FindingCode` and the first `@@example` cited `record.version_unsupported`, which went with the record store. Both cite `record.schema` now, the code a record whose `record_version` isn't 3 breaks. No accepted instance changes and no field or constraint changes. Migration note: none.
+        `common/finding.schema.json` 2.0.1 names no finding code that M5.7 slice f3 deleted (bead `bhn-am9yq`; PR #1672 review r1, r2). The description of `FindingCode` and the first `@@example` cited `record.version_unsupported`, which went with the record store. Both cite `record.schema` now, and the example is the finding that loading a part's `part.toml` gives for a `supply` that the contract doesn't allow, at its pointer, line and column, in place of a record whose `record_version` wasn't supported. No accepted instance changes and no field or constraint changes. Migration note: none.
         """,
     },
     #{
@@ -177,10 +177,11 @@ model FindingArgument {
   #{
     code: "record.schema",
     severity: "error",
-    path: "design/product.yaml",
-    pointer: "/record_version",
-    message: "record_version 2 is not supported; this release reads record_version 3",
-    action: "Use the benchhand release that wrote this record; nothing was changed.",
+    path: "parts/LMP-0004/part.toml",
+    pointer: "/supply",
+    line: 2,
+    column: 1,
+    message: "/supply: the value doesn't match the field's rule: \"made\" (project/part.schema.json#/$defs/PartSupply/enum)",
   }
 );
 @@example(

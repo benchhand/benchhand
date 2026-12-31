@@ -171,7 +171,7 @@
             },
             {
               "check": "entries",
-              "verdict": "pass"
+              "verdict": "not_assessed"
             }
           ],
           "zip": {
@@ -451,7 +451,7 @@
               },
               {
                 "check": "entries",
-                "verdict": "pass"
+                "verdict": "not_assessed"
               }
             ],
             "zip": {
@@ -496,7 +496,7 @@
               },
               {
                 "check": "entries",
-                "verdict": "pass"
+                "verdict": "not_assessed"
               }
             ],
             "zip": {
@@ -552,7 +552,7 @@
               },
               {
                 "check": "entries",
-                "verdict": "pass"
+                "verdict": "not_assessed"
               }
             ],
             "zip": {

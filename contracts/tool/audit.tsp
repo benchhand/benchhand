@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.1",
       note: """
-        `tool/audit.schema.json` 0.3.1 changes one `@@example` (bead `bhn-am9yq`; PR #1672 review r1). The refused `version.seal` entry listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3; it lists `record.schema` now. No accepted instance changes and no field or constraint changes.
+        `tool/audit.schema.json` 0.3.1 changes one `@@example` (bead `bhn-am9yq`; PR #1672 review r1, r2). The refused entry was a `version.seal` call that listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3, and no registry holds `version.seal` since M5.7b: a call to it is an unknown tool. The entry is a `project.open` call now, refused with `project.not_found`, as the tool returns it for a folder that holds no project, with the stage-gate class `none` the registry gives it. No accepted instance changes and no field or constraint changes.
         """,
     },
     #{
@@ -201,13 +201,13 @@ model AuditSettings {
   #{
     time: "2026-03-02T09:15:30Z",
     call_id: "c-0b44e6a8",
-    tool: "version.seal",
+    tool: "project.open",
     access: "write",
-    stage_gate_class: "seal",
+    stage_gate_class: "none",
     arguments_sha256: "8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f",
     status: "refused",
-    reason_code: "flow.stage.gate_closed",
-    finding_codes: #["flow.stage.gate_closed", "record.schema"],
+    reason_code: "project.not_found",
+    finding_codes: #["project.not_found"],
     duration_ms: 9,
   }
 );
