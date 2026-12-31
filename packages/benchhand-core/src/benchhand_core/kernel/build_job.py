@@ -1948,7 +1948,9 @@ def _interference(
     folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
     if isinstance(folder, Finding):
         return interfering.not_run(subjects, folder.message)
-    body = _with_features(built, value, f"{INTERFERENCE_OUT}/features.json", KernelInterferenceInput)
+    body = _with_features(
+        built, value, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
+    )
     if isinstance(body, str):
         return interfering.not_run(subjects, body)
     reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)
@@ -1984,6 +1986,15 @@ def _interference_request(
 
 FEATURES_FORMAT = get_args(FeaturesDocument.model_fields["format"].annotation)[0]
 """The ``format`` of a ``store/features`` document, as the generated contract states it."""
+INSPECT_INPUTS = "inspect-inputs"
+"""The folder in the job directory where an inspection's input files are published, beside its ``outDir`` and never
+in it: the host refuses a reply whose ``outDir`` holds a file the reply doesn't list (provider protocol §6), so a
+features file there made every press fit's interference and sweep ``not_run`` (bead bhn-wbvdk)."""
+
+
+def _inspect_input(stage: str, name: str) -> str:
+    """The role in the job directory of the input file ``name`` of the inspection whose ``outDir`` is ``stage``."""
+    return f"{INSPECT_INPUTS}/{stage}/{name}"
 
 
 def _with_features[Request: (KernelInterferenceInput, KernelJointSweepInput)](
@@ -2144,7 +2155,7 @@ def _sweep(
     folder = make_new_job_folder(built.job, SWEEP_OUT)
     if isinstance(folder, Finding):
         return sweeping.not_run(joints, folder.message, {"code": folder.code})
-    request = _with_features(built, value, f"{SWEEP_OUT}/features.json", KernelJointSweepInput)
+    request = _with_features(built, value, _inspect_input(SWEEP_OUT, "features.json"), KernelJointSweepInput)
     if isinstance(request, str):
         return sweeping.not_run(joints, request)
     built.inspected[sweeping.CHECK] = frozenset(each.pn for each in request.geometry)
