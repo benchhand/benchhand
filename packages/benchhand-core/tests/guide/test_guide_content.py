@@ -1067,7 +1067,9 @@ def test_the_reconcile_guide_records_the_dispositions_before_it_moves_on(
 ) -> None:
     """v8 has no recheck stamp and no producer bundle: each disposition is a decision, and the move follows."""
     text = lead_prose(shipped_guides, "reconcile")
-    dispositions = text.index("Record a disposition for each finding as a decision with `record.write_decision`")
+    dispositions = text.index(
+        "Record a disposition for each finding as a decision with `record.write_decision`"
+    )
     transition = text.index("call `flow.advance` to move to the design freeze")
     assert dispositions < transition
     assert "recheck.verify" not in text and "recheck stamp" not in text
@@ -1173,14 +1175,21 @@ def test_every_served_guide_is_free_of_the_v3_flow_and_names_only_tools_a_v8_ses
         from .test_guide_service import call, stage_state
 
         payload = call(stage_state(Stage.concept), stage=stage_name, role=role).payload
-        text = one_line(str(payload["steps"])) + " " + " ".join(str(tool["note"]) for tool in payload["tools"])  # type: ignore[attr-defined]
+        text = (
+            one_line(str(payload["steps"])) + " " + " ".join(str(tool["note"]) for tool in payload["tools"])
+        )  # type: ignore[attr-defined]
         assert [term for term in RETIRED_TERMS if term in text] == [], (stage_name, role)
         named = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", str(payload["steps"])))
         named = {name for name in named if not name.endswith((".py", ".toml", ".md"))}
-        prefixes = ("record.", "version.", "model.", "flow.", "release.", "jobs.", "machine.", "serve.", "env.")
-        tools = {name for name in named if name.startswith(prefixes) and not name.endswith((".toml", ".md"))}
+        prefixes = (
+            "record.", "version.", "model.", "flow.", "release.", "jobs.", "machine.", "serve.", "env.", "check.",
+            "fea.", "part.", "process.", "save.", "write.", "waiver.", "restore.", "envelope.", "parameters.",
+        )  # fmt: skip
+        check_ids = {"fea.stiffness", "fea.strength", "fea.*"}
+        tools = {name for name in named if name.startswith(prefixes)} - check_ids
         codes = {name for name in tools if name not in v8_tool_names()}
-        # A refusal code, such as `release.stale` or `machine.missing`, is no tool; a tool the v8 view lacks is.
+        # A refusal code or a reason, such as `release.stale` or `fea.strength_regional`, is no tool; a tool the v8
+        # view lacks is neither, so every name that is no tool of the view must be a code of the core.
         from benchhand_core.codes import CODES
 
         assert codes <= CODES.keys(), (stage_name, role, sorted(codes - CODES.keys()))
@@ -1198,7 +1207,9 @@ def test_the_tool_notes_hold_a_note_only_for_a_tool_a_v8_session_offers() -> Non
     assert sorted(set(notes) - v8_tool_names()) == []
 
 
-@pytest.mark.parametrize("stage_name", ("layout", "parts", "detail", "bom", "analysis", "reconcile", "design_freeze"))
+@pytest.mark.parametrize(
+    "stage_name", ("layout", "parts", "detail", "bom", "analysis", "reconcile", "design_freeze")
+)
 def test_a_stage_that_builds_reads_the_attachment_only_from_attach_outcome(stage_name: str) -> None:
     """The review r1 of the docs PRs: a build is attached only when `attach.outcome` says `attached`; `kept` leaves the
     version's earlier build in place and discards this attempt's checks (tests/kernel/test_attach.py)."""
@@ -1206,11 +1217,17 @@ def test_a_stage_that_builds_reads_the_attachment_only_from_attach_outcome(stage
     assert "`attach.outcome`" in prose
     assert "`attached`" in prose and "`kept`" in prose
     assert "attached` or `kept`" not in prose
-    assert "a job that finished, is not enough" in prose or "only `attached` means" in prose or "`attached` makes" in prose
+    assert (
+        "a job that finished, is not enough" in prose
+        or "only `attached` means" in prose
+        or "`attached` makes" in prose
+    )
 
 
 @pytest.mark.parametrize("stage_name", ("layout", "parts", "detail", "analysis"))
-def test_a_stage_that_reads_checks_keeps_each_unknown_with_its_own_reason_and_is_no_pass(stage_name: str) -> None:
+def test_a_stage_that_reads_checks_keeps_each_unknown_with_its_own_reason_and_is_no_pass(
+    stage_name: str,
+) -> None:
     """tests/checks/test_matching.py: an `unknown` result carries its own reason, such as `check.not_built`,
     `fea.strength_regional` or `machine.missing`, and never counts as a pass."""
     prose = _served_prose(_served(stage_name))
@@ -1224,12 +1241,15 @@ def test_the_specify_guide_asks_eight_questions_with_no_gate_policy_and_says_whe
     goes to a file or a tool a session has."""
     payload = _served("specify")
     prose = _served_prose(payload)
-    assert "gate policy" not in prose and "project.record_profile" not in prose and "flow profile" not in prose
+    assert (
+        "gate policy" not in prose and "project.record_profile" not in prose and "flow profile" not in prose
+    )
     assert "No tool stores the answers as a profile, so each answer goes where the work needs it" in prose
     for destination in ("`[[load_case]]`", "`machine.new`", "`[hints.fdm]`", "`record.write_decision`"):
         assert destination in prose, destination
     assert {"machine.new", "record.edit", "record.approve_decision"} <= {
-        tool["tool"] for tool in payload["tools"]  # type: ignore[attr-defined]
+        tool["tool"]
+        for tool in payload["tools"]  # type: ignore[attr-defined]
     }
 
 
@@ -1469,7 +1489,10 @@ def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_befor
     assert "The version counts as checked only after both reviews have returned" in text
     assert "A report that says background work is still running is partial" in text
     assert "`attached` makes this build the version's build" in text
-    assert "`kept` means the version had a whole build already, so this attempt and its checks are discarded" in text
+    assert (
+        "`kept` means the version had a whole build already, so this attempt and its checks are discarded"
+        in text
+    )
     assert "an `unknown` keeps its own `reason` and is no pass" in text
     assert "attached` or `kept`" not in text and "unproved" not in text
 
@@ -1570,7 +1593,10 @@ def test_the_bom_guide_changes_a_quantity_through_the_occurrences_and_never_writ
     """The v3 validator's quantity rule (rules/bom.py, `assembly.yaml`) has no v8 file to apply to: the quantity of a
     part follows from its occurrences and kit lines, so the guide says to change those."""
     text = one_line(lead_prose(shipped_guides, "bom"))
-    assert "The quantity of a part follows from its occurrences and from the `kit` lines of the assembly files" in text
+    assert (
+        "The quantity of a part follows from its occurrences and from the `kit` lines of the assembly files"
+        in text
+    )
     assert "change a quantity by changing them, never by writing a row" in text
     assert "Multiply the quantity of each row" not in text and "BOM_ROLES" not in text
 
