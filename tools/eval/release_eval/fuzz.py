@@ -57,7 +57,8 @@ DEBUG_WORKER = Path(__file__).with_name("debug_worker.py")
 MEMORY_CAP_BYTES = 2 << 30
 """The summed memory cap of F1's and F2's worker, a starting value the dry run freezes (FR-028)."""
 FORGET_SECONDS = 30.0
-"""How long the worker has to drop the setup of a project folder (``DebugWorker.close_project``)."""
+"""How long the worker has to close and drop the setup of a project folder (``DebugWorker.close_project``), the wait
+on its job service's close included."""
 STDIO_SHARE = 10
 """One generated example in this many of F1's budget goes over stdio, the rest in process (R2)."""
 SHRINK_STEPS = 200
@@ -78,6 +79,36 @@ class WorkerReply:
 
     run: ContainedRun
     message: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Closed:
+    """What ending a caller's hold on a project folder gave: the contained run of the request that asked, None when
+    no request went out, and what is wrong with its answer, None when it acknowledged a clean close. A caller that
+    cleans nothing gives the default."""
+
+    run: ContainedRun | None = None
+    failure: str | None = None
+
+
+def _forget_failure(reply: WorkerReply) -> str | None:
+    """What is wrong with the worker's answer to ``forget``: it must acknowledge with ``{"forgotten": <count>,
+    "close_failed": [<exception type>...]}``, and name no edge it failed to close. A run that breached carries no
+    answer to judge: its breach, which the caller's oracles read, says what happened."""
+    if reply.run.breach is not None:
+        return None
+    message = reply.message
+    forgotten = message.get("forgotten") if message is not None else None
+    failed = message.get("close_failed") if message is not None else None
+    if (
+        type(forgotten) is not int
+        or not isinstance(failed, list)
+        or not all(isinstance(f, str) for f in failed)
+    ):
+        return f"the worker's reply to forget wasn't an acknowledgement: {reply.run.stdout[:200]!r}"
+    if failed:
+        return f"closing the edge of the project failed: {', '.join(failed)}"
+    return None
 
 
 class DebugWorker:
@@ -115,12 +146,16 @@ class DebugWorker:
             message = None
         return WorkerReply(run, message if isinstance(message, dict) else None)
 
-    def close_project(self, project: Path) -> None:
-        """Drop the worker's setup for ``project``: it keeps one per folder, with the journal of the folder it was
-        built on open, so a folder that is deleted and planted again would be served by the journal of the deleted
-        one. A later call on ``project`` builds a new setup. Nothing happens when no worker runs."""
-        if self._child is not None:
-            self.request({"op": "forget", "project": str(project)}, FORGET_SECONDS)
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
+        """Close and drop the worker's setup for ``project``: it keeps one per folder, with the job service, its
+        threads and the journal of the folder it was built on open, so a folder that is deleted and planted again
+        would be served by the journal of the deleted one, and each one left open holds a thread and a journal for
+        good. A later call on ``project`` builds a new setup. The worker acknowledges only once it has closed, within
+        ``deadline_seconds`` and at most ``FORGET_SECONDS``. Nothing happens when no worker runs."""
+        if self._child is None:
+            return Closed()
+        reply = self.request({"op": "forget", "project": str(project)}, min(deadline_seconds, FORGET_SECONDS))
+        return Closed(reply.run, _forget_failure(reply))
 
     def call(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float, surface: str | None = None
@@ -207,13 +242,14 @@ class StdioCaller:
             session.__exit__(None, None, None)
         self._sessions.clear()
 
-    def close_project(self, project: Path) -> None:
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
         """End the server of ``project``, which a cell that is done with it needn't keep: a server is some 250 MB, so
         the servers of all of a round's cells would not fit a hosted runner. A later call on ``project`` starts a new
-        one. Nothing happens when none runs."""
+        one. Nothing happens when none runs. The process's end is its journal's and job service's end."""
         session = self._sessions.pop(project, None)
         if session is not None:
             session.__exit__(None, None, None)
+        return Closed()
 
     def call_envelope_once(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float

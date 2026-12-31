@@ -33,6 +33,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -44,6 +45,7 @@ from benchhand.flags import FLAGS, decide, file_provider
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
+from release_eval import debug_worker
 from release_eval.boundary import (
     CallCell,
     Intended,
@@ -57,10 +59,12 @@ from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSou
 from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
+    FORGET_SECONDS,
     MEMORY_CAP_BYTES,
     OPEN_REPRODUCERS_VARIABLE,
     STDIO_SHARE,
     ArgumentStrategies,
+    Closed,
     DebugWorker,
     FuzzCell,
     FuzzRun,
@@ -80,6 +84,8 @@ from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, chil
 
 pytestmark = pytest.mark.fuzz
 
+JOB_THREAD_NAME = "benchhand-jobs"
+"""The name of the thread a job service runs on (``benchhand.server.job_thread``)."""
 TOOLS_FOLDER = files("benchhand_contracts") / "tools"
 ENTRIES = {
     entry["descriptor"]["name"]: entry
@@ -307,8 +313,8 @@ class Spying:
     worker: DebugWorker
     answers: list[tuple[str, str, list[str]]] = field(default_factory=list)
 
-    def close_project(self, project: Path) -> None:
-        self.worker.close_project(project)
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
+        return self.worker.close_project(project, deadline_seconds)
 
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
@@ -347,6 +353,36 @@ def test_a_key_the_work_copy_already_holds_is_held_in_the_twin_too(
         ("twin", "refused", ["jobs.key_conflict"]),
     ]
     assert judged.failure is None
+
+
+def job_threads() -> int:
+    return sum(thread.name == JOB_THREAD_NAME and thread.is_alive() for thread in threading.enumerate())
+
+
+def test_forgetting_a_project_ends_its_job_service_and_thread_before_the_folder_is_planted_again(
+    copies: ProjectCopies, tmp_path: Path
+) -> None:
+    """bhn-5143w r1: ``forget`` dropped the twin's edge and acknowledged, which left the job service's thread, and
+    the SQLite journal it held, open for each sampled example. The worker's own ``_reply`` runs on the real v8 edge
+    here: a job call starts the service, and ``forget`` ends it before it answers."""
+    copies.twin_from_work()
+    edges: dict = {}
+    host = debug_worker._cel_host()
+
+    def ask(request: dict[str, Any]) -> dict[str, Any]:
+        return debug_worker._reply(
+            {**request, "project": str(copies.twin), "v8": True}, edges, tmp_path / "uc", host
+        )
+
+    before = job_threads()
+    answered = ask({"op": "call", "tool": "model.build", "arguments": json.dumps({"version": "1.0.0"})})
+    assert answered["envelope"]["status"] != "error", answered
+    assert job_threads() == before + 1, "the job call opened the twin's job service"
+
+    forgotten = ask({"op": "forget"})
+
+    assert forgotten == {"forgotten": 1, "close_failed": []}
+    assert job_threads() == before, "the acknowledgement came with the job service still running"
 
 
 # Seeds over stdio: the same schemas, the v8 project, and results of their own
@@ -983,8 +1019,8 @@ class PlantedCrash:
     worker: DebugWorker
     calls: list[Any] = field(default_factory=list)
 
-    def close_project(self, project: Path) -> None:
-        self.worker.close_project(project)
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
+        return self.worker.close_project(project, deadline_seconds)
 
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
