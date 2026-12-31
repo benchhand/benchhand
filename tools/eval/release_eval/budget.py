@@ -297,6 +297,9 @@ class CellBudget:
     fixed: bool = False
     """The cell must run its declared count (the heavy tier): exhausting its input space short of the count
     leaves it unspent, where a release round credits an exhausted cell as complete."""
+    supplied: int | None = None
+    """What a ``fixed`` cell's strategy can supply, up to its share, when its budget was cut to that: the count
+    its report names, so a dropped branch of the strategy shows as a lower one."""
     replayed: int = 0
     replay_incomplete: int = 0
     """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
@@ -356,8 +359,10 @@ class CellBudget:
         reports nothing unspent."""
         exhausted = self.exhausted and not self.capped and not self.fixed
         skipped = {"skipped": self.skipped} if self.skipped else {}
+        supplied = {} if self.supplied is None else {"supplied": self.supplied}
         return {
             **skipped,
+            **supplied,
             "budget": self.budget,
             "counted": self.counted,
             "incomplete": self.incomplete,
