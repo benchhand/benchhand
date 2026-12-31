@@ -15,8 +15,10 @@ import os
 import signal
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, NamedTuple
 
 import pytest
 from benchhand_contracts.models.provider.protocol_schema import KernelDiffInput, KernelIdentity
@@ -43,24 +45,106 @@ def _pair(folder: Path, pn: str, sides: str = "ab") -> dict[str, Any]:
     return {"pn": pn, **{side: _geometry(folder, pn, side) for side in sides}}
 
 
-def _serve(base: Path, pairs: list[dict[str, Any]], budget_s: float) -> HookResultBase:
-    """The provider's answer to a diff of ``pairs`` under ``budget_s``."""
+def _serve(
+    base: Path, pairs: list[dict[str, Any]], budget_s: float, started: float | None = None
+) -> HookResultBase:
+    """The provider's answer to a diff of ``pairs`` under ``budget_s``, read at ``started``: now when None."""
     out = base / "out"
     out.mkdir()
     request = KernelDiffInput.model_validate({"operation": "diff", "budget_s": budget_s, "pairs": pairs})
     params = HookParamsBase.model_validate({"projectRoot": str(base), "outDir": str(out), "input": {}})
     ctx = Context(Request(1, out, frozenset(), threading.Event()), lambda *_: None)
-    started = time.monotonic()
+    read_at = time.monotonic() if started is None else started
     result = serve_diff(
-        request, params, ctx, KERNEL, started, work="diff_work:compare", sys_path=[str(FIXTURES)]
+        request, params, ctx, KERNEL, read_at, work="diff_work:compare", sys_path=[str(FIXTURES)]
     )
     return result
+
+
+class _Clock:
+    """The pool's monotonic clock, held still until the test moves it, so the requested deadline passes when the
+    test says and no real time decides it."""
+
+    START = 1000.0
+
+    def __init__(self) -> None:
+        self._now = self.START
+        self._lock = threading.Lock()
+
+    def monotonic(self) -> float:
+        with self._lock:
+            return self._now
+
+    def set(self, now: float) -> None:
+        with self._lock:
+            self._now = now
+
+
+class _Watch(NamedTuple):
+    """What a test watches for around the deadline: ``running`` once every worker it expects is on its part,
+    ``killed`` once they are all gone."""
+
+    running: Callable[[], bool]
+    killed: Callable[[], bool]
+
+
+def _serve_to_deadline(
+    base: Path, pairs: list[dict[str, Any]], budget_s: float, monkeypatch: pytest.MonkeyPatch, watch: _Watch
+) -> tuple[HookResultBase, bool]:
+    """The provider's answer to a diff of ``pairs`` under ``budget_s`` on a held clock, and whether ``watch.killed()``
+    came true once the clock stood just past the requested deadline and no further.
+
+    The clock stands at the request's start until ``watch.running()``, then moves to ``budget_s`` and half a second past
+    it: past what was asked, short of any longer budget. ``watch.killed()`` is then given real time to come true, so a
+    provider that stopped at a later deadline answers False here instead of hanging. Last the clock jumps far
+    ahead, so the run ends whichever it was."""
+    clock = _Clock()
+    monkeypatch.setattr(pool, "time", SimpleNamespace(monotonic=clock.monotonic))
+    outcome: dict[str, bool] = {}
+
+    def move_clock() -> None:
+        try:
+            end = time.monotonic() + 30.0
+            while not watch.running() and time.monotonic() < end:
+                time.sleep(0.02)
+            clock.set(_Clock.START + budget_s + 0.5)
+            end = time.monotonic() + 5.0
+            while not watch.killed() and time.monotonic() < end:
+                time.sleep(0.02)
+            outcome["killed"] = watch.killed()
+        finally:
+            clock.set(_Clock.START + 1.0e6)
+
+    mover = threading.Thread(target=move_clock, daemon=True)
+    mover.start()
+    result = _serve(base, pairs, budget_s, started=_Clock.START)
+    mover.join()
+    return result, outcome.get("killed", False)
+
+
+def _pid(folder: Path, pn: str) -> int | None:
+    """The pid a blocking part's worker wrote, or None until it has written it whole."""
+    try:
+        return int((folder / f"{pn}.pid").read_text().split()[0])
+    except (FileNotFoundError, IndexError, ValueError):
+        return None
+
+
+def _stopped(folder: Path, pn: str) -> bool:
+    """Whether the worker of the blocking part ``pn`` has started and is gone now."""
+    pid = _pid(folder, pn)
+    return pid is not None and _gone(pid, 0.0)
+
+
+def _started(folder: Path) -> list[str]:
+    """The blocking parts whose worker has written its pid."""
+    return sorted(path.stem for path in folder.glob("*.pid") if _pid(folder, path.stem) is not None)
 
 
 def _gone(pid: int, within_s: float = 5.0) -> bool:
     """Whether the process ``pid`` is gone, or a zombie no one has reaped yet, within ``within_s``."""
     end = time.monotonic() + within_s
-    while time.monotonic() < end:
+    while True:
         try:
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
         except (FileNotFoundError, ProcessLookupError):
@@ -68,8 +152,9 @@ def _gone(pid: int, within_s: float = 5.0) -> bool:
             return True
         if state == "Z":
             return True
+        if time.monotonic() >= end:
+            return False
         time.sleep(0.05)
-    return False
 
 
 def _signals_sent(monkeypatch: pytest.MonkeyPatch) -> dict[int, list[signal.Signals]]:
@@ -124,7 +209,18 @@ def test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_ke
     pool that sent SIGTERM first and waited would show it."""
     sent = _signals_sent(monkeypatch)
     pairs = [_pair(tmp_path, pn) for pn in ("FST-0001", "FST-0003", "SLW-0002")]
-    result = _serve(tmp_path, pairs, 1.0)
+    done = [tmp_path / "FST-0001.done", tmp_path / "FST-0003.done"]
+    result, killed_at_deadline = _serve_to_deadline(
+        tmp_path,
+        pairs,
+        1.0,
+        monkeypatch,
+        _Watch(
+            running=lambda: all(mark.exists() for mark in done) and _pid(tmp_path, "SLW-0002") is not None,
+            killed=lambda: _stopped(tmp_path, "SLW-0002"),
+        ),
+    )
+    assert killed_at_deadline
     assert result.output == {
         "operation": "diff",
         "kernel": {"name": "cadquery", "version": "2.8.0"},
@@ -141,16 +237,28 @@ def test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_ke
     assert list((tmp_path / "out").iterdir()) == []
 
 
-def test_a_part_no_worker_reached_by_the_deadline_is_unknown_and_never_runs(tmp_path: Path) -> None:
-    """Six blocking parts and at most four workers: the two no worker took are unknown with the reason budget, and
-    never start."""
+def test_a_part_no_worker_reached_by_the_deadline_is_unknown_and_never_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six blocking parts and at most four workers: when the requested deadline passes every running worker is
+    killed, and the parts no worker took are unknown with the reason budget and never start."""
     names = [f"SLW-000{number}" for number in range(1, 7)]
-    result = _serve(tmp_path, [_pair(tmp_path, pn) for pn in names], 1.0)
+    workers = min(4, usable_cpus())
+    result, killed_at_deadline = _serve_to_deadline(
+        tmp_path,
+        [_pair(tmp_path, pn) for pn in names],
+        1.0,
+        monkeypatch,
+        _Watch(
+            running=lambda: len(_started(tmp_path)) == workers,
+            killed=lambda: all(_stopped(tmp_path, pn) for pn in _started(tmp_path)),
+        ),
+    )
+    assert killed_at_deadline
     assert result.output is not None
     assert result.output["rows"] == [_budget_row(pn) for pn in names]
-    started = sorted(path.stem for path in tmp_path.glob("*.pid"))
-    assert 1 <= len(started) <= min(4, usable_cpus())
-    assert all(_gone(int((tmp_path / f"{pn}.pid").read_text().split()[0])) for pn in started)
+    assert len(_started(tmp_path)) == workers
+    assert len(list(tmp_path.glob("*.pid"))) == workers
 
 
 def test_a_failure_on_one_part_is_an_error_row_and_the_diff_goes_on(tmp_path: Path) -> None:
