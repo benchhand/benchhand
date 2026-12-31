@@ -22,6 +22,8 @@ from typing import Any
 
 from benchhand_contracts.models.provider.protocol_schema import HookKind
 
+from benchhand_provider.contract import schema_at, schema_id
+
 ADD_UNKNOWN = "add-unknown-property"
 """The one generated mutation a receiver accepts: unknown fields are ignored (protocol section 9)."""
 ROOT = "protocol.schema.json"
@@ -205,11 +207,22 @@ class Invalid:
 
     @property
     def tolerated(self) -> bool:
-        """A receiver ignores an unknown field, so it accepts this one (protocol section 9)."""
-        return self.mutation == ADD_UNKNOWN
+        """A receiver ignores an unknown field, so it accepts this one (protocol section 9), unless the
+        definition is a map, whose keys are the sender's and which has no unknown field to drop."""
+        return self.mutation == ADD_UNKNOWN and not _is_map(self.definition)
 
     def describe(self) -> str:
         return f"{self.definition} with {self.mutation} {self.pointer}"
+
+
+def _is_map(definition: str) -> bool:
+    """Whether ``$defs/<definition>`` is a map: its ``additionalProperties`` is a schema, or its
+    ``propertyNames`` are constrained. The generated unknown-property mutation of its example is refused for
+    its key, and a receiver can't mend that by dropping it."""
+    schema = schema_at(schema_id("" if definition == ROOT else definition))
+    return isinstance(schema, dict) and (
+        isinstance(schema.get("additionalProperties"), dict) or "propertyNames" in schema
+    )
 
 
 def invalid_examples() -> list[Invalid]:

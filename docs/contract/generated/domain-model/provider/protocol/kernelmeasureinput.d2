@@ -1,0 +1,124 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelMeasureInput": {
+  class: aggregate
+  label: "KernelMeasureInput"
+  "provider_protocol__KernelMeasureRef": {
+    class: union
+    label: "KernelMeasureRef  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelPartRef": {
+    class: owned
+    label: "KernelPartRef  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+  }
+  "provider_protocol__KernelFaceRef": {
+    class: owned
+    label: "KernelFaceRef  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "face": "integer" { constraint: "req" }
+  }
+  "provider_protocol__KernelPointRef": {
+    class: owned
+    label: "KernelPointRef  «type»"
+    shape: sql_table
+    "point": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelMeasureInput": {
+    class: owned
+    label: "KernelMeasureInput  «type»"
+    shape: sql_table
+    "operation": "const measure" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "from": "KernelMeasureRef" { constraint: "req" }
+    "to": "KernelMeasureRef" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelToolReachInput": {
+  class: aggregate
+  label: "KernelToolReachInput"
+  "provider_protocol__KernelToolReachInput": {
+    class: owned
+    label: "KernelToolReachInput  «type»"
+    shape: sql_table
+    "operation": "const tool_reach" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "occurrences": "KernelInterferenceOccurrence[1..5000]" { constraint: "req" }
+    "reaches": "KernelReach[1..2000]" { constraint: "req" }
+    "budget": "integer"
+  }
+  "provider_protocol__KernelReach": {
+    class: owned
+    label: "KernelReach  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "base": "KernelInstancePath" { constraint: "req" }
+    "unit": "KernelInstancePath[1..5000]" { constraint: "req" }
+    "in_place": "KernelInstancePath[0..5000]" { constraint: "req" }
+    "receiving": "KernelInstancePath" { constraint: "req" }
+    "approach": "number[3]" { constraint: "req" }
+    "reach_mm": "number" { constraint: "req" }
+    "envelope": "KernelReachEnvelope" { constraint: "req" }
+  }
+  "provider_protocol__KernelReachEnvelope": {
+    class: union
+    label: "KernelReachEnvelope  «union»"
+    shape: sql_table
+  }
+  "provider_protocol__KernelReachEnvelopeFile": {
+    class: owned
+    label: "KernelReachEnvelopeFile  «type»"
+    shape: sql_table
+    "step": "KernelFileRef" { constraint: "req" }
+  }
+}
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
+  link: "./kernelbuildpartsinput.svg"
+}
+"stub__provider_protocol__KernelInspectInput": {
+  class: stub
+  label: "KernelInspectInput"
+  link: "./kernelinspectinput.svg"
+}
+"stub__provider_protocol__KernelInterferenceOccurrence": {
+  class: stub
+  label: "KernelInterferenceOccurrence"
+  link: "./kernelinterferenceinput.svg"
+}
+"stub__provider_protocol__KernelStepEndpoint": {
+  class: stub
+  label: "KernelStepEndpoint"
+  link: "./kernelstepqueryinput.svg"
+}
+
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPartRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelFaceRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPointRef" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPointRef" -> "stub__provider_protocol__KernelStepEndpoint": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelPartRef" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": { class: inheritance }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelopeFile" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": { class: inheritance }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput" -> "stub__provider_protocol__KernelInspectInput": { class: inheritance }
+"provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelMeasureInput"."provider_protocol__KernelMeasureRef": "from, to [1]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."occurrences" -> "stub__provider_protocol__KernelInterferenceOccurrence": "occurrences [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelopeFile"."step" -> "stub__provider_protocol__KernelFileRef": "step [1]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReach"."envelope" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReachEnvelope": "envelope [1]" { class: composition }
+"aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelToolReachInput"."reaches" -> "aggregate__provider_protocol__KernelToolReachInput"."provider_protocol__KernelReach": "reaches [1..2000]" { class: composition }

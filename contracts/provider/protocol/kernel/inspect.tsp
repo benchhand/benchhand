@@ -450,12 +450,14 @@ model KernelStepQueryInput {
   select: KernelStepSelect;
 }
 
-/** What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints */
+/** What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`) */
 @oneOf
 union KernelStepSelect {
   KernelStepFaces,
   KernelStepBounds,
   KernelStepDistance,
+  KernelStepFaceList,
+  KernelStepFeatures,
 }
 
 model KernelStepFaces {
@@ -482,6 +484,49 @@ union KernelStepEndpoint {
 model KernelStepFace {
   @minValue(0)
   face: integer;
+}
+
+/** A B-rep face of the file by its index, counted from 0 as `distance` counts them and as the kernel's checks of a part.toml `[features]` table count the faces of the shape its STEP reads back as */
+@minValue(0)
+scalar KernelStepFaceIndex extends integer;
+
+/** Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. The faces are those of the shape a build of the file as an imported part checks its table against: the file's one top-level shape as it reads back once written as STEP. A file that build refuses, one of two top-level shapes say, is refused with `kernel.query_invalid` and the build's reason, and lists no face. A `first` past the last face gives no row */
+model KernelStepFaceList {
+  kind: "face_list";
+
+  @minValue(0)
+  @maxValue(10000000)
+  first?: integer;
+
+  @minValue(1)
+  @maxValue(500)
+  limit?: integer;
+}
+
+/** Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml */
+model KernelStepFeatures {
+  kind: "features";
+  features: KernelStepChosenFeatures;
+}
+
+/** 1 to 16 features by lower_snake_case id */
+@minProperties(1)
+@maxProperties(16)
+@extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
+model KernelStepChosenFeatures is Record<KernelStepChosenFeature>;
+
+/** One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them */
+model KernelStepChosenFeature {
+  kind: Store.Features.RecordFeatureKind;
+
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  faces: KernelStepFaceIndex[];
+
+  @maxItems(64)
+  @uniqueItems
+  lead_in?: KernelStepFaceIndex[];
 }
 
 /** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels */
@@ -1294,12 +1339,14 @@ model KernelStepQueryOutput {
   values: KernelStepQueryValues;
 }
 
-/** The answer to the query's select: the face count, the bounds, or the distance */
+/** The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table */
 @oneOf
 union KernelStepQueryValues {
   KernelStepFacesValue,
   KernelStepBoundsValue,
   KernelStepDistanceValue,
+  KernelStepFaceListValue,
+  KernelStepFeaturesValue,
 }
 
 model KernelStepFacesValue {
@@ -1314,6 +1361,51 @@ model KernelStepBoundsValue {
 model KernelStepDistanceValue {
   @minValue(0)
   distance_mm: float64;
+}
+
+/** The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order, and fewer when the reply the negotiated `maxMessageBytes` holds takes fewer whole rows, though at least one while any remains. The next page starts at `first` plus the rows given */
+model KernelStepFaceListValue {
+  @minValue(0)
+  total_faces: integer;
+
+  @minValue(0)
+  first: integer;
+
+  @maxItems(500)
+  face_list: KernelStepFaceRow[];
+}
+
+/** One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel's bounded search, a few points of the face, found no point that lies on this face alone within 1e-6 mm with that normal: the kernel offers no witness to cite for such a face, and `features` refuses it. Every number is in the coordinates of the STEP file, in mm */
+model KernelStepFaceRow {
+  @minValue(0)
+  face: integer;
+
+  type: Store.Features.FeatureSupport;
+  axis?: KernelStepAxis;
+
+  @minValueExclusive(0)
+  radius_mm?: float64;
+
+  witness?: KernelStepWitness;
+}
+
+/** A line through `point_mm` along the unit vector `direction` */
+model KernelStepAxis {
+  point_mm: Project.Shared.ProjectVec3;
+  direction: Project.Shared.ProjectVec3;
+}
+
+/** A point of a face and the face's unit outward normal there, as a `[features]` patch's `point_mm` and `normal` */
+model KernelStepWitness {
+  point_mm: Project.Shared.ProjectVec3;
+  normal: Project.Shared.ProjectVec3;
+}
+
+/** The `[features]` table of a part.toml as TOML text: one `[features.<id>]` table for each feature, with its `kind` and one `[[features.<id>.patches]]` for each face, in the order the request gave them. It holds the faces of a STEP the kernel read, and says nothing of any other file */
+model KernelStepFeaturesValue {
+  @minLength(1)
+  @maxLength(524288)
+  toml: string;
 }
 
 /** The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041) */
@@ -2111,6 +2203,116 @@ model KernelQueryInvalidOutput {
 );
 
 @@example(KernelStepDistanceValue, #{ distance_mm: 17.0 });
+
+@@example(KernelStepFaceList, #{ kind: "face_list", first: 0, limit: 100 });
+
+// The examples of `face_list` and `features` are one listing: that of providers/kernel/conformance/geometry/holed.step,
+// a 10 by 20 by 30 mm block with a bore of radius 3 mm along z, and the table written for its bore, face 6, and its
+// top, face 2.
+@@example(
+  KernelStepFeatures,
+  #{
+    kind: "features",
+    features: #{
+      press_bore: #{ kind: "bore", faces: #[6] },
+      top_face: #{ kind: "plane_face", faces: #[2] },
+    },
+  }
+);
+
+@@example(
+  KernelStepChosenFeatures,
+  #{
+    press_bore: #{ kind: "bore", faces: #[6] },
+    top_face: #{ kind: "plane_face", faces: #[2] },
+  }
+);
+
+@@example(KernelStepChosenFeature, #{ kind: "bore", faces: #[6] });
+
+@@example(
+  KernelStepFaceListValue,
+  #{
+    total_faces: 7,
+    first: 0,
+    face_list: #[
+      #{
+        face: 0,
+        type: "plane",
+        witness: #{ point_mm: #[-5.0, 0.0, 0.0], normal: #[-1.0, -0.0, 0.0] },
+      },
+      #{
+        face: 1,
+        type: "plane",
+        witness: #{ point_mm: #[0.0, -10.0, 0.0], normal: #[-0.0, -1.0, -0.0] },
+      },
+      #{
+        face: 2,
+        type: "plane",
+        witness: #{ point_mm: #[0.0, 4.0, 15.0], normal: #[0.0, 0.0, 1.0] },
+      },
+      #{
+        face: 3,
+        type: "plane",
+        witness: #{ point_mm: #[0.0, 10.0, 0.0], normal: #[0.0, 1.0, 0.0] },
+      },
+      #{
+        face: 4,
+        type: "plane",
+        witness: #{ point_mm: #[0.0, 4.0, -15.0], normal: #[-0.0, -0.0, -1.0] },
+      },
+      #{
+        face: 5,
+        type: "plane",
+        witness: #{ point_mm: #[5.0, 0.0, 0.0], normal: #[1.0, 0.0, -0.0] },
+      },
+      #{
+        face: 6,
+        type: "cylinder",
+        axis: #{ point_mm: #[0.0, 0.0, 15.0], direction: #[0.0, 0.0, -1.0] },
+        radius_mm: 3.0,
+        witness: #{
+          point_mm: #[3.0, -6.204693213306434e-13, 0.0],
+          normal: #[-1.0, 2.0637901790036438e-13, -0.0],
+        },
+      }
+    ],
+  }
+);
+
+@@example(
+  KernelStepFaceRow,
+  #{
+    face: 6,
+    type: "cylinder",
+    axis: #{ point_mm: #[0.0, 0.0, 15.0], direction: #[0.0, 0.0, -1.0] },
+    radius_mm: 3.0,
+    witness: #{
+      point_mm: #[3.0, -6.204693213306434e-13, 0.0],
+      normal: #[-1.0, 2.0637901790036438e-13, -0.0],
+    },
+  }
+);
+
+@@example(
+  KernelStepAxis,
+  #{ point_mm: #[0.0, 0.0, 15.0], direction: #[0.0, 0.0, -1.0] }
+);
+
+@@example(
+  KernelStepWitness,
+  #{
+    point_mm: #[3.0, -6.204693213306434e-13, 0.0],
+    normal: #[-1.0, 2.0637901790036438e-13, -0.0],
+  }
+);
+
+@@example(
+  KernelStepFeaturesValue,
+  #{
+    toml: "[features.press_bore]\nkind = \"bore\"\n\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [3.0, -6.204693213306434e-13, 0.0]\nnormal = [-1.0, 2.0637901790036438e-13, -0.0]\n\n[features.top_face]\nkind = \"plane_face\"\n\n[[features.top_face.patches]]\nsupport_type = \"plane\"\npoint_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n",
+  }
+);
 
 @@example(
   KernelDiffInput,
