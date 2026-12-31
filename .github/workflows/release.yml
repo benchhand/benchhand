@@ -222,7 +222,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          runs="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100")"
+          url="repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100"
+          runs="$(gh api "${url}")"
+          # Exactly one JSON object with a workflow_runs list, as in the step above: jq's `[]` also iterates an object's
+          # values, so a runs object would count too.
+          if ! jq -e -s 'length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array")' <<< "${runs}" > /dev/null 2>&1; then
+            echo "::error::the API's answer for ci.yml's workflow_dispatch runs at ${GITHUB_SHA} is not one runs list; re-run this run, and if it fails again, read the answer of gh api '${url}'"
+            exit 1
+          fi
           count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
           if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::no successful heavy ci.yml run was found for ${GITHUB_SHA}; dispatch ci.yml on ${TAG} and re-run this run once it is green (gh workflow run ci.yml --ref ${TAG})"

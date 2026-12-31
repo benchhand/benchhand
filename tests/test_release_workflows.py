@@ -984,8 +984,21 @@ def test_an_empty_runs_list_of_one_event_falls_through_to_the_other(tmp_path: Pa
 @needs_jq
 @pytest.mark.parametrize(
     "answer",
-    [{"fail": True}, {"workflow_runs": None}, {}, {"raw": ""}],
-    ids=["api-error", "null", "empty-object", "zero-bytes"],
+    [
+        {"fail": True},
+        {"workflow_runs": None},
+        {},
+        {"raw": ""},
+        # jq's `[]` iterates an object's values too, so a green run as a value of an object would count unless the
+        # answer's shape is checked first.
+        {
+            "workflow_runs": {
+                "0": ci_run("merge_group", "success"),
+                "1": ci_run("workflow_dispatch", "success"),
+            }
+        },
+    ],
+    ids=["api-error", "null", "empty-object", "zero-bytes", "object-valued-runs"],
 )
 def test_a_candidate_is_refused_when_the_runs_cant_be_read(answer: dict, tmp_path: Path) -> None:
     outcomes = candidate_outcomes(tmp_path, answer)
