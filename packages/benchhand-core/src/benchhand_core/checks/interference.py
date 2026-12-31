@@ -36,7 +36,11 @@ each one against the ``fit`` interfaces that name the pair:
   A fit whose ends name the pair both ways round says no hole, so it is read as one without limits. A fit whose
   limits on a side run from a lower deviation past the upper states no interval: it is read as one without limits,
   and a result that isn't ``pass`` gives ``interference.fit_limits_unordered`` and names it. A region, where stated,
-  keeps its meaning, and a fit with one is never read by its surfaces.
+  keeps its meaning, and a fit with one is never read by its surfaces. A press fit whose hole feature is a
+  ``ribbed_bore`` (bead bhn-gaqnh) is read by its rib set; the request gives the kernel the hole diameters its limits
+  give (:func:`hole_diameter_mm`), which the ribs' tip diameter must lie within, else it is unresolved. Its
+  ``press_fits`` row gives its rib count, its tip and seat diameters and how many ribs have a component it explains,
+  and the message names a fit some of whose ribs have none.
 - Every other component is *unintended*.
 
 The pair is ``fail`` when any component is unintended, else ``unknown`` when any is on a boundary or unlocalized,
@@ -98,6 +102,7 @@ __all__ = [
     "VOLUME_REL_TOLERANCE",
     "Placed",
     "declared_not_assessed",
+    "hole_diameter_mm",
     "interference_input",
     "interference_result",
     "interference_results",
@@ -174,6 +179,18 @@ class _Measured:
     problem: str | None = None
     reasons: Mapping[str, str] = field(default_factory=dict)
     """The kernel's reason for each fit it couldn't resolve, by id, where it gives one."""
+    ribbed: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    """A resolved ``ribbed_bore`` fit's rib count and diameters, by id (bead bhn-gaqnh)."""
+    ribs: tuple[Mapping[str, tuple[int, ...]], ...] = ()
+    """Each component's ribs, by the ``ribbed_bore`` fit id it was located on."""
+
+    def credited_ribs(self, ident: str, verdicts: Sequence[tuple[str, str | None]]) -> int:
+        """How many of fit ``ident``'s ribs have a component it explains, by the kernel's reading of each."""
+        held: set[int] = set()
+        for index, (kind, by) in enumerate(verdicts):
+            if kind == _INTENDED and by == ident and index < len(self.ribs):
+                held |= set(self.ribs[index].get(ident, ()))
+        return len(held)
 
     def reason(self, ident: str) -> str | None:
         """Why the press fit ``ident`` wasn't resolved, None when it was: the kernel's reason, or that the kernel
@@ -222,6 +239,19 @@ def max_penetration_mm(fit: ProjectFit | None) -> float | None:
     )
     diametral = (shaft.size_mm + shaft.upper_mm) - (hole.size_mm + hole.lower_mm)
     return diametral / 2 if math.isfinite(diametral) and diametral > 0 else None
+
+
+def hole_diameter_mm(fit: ProjectFit | None) -> dict[str, float] | None:
+    """The smallest and the largest hole a press fit's limits give, as ``KernelDiameterRange`` JSON: the hole's size
+    plus its lower and its upper deviation. A ``ribbed_bore``'s measured tip diameter must lie within them (bead
+    bhn-gaqnh). None when :func:`max_penetration_mm` gives the fit no depth, or the range has no positive minimum."""
+    if max_penetration_mm(fit) is None:
+        return None
+    assert fit is not None and fit.limits is not None  # a press fit has limits on both sides
+    hole = fit.limits.a if fit.hole is ProjectFitEnd.a else fit.limits.b
+    assert hole is not None
+    low, high = hole.size_mm + hole.lower_mm, hole.size_mm + hole.upper_mm
+    return {"min": low, "max": high} if math.isfinite(low) and math.isfinite(high) and low > 0 else None
 
 
 def subject_of(pair: Pair) -> str:
@@ -463,12 +493,18 @@ def _record(
 
 
 def _press_report(
-    report: dict[str, Any], fits: Sequence[_Fit], pressed: Mapping[str, _Fit], measured: _Measured
+    report: dict[str, Any],
+    fits: Sequence[_Fit],
+    pressed: Mapping[str, _Fit],
+    measured: _Measured,
+    verdicts: Sequence[tuple[str, str | None]],
 ) -> dict[str, tuple[str, ...]]:
     """Add to ``report`` the press fits read by their surfaces and the fits whose limits are unordered, and give the
     latter's sides by interface."""
     if pressed:
-        report["press_fits"] = [_press_row(ident, fit, measured) for ident, fit in sorted(pressed.items())]
+        report["press_fits"] = [
+            _press_row(ident, fit, measured, verdicts) for ident, fit in sorted(pressed.items())
+        ]
     unordered = {each.interface: each.unordered for each in fits if each.unordered}
     if unordered:
         report["limits_unordered"] = [
@@ -477,9 +513,12 @@ def _press_report(
     return unordered
 
 
-def _press_row(ident: str, fit: _Fit, measured: _Measured) -> dict[str, Any]:
+def _press_row(
+    ident: str, fit: _Fit, measured: _Measured, verdicts: Sequence[tuple[str, str | None]]
+) -> dict[str, Any]:
     """The ``press_fits`` row of the press fit ``ident``: its depth, whether the kernel resolved it and, when it
-    didn't, why (bead bhn-4umo9), so an unresolved fit says what to fix."""
+    didn't, why (bead bhn-4umo9), so an unresolved fit says what to fix. A resolved ``ribbed_bore``'s row gives its
+    stated ribs, its measured diameters and how many ribs have a component it explains (bead bhn-gaqnh)."""
     row: dict[str, Any] = {
         "interface": ident,
         "max_depth_mm": fit.depth_mm,
@@ -488,7 +527,23 @@ def _press_row(ident: str, fit: _Fit, measured: _Measured) -> dict[str, Any]:
     reason = measured.reason(ident)
     if reason is not None:
         row["reason"] = reason
+    ribbed = measured.ribbed.get(ident) if ident in measured.resolved else None
+    if ribbed is not None:
+        row["ribbed"] = {**ribbed, "ribs_credited": measured.credited_ribs(ident, verdicts)}
     return row
+
+
+def _rib_note(report: Mapping[str, Any]) -> str:
+    """A sentence for each ``ribbed_bore`` press fit some of whose ribs have no component it explains."""
+    notes = []
+    for row in report.get("press_fits", ()):
+        ribbed = row.get("ribbed")
+        if ribbed is not None and ribbed["ribs_credited"] < ribbed["ribs"]:
+            notes.append(
+                f" {row['interface']} explains a component on {ribbed['ribs_credited']} of its "
+                f"{ribbed['ribs']} ribs."
+            )
+    return "".join(notes)
 
 
 def interference_result(
@@ -516,7 +571,7 @@ def interference_result(
         {**_component(component), "verdict": kind, "interface": ident}
         for component, (kind, ident) in zip(pair.components, verdicts, strict=True)
     ]
-    unordered = _press_report(report, fits, pressed, measured)
+    unordered = _press_report(report, fits, pressed, measured, verdicts)
     # A fit's unordered limits come first, as they turned what it would explain into nothing.
     passed, unknown = status is CheckResultStatus.pass_, status is CheckResultStatus.unknown
     boundary = any(kind == _BOUNDARY for kind, _ in verdicts)
@@ -534,7 +589,12 @@ def interference_result(
         for index, (kind, ident) in enumerate(verdicts)
         if kind == _INTENDED and ident in pressed
     )
-    message = _message(pair, status, verdicts, by_surfaces) + _unordered_note(unordered) + _note(declared)
+    message = (
+        _message(pair, status, verdicts, by_surfaces)
+        + _unordered_note(unordered)
+        + _rib_note(report)
+        + _note(declared)
+    )
     return _record(pair, status, code, message, report)
 
 
@@ -567,14 +627,16 @@ def surface_fits(
                 continue
             ends = next(each.ends for each in readings if each.interface == fit.interface)
             hole, shaft = ends if fit.hole == one else (ends[1], ends[0])
-            rows.append(
-                {
-                    "id": fit.interface,
-                    "hole": fit.hole,
-                    "hole_feature": hole.feature,
-                    "shaft_feature": shaft.feature,
-                }
-            )
+            row: dict[str, Any] = {
+                "id": fit.interface,
+                "hole": fit.hole,
+                "hole_feature": hole.feature,
+                "shaft_feature": shaft.feature,
+            }
+            diameter = hole_diameter_mm(interfaces[fit.interface].fit)
+            if diameter is not None:
+                row["hole_diameter_mm"] = diameter
+            rows.append(row)
         if rows:
             found[(one, other)] = rows
     return found
@@ -679,15 +741,30 @@ def _measured(row: ReplyPair) -> _Measured:
     fits = _by_id([(each.id, each.resolved) for each in row.fits or []])
     if isinstance(fits, str):
         return _Measured(problem=f"The kernel gives {row.a} and {row.b} two contradictory readings of {fits}")
-    readings = []
+    readings, ribs = [], []
     for index, component in enumerate(row.components):
         read = _by_id([(each.id, (each.located, each.depth_mm)) for each in component.surfaces or []])
         if isinstance(read, str):
             message = f"The kernel gives {row.a} and {row.b} two contradictory readings of {read} at component {index}"
             return _Measured(problem=message)
         readings.append(read)
+        ribs.append(
+            {each.id: tuple(rib.root for rib in each.ribs) for each in component.surfaces or [] if each.ribs}
+        )
     resolved = frozenset(ident for ident, done in fits.items() if done)
     reasons = {
         each.id: each.reason for each in row.fits or [] if not each.resolved and each.reason is not None
     }
-    return _Measured(resolved, tuple(readings), frozenset(fits) - resolved, reasons=reasons)
+    ribbed = {
+        each.id: each.ribbed.model_dump(mode="json")
+        for each in row.fits or []
+        if each.resolved and each.ribbed is not None
+    }
+    return _Measured(
+        resolved,
+        tuple(readings),
+        frozenset(fits) - resolved,
+        reasons=reasons,
+        ribbed=ribbed,
+        ribs=tuple(ribs),
+    )

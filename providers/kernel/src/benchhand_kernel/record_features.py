@@ -11,7 +11,9 @@ names and to the geometry its kind says, on the shape the part's STEP reads back
 - **Kind.** A ``bore`` is a bore ``fit_surface.bore_of`` resolves: cylinders of one axis and one radius that face it,
   and its ``lead_in`` cones. A ``shaft`` is one ``fit_surface.shaft_of`` accepts: cylinders and cones about one axis
   that face away from it, and planes across it or along it that never face it. A ``plane_face`` is planes of one
-  plane, within ``fit_surface.AXIS_TOLERANCE_MM`` and ``fit_surface.AXIS_COSINE``.
+  plane, within ``fit_surface.AXIS_TOLERANCE_MM`` and ``fit_surface.AXIS_COSINE``. A ``ribbed_bore`` is one
+  ``fit_surface.ribbed_bore_of`` resolves: its tips, seats, flanks and lead-ins, and its rib set in exactly the ``ribs``
+  groups it states (bead bhn-gaqnh).
 
 A table that fails any of these fails the part with ``kernel.features_invalid``, naming the feature and why. The
 kernel proves that the faces exist and hold their kind's geometry; that they are the faces the author meant stays the
@@ -104,6 +106,7 @@ KINDS: Mapping[str, Callable[[Any, Mapping[str, Any]], object]] = {
     "bore": fit_surface.bore_of,
     "shaft": fit_surface.shaft_of,
     "plane_face": _plane_face,
+    fit_surface.RIBBED: fit_surface.ribbed_bore_of,
 }
 """Each kind a ``[features]`` table states, with the check of its geometry, which raises ``Unresolved``."""
 

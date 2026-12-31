@@ -46,7 +46,7 @@ import os
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -489,7 +489,9 @@ class _Surfaces:
         self._parts = parts
         self._root = work.root
         self._features: dict[str, dict[str, Any]] = {}
-        self._resolved: dict[tuple[str, str, str, str], fit_surface.Surfaces | str] = {}
+        self._resolved: dict[
+            tuple[str, str, str, str, tuple[float, float] | None], fit_surface.Surfaces | str
+        ] = {}
 
     def _of(self, pn: str) -> dict[str, Any]:
         if self._ref is None:
@@ -499,10 +501,15 @@ class _Surfaces:
         return self._features[pn]
 
     def resolve(
-        self, hole_pn: str, hole_feature: str, shaft_pn: str, shaft_feature: str
+        self,
+        hole_pn: str,
+        hole_feature: str,
+        shaft_pn: str,
+        shaft_feature: str,
+        diameter: tuple[float, float] | None = None,
     ) -> fit_surface.Surfaces | str:
-        """The fit's surfaces, or why they don't resolve."""
-        key = (hole_pn, hole_feature, shaft_pn, shaft_feature)
+        """The fit's surfaces, with a ribbed bore's tips held to ``diameter``, or why they don't resolve."""
+        key = (hole_pn, hole_feature, shaft_pn, shaft_feature, diameter)
         if key not in self._resolved:
             if self._ref is None:
                 self._resolved[key] = "the request names no features file"
@@ -510,11 +517,30 @@ class _Surfaces:
             hole, shaft = self._of(hole_pn).get(hole_feature), self._of(shaft_pn).get(shaft_feature)
             try:
                 self._resolved[key] = fit_surface.resolve(
-                    self._parts.shape(hole_pn), hole, self._parts.shape(shaft_pn), shaft
+                    self._parts.shape(hole_pn), hole, self._parts.shape(shaft_pn), shaft, diameter
                 )
             except (fit_surface.Unresolved, measure.MeasureError) as failure:
                 self._resolved[key] = str(failure)
         return self._resolved[key]
+
+
+def diameter_of(fit: Any) -> tuple[float, float] | None:
+    """The smallest and the largest hole diameter a request's press fit gives, None when it gives none."""
+    stated = fit.hole_diameter_mm
+    return None if stated is None else (stated.min, stated.max)
+
+
+def _fit_row(ident: str, resolved: fit_surface.Surfaces) -> dict[str, Any]:
+    """A resolved fit's row: a ribbed bore's with its rib count and its tip and seat diameters."""
+    row: dict[str, Any] = {"id": ident, "resolved": True}
+    ribs = resolved.bore.ribs
+    if ribs is not None:
+        row["ribbed"] = {
+            "ribs": len(ribs.groups),
+            "tip_diameter_mm": 2 * resolved.bore.radius,
+            "seat_diameter_mm": 2 * ribs.seat_radius,
+        }
+    return row
 
 
 def _readings(
@@ -527,7 +553,11 @@ def _readings(
     for fit in fits:
         shaft = pair[1] if fit.hole == pair[0] else pair[0]
         resolved = surfaces.resolve(
-            scene.leaves[fit.hole].pn, fit.hole_feature, scene.leaves[shaft].pn, fit.shaft_feature
+            scene.leaves[fit.hole].pn,
+            fit.hole_feature,
+            scene.leaves[shaft].pn,
+            fit.shaft_feature,
+            diameter_of(fit),
         )
         if isinstance(resolved, str):
             rows.append({"id": fit.id, "resolved": False, "reason": resolved})
@@ -546,11 +576,13 @@ def _readings(
         except measure.MeasureError as failure:
             rows.append({"id": fit.id, "resolved": False, "reason": f"a component can't be read: {failure}"})
             continue
-        rows.append({"id": fit.id, "resolved": True})
+        rows.append(_fit_row(fit.id, resolved))
         for entry, each in zip(readings, read, strict=True):
             value: dict[str, Any] = {"id": fit.id, "located": each.located}
             if each.depth_mm is not None:
                 value["depth_mm"] = max(each.depth_mm, 0.0)
+            if each.ribs:
+                value["ribs"] = list(each.ribs)
             entry.append(value)
     return rows, readings
 
@@ -706,10 +738,65 @@ def _turn(request: KernelWallThicknessInput) -> Any:
         raise Refusal(QUERY_INVALID, str(refused)) from None
 
 
-def _wall_row(pn: str, shape: Any, turn: Any) -> tuple[dict[str, Any], measure.Wall]:
-    """One part's wall row: its sample and, when sampled, its horizontal skins with the rays apart from them."""
+@dataclass(frozen=True)
+class _RibSets:
+    """A part's ``ribbed_bore`` features: the B-rep indices of each rib set that resolved on its shape, by feature
+    id, and why each other didn't."""
+
+    faces: dict[str, frozenset[int]]
+    unresolved: dict[str, str]
+
+    def rib_of(self, shape: Any) -> measure.RibOf:
+        """The rib set a face of ``shape`` belongs to, by feature id."""
+        index = measure.FaceIndex(shape)
+        owners = {face: name for name, held in self.faces.items() for face in held}
+
+        def owner(face: Any) -> str | None:
+            found = index.of(face)
+            return None if found is None else owners.get(found)
+
+        return owner
+
+    def row(self, wall: measure.Wall) -> dict[str, Any]:
+        rays = wall.ribs
+        assert rays is not None  # a wall sampled with rib sets has its rib rays
+        found: dict[str, Any] = {"features": sorted(self.faces), "rays": rays.rays}
+        if self.unresolved:
+            found["unresolved"] = [
+                {"feature": name, "reason": reason[:4000]} for name, reason in sorted(self.unresolved.items())
+            ]
+        if rays.min_mm is not None:
+            found["min_mm"] = rays.min_mm
+        if rays.unribbed_min_mm is not None:
+            found["unribbed_min_mm"] = rays.unribbed_min_mm
+        return found
+
+
+def _rib_sets(found: Mapping[str, Any], shape: Any) -> _RibSets | None:
+    """The rib sets of a part's ``ribbed_bore`` features ``found`` on ``shape``, None when it has none. A rib set
+    that doesn't resolve sets no ray apart."""
+    ribbed = {name: each for name, each in found.items() if each.get("kind") == fit_surface.RIBBED}
+    if not ribbed:
+        return None
+    faces: dict[str, frozenset[int]] = {}
+    unresolved: dict[str, str] = {}
+    for name, feature in sorted(ribbed.items()):
+        try:
+            faces[name] = frozenset(fit_surface.ribbed_bore_of(shape, feature).faces)
+        except (fit_surface.Unresolved, measure.MeasureError) as failure:
+            unresolved[name] = str(failure) or "its rib set doesn't resolve"
+    return _RibSets(faces, unresolved)
+
+
+def _wall_row(
+    pn: str, shape: Any, turn: Any, ribs: _RibSets | None = None
+) -> tuple[dict[str, Any], measure.Wall]:
+    """One part's wall row: its sample and, when sampled, its horizontal skins with the rays apart from them, and
+    with ``ribs``, its rib rays apart from the rest."""
     listed = skins.listing(shape, turn)
-    wall = measure.wall_thickness(shape, listed.kind if listed is not None else None)
+    wall = measure.wall_thickness(
+        shape, listed.kind if listed is not None else None, ribs.rib_of(shape) if ribs is not None else None
+    )
     row: dict[str, Any] = {
         "pn": pn,
         "status": wall.status,
@@ -726,6 +813,8 @@ def _wall_row(pn: str, shape: Any, turn: Any) -> tuple[dict[str, Any], measure.W
         row["rays_outside_skins"] = {"across": wall.apart.across, "up": wall.apart.up}
         if wall.apart.min_mm is not None:
             row["unskinned_min_mm"] = wall.apart.min_mm
+    if wall.status == "sampled" and ribs is not None:
+        row["ribs"] = ribs.row(wall)
     return row, wall
 
 
@@ -737,7 +826,9 @@ def op_wall_thickness(request: KernelWallThicknessInput, work: Work) -> Outcome:
     parts = Parts(request.geometry, work)
     rows, unread = [], []
     for pn in parts.select(request.parts):
-        row, wall = _wall_row(pn, parts.shape(pn), turn)
+        found = read_features(request.features, pn, work.root) if request.features is not None else {}
+        shape = parts.shape(pn)
+        row, wall = _wall_row(pn, shape, turn, _rib_sets(found, shape))
         if wall.problem is not None:
             unread.append(f"{pn} ({wall.problem})")
         rows.append(row)

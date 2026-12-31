@@ -507,6 +507,7 @@ def test_the_kernel_is_asked_to_read_a_press_fit_only_one_way_round() -> None:
                 "hole": "base",
                 "hole_feature": "bushing_bore",
                 "shaft_feature": "outer_diameter",
+                "hole_diameter_mm": {"min": 10.0, "max": 10.015},
             }
         ]
     }

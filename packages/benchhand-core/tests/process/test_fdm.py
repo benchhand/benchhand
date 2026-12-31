@@ -913,3 +913,93 @@ def test_no_call_writes_orientation_and_the_print_files_stay_in_the_hinted_one(t
     outputs = PLUGIN.outputs(Part(PN, told), None, machine(), measured)
     assert [each.arguments["orientation"] for each in outputs] == [FLIPPED, FLIPPED]
     assert PLUGIN.hints_row(Part(PN, told), None, machine())["orientation"] == FLIPPED
+
+
+def ribbed(
+    sampled_min_mm: float,
+    rib_mm: float | None,
+    unribbed_mm: float | None,
+    rays: int = 40,
+    unresolved: Sequence[str] = (),
+) -> dict[str, Any]:
+    """A wall row whose ``ribbed_bore`` rib rays the kernel set apart (bead bhn-gaqnh): the shortest rib ray
+    ``rib_mm`` and the shortest other ray ``unribbed_mm``."""
+    ribs: dict[str, Any] = {"features": ["bearing_seat"], "rays": rays}
+    if rib_mm is not None:
+        ribs["min_mm"] = rib_mm
+    if unribbed_mm is not None:
+        ribs["unribbed_min_mm"] = unribbed_mm
+    if unresolved:
+        ribs["unresolved"] = [
+            {"feature": name, "reason": "its rib set doesn't resolve"} for name in unresolved
+        ]
+    return {**thin(sampled_min_mm), "at": [0.0, 0.0, 0.0], "ribs": ribs}
+
+
+def test_a_declared_rib_over_three_quarters_of_the_nozzle_is_held_to_the_rib_limit_not_the_wall_limit(
+    tmp_path: Path,
+) -> None:
+    """A 0.33 mm crush rib, under the 0.4 mm nozzle, held to 0.75 of it, 0.3 mm with basis generic, adds no fail,
+    and the walls, at 2.4 mm, still bound nothing, so the check is unknown and its limit the wall's."""
+    found = judged(tmp_path, ribbed(0.33, 0.33, 2.4))
+    assert statuses(found) == ("unknown", None, "wall.sampled")
+    assert found.report is not None
+    assert found.report["ribs"] == {
+        "features": ["bearing_seat"],
+        "rays": 40,
+        "sampled_min_mm": 0.33,
+        "limit_mm": pytest.approx(0.3),
+    }
+    measured_value, limit = typed(found)
+    assert (measured_value["value"], limit["value"]) == (2.4, 0.8)
+
+
+def test_a_declared_rib_under_the_rib_limit_still_fails_with_basis_generic(tmp_path: Path) -> None:
+    found = judged(tmp_path, ribbed(0.29, 0.29, 2.4))
+    assert statuses(found) == ("fail", "generic", None)
+    assert found.message.startswith("a sampled rib of 0.29 mm is under the 0.3 mm rib limit")
+
+
+def test_a_calibrated_min_rib_mm_replaces_the_rib_default_with_basis_calibrated(tmp_path: Path) -> None:
+    calibrated = machine(calibrated={"min_rib_mm": 0.35})
+    found = judged(tmp_path, ribbed(0.33, 0.33, 2.4), calibrated)
+    assert statuses(found) == ("fail", "calibrated", None)
+    assert found.report is not None and found.report["ribs"]["limit_mm"] == 0.35
+
+
+def test_an_undeclared_thin_wall_beside_declared_ribs_keeps_the_wall_limit(tmp_path: Path) -> None:
+    """No false credit: a 0.35 mm wall outside every rib set fails under the 0.4 mm nozzle, though it clears the rib
+    limit, and the ribs beside it don't change that."""
+    found = judged(tmp_path, ribbed(0.32, 0.32, 0.35))
+    assert statuses(found) == ("fail", "machine", None)
+    assert found.message.startswith("a sampled wall of 0.35 mm is under the 0.4 mm limit")
+
+
+def test_without_rib_rays_every_ray_is_judged_as_a_wall(tmp_path: Path) -> None:
+    """A ribbed bore whose rib set didn't resolve sets no ray apart: its 0.33 mm ribs are walls, and fail."""
+    wall = ribbed(0.33, None, 0.33, rays=0, unresolved=["bearing_seat"])
+    found = judged(tmp_path, wall)
+    assert statuses(found) == ("fail", "machine", None)
+    assert found.report is not None and found.report["ribs"]["unresolved"] == ["bearing_seat"]
+
+
+@pytest.mark.parametrize(
+    "ribs",
+    [
+        {"features": ["bearing_seat"], "rays": 40, "min_mm": 0.2, "unribbed_min_mm": 2.4},
+        {"features": ["bearing_seat"], "rays": 40, "min_mm": 0.5, "unribbed_min_mm": 2.4},
+        {"features": ["bearing_seat"], "rays": True, "min_mm": 0.33, "unribbed_min_mm": 2.4},
+        {"features": "bearing_seat", "rays": 40, "min_mm": 0.33, "unribbed_min_mm": 2.4},
+        {"features": ["bearing_seat"], "rays": 40, "min_mm": "0.3", "unribbed_min_mm": 2.4},
+    ],
+    ids=["rib under the sampled minimum", "neither is the sampled minimum", "bool rays", "features not a list",
+         "text figure"],
+)  # fmt: skip
+def test_rib_rays_the_sampled_minimum_contradicts_set_no_ray_apart(
+    tmp_path: Path, ribs: dict[str, Any]
+) -> None:
+    """A rib entry that doesn't read, or whose figures the kernel's own sampled minimum contradicts, is read as none:
+    the 0.33 mm sampled minimum is judged as a wall, and fails."""
+    found = judged(tmp_path, {**thin(0.33), "at": [0.0, 0.0, 0.0], "ribs": ribs})
+    assert statuses(found) == ("fail", "machine", None)
+    assert found.report is not None and "ribs" not in found.report
