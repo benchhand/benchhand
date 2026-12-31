@@ -18,6 +18,8 @@ import yaml
 from release_eval.agent_tasks import (
     PORTING_TASKS,
     RETIRED_TASKS,
+    STARTING_SECONDS,
+    STARTING_TURNS,
     TASKS_FOLDER,
     TaskError,
     load_task,
@@ -103,7 +105,7 @@ def test_a_prompt_naming_a_tool_as_written_or_as_a_host_shows_it_is_caught() -> 
 
 
 def test_each_task_starts_at_40_turns_and_10_minutes() -> None:
-    assert {(task.turns, task.seconds) for task in load_tasks()} == {(40, 600)}
+    assert {(task.turns, task.seconds) for task in load_tasks()} == {(STARTING_TURNS, STARTING_SECONDS)}
 
 
 def test_a_task_takes_its_turn_and_time_caps_from_its_budget() -> None:
