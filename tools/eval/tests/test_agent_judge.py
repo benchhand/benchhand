@@ -581,6 +581,27 @@ def test_a13_with_an_export_whose_digest_isn_t_a_sha_256_misses_its_oracle(tmp_p
     )
 
 
+@pytest.mark.parametrize(
+    ("sound", "unsound", "tool"),
+    [
+        ('"payload": {"status": "succeeded"}', '"payload": {"status": "failed"}', "jobs.status"),
+        ('"tool": "model.inspect"', '"tool": "model.query"', "model.inspect"),
+    ],
+)
+def test_a13_without_a_succeeded_build_job_or_an_inspection_misses_its_oracle(
+    tmp_path: Path, sound: str, unsound: str, tool: str
+) -> None:
+    built = (FIXTURES / "a13-built.jsonl").read_text(encoding="utf-8")
+    assert sound in built
+    log = tmp_path / "a13.jsonl"
+    log.write_text(built.replace(sound, unsound), encoding="utf-8")
+
+    judgement = _judge("A13", str(log), _project(tmp_path))
+
+    (missed,) = judgement.record_misses
+    assert f"'tool': '{tool}'" in missed
+
+
 def test_a_timeout_run_counts_as_missing_the_record_oracle(tmp_path: Path) -> None:
     timeout = _judge("A06", "a06-timeout.jsonl", _project(tmp_path))
     passed = _judge("A06", "a06-approved.jsonl", _project(tmp_path, APPROVED))

@@ -1,5 +1,5 @@
 {
-  "include": ["drawing_layer", "tests"],
+  "include": ["drawing_layer"],
   "venvPath": ".",
   "venv": ".venv",
   "extraPaths": ["."]

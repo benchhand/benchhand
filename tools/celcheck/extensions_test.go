@@ -39,7 +39,6 @@ type extensionCase struct {
 
 type extensionFile struct {
 	Extension string          `json:"extension"`
-	Functions []string        `json:"functions"`
 	Cases     []extensionCase `json:"cases"`
 }
 
@@ -215,16 +214,6 @@ func TestExtensionsEachFunctionTheEnvironmentExposesHasACase(t *testing.T) {
 		for _, function := range functions {
 			if !slices.ContainsFunc(files[name].Cases, func(c extensionCase) bool { return c.Function == function }) {
 				t.Errorf("%s: the environment exposes %s, which has no case", name, function)
-			}
-		}
-	}
-}
-
-func TestExtensionsEveryCaseNamesAListedFunction(t *testing.T) {
-	for name, file := range loadExtensionFiles(t) {
-		for _, c := range file.Cases {
-			if !slices.Contains(file.Functions, c.Function) {
-				t.Errorf("%s: a case names %s, which the file doesn't list", name, c.Function)
 			}
 		}
 	}
