@@ -1948,7 +1948,9 @@ def _interference(
     folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
     if isinstance(folder, Finding):
         return interfering.not_run(subjects, folder.message)
-    body = _with_features(built, value, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput)
+    body = _with_features(
+        built, value, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
+    )
     if isinstance(body, str):
         return interfering.not_run(subjects, body)
     reply = kernel.interference(assembling_kernel(built.kernels), built.job.folder / INTERFERENCE_OUT, body)

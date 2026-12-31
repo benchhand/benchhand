@@ -431,7 +431,9 @@ class _RealHost:
 
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
         manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
-        connection = start_provider(manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=self.root)
+        connection = start_provider(
+            manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=self.root
+        )
         assert not isinstance(connection, ProviderFailure), connection
         try:
             params = {"projectRoot": str(self.root), "outDir": str(out_dir), "input": asked}
@@ -466,7 +468,9 @@ def _built(world: World, scene: dict[str, Any]) -> Any:
     folder = world.base / ".benchhand" / "tmp" / "job-press"
     folder.mkdir(parents=True)
     info = folder.stat()
-    job = Job("job-press", folder, "v1", pygit2.Oid(hex="0" * 40), folder / "source", {}, (info.st_dev, info.st_ino))
+    job = Job(
+        "job-press", folder, "v1", pygit2.Oid(hex="0" * 40), folder / "source", {}, (info.st_dev, info.st_ino)
+    )
     document = SimpleNamespace(data=Path(scene["features"]["path"]).read_bytes())
     geometry = {
         each["pn"]: PartFiles(
@@ -489,7 +493,9 @@ def _built(world: World, scene: dict[str, Any]) -> Any:
     )
 
 
-def test_the_builds_interference_and_sweep_of_a_press_fit_are_judged_through_the_real_host(tmp_path: Any) -> None:
+def test_the_builds_interference_and_sweep_of_a_press_fit_are_judged_through_the_real_host(
+    tmp_path: Any,
+) -> None:
     """Bead bhn-wbvdk, a regression of #1653: the build published the press fit's features file inside each
     request's ``outDir``, so the real host refused every reply with ``provider-output-invalid`` for a file it doesn't
     list, and each pair and each joint read ``not_run``. The build's own stages send the requests here, through the
@@ -505,7 +511,11 @@ def test_the_builds_interference_and_sweep_of_a_press_fit_are_judged_through_the
     built, host, interfaces = _built(world, scene), _RealHost(world.base), _interfaces()
     call: Any = SimpleNamespace(cancelled=lambda: False)
     joint = {"type": "prismatic", "parent": "ring", "child": "collar", "axis": [1.0, 0.0, 0.0]}
-    joints = {"j-001": ProjectJoint.model_validate({**joint, "origin": [0.0] * 3, "nominal": 0.0, "range": [0, 0.5]})}
+    joints = {
+        "j-001": ProjectJoint.model_validate(
+            {**joint, "origin": [0.0] * 3, "nominal": 0.0, "range": [0, 0.5]}
+        )
+    }
 
     interfered = build_job._interference(host, built, call, ["collar+ring"], interfaces)  # noqa: SLF001
     swept = build_job._sweep(host, built, call, (joints, interfaces))  # noqa: SLF001
