@@ -321,6 +321,33 @@ def test_a_build_whose_release_list_leaves_outputs_present_out_is_failed_naming_
     assert '"outputs_present"' in message and "[release]" in message
 
 
+def test_a_placed_bought_part_with_no_geometry_leaves_the_assembly_incomplete_and_no_kept_build(
+    tmp_path: Path,
+) -> None:
+    """A bought part the assembly places and whose part.toml names neither a model nor a STEP file is left out of
+    the part plan, so the assembly refuses its occurrence with ``build.assembly_incomplete`` and the version gets no
+    ``builds/`` ref. With its model back, the next version's build attaches."""
+    project = world(tmp_path, lamp=True)
+    part = project.folder / "parts" / "LMP-0008" / "part.toml"
+    whole = part.read_text(encoding="utf-8")
+    part.write_text(whole.replace('model = "model.py"\n', ""), encoding="utf-8")
+    bare = saved(project.save("the bushing named, with no geometry"))
+
+    done = _build(project, bare.version)
+    failed = _attached(project, done)
+
+    assert "build.assembly_incomplete" in [each.code for each in done.errors]
+    assert (done.assembly, failed.outcome) == ("not_run", FAILED)
+    assert _project_refs(project) == {failed.ref: str(failed.commit)}
+
+    part.write_text(whole, encoding="utf-8")
+    modelled = saved(project.save("the bushing modelled again"))
+    attached = _attached(project, _build(project, modelled.version))
+
+    assert attached.outcome == ATTACHED
+    _whole(project, modelled.version_commit)
+
+
 def test_a_report_removed_from_the_job_directory_before_attach_is_never_attached(
     lamp: tuple[World, str, pygit2.Oid],
 ) -> None:

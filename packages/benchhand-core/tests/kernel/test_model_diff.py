@@ -21,6 +21,7 @@ from typing import Any
 
 import pygit2
 import pytest
+from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.model.diff_schema import DiffInput
 from benchhand_core.kernel import diffing
@@ -211,6 +212,17 @@ def test_a_saved_version_with_no_attached_build_is_refused_and_nothing_is_sent(l
     assert found.status is EnvelopeStatus.error
     assert [(each.code, each.subject) for each in found.findings] == [("kernel.geometry_missing", "0.1.2")]
     assert link.requests == []
+
+
+def test_the_working_tree_is_a_version_diff_side_and_never_a_model_diff_one() -> None:
+    """``@working`` names the files as they are now to version.diff; model.diff compares built geometry, so its
+    arguments refuse it and no diff runs."""
+    model = "https://benchhand.dev/contracts/model/diff.schema.json#/$defs/DiffInput"
+    files = "https://benchhand.dev/contracts/version/diff.schema.json"
+
+    assert [each.pointer for each in violations(model, {"a": "0.1.0", "b": "@working"})] == ["/b"]
+    assert violations(model, {"a": "0.1.0", "b": "0.1.1"}) == []
+    assert violations(files, {"from": "0.1.0", "to": "@working"}) == []
 
 
 # PR #1408 r1 review: a v8 diff compares whole attached builds, held to the version's parts

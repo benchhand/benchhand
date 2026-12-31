@@ -364,6 +364,33 @@ def test_a_renamed_slug_keeps_the_exploration_s_and_each_round_s_first_version(r
     ]
 
 
+def test_a_round_written_after_the_save_shows_only_once_a_new_version_holds_it(tmp_path: Any) -> None:
+    """The routes read a saved version's tree, never the live folder: a round on disk but unsaved isn't served,
+    and the save that takes it serves it in its own version while the version before keeps its count."""
+    project = world(tmp_path, lamp=True)
+    for relative, data in ((EXPLORATION, EXPLORATION_TEXT), (ROUND_1, ROUND_1_TEXT), (SKETCH, PNG)):
+        _write(project.folder, relative, data)
+    assert saved(project.save("the first round", version="0.1.0")).version == "0.1.0"
+    host = start(project.folder)
+    assert isinstance(host, PreviewHost), host
+    thread = threading.Thread(target=host.serve, daemon=True)
+    thread.start()
+    served = Lamp(project, host.port)
+    try:
+        _write(project.folder, ROUND_2, ROUND_2_TEXT)
+        unsaved = served.ok("/api/explorations", "explorations")
+        assert (unsaved["version"], [each["rounds"] for each in unsaved["explorations"]]) == ("0.1.0", [1])
+
+        assert saved(project.save("the second round", version="0.2.0")).version == "0.2.0"
+        newest = served.ok("/api/explorations", "explorations")
+        before = served.ok("/api/explorations?version=0.1.0", "explorations")
+        assert (newest["version"], [each["rounds"] for each in newest["explorations"]]) == ("0.2.0", [2])
+        assert [each["rounds"] for each in before["explorations"]] == [1]
+    finally:
+        host.stop()
+        thread.join(10)
+
+
 class _Loads:
     """``load_committed`` as the routes call it, keeping each path read."""
 

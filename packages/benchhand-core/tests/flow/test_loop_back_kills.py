@@ -93,11 +93,20 @@ def _decisions(folder: Path) -> list[str]:
     return sorted(path.name for path in held.iterdir()) if held.is_dir() else []
 
 
-@pytest.mark.parametrize("point", [f"installed({DECISION})", f"installed({SETTINGS})"])
+@pytest.mark.parametrize(
+    ("point", "left"),
+    [
+        (f"installed({DECISION})", ("layout", [Path(DECISION).name])),
+        (f"installed({SETTINGS})", ("specify", [Path(DECISION).name])),
+    ],
+)
 def test_a_loop_back_killed_after_each_path_ends_with_both_files_at_one_side(
-    folder: Path, point: str
+    folder: Path, point: str, left: tuple[str, list[str]]
 ) -> None:
+    """Killed between its two installs, the working tree holds the proposed decision at the old stage, half a
+    move, until open reports ``write.interrupted`` and a resume or an abort settles both files."""
     _killed_at(folder, point)
+    assert (_stage(folder), _decisions(folder)) == left
     resumed, aborted = copy(folder, "resume"), copy(folder, "abort")
     for each in (resumed, aborted):
         opened = open_project(each)
