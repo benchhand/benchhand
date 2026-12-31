@@ -153,6 +153,14 @@ def launched_processes(table: Sequence[Process], group: int) -> list[Process]:
 
 
 @dataclass(frozen=True)
+class Census:
+    """What a child's group holds at one moment: its live processes and their summed memory."""
+
+    processes: int
+    rss_bytes: int
+
+
+@dataclass(frozen=True)
 class ChildLimits:
     """A child's bounds: the frozen memory cap of its target or suite, and the fixed output and scratch bounds."""
 
@@ -579,6 +587,12 @@ class ContainedChild:
                 raise subprocess.TimeoutExpired(["ps"], left)
             return table
         raise subprocess.TimeoutExpired(["ps"], 0.0)
+
+    def census(self) -> Census:
+        """The live processes of the child's group and their summed RSS now, the sample ``_Watch`` takes in a call.
+        Raises what ``ps`` raises when it fails or doesn't answer in time."""
+        launched = launched_processes(process_table(), self.group)
+        return Census(len(launched), sum(process.rss_bytes for process in launched))
 
     def live_group(self) -> int | None:
         """The child's process group while its leader is unreaped, which keeps the group id its own; None once the

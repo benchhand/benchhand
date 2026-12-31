@@ -19,7 +19,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any
 
-from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
+from release_eval.runner import Census, ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 
 PROTOCOL_VERSION = "2025-06-18"
 INITIALIZE_SECONDS = 60.0
@@ -77,6 +77,10 @@ class McpStdioSession:
         self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
     ) -> None:
         self._child.reap()
+
+    def census(self) -> Census:
+        """What the server's group holds now: the server and whatever it launched and left running."""
+        return self._child.census()
 
     def _send(
         self, method: str, params: dict[str, Any], deadline_seconds: float, until: float | None = None

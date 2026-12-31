@@ -28,6 +28,7 @@ import dataclasses
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -47,7 +48,7 @@ from release_eval.budget import BudgetCounter, Cap, CellBudget, ExampleSource, T
 from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
-from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
+from release_eval.runner import Census, ChildLimits, ContainedChild, ContainedRun, Lane, Placement
 from release_eval.sessions import McpStdioSession, stdio_server_argv
 
 ROUND_DIR_VARIABLE = "BENCHHAND_EVAL_ROUND_DIR"
@@ -60,6 +61,9 @@ MEMORY_CAP_BYTES = 2 << 30
 FORGET_SECONDS = 30.0
 """How long the worker has to close and drop the setup of a project folder (``DebugWorker.close_project``), the wait
 on its job service's close included."""
+REUSE_GROWTH_DIVISOR = 16
+"""A stdio server serves a next cell only if what its last cell left running holds no more than ``1 / this`` of the
+memory cap beyond what the server held right after its start, and no process more (``StdioCaller.keep_if_clean``)."""
 STDIO_SHARE = 10
 """One generated example in this many of F1's budget goes over stdio, the rest in process (R2)."""
 SHRINK_STEPS = 200
@@ -237,20 +241,54 @@ class StdioCaller:
         self._placement = placement
         self._limits = limits
         self._sessions: dict[Path, McpStdioSession] = {}
+        self._starts: dict[Path, Census] = {}
+        """What each server's group held after its start, before its first call."""
 
     def close(self) -> None:
         for session in self._sessions.values():
             session.__exit__(None, None, None)
         self._sessions.clear()
+        self._starts.clear()
 
     def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
         """End the server of ``project``, which a cell that is done with it needn't keep: a server is some 250 MB, so
         the servers of all of a round's cells would not fit a hosted runner. A later call on ``project`` starts a new
         one. Nothing happens when none runs. The process's end is its journal's and job service's end."""
-        session = self._sessions.pop(project, None)
+        session = self._forget(project)
         if session is not None:
             session.__exit__(None, None, None)
         return Closed()
+
+    def keep_if_clean(self, project: Path) -> bool:
+        """Keep the server of ``project`` for a next cell, or end it. A cell that is done leaves it running only when
+        its group is what a start leaves: no process more than right after the start, so nothing a call launched
+        outlives it, and summed memory within ``1 / REUSE_GROWTH_DIVISOR`` of the cap beyond the start's. The next
+        cell's calls are then judged against the memory cap (O2) on a server as near a fresh one as a start makes it,
+        and a leak of this cell never counts as the next's. A group that can't be counted ends the server. Gives
+        whether it runs on."""
+        session, start = self._sessions.get(project), self._starts.get(project)
+        if session is not None and start is not None:
+            try:
+                now = session.census()
+            except (OSError, subprocess.SubprocessError):
+                now = None
+            allowed = start.rss_bytes + self._limits.memory_cap_bytes // REUSE_GROWTH_DIVISOR
+            if now is not None and now.processes <= start.processes and now.rss_bytes <= allowed:
+                return True
+        self.close_project(project)
+        return False
+
+    def _forget(self, project: Path) -> McpStdioSession | None:
+        """Drop the server of ``project`` from the caller's books and give it, which the caller then ends."""
+        self._starts.pop(project, None)
+        return self._sessions.pop(project, None)
+
+    def _register(self, project: Path, session: McpStdioSession) -> None:
+        """Keep the server that has just started on ``project``, with its group's census, which ``keep_if_clean``
+        compares to. A census that fails leaves none, so the server is never kept past its cell."""
+        self._sessions[project] = session
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            self._starts[project] = session.census()
 
     def call_envelope_once(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
@@ -296,10 +334,10 @@ class StdioCaller:
             unsent = ContainedRun.unsent(deadline_seconds, 0.0)
             return _whole(unsent, started, deadline_seconds, opened), None
         if fresh:
-            self._sessions[project] = session
+            self._register(project, session)
         reply = session.call_tool(tool, decoded, until - time.monotonic(), until=until)
         if reply.run.breach is not None or reply.run.returncode is not None:
-            self._sessions.pop(project, None)
+            self._forget(project)
             session.__exit__(None, None, None)
         return _whole(reply.run, started, deadline_seconds, opened), reply.envelope
 

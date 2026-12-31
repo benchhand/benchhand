@@ -7,7 +7,9 @@ the server (spec 017 R2). A scripted server in place of ``benchhand`` writes its
 serves, so a test can tell a server that ended from one that runs. A file in the project holds the seconds the server
 takes to answer ``initialize`` (``initialize_seconds``) and a tool call (``call_seconds``). A file
 ``initialize_error`` makes it answer ``initialize`` with a JSON-RPC error, ``initialize_stderr`` has it print a
-traceback first, and each request it gets is appended to ``requests``."""
+traceback first, and each request it gets is appended to ``requests``. A file ``retain_mb`` has each tool call
+keep that many megabytes in the server, and ``child_mb`` has it launch a process that keeps that many and outlives the
+call (its id is written to ``child_pid``)."""
 
 from __future__ import annotations
 
@@ -29,8 +31,10 @@ from release_eval.sessions import McpStdioSession
 
 CAP = 1 << 30
 SERVER = f"""#!{sys.executable}
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
+KEPT = []
+CHILD = "import sys, time\\nkept = b'x' * (int(sys.argv[2]) << 20)\\nopen(sys.argv[1] + '/child_ready', 'w').close()\\ntime.sleep(120)"
 Path(sys.argv[3], "pid").write_text(str(os.getpid()))
 def take(name):
     delay = Path(sys.argv[3], name)
@@ -42,6 +46,15 @@ for line in sys.stdin:
     with Path(sys.argv[3], "requests").open("a") as seen:
         seen.write(message["method"] + "\\n")
     time.sleep(take("initialize_seconds" if message["method"] == "initialize" else "call_seconds"))
+    if message["method"] == "tools/call":
+        KEPT.append(b"x" * (int(take("retain_mb")) << 20))
+        if take("child_mb"):
+            child = subprocess.Popen([sys.executable, "-c", CHILD, sys.argv[3], str(int(take("child_mb")))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            Path(sys.argv[3], "child_pid").write_text(str(child.pid))
+            while not Path(sys.argv[3], "child_ready").is_file():
+                time.sleep(0.02)
+            Path(sys.argv[3], "child_ready").unlink()
+            time.sleep(0.5)
     if message["method"] == "initialize" and Path(sys.argv[3], "initialize_stderr").is_file():
         print("Traceback (most recent call last):\\n  File \\"x\\", line 1\\nKeyError: 'boom'", file=sys.stderr, flush=True)
     if message["method"] == "initialize" and Path(sys.argv[3], "initialize_error").is_file():
@@ -57,11 +70,11 @@ for line in sys.stdin:
 """``benchhand mcp --project DIR``, argument 3 being the project folder."""
 
 
-def caller_of(tmp_path: Path) -> StdioCaller:
+def caller_of(tmp_path: Path, cap: int = CAP) -> StdioCaller:
     benchhand = tmp_path / "benchhand"
     benchhand.write_text(SERVER, encoding="utf-8")
     benchhand.chmod(benchhand.stat().st_mode | stat.S_IXUSR)
-    return StdioCaller(Lane(), benchhand, Placement(tmp_path, tmp_path), ChildLimits(CAP))
+    return StdioCaller(Lane(), benchhand, Placement(tmp_path, tmp_path), ChildLimits(cap))
 
 
 def project(tmp_path: Path, name: str) -> Path:
@@ -279,3 +292,144 @@ def test_a_census_that_failed_while_the_server_started_leaves_the_call_unobserve
     assert state["failed"] and envelope is not None
     assert not run.monitored
     assert bounded(run, CallLimit("version.list", 60.0, None)).outcome is Outcome.incomplete
+
+
+# A server that serves a tool's next cell (spec 017 R2): O2 stays each call's own
+
+
+MB = 1 << 20
+
+
+def serve(caller: StdioCaller, folder: Path, tool: str = "version.list") -> tuple[runner.ContainedRun, int]:
+    """One call on the server of ``folder``, and the process id of the server that answered it."""
+    run, envelope = caller.call_envelope(folder, tool, "{}", 30.0)
+    assert envelope == {"status": "ok", "tool": tool}
+    return run, server_of(folder)
+
+
+def test_a_server_that_a_cell_left_clean_serves_the_next_cell(tmp_path: Path) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "shared")
+    _, first = serve(caller, folder)
+
+    try:
+        kept = caller.keep_if_clean(folder)
+        _, second = serve(caller, folder)
+    finally:
+        caller.close()
+
+    assert kept
+    assert second == first
+
+
+def test_a_process_a_call_left_running_ends_the_server_before_the_next_cell(tmp_path: Path) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "leaky")
+    (folder / "child_mb").write_text("1", encoding="utf-8")
+    _, first = serve(caller, folder)
+    child = int((folder / "child_pid").read_text(encoding="utf-8"))
+    assert runs(child)
+
+    try:
+        kept = caller.keep_if_clean(folder)
+    finally:
+        caller.close()
+
+    assert not kept
+    assert not runs(first)
+    assert not runs(child)
+
+
+def test_memory_a_call_kept_in_the_server_ends_the_server_before_the_next_cell(tmp_path: Path) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "growing")
+    (folder / "retain_mb").write_text(str(CAP // 16 // MB + 50), encoding="utf-8")
+    _, first = serve(caller, folder)
+
+    try:
+        kept = caller.keep_if_clean(folder)
+    finally:
+        caller.close()
+
+    assert not kept
+    assert not runs(first)
+
+
+def test_a_server_with_less_kept_than_the_allowance_stays(tmp_path: Path) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "small-growth")
+    (folder / "retain_mb").write_text("20", encoding="utf-8")
+    _, first = serve(caller, folder)
+
+    try:
+        kept = caller.keep_if_clean(folder)
+        running = runs(first)
+    finally:
+        caller.close()
+
+    assert kept
+    assert running
+
+
+def test_a_server_nobody_counted_is_not_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    caller = caller_of(tmp_path)
+    folder = project(tmp_path, "uncounted")
+    _, first = serve(caller, folder)
+
+    real, state = runner.process_table, {"failed": False}
+
+    def fail_the_first(timeout: float = 5.0) -> list[runner.Process]:
+        if not state["failed"]:  # the count of the group; the cleanup's census after it answers
+            state["failed"] = True
+            raise subprocess.TimeoutExpired(["ps"], timeout)
+        return real(timeout)
+
+    monkeypatch.setattr(runner, "process_table", fail_the_first)
+    try:
+        kept = caller.keep_if_clean(folder)
+    finally:
+        caller.close()
+
+    assert state["failed"]
+    assert not kept
+    assert not runs(first)
+
+
+def test_a_call_that_leaks_over_the_cap_on_a_kept_server_fails_o2_for_its_own_cell(tmp_path: Path) -> None:
+    """The cell's call launches a process that keeps more than the cap: the call's census sums it with the server's,
+    whether the server is fresh or one the last cell left clean, and O2 fails."""
+    caller = caller_of(tmp_path, cap=300 * MB)
+    folder = project(tmp_path, "kept")
+    serve(caller, folder)
+    assert caller.keep_if_clean(folder)
+    (folder / "child_mb").write_text("400", encoding="utf-8")
+
+    try:
+        run, _ = caller.call_envelope(folder, "version.list", "{}", 30.0)
+    finally:
+        caller.close()
+
+    assert run.breach is Breach.memory
+    assert (
+        call_results([run], [None], "version.list", CallLimit("version.list", 30.0, None))[
+            OracleId.O2
+        ].outcome
+        is Outcome.failed
+    )
+
+
+def test_a_leak_of_one_cell_is_not_charged_to_the_next(tmp_path: Path) -> None:
+    """Two cells' calls each launch a process that keeps 200 MB, under a 300 MB cap on the group: together they would
+    breach it. The server ends between the cells, so the second passes O2 as it would on a server of its own."""
+    caller = caller_of(tmp_path, cap=300 * MB)
+    folder = project(tmp_path, "two-cells")
+    (folder / "child_mb").write_text("200", encoding="utf-8")
+    try:
+        first, _ = serve(caller, folder)
+        caller.keep_if_clean(folder)
+        second, _ = serve(caller, folder)
+    finally:
+        caller.close()
+
+    limit = CallLimit("version.list", 30.0, None)
+    assert [bounded(run, limit).outcome for run in (first, second)] == [Outcome.passed, Outcome.passed]

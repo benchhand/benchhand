@@ -30,6 +30,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -87,7 +88,7 @@ from release_eval.fuzz import (
     write_finding_draft,
     write_gap_report,
 )
-from release_eval.oracles import CaseKind, applicable_oracles, declared_limit
+from release_eval.oracles import CaseKind, Sentinel, applicable_oracles, declared_limit
 from release_eval.round_plugin import assert_finished
 from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, child_environment
 
@@ -697,29 +698,65 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
 
 @dataclass
 class StdioHost:
-    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it. A cell's server runs
-    until the cell is done, ``release``, so a round holds the servers of the cells that run, not of all it ran."""
+    """The stdio servers the F1 cells share, with what opens a copy of the v8 project for them. The v8 project is
+    opened with ``init`` once, and each tool's cells serve a copy of it. A tool's two cells (valid and invalid) run
+    on one server and one copy, the server ending when a cell of another tool starts, ``release`` finds it no longer
+    clean (``StdioCaller.keep_if_clean``) or the host closes; a sampled example's second call (O6) runs on a server
+    of its own, which ends with its cell."""
 
     lane: Lane
     scratch_root: Path
     caller: StdioCaller
-    projects: dict[str, tuple[Path, ...]] = field(default_factory=dict)
-    """The copies each cell's servers serve, by case: its working copy, and its twin's, which a sampled example's
-    second call (O6) runs on a server of its own."""
+    projects: dict[str, tuple[Path, Path]] = field(default_factory=dict)
+    """The copies each cell's servers serve, by case: its working copy, and its twin's."""
+    opened: Path | None = None
+    """The v8 project opened with ``init``, which each tool's copy is a copy of."""
+    shared: tuple[str, ProjectCopies] | None = None
+    """The tool whose cells share a server, and the copies of its cells."""
 
     @classmethod
     def start(cls, lane: Lane, scratch_root: Path) -> StdioHost:
         return cls(lane, scratch_root, stdio_caller(lane, scratch_root))
 
-    def open(self, case: str, copies: ProjectCopies) -> None:
-        init_project(self.lane, self.scratch_root, copies)
+    def _opened_project(self) -> Path:
+        if self.opened is None:
+            opened = ProjectCopies.plant(
+                Path(tempfile.mkdtemp(prefix="f01-opened-", dir=self.scratch_root)), V8_PROJECT
+            )
+            init_project(self.lane, self.scratch_root, opened)
+            self.opened = opened.work
+        return self.opened
+
+    def copies_for(self, case: str, scratch: Path) -> ProjectCopies:
+        """The copies the cell ``case`` serves, planted under ``scratch``: those of the tool's first cell, with a
+        twin and a sentinel of their own, or, when a cell of another tool ran last, a new copy of the opened project,
+        the last tool's server ending."""
+        tool = case.split("/")[1]
+        if self.shared is not None and self.shared[0] == tool:
+            copies = dataclasses.replace(
+                self.shared[1], twin=scratch / "twin", sentinel=Sentinel.plant(scratch / "sentinel")
+            )
+        else:
+            if self.shared is not None:
+                self.caller.close_project(self.shared[1].work)
+            copies = ProjectCopies.plant(scratch, self._opened_project())
+        self.shared = (tool, copies)
         self.projects[case] = (copies.work, copies.twin)
+        return copies
 
     def release(self, case: str) -> None:
-        """End the servers of the cell ``case``, which is done with them; a later call of the cell starts new ones,
-        which the next ``release`` ends too."""
-        for project in self.projects.get(case, ()):
-            self.caller.close_project(project)
+        """The cell ``case`` is done: end its twin's server, and its working copy's unless that is the shared tool's
+        and clean for the tool's next cell. So between cells no server runs but that one. A later call of the cell
+        starts new ones, which the next ``release`` judges too."""
+        work, twin = self.projects.get(case, (None, None))
+        if twin is not None:
+            self.caller.close_project(twin)
+        if work is None:
+            return
+        if self.shared is not None and self.shared[1].work == work:
+            self.caller.keep_if_clean(work)
+        else:
+            self.caller.close_project(work)
 
     def close(self) -> None:
         self.caller.close()
@@ -742,11 +779,8 @@ def build_f01_run(
         deadline = deadlines.setdefault(tool, Deadline.after(cap_seconds(active_profile(), "F1")))
         over_stdio = case.endswith("/stdio")
         caller: TwinCaller = stdio.caller if over_stdio else v8_worker
-        copies = ProjectCopies.plant(
-            tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else v8_seed
-        )
-        if over_stdio:
-            stdio.open(case, copies)
+        scratch = tmp_path_factory.mktemp("f01-cell")
+        copies = stdio.copies_for(case, scratch) if over_stdio else ProjectCopies.plant(scratch, v8_seed)
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun(
@@ -758,14 +792,14 @@ def build_f01_run(
     )
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def stdio_host(lane: Lane, scratch_root: Path) -> Iterator[StdioHost]:
     host = StdioHost.start(lane, scratch_root)
     yield host
     host.close()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def f01_run(
     cell_context: CellContext,
     v8_worker: DebugWorker,
@@ -781,7 +815,8 @@ def spend(run: FuzzRun, case: str, context: CellContext, stdio: StdioHost | None
     """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
     budget left unspent for a reason other than the tool's cap. A cap that ends the cell is no pytest failure, but
     the round records the case ``incomplete``, and the cell's report carries its count to the round's budget check.
-    A stdio cell's server ends with the cell, ``stdio``'s, whatever the cell gave."""
+    A stdio cell's twin server ends with the cell, and its working copy's unless it is clean for the tool's next
+    cell (``StdioHost.release``), whatever the cell gave."""
     _, tool, kind = case.split("/")[:3]
     require_available(case, context.debug_view)
     try:
@@ -818,23 +853,50 @@ def servers_under(folder: Path) -> int:
     return sum(f"mcp --project {folder}/" in line for line in listed.splitlines())
 
 
-def test_a_cell_that_is_done_ends_the_servers_of_its_working_copy_and_of_its_twin(
-    stdio_host: StdioHost, tmp_path_factory: pytest.TempPathFactory
+def test_a_cell_that_is_done_ends_its_twin_s_server_and_keeps_the_working_copy_s_for_its_tool(
+    own_stdio: OwnStdio, tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     """A sampled example's second call (O6) runs on the twin copy, on a server of its own: a round holds some 250 MB
-    for each one that outlives its cell."""
+    for each one that outlives its cell. The working copy's server stays for the tool's next cell, and ends with the
+    first cell of another tool."""
+    host = own_stdio.host
     case = "F1/version.list/valid/stdio"
-    copies = ProjectCopies.plant(tmp_path_factory.mktemp("f01-release"), V8_PROJECT)
-    stdio_host.open(case, copies)
+    copies = host.copies_for(case, tmp_path_factory.mktemp("f01-release"))
     copies.twin_from_work()
     for project in (copies.work, copies.twin):
-        _, envelope = stdio_host.caller.call_envelope(project, "version.list", "{}", 60.0)
+        _, envelope = host.caller.call_envelope(project, "version.list", "{}", 60.0)
         assert envelope is not None
     assert servers_under(copies.work.parent) == 2
 
-    stdio_host.release(case)
+    host.release(case)
 
+    assert servers_under(copies.work.parent) == 1
+    next_copies = host.copies_for("F1/env.doctor/valid/stdio", tmp_path_factory.mktemp("f01-next"))
+    assert next_copies.work != copies.work
     assert servers_under(copies.work.parent) == 0
+
+
+def test_the_two_cells_of_a_tool_serve_one_copy_of_the_opened_project_and_a_twin_and_sentinel_each(
+    own_stdio: OwnStdio, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    host = own_stdio.host
+
+    valid = host.copies_for(case_id("version.list", "valid", "stdio"), tmp_path_factory.mktemp("f01-valid"))
+    invalid = host.copies_for(
+        case_id("version.list", "invalid", "stdio"), tmp_path_factory.mktemp("f01-invalid")
+    )
+    other = host.copies_for(case_id("env.doctor", "valid", "stdio"), tmp_path_factory.mktemp("f01-other"))
+
+    assert invalid.work == valid.work
+    assert len({valid.twin, invalid.twin}) == 2
+    assert valid.sentinel.root != invalid.sentinel.root
+    assert other.work != valid.work
+    opened = (other.work / "benchhand.toml").read_text(encoding="utf-8")
+    assert opened == (valid.work / "benchhand.toml").read_text(encoding="utf-8")
+    assert re.search(r'^id = "', opened, re.MULTILINE)
+    assert not re.search(
+        r'^id = "', (V8_PROJECT / "benchhand.toml").read_text(encoding="utf-8"), re.MULTILINE
+    )
 
 
 @dataclass
@@ -879,10 +941,11 @@ def own_stdio(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_spend_ends_the_servers_of_a_stdio_cell_whatever_the_cell_gave(
+def test_spend_leaves_no_server_of_a_stdio_cell_but_its_working_copy_s_whatever_the_cell_gave(
     fails: bool, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``spend`` releases the cell's servers when ``finish`` raises as well as when it returns."""
+    """``spend`` releases the cell's servers when ``finish`` raises as well as when it returns: the twin's ends, and
+    the working copy's stays for the tool's next cell."""
     case = case_id("version.list", "valid", "stdio")
     if fails:
 
@@ -895,6 +958,8 @@ def test_spend_ends_the_servers_of_a_stdio_cell_whatever_the_cell_gave(
         spend(own_stdio.run, case, own_stdio.context, own_stdio.host)
 
     assert own_stdio.live, "the cell never started a server, so the test proves nothing"
+    assert servers_under(own_stdio.host.projects[case][0].parent) == 1
+    own_stdio.host.close()
     assert servers_under(own_stdio.host.projects[case][0].parent) == 0
 
 
@@ -908,31 +973,33 @@ def write_reproducers(root: Path, twin: bool) -> None:
     (root / "F1" / "reproducers.json").write_text(json.dumps({"reproducers": items}), encoding="utf-8")
 
 
-@pytest.mark.parametrize(("twin", "live"), [(False, [1, 1, 1]), (True, [1, 2, 1, 2, 1, 2])])
-def test_a_replay_holds_the_servers_of_one_cell_at_a_time(
+@pytest.mark.parametrize(("twin", "live"), [(False, [1, 1, 2]), (True, [1, 2, 1, 2, 2, 3])])
+def test_a_replay_holds_the_servers_of_one_cell_and_the_shared_one_at_a_time(
     twin: bool, live: list[int], tmp_path: Path, own_stdio: OwnStdio
 ) -> None:
     """Replay of the reproducers of two cells, one of them twice, keeps no server of a cell once its reproducer has
-    replayed, as generation does: a round replays the whole corpus, and a server is some 250 MB. A reproducer with
-    the O6 twin call runs a second server, on the twin copy, and the next cell finds both ended."""
+    replayed but the last tool's, which stays for its next cell, as generation does: a round replays the whole corpus,
+    and a server is some 250 MB. A reproducer with the O6 twin call runs a second server, on the twin copy, and the
+    next cell finds it ended. The third reproducer is the first cell's again, which isn't the shared tool's, so its
+    server ends with it."""
     write_reproducers(tmp_path, twin)
 
     problems = replay_targets([own_stdio.run], [tmp_path])
 
     assert problems == {}
     assert own_stdio.live == live
-    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0, 0]
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0, 1]
 
 
 class ReplayBroke(Exception):
     pass
 
 
-def test_a_replay_that_raises_mid_cell_ends_the_servers_it_opened(
+def test_a_replay_that_raises_mid_cell_ends_the_twin_s_server_it_opened(
     tmp_path: Path, own_stdio: OwnStdio, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The twin call of a reproducer raises once the work copy's server and the twin's both run: the replay ends
-    both before the error leaves, not at the session's teardown."""
+    """The twin call of a reproducer raises once the work copy's server and the twin's both run: the replay ends the twin's
+    before the error leaves, not at the session's teardown, and keeps the shared tool's."""
     write_reproducers(tmp_path, twin=True)
     counted = own_stdio.host.caller.call_envelope
 
@@ -947,7 +1014,7 @@ def test_a_replay_that_raises_mid_cell_ends_the_servers_it_opened(
         replay_targets([own_stdio.run], [tmp_path])
 
     assert own_stdio.live == [1, 2], "the replay never held both servers, so the test proves nothing"
-    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [0]
+    assert [servers_under(work.parent) for work, _ in own_stdio.host.projects.values()] == [1]
 
 
 STDIO_TRACEBACK = (
