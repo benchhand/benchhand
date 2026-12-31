@@ -454,14 +454,16 @@ def test_a_helper_that_goes_on_after_its_sigterm_is_killed_before_the_exit(
 ) -> None:
     """FR-006, normal stop, with the KILL fallback (PR #1203 review fix1): cleanup stops the provider, and its
     supervisor sends the group SIGTERM, which the ``deaf`` helper takes and goes on after; the KILL after the grace
-    ends it, and the server exits 0 with nothing of the session left."""
+    ends it, and the server exits 0 with nothing of the session left. SIGKILL ends a process when the kernel next runs
+    it, not when it is sent, so a helper starved of CPU is still listed for a moment after the exit: the check waits
+    for the group to be gone (``_eventually_gone``) instead of reading the table once."""
     world = _world(tmp_path, "deaf")
     server, provider = _building(world)
 
     _end(server, "SIGTERM")
 
     assert server.exited() == 0
-    assert _remaining(reaper) == []
+    assert _eventually_gone(reaper) == []
     assert json.loads((world.signals / f"{provider.helper}.term").read_text()) == {"mode": "deaf"}
 
 
