@@ -16,9 +16,8 @@ The lead does this stage itself. Read-only `source-<subject>` researchers may he
 2. List the project folder with your own tools, or call `record.list` when you have none, then read each relevant record text file with `record.read`, `benchhand.toml` first.
 3. Inspect the user's needs and any existing hardware.
 4. Ask the use-case questions below, a few at a time, before you select a material or a process.
-5. Record the product's use case from the answers. Keep requirements, preferences, assumptions and open questions in separate lists.
-6. Ask whether the generated results (STEP, GLB, renders and check bundles) are stored in git. If the project profile already holds the answer, do not ask again.
-7. Leave the stage once the use case is recorded.
+5. Write the product's use case from the answers into the brief, `spec.md`, with your own editor: `record.edit` doesn't change it. Keep the requirements, the preferences, the assumptions and the open questions in separate lists there.
+6. Once the use case is written, call `flow.advance` to move to the intent. The specify stage records the requirements in `requirements.toml` and asks the project-start questions, among them where the generated results are stored.
 
 Do not assume an available printer, material or process. A missing fact stays unknown. Never default a process, material, property, capability, tolerance, evidence result or service requirement: unknown is not a pass.
 
@@ -54,39 +53,19 @@ Keep these four apart:
 
 Resolve a question that is critical for safety or for the material before a final recommendation. Otherwise give conditional alternatives, with clear limits.
 
-```yaml https://benchhand.dev/contracts/record/requirements.schema.json
-requirements:
-  - id: REQ-001
-    text: The lamp head pivots at least 45 degrees in each direction relative to the upper link.
-    rationale: Users direct the light toward the work surface.
-    source: Project brief
-    priority: must
-    verification:
-      method: T
-      criteria: Measure the head travel on both sides of nominal. Each direction is at least 45 degrees.
-preferences: []
-assumptions:
-  - id: ASM-001
-    text: The lamp is used indoors on a desk, at room temperature.
-    origin: The user's description of the lamp
-    reason: No outdoor or workshop use was mentioned.
-    owner: lead
-    validation: Ask the user to confirm the place of use.
-    status: open
-open_questions:
-  - id: Q-001
-    question: Which loads act on the lamp head, and does a user ever lean on the arm?
-    subjects:
-      - product: true
-    owner: lead
-    material_to_choice: true
-    safety_relevant: true
-    status: open
+A mandatory requirement is a table of `requirements.toml` with `priority = "must"`; a preference is a `should` or a `may`. Assumptions and open questions have no file of their own: write them in `spec.md`, each with its owner and, for an assumption, the check or the answer that would confirm it.
+
+```toml https://benchhand.dev/contracts/project/requirements.schema.json
+[REQ-001]
+text = "The lamp head pivots at least 45 degrees in each direction relative to the upper link."
+rationale = "Users direct the light toward the work surface."
+priority = "must"
+criteria = "Measure the head travel on both sides of nominal. Each direction is at least 45 degrees."
 ```
 
 ## Service class
 
-Use the user's description to record the service class in the use case. Ask when the description does not settle a row. The service class describes how mature the intended use is and what failure would cost. The service-scope table of the record is the one list of classes, so this guide names none. Take the class from that table: the use case's `service_class` accepts only those classes.
+Use the user's description to write down in `spec.md` how mature the intended use is and what failure would cost. Ask when the description does not settle a row. No field of the project holds a class, so the rows below are questions to ask, not values to record.
 
 | User's description | What to clarify |
 | --- | --- |
@@ -97,13 +76,13 @@ Use the user's description to record the service class in the use case. Ask when
 | Production or end-use product | Record the release purpose, the required standards and the scope of evidence. |
 | Safety-critical, regulated or high-consequence use | Identify the governing authority, the standards, the risk criteria and the accountable approver. |
 
-If the user says only "prototype", ask whether it is for fit and assembly, for a supervised functional demonstration, or for representative intended service. Keep the answer open until it is resolved. A prototype needs a service class too.
+If the user says only "prototype", ask whether it is for fit and assembly, for a supervised functional demonstration, or for representative intended service. Keep the answer open until it is resolved.
 
 ## Rules
 
 - Treat every request for transparency or see-through parts as a hard requirement. Do not claim see-through FDM.
 - Distinguish geometry, process planning, simulation and physical evidence. A preview, a heuristic, an envelope fit or a solver result does not prove physical performance.
-- Treat a change to the service, the material or its condition, the route, the orientation, the geometry, the interfaces, the criteria or a source as a possible change to the evidence. Recheck from the earliest stage it affects.
+- Treat a change to the service, the material or its condition, the route, the orientation, the geometry, the interfaces, the criteria or a source as a possible change to the evidence. Go back with `flow.loop_back` to the earliest stage it affects, and save and build a new version.
 
 ## Tools
 
@@ -112,3 +91,4 @@ If the user says only "prototype", ask whether it is for fit and assembly, for a
 - `record.read`
 - `record.edit`
 - `record.write_decision`
+- `flow.advance`

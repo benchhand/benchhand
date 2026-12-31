@@ -56,11 +56,11 @@ Each product variant or size class is its own project. Assembly configurations e
    - maintenance and repair;
    - the confidence in the evidence.
 5. Recommend a primary route, and a prototype, an end-use and a fallback route where they are useful. State the limits of the evidence, the conditional alternatives and what would change the recommendation. A prototype route may differ from the end-use route. Say what the prototype can establish and what it cannot.
-6. Present the comparison to the user. If the gate asks you to check with the user, ask the user to choose a route and approve it, and wait at the intent gate. Only after the user explicitly approves, record the selection decision for the route the user chose. Then call `flow.advance` to move on. If the gate does not ask, record the selection decision, then call `flow.advance` yourself and give your reason in chat.
+6. Present the comparison to the user and ask the user to choose a route. Write the choice as a proposed decision with `record.write_decision`, with the user's words in its body. Only after the user explicitly approves it, record their answer with `record.approve_decision`, and then call `flow.advance` to move on.
 
 A candidate joins an architecture, the material of each part, ordered operations, capability, finishing, inspection and maintenance. Judge each physical part and each pair of contacting parts. A product may mix purchased hardware with polymer, metal, sheet or additive routes. Consider credible local and outsourced options. Do not choose the material and the process on their own, apart from the design and the interfaces.
 
-An unknown material or process selection blocks design freeze and release, as does any other blocking unknown.
+An unknown material or process stays unknown: the checks that depend on it read `unknown`, and at the release each such pair needs the user's waiver with a reason. A pair that fails can't be waived.
 
 ## Optical requirements
 
@@ -70,26 +70,16 @@ A transparency or optical requirement is a hard constraint, and an opaque route 
 
 Equipment profiles describe the supplied equipment, stock, operators, tools and suppliers. They do not set product requirements and do not prove compliance. A nominal resolution, a build volume or a drawing tolerance label does not verify dimensional capability. Guidance for a family of materials does not establish the property of a grade. Density does not give strength. Never carry a value from one material to another.
 
-## The intent gate
+## The user's choice
 
-The intent gate is a single human gate. Present the comparison, the recommendation, the evidence gaps and the open questions.
+The route is the user's choice, and only the user's explicit approval accepts it. Present the comparison, the recommendation, the evidence gaps and the open questions. Write the decision as proposed, ask the user, and call `record.approve_decision` only with their own answer: their name, the channel, their words as the quote, and `accepted` or `rejected`, with the `decision_sha256` that `record.write_decision` or `record.read` returned. Go on only when that call succeeds and returns `accepted`.
 
-If the gate asks you to check with the user, ask the user. Only the user's explicit approval passes the gate. Record the user's own words with `record.write_decision`, then call `flow.advance`. If the gate does not ask, record your choice as a design decision and give your reason in chat, then call `flow.advance` yourself and move on.
+When you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, leave the decision proposed and the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact. A move out of this stage only warns when its conditions are unmet, so the stage guard is you.
 
-When the gate asks and you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact.
-
-```yaml https://benchhand.dev/contracts/record/decision.schema.json
-id: DR-004
-kind: gate
-title: Intent approved, with the aluminium and printed-polymer route
-date: "2026-11-23"
-status: approved
-gate: intent
-stage: intent
-approval:
-  channel: chat
-  by: the user
-  quote: Yes, go with the aluminium links and the printed base.
+```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
+op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0WY
+title: Route for the lamp arm, aluminium links and a printed base
+body: Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer.
 ```
 
 ## Tools
@@ -97,5 +87,6 @@ approval:
 - `record.read`
 - `record.edit`
 - `record.write_decision`
+- `record.approve_decision`
 - `flow.advance`
 - `flow.loop_back`

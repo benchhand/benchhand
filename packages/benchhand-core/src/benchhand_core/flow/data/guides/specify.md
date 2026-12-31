@@ -6,24 +6,24 @@ SPDX-License-Identifier: MPL-2.0
 
 # Specify
 
-Goal: Turn the approved intent into measurable requirements with their evidence, and into functional interfaces with fits, tolerance states and assembly access. Settle the project-start profile with the user.
+Goal: Turn the approved intent into measurable requirements and into the interfaces between parts, with their fits and clearances, and settle the project-start questions with the user.
 
 The lead does this stage itself.
 
 ## Steps
 
-1. Ask the project-start questions below, each shown with its default. Record the answers to questions 1 to 7 and 9 in the project's flow profile, with the decision that holds the user's approval. Record the answer to question 8 as a decision and a gate policy entry, never in the profile. Only the user's explicit approval accepts a decision. Never fill in an answer for the user.
-2. Record each requirement with its criteria, its source and the way it will be verified. Keep the capability of the shop apart from the requirements.
-3. Record the part routes and the evidence obligations. For each part, record whether it is made or bought, its function, its material or an unknown, its service scope, its ordered route and the capability it needs.
-4. Record the interfaces, with their fits, tolerance states and assembly access.
+1. Ask the project-start questions below, each shown with its default. Record each answer where this guide says, and never fill in an answer for the user.
+2. Record each requirement in `requirements.toml`, one table for each `REQ-nnn` id: its `text`, its `priority` of `must`, `should` or `may`, its `rationale` and its `criteria`. A new project has no `requirements.toml` and `record.edit` changes only a file that exists, so create the file with your own editor first, then change it with `record.edit`. A requirement that a check can measure also names its `quantity`, its `limit` and the check and subject that verify it in `verified_by`. A requirement credits only through its `requirements_met` result, never through its own `status`. Keep the capability of the shop apart from the requirements.
+3. Record the interfaces in `interfaces.toml`, one table for each `IF-nnn` id: its `kind`, its two ends and, for a fit, its `fit` and `clearance_mm`. Create the file with your own editor when the project has none, then change it with `record.edit`. Leave a limit that no source gives out, and say that it is unknown.
+4. Record each part's route in its `parts/<PN>/part.toml` as the layout and parts stages need it: create a new part's file with your own editor, and change one that exists with `record.edit`. Write the brief's open questions in `spec.md` with your own editor.
 5. List the open questions that remain.
-6. Leave the stage only when the requirements and the interfaces are recorded and the profile has no finding.
+6. Move on only when requirements and interfaces are recorded. The conditions of the move only warn, so tell the user what `flow.guide` says is missing.
 
 One project holds one product. Each product variant or size class is its own project, and its requirements are recorded there.
 
 ## Start questions
 
-Ask all nine questions, and show each one with its default. The motion sweep is not asked: it runs whenever a joint moves.
+Ask all eight questions, and show each one with its default. The motion sweep is not asked: it runs whenever a joint moves.
 
 1. Must any part carry a load where breaking or bending would matter? Should I simulate it?
 2. Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?
@@ -32,54 +32,44 @@ Ask all nine questions, and show each one with its default. The motion sweep is 
 5. Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?
 6. Will you pick the print orientation, or should I propose options? Which faces must stay clean?
 7. Would you like hinges or joints printed already assembled where that fits?
-8. Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go ahead without asking? If so, I'll record a decision and a gate policy entry for it.
-9. Should generated results (STEP, GLB, renders) be committed to git?
+8. Should generated results (STEP, GLB, renders) be committed to git?
 
-The gates your profile marks as agent-owned don't ask; question 8 covers the others.
+No tool stores the answers as a profile, so each answer goes where the work needs it:
 
-From this stage on, record validation reports a missing, unasked or unapproved profile as an error. A build refuses to run without a settled profile. The commit check refuses it from the staged files.
+- A load that matters (question 1) becomes a requirement with a `limit`, and a `[[load_case]]` in the part's `part.toml` that the `fea.*` checks solve.
+- A fit (question 2) becomes an interface with its `fit`.
+- The review (question 3) has no setting in the project: the critique stage asks for both reviews. Record the user's wish for less as a decision with `record.write_decision`, and ask again at the critique stage.
+- The printer, nozzle and filament (question 4) go to the machine library with `machine.new`, and `[machines]` in `benchhand.toml` names the machine. Without a machine, the checks that depend on it read `unknown` and the save reports `machine.missing`.
+- The support, orientation and feature limits (questions 5 to 7) are requirements, or `[hints.fdm]` values in the part's `part.toml`, as the user states them. Never default a limit.
+- The storage of generated results (question 8) has no setting either. The kept builds are git refs, and the first save adds `.benchhand/*` (except `.benchhand/version/`) and `exports/` to the project's `.gitignore`. Record a different wish of the user as a decision, and never change the ignore file for it yourself.
 
-The answer to question 8 does not go to the profile. Every gate asks unless the gate policy says otherwise. If the user wants a gate to go ahead without asking, record a decision that holds the user's approval, then add the gate's entry to the gate policy, as `gates: {<gate id>: {mode: auto, decision: DR-###}}`. Brief, layout_freeze, design_freeze and release always ask, and the policy refuses auto for them. If the user wants every gate to ask, record nothing.
-
-The answer to question 9 is the storage setting. Without a profile answer, ask the user before the first build, and record the setting with a decision. If both are set, they must agree. Only a true answer tracks generated results in git, with Git LFS for STEP and GLB. With false, they stay out of git and the record stays valid. While the setting is absent, the question is open: ask it, and commit no generated result.
+Only the user's explicit approval accepts a decision, through `record.approve_decision`. Every question stays open until the user has answered it. The project has no gate mode: the user agrees at the intent, the concept, the design freeze and the release, and the agent asks at the other stages as their guides say.
 
 ## Requirements
 
-Translate the accepted choices into measurable, sourced requirements and evidence obligations. Each requirement gets criteria that a check or a test can judge, and the method that verifies it. A requirement that binds visibility says so, so that the render check can test it.
+Translate the accepted choices into measurable, sourced requirements. Each requirement gets criteria that a check or a test can judge. A requirement with no `quantity`, `limit` and `verified_by` is not measured by any check: say so to the user, since the release asks for a waiver of its `requirements_met` pair.
 
-```yaml https://benchhand.dev/contracts/record/requirements.schema.json
-requirements:
-  - id: REQ-004
-    text: The structure supports a 0.8 kg head at full horizontal reach.
-    rationale: Avoid excessive sag or structural failure in normal use.
-    source: Engineering assumption
-    priority: must
-    verification:
-      method: A
-      criteria: Static analysis at the worst-case pose shows the required margin.
-      step: fea
-    subjects:
-      - PN: LMP-0001
-preferences: []
-assumptions: []
-open_questions: []
+```toml https://benchhand.dev/contracts/project/requirements.schema.json
+[REQ-004]
+text = "The structure supports a 0.8 kg head at full horizontal reach."
+rationale = "Avoid excessive sag or structural failure in normal use."
+priority = "must"
+quantity = "displacement"
+limit = { max = 2, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "LMP-0003/reach" }]
+criteria = "Static analysis at the worst-case pose shows the required margin."
 ```
 
 ## Interfaces
 
-For each critical interface, record its function, its endpoints, its fit, its datums, its dimension states and how it is verified. Use worst-case stacks when a collision, a bind or a lost function matters. A root-sum-square stack needs justified distributions, centering, correlation or independence, coverage and approval.
+For each critical interface, record its kind, its two ends and its fit. An end names an occurrence or a part number and a feature that the part's model names. Use a worst-case reading of the limits when a collision, a bind or a lost function matters. A fit is declared, never assessed by a save check, so a fit with no limits from a cited source stays unknown.
 
-Include the assembly order, the closure state, the tool access, the engagement, the retention, the adjustment, the inspection, the service and the disassembly. Nominal motion and a final seated geometry do not prove insertion or tool access.
-
-```yaml https://benchhand.dev/contracts/record/interfaces.schema.json
-interfaces:
-  - id: IF-001
-    from: base_sub
-    to: lower_link
-    type: motion
-    description: Base pivot axis. A shoulder pin pressed into the lower-link hub turns in a bushing in the base boss.
-    limits:
-      rotation_deg: [-10, 80]
+```toml https://benchhand.dev/contracts/project/interfaces.schema.json
+[IF-001]
+kind = "fit"
+a = { occ = "base", feature = "seat" }
+b = { occ = "base-bushing", feature = "knurl" }
+clearance_mm = 0.2
 ```
 
 ## Evidence
@@ -92,11 +82,17 @@ Evidence has five separate facets:
 - `simulation_supported`;
 - `physically_validated`.
 
-Bind each claim to a requirement, a subject, a configuration and a condition. None of these establishes physical function, print success, strength, accuracy, service life or compliance: a CAD preview, a solid model, an envelope fit, a heuristic, nominal motion, a check exit code, an FEA result, the name of a material family, or a coupon test that has not run. A physical claim needs the as-built configuration, a suitable protocol and a calibrated instrument.
+Bind each claim to a requirement, a subject and a condition. None of these establishes physical function, print success, strength, accuracy, service life or compliance: a CAD preview, a solid model, an envelope fit, a heuristic, nominal motion, a check status, an FEA result, the name of a material family, or a coupon test that has not run. A physical claim needs the as-built configuration, a suitable protocol and a calibrated instrument.
 
-Dispatch the checks from each part's declared operation, process, material state, component and function. Check every step of a route with several processes, including the transfer, the allowance and the access. A catalogue purchase needs a sourced identity, dimensions, ratings, compatibility, mounting and availability, and it needs no check of made-part geometry. Outsourced work made to a drawing still needs a route review. An unsupported route gives unknown coverage, never a fallback process or a pass.
+The checks a build expects come from each part's declared process, material, component and function. A catalogue purchase needs a sourced identity, dimensions, ratings, compatibility, mounting and availability, and it needs no check of made-part geometry. An unsupported route gives `unknown`, never a fallback process or a pass.
 
 ## Tools
 
+- `record.read`
 - `record.edit`
 - `record.write_decision`
+- `record.approve_decision`
+- `machine.list`
+- `machine.new`
+- `flow.advance`
+- `flow.loop_back`

@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Concept
 
-Goal: Write two to four rough variants of the design from primitive shapes. The user compares, refines, merges or drops them until one is named at the variant gate.
+Goal: Write two to four rough variants of the design as concepts of one exploration. The user compares, refines, merges or drops them until one is chosen and recorded as a decision.
 
 A concept variant is a design option inside one project. It is not a product variant. Each product variant or size class is its own project. Assembly configurations exist only for operating envelopes, such as cable bundles, loads or customer-supplied parts. Do not use a configuration for a product variant.
 
@@ -14,70 +14,61 @@ The lead integrates the variants. One `cad-concept-designer` drafts each variant
 
 ## Steps
 
-1. Read the approved use case, the mandatory requirements, the preferences, the open questions and the recorded selection. The variants propose geometry against that scope.
+1. Read the requirements, the open questions of `spec.md` and the route decision. The variants propose geometry against that scope.
 2. Open an exploration with `record.write_exploration` and `create` as brainstorming starts, titled for the design question. Its rounds keep each set of concepts you and the user weigh.
 3. Write two to four variants as distinct architecture or design proposals, one unit for each. Mark the unknown material and process dependencies in each option. Do not imply a capability or a final selection. Record them as a round with `add_round`, one concept for each variant.
-4. When a unit returns its final report, merge it into the shared scene. A report that says background work is still running is partial: merge nothing from it, and wait for its final report.
-5. Check the scene after each edit, and fix every error before you show the viewer.
-6. Start one viewer for the complete scene directory, and give the user its URL. Each saved edit reloads the open viewer.
-7. Collect the user's feedback. Change the shared scene only after the user approves. Each time the set of concepts changes, by a merge, a drop or an added variant, add a round with `add_round`: give every concept the last round left open its fate, with the user's words as the reason of a drop or a merge. A refine that keeps the set updates the latest round with `update_round`.
-8. When the user says "commit batch", check the scene again and save one screenshot for each live variant, and import each as its concept's sketch in the latest round. Hand the batch to the flow for its commit.
-9. At the variant gate, show the unresolved process and material dependencies. If the gate asks you to check with the user, ask the user to select a variant. If the gate does not ask, select the variant yourself and give your reason in chat.
-10. Save the selected variant as the scene's `chosen` value, then export the handoff for layout and check it. Record the selection as the last round, which names its decision and marks the selected concept `chosen`.
-   Then call `flow.advance` to move to the layout. Give your selection reason in chat, or the user's words when the user chose.
-11. When the gate has passed or the session ends, tell the user that the viewer URL is going away, and stop the viewer.
+4. When a unit returns its final report, merge it into the round. A report that says background work is still running is partial: merge nothing from it, and wait for its final report.
+5. Save a version with `version.save` when the user should see the round, and call `serve.start` to give the user the URL of the viewer. It reads the saved version, never the folder as it is now, so save again after each change the user should see.
+6. Collect the user's feedback. Change the round only after the user approves. Each time the set of concepts changes, by a merge, a drop or an added variant, add a round with `add_round`: give every concept the last round left open its fate, with the user's words as the reason of a drop or a merge. A refine that keeps the set updates the latest round with `update_round`. To show a variant, import an image of it as the concept's sketch.
+7. Show the unresolved process and material dependencies, and ask the user to choose a variant. Write the choice as a proposed decision with `record.write_decision`, with the user's words in its body. Only after the user explicitly approves it, record their answer with `record.approve_decision`.
+8. Add the last round, which names that decision and marks the chosen concept `chosen`, then call `flow.advance` to move to the layout. When the session ends or the user is done with the viewer, tell the user that its URL is going away, and call `serve.stop`.
 
 The preview proves neither CAD validity nor manufacturability. Do not model fits, fasteners, fillets or tolerances here. That is the detail stage.
 
 | The user says | Operation |
 | --- | --- |
-| "Make B taller", "try a 300 mm reach" | Refine: edit that variant in place, with the same ids. |
-| "B with A's base" | Merge: edit B, then move A to the retired variants with the reason `merged` into B. |
-| "Drop C" | Drop: move C to the retired variants with the reason `dropped` and the user's words. |
-| "One more option" | Add: a new variant. At most four stay live. |
+| "Make B taller", "try a 300 mm reach" | Refine: update that concept in place, with the same id. |
+| "B with A's base" | Merge: update B, then give A the fate `merged` into B, with the reason. |
+| "Drop C" | Drop: give C the fate `dropped`, with the user's words. |
+| "One more option" | Add: a new concept in a new round. At most four stay open. |
 
-Keep node ids stable across edits and variants: the same concept part has the same id everywhere. The handoff and layout key on them. Retire a variant with a reason. Never delete it.
+Keep concept ids stable across rounds: the same concept has the same id everywhere. Never delete a concept: give it a fate with a reason.
 
 State material and process dependencies as proposals, not as capability or as a manufacturing claim. Treat an optical requirement as a hard selection constraint: an opaque route cannot meet it.
 
-## The variant gate
+## The user's choice
 
-The variant gate is a single human gate. If the gate asks you to check with the user, ask the user which live variant passes it, and record the user's named choice. Only the user's explicit approval passes the gate. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop. If the gate does not ask, select the live variant yourself, record the selection decision with its id and give your reason in chat.
+Only the user's explicit approval accepts the choice. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, leave the decision proposed and the stage unchanged, and stop. Never choose a variant for the user, and never mark a concept `chosen` before the user's answer is recorded.
 
-```yaml https://benchhand.dev/contracts/record/decision.schema.json
-id: DR-006
-kind: gate
-title: Variant B chosen
-date: "2026-11-24"
-status: approved
-gate: variant
-stage: concept
-approval:
-  channel: chat
-  by: the user
-  quote: Variant B, with the low base.
+```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
+op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0WZ
+title: Variant B, with the low base
+body: Proposed from the round the user read. The user's words, "Variant B, with the low base", go here once they have given them. It waits for the user's answer.
 ```
 
-Report the scene path, the number of live and retired variants, whether the gate is pending or passed with the chosen id, and the viewer URL while it runs. After the gate, report the handoff path with its node and joint counts.
+Report the exploration, the number of open and retired concepts, whether the choice is proposed or accepted with the chosen id, and the viewer URL while it runs.
 
 ## Tools
 
 - `record.write_decision`
+- `record.approve_decision`
 - `record.write_exploration`
+- `version.save`
+- `serve.start`
+- `serve.stop`
 - `flow.advance`
 - `flow.loop_back`
 
 ## Variant unit
 
-You are a `cad-concept-designer`. You write one variant, and you ask the user nothing. You change no shared workflow state and make no gate decision.
+You are a `cad-concept-designer`. You draft one variant, and you ask the user nothing. You change no shared workflow state and decide nothing for the user.
 
-1. Read your brief. It names the unit id, the variant, the approved use case and the mandatory requirements, and gives the absolute paths of the inputs.
-2. Work in your own scratch workspace. Write your variant as a scene of rough primitive shapes, as a distinct architecture or design proposal against the scope.
-3. Keep node ids stable. The same concept part carries the same id in every variant. Joints describe the mechanism at its nominal configuration.
+1. Read your brief. It names the unit id, the variant, the requirements and the open questions, and gives the absolute paths of the inputs.
+2. Draft your variant as a distinct architecture or design proposal against the scope: its parts, how they meet, and the joints at their nominal pose.
+3. Keep the names of the parts stable. The same concept part carries the same name in every variant.
 4. Mark each material and process dependency as a proposal. Do not claim a capability.
-5. Check the scene, and fix every error.
-6. Do not model fits, fasteners, fillets or tolerances.
-7. Send your final report: the absolute path of the scene, the nodes and joints it holds, and the open dependencies. Each file path goes on its own line, as an absolute path.
+5. Do not model fits, fasteners, fillets or tolerances.
+6. Send your final report: the variant, its parts and joints, and the open dependencies. Each file path goes on its own line, as an absolute path.
 
 ### Tools
 

@@ -1154,7 +1154,7 @@ def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
 
 
 def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
-    shapes: dict[str, Any],
+    fitted_lamps: dict[str, _Fitted],
 ) -> None:
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
     seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
@@ -1162,7 +1162,7 @@ def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
     block draws and passes every check (batch C), and so does LMP-0004's, its profiles under ``form_profile``'s two
     frames (batch G). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
     for pn in ("LMP-0001", "LMP-0004"):
-        assert check_sheet(_fitted(shapes, pn, REFERENCE_BLOCKS[pn])) == [], pn
+        assert check_sheet(fitted_lamps[pn].sheet) == [], pn
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:
@@ -2338,7 +2338,9 @@ class _Scored:
 
 @pytest.fixture(scope="module")
 def fitted_lamps(shapes: dict[str, Any]) -> dict[str, _Fitted]:
-    """About seven minutes: both lamp sheets with their fits, at auto scale."""
+    """Both lamp sheets with their fits, at auto scale: the verbatim reference blocks, which several tests read. Each
+    takes a minute or more to compose, so a module composes them once (``--dist loadscope`` keeps the module on one
+    worker)."""
     out = {}
     for pn in LAMP_VIEWS:
         scored = _Scored(layout_module.view_score)

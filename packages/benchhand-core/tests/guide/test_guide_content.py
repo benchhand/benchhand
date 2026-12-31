@@ -15,7 +15,7 @@ import json
 import re
 import shutil
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
@@ -71,16 +71,10 @@ FIFTH = (
     "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and "
     "smallest-feature limits?"
 )
-# Record v3 (record migrate's product rule, deleted in M5.7 slice (d)) removed flow.profile.human_approval, so the eighth question no longer sets a
-# profile field: every gate asks by default, and a gate goes ahead without asking only through a gate policy entry that
-# cites a decision. The four commitment gates (brief, layout_freeze, design_freeze, release) can never be auto (spec 001
-# FR-027). Provisional user-visible text, pending the owner's review (bhn-j2xf).
-EIGHTH = (
-    "Every gate asks you by default. Should any gate other than brief, layout freeze, design freeze and release go "
-    "ahead without asking? If so, I'll record a decision and a gate policy entry for it."
-)
-# Two named exceptions to the oracle; the other seven questions match it exactly.
-EXPECTED_QUESTIONS = [*QUESTIONS[:4], FIFTH, *QUESTIONS[5:7], EIGHTH, *QUESTIONS[8:]]
+# v8 has no gate mode and no gate policy (docs/phases/m2-13.md, "Conditions of `flow.yaml` that were dropped"), so the
+# prototype's eighth question, whether a gate goes ahead without asking, is not asked: the guide asks the other eight.
+# Two named exceptions to the oracle; the other six questions match it exactly.
+EXPECTED_QUESTIONS = [*QUESTIONS[:4], FIFTH, *QUESTIONS[5:7], QUESTIONS[8]]
 
 # Calibration and a test print are no way to pass a gate (RULE-03, FR-024).
 SHORTCUT = re.compile(r"test[- ]print|calibrat(?:e|ion)\b", re.IGNORECASE)
@@ -531,8 +525,9 @@ def test_start_questions_match_oracle(shipped_guides: dict[str, dict[str, str]])
     assert QUESTIONS[4].removesuffix(TEST_PRINT_OFFER) + "?" == FIFTH
     found = start_questions(guide_text(shipped_guides, "specify"))
     assert found == list(enumerate(EXPECTED_QUESTIONS, start=1))
-    pairs = zip(EXPECTED_QUESTIONS, QUESTIONS, strict=True)
-    assert [number for number, (new, old) in enumerate(pairs, start=1) if new == old] == [1, 2, 3, 4, 6, 7, 9]
+    oracle = [question for number, question in enumerate(QUESTIONS, start=1) if number != 8]
+    pairs = zip(EXPECTED_QUESTIONS, oracle, strict=True)
+    assert [number for number, (new, old) in enumerate(pairs, start=1) if new == old] == [1, 2, 3, 4, 6, 7, 8]
 
 
 def test_the_shortcut_check_flags_the_prototype_question() -> None:
@@ -545,7 +540,7 @@ def test_no_gate_shortcut(stage: str, shipped_guides: dict[str, dict[str, str]])
     text = guide_text(shipped_guides, stage)
     assert SHORTCUT.findall(text) == []
     if stage == "specify":
-        assert len(start_questions(text)) == 9
+        assert len(start_questions(text)) == 8
 
 
 # --- the intent questions (FR-025, IR-175) ---------------------------------------------------------------------------
@@ -597,48 +592,44 @@ def test_rule06_statement(stage_name: str, shipped_guides: dict[str, dict[str, s
 # --- the files themselves (FR-027) -----------------------------------------------------------------------------------
 
 
-# The shipped hybrid profile makes the intent and variant gates agent-owned (asks_user: false, spec 001 FR-032), and both
-# profiles use these guide files. A guide branches on the gate's action, never on the flow or profile name.
-WAIT_FOR_APPROVAL = re.compile(r"explicit approval passes the gate", re.IGNORECASE)
-NON_ASKING_PATH = re.compile(r"if the gate does not ask, [^.]*record[^.]*reason in chat", re.IGNORECASE)
+# v8 has no gate mode: no guide branches on whether a gate asks (docs/phases/m2-13.md). The user's choice at the intent and
+# the concept, and the freeze and the release, are asked of the user whatever a project sets.
 PROFILE_NAMES = re.compile(r"hybrid|asks_user|flow\.yaml", re.IGNORECASE)
+GATE_MODE = re.compile(
+    r"gate does not ask|gate asks|policy\.mode|gate policy|mode: auto|auto for them|"
+    r"gates your profile marks|the (?:intent|variant) gate",
+    re.IGNORECASE,
+)
 
 
-def test_a_guide_that_waits_for_approval_gives_the_path_for_a_gate_that_does_not_ask(
+def test_no_guide_branches_on_a_gate_that_asks_or_does_not_ask(
     stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    text = one_line(guide_text(shipped_guides, stage))
-    if WAIT_FOR_APPROVAL.search(text):
-        assert NON_ASKING_PATH.search(text), stage
+    """v8 has no gate mode and no gate policy: the intent, concept, design freeze and release guides always ask the
+    user, and no guide tells the agent to choose for the user when "the gate does not ask"."""
+    fragments = rendered_fragments(SHIPPED, shipped_guides, (stage,))
+    for name, text in fragments.items():
+        assert GATE_MODE.findall(one_line(text)) == [], name
 
 
-@pytest.mark.parametrize(
-    ("stage_name", "anchor"),
-    [
-        ("intent", "the-intent-gate"),
-        ("concept", "the-variant-gate"),
-    ],
-)
-def test_the_gate_section_gives_both_paths(
-    stage_name: str, anchor: str, shipped_guides: dict[str, dict[str, str]]
+@pytest.mark.parametrize("stage_name", ("intent", "concept"))
+def test_the_intent_and_concept_guides_record_the_users_choice_as_a_decision_the_user_approves(
+    stage_name: str,
 ) -> None:
-    body = one_line(section(guide_text(shipped_guides, stage_name), anchor) or "")
-    assert re.search(r"if the gate asks you to check with the user", body, re.IGNORECASE), body
-    assert NON_ASKING_PATH.search(body), body
+    """The user chooses the route and the variant: the lead writes the choice as a proposed decision, records the
+    user's own answer with `record.approve_decision`, and only then moves (tools.md: record.approve_decision)."""
+    payload = _served(stage_name)
+    prose = _served_prose(payload)
+    named = _named_tools(prose)
+    order = ["record.write_decision", "record.approve_decision", "flow.advance"]
+    assert [name for name in named if name in order] == order
+    assert "Only after the user explicitly approves" in prose
+    assert "record.approve_decision" in {tool["tool"] for tool in payload["tools"]}  # type: ignore[attr-defined]
+    _assert_served_tools(payload)
 
 
 def test_the_guides_name_no_flow_or_profile(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
     assert PROFILE_NAMES.findall(guide_text(shipped_guides, stage)) == []
-
-
-def test_the_path_check_can_fail() -> None:
-    asks_only = "Only the user's explicit approval passes the gate."
-    assert WAIT_FOR_APPROVAL.search(asks_only)
-    assert not NON_ASKING_PATH.search(asks_only)
-    both = (
-        asks_only + " If the gate does not ask, record the decision yourself, and give your reason in chat."
-    )
-    assert NON_ASKING_PATH.search(both)
 
 
 def test_the_guides_name_no_host_path(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
@@ -937,30 +928,49 @@ def test_the_no_project_guide_opens_with_the_project_open_call() -> None:
     assert "project.open" in listed_tools(text)
 
 
-FILE_SUFFIXES = (".toml", ".md", ".yaml", ".json", ".py", ".txt")
+def test_the_no_project_guide_gives_the_bind_and_create_steps() -> None:
+    """Spec 014 FR-027 and FR-028: an empty call reports the binding, an explicit bind needs an absolute folder, and
+    a folder with no project gets the create action or the statement that creating is not available."""
+    text = one_line(OPEN_PROJECT.read_text(encoding="utf-8"))
+    assert re.search(r"no arguments\. It reports the project", text)
+    steps = [
+        one_line(step)
+        for _, step in numbered(section(OPEN_PROJECT.read_text(encoding="utf-8"), "steps") or "")
+    ]
+    bind = next(index for index, step in enumerate(steps) if "the folder for a new one" in step)
+    assert "Call `project.open` again with that path" in steps[bind]
+    # The create fallback comes only after an explicit bind of the intended folder was refused.
+    create = next(
+        index for index, step in enumerate(steps) if "creating a project is not available yet" in step
+    )
+    assert create > bind
+    assert re.search(
+        r"Follow the create action when that refusal offers one\. Only when it offers none", steps[create]
+    )
+    assert "no arguments. It reports the project" in text
 
 
-def test_every_tool_a_guide_names_is_a_tool_a_v8_session_offers(
-    stage: str, shipped_guides: dict[str, dict[str, str]]
-) -> None:
-    """design-v8.7 §14 M3.8, Guides [C-29]: a guide names the v8 tools. A backticked `area.name` whose area holds a v8
-    tool, and that is no refusal code or file, is a tool of the registry's v8 view, so a retired tool such as
-    `flow.transition`, `flow.gate_packet` or `recheck.verify` is caught by name, whatever the sentence around it."""
-    from benchhand_core.codes import CODES
-    from benchhand_core.middleware.registry import v8_tool_names
+def test_the_flow_notes_name_the_advisory_moves_and_the_proposed_decision() -> None:
+    """design-v8.7 §5 Flow graph [C-29]: flow.advance moves whatever the conditions say, flow.loop_back records its
+    reason as a proposed decision, and only the user's approval accepts a decision."""
+    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    assert "flow.transition" not in notes and "flow.gate_packet" not in notes
+    assert "It moves the stage whatever the conditions say" in one_line(notes["flow.advance"])
+    assert "It writes the reason as a proposed decision with the stage change" in one_line(
+        notes["flow.loop_back"]
+    )
+    write_decision = one_line(notes["record.write_decision"])
+    assert "design decision" in write_decision
+    assert (
+        "only the user's approval, through `record.approve_decision`, accepts or rejects it" in write_decision
+    )
 
-    offered = v8_tool_names()
-    areas = {name.partition(".")[0] for name in offered}
-    named = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", guide_text(shipped_guides, stage)))
-    stale = {
-        name
-        for name in named
-        if name.partition(".")[0] in areas
-        and name not in offered
-        and name not in CODES
-        and not name.endswith(FILE_SUFFIXES)
-    }
-    assert stale == set(), sorted(stale)
+
+def test_no_guide_names_a_retired_flow_tool(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
+    """design-v8.7 §14 M3.8, Guides [C-29]: the guides name the v8 flow tools, not flow.transition or
+    flow.gate_packet."""
+    text = guide_text(shipped_guides, stage)
+    assert "flow.transition" not in text and "flow.gate_packet" not in text
 
 
 _TOOLS_HEADING = re.compile(r"^#{2,3} Tools\n\n((?:- `[^`]+`\n?)+)", re.MULTILINE)
@@ -982,16 +992,24 @@ def test_every_tools_list_of_a_guide_names_only_tools_a_v8_session_offers(
     assert [name for name in listed if name not in v8_tool_names()] == []
 
 
-@pytest.mark.parametrize("guide", ["intent.md", "concept.md"])
-def test_a_stage_guide_calls_the_transition_after_the_inputs_its_gate_needs(guide: str) -> None:
-    """Flow contract, "Gate decisions", and flow.yaml's gate requirements: a stage guide calls `flow.advance` only
-    after the inputs the gate needs: the selection decision in INTENT, the exploration of the variants in CONCEPT."""
-    text = one_line((SHIPPED / "guides" / guide).read_text(encoding="utf-8"))
-    needed = "record.write_decision" if guide == "intent.md" else "record.write_exploration"
-    assert_called_before(text, needed, "flow.advance")
-
-
 # --- the gate order of the analysis, critique, reconcile, design-freeze and release guides ---------------------------
+
+# Flow contract, "Gate decisions": flow.transition records the gate decision itself, and flow.yaml's requirements need
+# the gate's inputs before it: the version's fast checks for a provisional step, the full check and the user's answer
+# for the layout, parts, detail and analysis gates (and, for the parts gate, both light reviews), the reconciled
+# bill of materials for the edge out of bom, the dispositions for the edge out of reconcile, the newest build's outputs_present for the design freeze, and the
+# user's own approval of the whole gate view for the release (design-v8.7 §5 Release).
+NEW_GUIDES = (
+    "layout",
+    "parts",
+    "detail",
+    "bom",
+    "analysis",
+    "critique",
+    "reconcile",
+    "design_freeze",
+    "release",
+)
 
 
 def lead_prose(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
@@ -1001,22 +1019,84 @@ def lead_prose(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
     return one_line(fragment).partition(" Tools - ")[0]
 
 
-def test_the_analysis_guide_saves_and_reads_the_conditions_before_it_moves_on(
+@pytest.mark.parametrize("stage_name", NEW_GUIDES)
+def test_a_new_guide_leaves_the_gate_decision_to_the_transition(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    text = lead_prose(shipped_guides, stage_name)
+    assert "record the confirmation and the approval decision" not in text
+    assert "After the decision is recorded" not in text
+    assert "record the gate decision yourself" not in text
+
+
+def test_the_analysis_guide_saves_builds_reads_each_result_and_asks_before_it_moves_on(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    assert_tools_in_order(
-        lead_prose(shipped_guides, "analysis"), ("version.save", "flow.guide", "flow.advance")
+    """v8 has no full check, verification row or motion plan: the analysis is the joint sweep and the `fea.*` checks
+    of one build, read from the version's build, credited to a requirement only through its `verified_by`."""
+    text = lead_prose(shipped_guides, "analysis")
+    assert_in_order(
+        text,
+        (
+            "Save the version with `version.save`",
+            "call `flow.guide` to see what the move out of this stage still needs",
+            "Build the same version with `model.build`",
+            "`attach.outcome`",
+            "Read the checks of the version's build with `release.prepare`",
+            "ask whether the analysis is right",
+            "Otherwise call `flow.advance` to move on",
+        ),
+    )
+    assert "The requirement's own `status` credits nothing either" in text
+    assert "A result that is missing or `unknown` stays unknown, and never passes" in text
+    assert "`fea.strength_regional`" in text and "`fea.not_converged`" in text
+
+
+def test_the_critique_guide_moves_on_only_when_both_verdicts_are_in(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "critique")
+    assert text.index("When both verdicts are in, call `flow.advance`") > text.index(
+        "Write each reviewer's verdict, findings and evidence as a proposed decision with `record.write_decision`"
     )
 
 
 def test_the_reconcile_guide_records_the_dispositions_before_it_moves_on(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """The recheck stamp and `recheck.verify` are v4's, which v8 deletes (M5.7b; bhn-sixqf), so the guide records each
-    disposition and then moves on: the retired names are caught by the tool-name check of every guide."""
-    assert_tools_in_order(
-        lead_prose(shipped_guides, "reconcile"),
-        ("record.read", "version.save", "model.build", "flow.advance"),
+    """v8 has no recheck stamp and no producer bundle: each disposition is a decision, and the move follows."""
+    text = lead_prose(shipped_guides, "reconcile")
+    dispositions = text.index(
+        "Record a disposition for each finding as a decision with `record.write_decision`"
+    )
+    transition = text.index("call `flow.advance` to move to the design freeze")
+    assert dispositions < transition
+    assert "recheck.verify" not in text and "recheck stamp" not in text
+    assert "bundle" not in text and "manifest_sha256" not in text
+    assert text.index("ask the user first, and record the decision with the user's words only after") > 0
+
+
+def test_the_reconcile_guide_never_waives_a_fail_and_gives_each_unknown_to_the_release_waiver(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """tests/release/test_release.py: only `release.approve` waives, one waiver for each pair in `waivable`, and a
+    pair that fails gives `waiver.on_fail`. A guide that names `accepted_waiver` or `accepted_not_verified` names a
+    disposition no tool takes."""
+    text = lead_prose(shipped_guides, "reconcile")
+    assert "accepted_waiver" not in text and "accepted_not_verified" not in text
+    assert "A pair that reads `fail` is never waivable" in text
+    assert "`release.prepare` lists each such (check, subject) pair in `waivable`" in text
+    assert "A result that reads `unknown` stays unknown, with its own reason" in text
+    assert "Do not write a disposition that turns a `fail` or an `unknown` into a pass" in text
+
+
+def test_the_reconcile_guide_has_a_decision_recorded_when_both_reviews_are_clean(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    text = lead_prose(shipped_guides, "reconcile")
+    assert "When both reviews returned no findings, write one decision that says so" in text
+    assert text.index("write one decision that says so") < text.index(
+        "call `flow.advance` to move to the design freeze"
     )
 
 
@@ -1043,26 +1123,6 @@ def _named_tools(prose: str) -> list[str]:
     return list(dict.fromkeys(name for name in names if name in v8_tool_names()))
 
 
-def _mentions(prose: str) -> list[str]:
-    """Every mention of a v8 tool in the prose, in order and repeated."""
-    from benchhand_core.middleware.registry import v8_tool_names
-
-    return [name for name in re.findall(r"`([a-z_]+\.[a-z_]+)`", prose) if name in v8_tool_names()]
-
-
-def assert_tools_in_order(prose: str, order: Sequence[str]) -> None:
-    """The prose names each tool of `order`, and their first mentions come in that order."""
-    named = [name for name in _named_tools(prose) if name in order]
-    assert named == list(order), _named_tools(prose)
-
-
-def assert_called_before(prose: str, first: str, then: str) -> None:
-    """The prose names `first` before its last mention of `then`."""
-    mentions = _mentions(prose)
-    assert first in mentions and then in mentions, mentions
-    assert mentions.index(first) < len(mentions) - 1 - mentions[::-1].index(then), mentions
-
-
 def _assert_served_tools(payload: Mapping[str, object]) -> None:
     """Every tool the served steps name is a v8 tool the payload serves, each with a note."""
     served = {tool["tool"]: tool["note"] for tool in payload["tools"]}  # type: ignore[attr-defined]
@@ -1078,11 +1138,74 @@ def _approval_holds(prose: str) -> bool:
     return all(marker in prose for marker in ("`status`", "`approval.status`", "`approval.decision_sha256`"))
 
 
+# The words of the v3 flow that bhn-8riz8 removed from every served guide: gate modes and policy entries, the seal,
+# freeze and revision, the full check and its sweep intervals, verification rows, light-review verdict bundles, and the
+# tools that `tools/list` of a v8 session doesn't offer (PR #1689 review r1, "Known gaps").
+RETIRED_TERMS = (
+    "gate policy",
+    "checks.run",
+    "release.package",
+    "docset.build",
+    "frozen version",
+    "revision letter",
+    "full check",
+    "unproved interval",
+    "verification row",
+    "motion plan",
+    "service class",
+    "accepted_waiver",
+    "accepted_not_verified",
+    "assembly.yaml",
+    "bom-row",
+    "gate decision",
+)
+
+
+@pytest.mark.parametrize("stage_name", COVERED)
+def test_every_served_guide_is_free_of_the_v3_flow(
+    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """What `flow.guide` serves for each stage, its steps and its tools' notes, names no retired term. That each name
+    it uses is a tool the bound server lists, a code, a check or a field is judged over MCP, against `tools/list`
+    (packages/benchhand/tests/api/test_served_guides.py)."""
+    from .test_guide_service import call, stage_state
+
+    for role in shipped_guides[stage_name]:
+        payload = call(stage_state(Stage.concept), stage=stage_name, role=role).payload
+        notes = " ".join(str(tool["note"]) for tool in payload["tools"])  # type: ignore[attr-defined]
+        text = one_line(str(payload["steps"])) + " " + notes
+        assert [term for term in RETIRED_TERMS if term in text] == [], (stage_name, role)
+
+
+def test_the_specify_guide_asks_eight_questions_with_no_gate_policy_and_says_where_each_answer_goes() -> None:
+    """The eighth prototype question was the gate policy entry (specify.md before bhn-8riz8); v8 has neither gate mode
+    nor policy (docs/phases/m2-13.md), `project.questions` and `project.record_profile` are no v8 tools, so each answer
+    goes to a file or a tool a session has."""
+    payload = _served("specify")
+    prose = _served_prose(payload)
+    assert (
+        "gate policy" not in prose and "project.record_profile" not in prose and "flow profile" not in prose
+    )
+    assert "No tool stores the answers as a profile, so each answer goes where the work needs it" in prose
+    for destination in ("`[[load_case]]`", "`machine.new`", "`[hints.fdm]`", "`record.write_decision`"):
+        assert destination in prose, destination
+    assert {"machine.new", "record.edit", "record.approve_decision"} <= {
+        tool["tool"]
+        for tool in payload["tools"]  # type: ignore[attr-defined]
+    }
+
+
+def test_the_reconcile_and_release_guides_never_waive_a_fail() -> None:
+    """tests/release/test_release.py: a waiver naming a pair that fails is `waiver.on_fail`."""
+    assert "never waivable" in _served_prose(_served("reconcile"))
+    assert "Never waive a pair in `failed`" in _served_prose(_served("release"))
+
+
 def test_the_served_design_freeze_saves_builds_and_records_the_user_s_answer_before_it_moves() -> None:
     """v8 has no seal, freeze or gate decision (design-v8.7 §5 Flow graph): the served freeze saves and builds the
-    version, reads the build the version keeps from `release.prepare`, writes the freeze as a proposed decision,
-    records the user's answer with `record.approve_decision`, and only then moves. Its example is the arguments
-    `record.write_decision` takes."""
+    version, judges the attempt by `attach.outcome`, reads the build the version keeps from `release.prepare`, writes
+    the freeze as a proposed decision, records the user's answer with `record.approve_decision`, and only then moves.
+    Its example is the arguments `record.write_decision` takes, and it doesn't claim the user's answer."""
     payload = _served("design_freeze")
     prose = _served_prose(payload)
     named = _named_tools(prose)
@@ -1096,11 +1219,14 @@ def test_the_served_design_freeze_saves_builds_and_records_the_user_s_answer_bef
     ]
     assert [name for name in named if name in order] == order
     assert named.index("record.approve_decision") < named.index("flow.advance")
+    assert "`attach.outcome`" in prose and "`not_applicable`" in prose and "`op_id`" in prose
+    assert "seal" not in prose and "evidence.digest" not in prose
     assert _approval_holds(prose)
     _assert_served_tools(payload)
     (fence,) = fences(str(payload["steps"]))
     assert fence.info == "yaml https://benchhand.dev/contracts/record/write-decision.schema.json"
     assert fence_problems(fence, "design_freeze") == []
+    assert "agreed" not in str(parse_yaml(fence.body)["body"])
 
 
 def test_the_served_release_prepares_approves_composes_and_verifies_with_every_release_tool() -> None:
@@ -1119,6 +1245,7 @@ def test_the_served_release_prepares_approves_composes_and_verifies_with_every_r
     assert {name for name in v8_tool_names() if name.startswith("release.")} <= served
     codes = set(re.findall(r"`((?:release|waiver)\.[a-z_]+)`", prose)) - v8_tool_names()
     assert codes and codes <= CODES.keys(), sorted(codes - CODES.keys())
+    assert "checks.run" not in prose and "revision" not in prose and "seal" not in prose
     _assert_served_tools(payload)
     (fence,) = fences(str(payload["steps"]))
     assert fence.info == "json https://benchhand.dev/contracts/release/approve.schema.json"
@@ -1127,14 +1254,20 @@ def test_the_served_release_prepares_approves_composes_and_verifies_with_every_r
 
 
 def test_the_served_release_states_what_the_view_covers_and_what_a_stopped_compose_issued() -> None:
-    """PR #1689 review r1: the freeze holds only while its approval binds, and a stopped compose may have issued the
-    release, so the agent reads each `publication` value (tests/release/test_release_faults.py)."""
+    """PR #1689 review r1: the freeze holds only while its approval binds; `waivable` holds `missing` pairs too
+    (tests/release/test_release_checks.py), and an approval that leaves one out is `release.blocked`
+    (tests/release/test_release.py); the zip holds `manifest.json` and `okh.toml` beside the payload
+    (tests/release/test_release_compose.py); and a stopped compose may have issued the release, so the agent reads
+    each `publication` value (tests/release/test_release_faults.py)."""
     from benchhand_contracts.models.release.compose_schema import ReleaseComposePublication
 
     prose = _served_prose(_served("release"))
     assert _approval_holds(prose)
+    assert "`warn`, `unknown` or `missing`" in prose and "Never waive a pair in `failed`" in prose
+    assert "`manifest.json` and `okh.toml`" in prose and "aren't in `payload`" in prose
     assert "`publication`" in prose
     assert all(f"`{each.value}`:" in prose for each in ReleaseComposePublication)
+    assert "tags nothing when it stops" not in prose
 
 
 @pytest.mark.parametrize(
@@ -1168,16 +1301,6 @@ def test_the_release_guide_lists_no_tool_the_rule_list_selects(
     release = rendered_fragments(SHIPPED, shipped_guides, ("release",))["release/lead"]
     assert {"docset.build", "release.package"} <= selectable_checks()
     assert set(listed_tools(release)) & {"docset.build", "release.package"} == set()
-
-
-@pytest.mark.parametrize("stage_name", ("layout", "design_freeze", "release"))
-def test_a_key_gate_guide_has_no_path_for_a_gate_that_does_not_ask(
-    stage_name: str, shipped_guides: dict[str, dict[str, str]]
-) -> None:
-    """The layout freeze, the design freeze and the release always ask the user (flow.yaml: policy.mode != "auto")."""
-    text = lead_prose(shipped_guides, stage_name)
-    assert not NON_ASKING_PATH.search(text)
-    assert "does not ask" not in text
 
 
 # --- the gate order of the layout, parts, detail and bom guides ------------------------------------------------------
@@ -1235,68 +1358,190 @@ def test_the_order_check_can_fail() -> None:
         assert_in_order("one two", ("one", "four"))
 
 
-def test_the_layout_guide_records_saves_and_builds_the_layout_before_it_moves_on(
+def test_the_layout_guide_records_saves_and_builds_the_layout_and_asks_before_it_moves_on(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """The layout is recorded with `record.edit`, saved with its save checks and built with its build checks before
-    the move. `layout.from_concept` has no v8 tool (bhn-sixqf): the tool-name check of every guide catches it."""
-    assert_tools_in_order(
-        lead_prose(shipped_guides, "layout"),
-        ("record.edit", "version.save", "flow.guide", "model.build", "flow.advance"),
+    """The layout is recorded in the files, saved with its save checks and built with its build checks, whose
+    `attach.outcome` the guide reads, and the user agrees to it before the move. The save never blocks, so the guide
+    reads each result and keeps an `unknown` as its own reason (`version.save`'s descriptor)."""
+    text = lead_prose(shipped_guides, "layout")
+    assert_in_order(
+        text,
+        (
+            "Create a file that doesn't exist yet with your own editor",
+            "List every assumption you made, and every value you changed",
+            "Save one version with `version.save`, which runs its save checks",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
+            "Build the same version with `model.build`",
+            "`attach.outcome`",
+            "Read the checks of the version's build with `release.prepare`",
+            "ask whether the layout is right",
+            "Otherwise call `flow.advance` to move on",
+        ),
     )
+    assert "The user accepts or edits each assumption before the layout is agreed" in text
+    assert "The save records them and never blocks" in text
+    assert "an `unknown` keeps its own `reason`" in text and "is not a pass" in text
+    assert "layout.from_concept" not in text and "skeleton of the bill of materials" not in text
 
 
-def test_the_parts_guide_saves_and_reads_the_conditions_before_it_moves_on(
+def test_the_layout_guide_declares_fits_and_clearances_and_names_no_margin_rule(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    assert_tools_in_order(lead_prose(shipped_guides, "parts"), ("version.save", "flow.guide", "flow.advance"))
+    """The prototype's clearance margin (interface margin, project margin, 0.1 mm) has no v8 field or check
+    (contracts/project/interfaces.tsp holds `clearance_mm` and `fit` only; checks/fits.py draws them), and a fit is
+    declared, never assessed by a save check (design-v8.7 §2, C-20)."""
+    text = lead_prose(shipped_guides, "layout")
+    assert "margin" not in text and "0.1 mm" not in text
+    assert "A fit and a clearance are declared and no save check assesses them" in text
+    assert "write a minimum clearance that matters as a requirement" in text
 
 
-def test_the_parts_guide_loops_back_with_flow_loop_back_for_an_earlier_change(
+def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_before_the_review(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """A change of an earlier stage goes back with `flow.loop_back`; no gate stays pending, since the conditions only
-    warn (design-v8.7 §5 Flow graph)."""
-    assert "flow.loop_back" in _named_tools(lead_prose(shipped_guides, "parts"))
+    text = lead_prose(shipped_guides, "parts")
+    assert_in_order(
+        text,
+        (
+            "Dispatch the units",
+            "Wait for the final report of each unit",
+            "A delivery is an unverified proposal",
+            "Merge the deliveries you accept as proposals",
+            "save one integrated version with `version.save`, which runs its save checks",
+            "build that version with `model.build`",
+            "Check that the payload's `version` is the one `version.save` returned",
+            "read `attach.outcome`",
+            "Read the checks of the version's build with `release.prepare`",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
+            "Start the light review on the same version",
+            "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
+            "prepare the summary for the user",
+            "ask whether the parts are right",
+            "Otherwise call `flow.advance` to move on",
+        ),
+    )
+    assert "The version counts as checked only after both reviews have returned" in text
+    assert "A report that says background work is still running is partial" in text
+    assert "`attached` makes this build the version's build" in text
+    assert (
+        "`kept` means the version had a whole build already, so this attempt and its checks are discarded"
+        in text
+    )
+    assert "a covered `unknown` keeps its `reasons` and is no pass" in text
+    assert "attached` or `kept`" not in text and "unproved" not in text and "scratch build" not in text
 
 
-def test_the_parts_guide_gives_both_reviewers_one_fragment(
+def test_the_parts_guide_waits_for_both_light_reviews_and_loops_back_for_an_earlier_change(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """The version counts as checked once both light reviews returned, and a change of an earlier stage goes back
+    with `flow.loop_back`; no gate stays pending, since the conditions only warn (design-v8.7 §5 Flow graph)."""
+    text = lead_prose(shipped_guides, "parts")
+    assert "The version counts as checked only after both reviews have returned" in text
+    moving = text[text.index("Show the user the summary before you move on") :]
+    assert "When the work of an earlier stage has to change, call `flow.loop_back`" in moving
+    assert "stays pending" not in text and "The parts gate runs in three steps" not in text
+
+
+def test_the_parts_guide_keeps_the_light_review_to_its_scope_and_gives_both_reviewers_one_fragment(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     fragments = rendered_fragments(SHIPPED, shipped_guides, ("parts",))
     assert fragments["parts/cad-mech-reviewer"] == fragments["parts/cad-dfm-reviewer"]
+    review = one_line(fragments["parts/cad-mech-reviewer"])
+    assert "every torque path and every axial retainer, the anchorage of covers and mounts" in review
+    assert "Report every other check as untested" in review
+    assert "The final critique reviews them all" in review
+    assert "You are read-only: you edit, run and delegate nothing" in review
+    lead = lead_prose(shipped_guides, "parts")
+    assert "It is not the final critique" in lead
 
 
-def test_the_detail_guide_records_the_fits_then_saves_and_builds_before_it_moves_on(
+def test_the_detail_guide_records_the_fits_then_saves_and_builds_before_it_asks(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    assert_tools_in_order(
-        lead_prose(shipped_guides, "detail"),
-        ("record.edit", "version.save", "flow.guide", "model.build", "flow.advance"),
+    text = lead_prose(shipped_guides, "detail")
+    assert_in_order(
+        text,
+        (
+            "Dispatch one unit for each group",
+            "Wait for the final report of each unit",
+            "A delivery is an unverified proposal",
+            "Merge the deliveries you accept as proposals",
+            "Record each fit on its interface in `interfaces.toml` with `record.edit`",
+            "save one integrated version with `version.save`, which runs its save checks",
+            "call `flow.guide` to see what each condition of the move out of this stage says",
+            "Build the same version with `model.build`, which runs its build checks",
+            "only `attached` means this build is now the version's build",
+            "Read the checks of the version's build with `release.prepare`",
+            "ask whether the detail is right",
+            "Otherwise call `flow.advance` to move on",
+        ),
+    )
+    assert "at most three made parts" in text
+
+
+def test_the_bom_stage_checks_the_derived_bill_of_materials_and_moves_on_without_asking(
+    shipped_guides: dict[str, dict[str, str]],
+) -> None:
+    """v8 derives the bill of materials (site concepts/record/layout.md): the guide writes no row and no BOM file, and
+    the move out of bom has no condition (flow.toml), so the guide asks the user for nothing."""
+    text = lead_prose(shipped_guides, "bom")
+    assert_in_order(
+        text,
+        (
+            "Read the record with `record.read`",
+            "Check each row against its part record",
+            "Change what is wrong with `record.edit`",
+            "Save the version with `version.save` and build it with `model.build`",
+            "only `attached` means this build is now the version's build",
+            "Call `flow.advance` to move to the analysis",
+        ),
+    )
+    assert "Nobody writes a bill of materials" in text and "`report/bom.csv`" in text
+    assert "approval" in text and "needs no approval from the user" in text
+    assert "assembly.yaml" not in text and "Write each row that changed" not in text
+    assert "a supplier alone doesn't make a part orderable" in text
+    assert "flow.gate_packet" not in listed_tools(
+        rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/lead"]
     )
 
 
-def test_the_bom_stage_moves_on_once_the_bill_of_materials_is_reconciled_and_the_version_built(
+def test_the_layout_and_parts_guides_keep_the_interfaces_open_until_the_user_agrees_to_the_layout(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """flow.yaml: the edge bom -> analysis has the guard `record.bom.reconciled` and no gate, so the guide reads the
-    record, edits the rows, saves and builds the version, and calls the transition."""
-    assert_tools_in_order(
-        lead_prose(shipped_guides, "bom"),
-        ("record.read", "record.edit", "version.save", "model.build", "flow.advance"),
-    )
+    """v8 has no provisional gate (design-v8.7 §5 Flow graph): the interfaces stay open until the user agrees to
+    the layout, and neither guide says a gate lets the parts stage start."""
+    layout = lead_prose(shipped_guides, "layout")
+    assert "Do not start the parts stage before the layout freezes its interfaces" not in layout
+    assert "The interfaces stay open until the user agrees to the layout" in layout
+    parts = lead_prose(shipped_guides, "parts")
+    assert "frozen layout" not in parts and "frozen interfaces" not in parts
+    assert "Its inputs, the interfaces, stay open until the user agrees to the layout" in parts
+    assert "provisional" not in layout and "provisional" not in parts
 
 
-@pytest.mark.parametrize("stage_name", ("parts", "detail"))
-def test_a_part_unit_reads_the_result_of_a_long_build_with_the_job_result_tool(
-    stage_name: str, shipped_guides: dict[str, dict[str, str]]
+def test_the_bom_guide_changes_a_quantity_through_the_occurrences_and_never_writes_a_row(
+    shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """spec 004 FR-049: `jobs.result` returns a finished job's kept result."""
-    fragment = rendered_fragments(SHIPPED, shipped_guides, (stage_name,))[f"{stage_name}/cad-part-designer"]
-    steps = one_line(fragment).partition(" Tools - ")[0]
-    assert "jobs.result" in _named_tools(steps)
-    assert "jobs.result" in listed_tools(fragment)
-    assert "jobs.result" in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
+    """The v3 validator's quantity rule (rules/bom.py, `assembly.yaml`) has no v8 file to apply to: the quantity of a
+    part follows from its occurrences and kit lines, so the guide says to change those."""
+    text = one_line(lead_prose(shipped_guides, "bom"))
+    assert (
+        "The quantity of a part follows from its occurrences and from the `kit` lines of the assembly files"
+        in text
+    )
+    assert "change a quantity by changing them, never by writing a row" in text
+    assert "Multiply the quantity of each row" not in text and "BOM_ROLES" not in text
+
+
+def test_the_clerk_copies_and_tabulates_and_never_judges(shipped_guides: dict[str, dict[str, str]]) -> None:
+    clerk = one_line(rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/cad-clerk"])
+    assert "You copy, tabulate and summarise, and you do not judge" in clerk
+    assert "Never issue a verdict, an approval, a pass or fail call, a finding or a severity" in clerk
+    assert "Never change a file of the record" in clerk
+    assert "so that the lead cites the evidence and not your summary" in clerk
 
 
 # A unit changes no shared workflow state and makes no gate decision (the prototype's agent rules). The tools that do
@@ -1325,17 +1570,6 @@ def test_no_unit_lists_a_tool_that_writes_the_shared_record_or_moves_the_flow(
     assert {name: tools for name, tools in offenders.items() if tools} == {}
 
 
-def test_a_part_unit_builds_with_the_build_tool_and_lists_no_tool_v8_lacks(
-    shipped_guides: dict[str, dict[str, str]],
-) -> None:
-    """`work.init` and `work.deliver` are no v8 tools (bhn-sixqf): a part unit builds with `model.build`."""
-    fragments = rendered_fragments(SHIPPED, shipped_guides, ("parts", "detail"))
-    for name in ("parts/cad-part-designer", "detail/cad-part-designer"):
-        text = one_line(fragments[name]).partition(" Tools - ")[0]
-        assert "model.build" in _named_tools(text)
-        assert {"work.init", "work.deliver"} & set(listed_tools(fragments[name])) == set()
-
-
 REGISTRY_FILE = Path(benchhand_contracts.__file__).parent / "tools" / "registry.json"
 
 
@@ -1353,47 +1587,63 @@ def test_the_ground_steps_start_from_what_the_server_offers(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     """bhn-ph5oq F6, F7: the ground guide told the agent to start a warm-up no MCP tool starts, and to read the record
-    with a tool that reads one named file. Each tool its steps name is one the server offers, and they name the open,
-    the doctor that reports the warm-up, and the record reads."""
+    with a tool that reads one named file. Its warm-up step now says the open starts it and names the tool that
+    reports it, its reading step says how to find the files, and each tool its steps name is one the server offers."""
     text = lead_prose(shipped_guides, "ground")
     steps = text.partition("Do not assume")[0]
     named = {
         name for name in re.findall(r"`([a-z]+\.[a-z_]+)`", steps) if not name.endswith((".toml", ".md"))
     }
     assert named and named <= served_tools(), sorted(named - served_tools())
-    assert_tools_in_order(text, ("project.open", "env.doctor", "record.read"))
+    assert "Start the warm-up" not in text
+    assert_in_order(text, ("starts by itself when `project.open` opens the project", "call `env.doctor`"))
+    assert_in_order(
+        text, ("List the project folder with your own tools", "`record.read`", "`benchhand.toml` first")
+    )
 
 
-def test_the_ground_guide_gives_the_use_case_questions_as_a_short_list(
+def test_the_ground_guide_keeps_the_record_to_the_product_and_its_interfaces(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     """bhn-ph5oq F8: in GROUND an agent asked the owner to design-detail the shelf a wall bracket carries. The guide
-    gives the use-case questions as a short list."""
+    says the record covers the product and its interfaces, and gives the use-case questions as a short list."""
     fragment = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
     questions = fragment.partition("## Use-case questions")[2].partition("\n## ")[0]
     asked = [line for line in questions.splitlines() if line.startswith("- ")]
     assert 0 < len(asked) <= 8, asked
+    assert "The record covers the product being designed and its interfaces" in questions
+    assert "never ask the user to design or detail a part they don't want designed." in questions
 
 
-def test_the_tool_notes_give_no_note_to_a_tool_no_surface_offers() -> None:
-    """bhn-ygz0f: a tool with a descriptor but no body is hidden by the registry (`selection.assess` and
-    `flow.impact` were), and tools.md doesn't tell an agent when to use a tool it can't call."""
-    from benchhand_core.tools import wiring
+@pytest.mark.parametrize("tool", ["selection.assess", "flow.impact"])
+def test_the_tool_notes_give_no_note_to_a_tool_no_surface_offers(tool: str) -> None:
+    """bhn-ygz0f: selection.assess and flow.impact have descriptors but no body, so the registry hides them, and
+    tools.md doesn't tell an agent when to use a tool it can't call."""
+    assert tool not in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
 
-    hidden = {
-        name for name, body in wiring.BODIES.items() if body.__qualname__.split(".")[0] == "placeholder"
-    }
-    assert hidden
-    assert hidden.isdisjoint(tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))), sorted(hidden)
+
+def test_the_record_read_note_says_how_to_read_the_whole_record() -> None:
+    """bhn-ph5oq F7: `record.read` takes one path, and no tool reads the whole record, so its note says how."""
+    note = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))["record.read"]
+    assert "It reads one file at a time" in note
+    assert "so list the folder with your own tools first" in note
 
 
 def test_the_ground_guide_offers_record_list_to_a_host_with_no_tool_to_list_the_folder(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """bhn-gwdn1: `record.list` names every file of the record, so the ground guide and the `record.read` note send an
-    MCP-only host to it before `record.read`."""
-    assert_tools_in_order(lead_prose(shipped_guides, "ground"), ("record.list", "record.read"))
+    """bhn-gwdn1: `record.list` names every file of the record with its sha256, so the ground guide and the
+    `record.read` note send an MCP-only host to it before `record.read`."""
+    text = lead_prose(shipped_guides, "ground")
+    assert_in_order(
+        text, ("or call `record.list` when you have none", "`record.read`", "`benchhand.toml` first")
+    )
     lead = rendered_fragments(SHIPPED, shipped_guides, ("ground",))["ground/lead"]
     assert "record.list" in listed_tools(lead)
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
-    assert "record.list" in _named_tools(notes["record.read"])
+    assert (
+        "names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes"
+        in notes["record.list"]
+    )
+    assert "`complete` is then false" in notes["record.list"]
+    assert "or with `record.list`" in notes["record.read"]

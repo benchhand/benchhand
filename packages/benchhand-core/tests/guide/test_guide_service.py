@@ -68,10 +68,10 @@ OPEN_GATE = {
     Stage.design_freeze: "design_freeze",
     Stage.release: "release",
 }
-LIVE_CHECK = "model.build"
-"""The check of the fixture states: a tool an agent may call on a v8 project, with a note in tools.md."""
+LIVE_CHECK = "env.doctor"
+"""The check of the fixture states: a tool an agent may call on a v8 project, with a note in tools.md, that no stage guide but ground lists."""
 RETIRED_TOOL = "record.add_part"
-"""A tool with a note in tools.md that no v8 project dispatches, so the guide lists no note for it."""
+"""A tool that no v8 project dispatches: tools.md holds no note for it, and the guide lists none."""
 # The catalogue names of the checks a profile answer turns off (contracts/record/product.tsp, product_profile).
 FEA_CHECKS = frozenset({"fea.static"})
 STACK_UP_CHECKS = frozenset({"fits.stackup"})
@@ -330,10 +330,11 @@ def test_profile_and_policy_suppress_checks() -> None:
     assert called == ["flow.advance"]
 
 
-def test_a_tool_no_v8_project_dispatches_gets_no_note_though_tools_md_holds_one() -> None:
+def test_a_tool_no_v8_project_dispatches_has_no_note_and_is_never_listed() -> None:
     """The guide lists a tool with its note only when an agent may call it: a check, a listed tool or a next
-    action's tool that the v8 registry doesn't dispatch is left out, never recommended."""
-    assert f"\n## {RETIRED_TOOL}\n" in TOOL_NOTES
+    action's tool that the v8 registry doesn't dispatch is left out, never recommended, and tools.md holds no note
+    for one (bhn-8riz8: checks.run, release.package and the other v3 notes are gone)."""
+    assert f"\n## {RETIRED_TOOL}\n" not in TOOL_NOTES
     state = stage_state(Stage.parts, checks=[RETIRED_TOOL, LIVE_CHECK], next_actions=[action(RETIRED_TOOL)])
 
     tools = [tool["tool"] for tool in call(state).payload["tools"]]
@@ -494,7 +495,7 @@ def test_empty_tool_note_is_a_coded_error(tmp_path: Path) -> None:
     package = copy_of_shipped_data(tmp_path)
     notes = package / "flow" / "data" / "guides" / "tools.md"
     emptied = re.sub(
-        r"(## model\.build\n)\n.*?(?=\n## )",
+        rf"(## {re.escape(LIVE_CHECK)}\n)\n.*?(?=\n## )",
         r"\1",
         notes.read_text(encoding="utf-8"),
         count=1,

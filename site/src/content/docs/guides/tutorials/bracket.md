@@ -183,6 +183,6 @@ The bought screw has no STEP file of its own in the zip.
 These hold in 0.3.0:
 
 - The analysis needs gmsh and CalculiX: on `PATH`, or in a FreeCAD that `benchhand setup` installed. A FreeCAD that `FREECADCMD` names isn't searched for them, so without either both `fea.*` checks read unknown with `fea.solver_missing`.
-- The served guides cover more than this tutorial does. The SPECIFY guide asks project-start questions, including a gate policy entry for a gate that should go ahead without asking; this tutorial records none, so every gate asks.
+- The served guides cover more than this tutorial does. The SPECIFY guide asks eight project-start questions and says where each answer goes; this tutorial asks none of them.
 - `joint_sweep` reads unknown with `check.not_run` on a project with no joints, and `fdm.min_feature` reads unknown with `wall.sampled` on a printed part whose sampled walls are none of them thin, so the release asks you to waive each.
 - `drift_accepted` reads unknown with `drift.baseline_unavailable` when the version before the one you release has no kept build, and the release asks you to waive it.

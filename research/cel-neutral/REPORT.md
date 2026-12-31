@@ -687,13 +687,14 @@ This part applies only when a project writes rule lists as cel-policy files.
 
 From `research/cel-neutral/`, with the builds already in place:
 
+The spike's tests (`gen/test_celgen.py`, `go/profile/profile_test.go`) were removed once [ADR-0020](../../docs/adr/0020-cel-rule-pipeline.md) recorded the decision; Git history holds them.
+
 | What | Command | Time here |
 |---|---|---|
 | Regenerate the types | `cd py && uv run python ../gen/celgen.py ../scopes.yaml --out ../generated`, then `cd ../generated && buf build --exclude-source-info -o types.binpb` | seconds |
 | Typed demo, per engine | The `typed_demo` program in `go/`, `py/`, `rust/`, `rust-cxx/` (binary `cel_neutral_cxx`) and `ts/` | seconds each |
 | Typed demo through the pyo3 binding | `cd rust-py && maturin build --release`, then `cd py && uv run --with <wheel> python rust_binding_demo.py` | unmeasured |
 | Shared suite on all seven engines, the gate | `conformance/run.sh` (exits 1 on a missing engine or a baseline change) | seconds |
-| celgen's conflicting-projection test | `uv run pytest research/cel-neutral/gen/test_celgen.py` from the repository root | seconds |
 | The `cel-expr` CLI on the typed demo | `cd py && uv run python ../cli/env_json.py ../generated/env/gate_guard.env.yaml ../cli/gate_guard.env.json`, then `cli/compile_demo.sh <cel-expr> cli/gate_guard.env.json` | seconds |
 | The reference checker on the typed demo; the `tools/compiler` probe | `cd go && go run ./celcheck rules gate_guard ../typedemo/gate_guard.yaml`; `go run ./toolscompiler` | seconds |
 | The rule list as a policy | `cel-expr eval -format policy -env cli/checks_by_iteration.env.json -fds generated/types.binpb -expr policy/checks_by_iteration.celpolicy -tests policy/tests.json`; `cd go && go run ./celcheck policy <profile> ../policy/<name>.celpolicy <name>`; then the `policy_demo` program in `py/`, `rust/` and `ts/` | seconds each |
