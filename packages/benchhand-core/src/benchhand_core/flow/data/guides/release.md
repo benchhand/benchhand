@@ -12,25 +12,25 @@ The lead does this stage itself, and it always asks the user. The release approv
 
 ## Steps
 
-1. Read the freeze decision with `record.read`. Confirm that it is accepted and names the version, such as `0.1.0`. Release only that version.
+1. Read the freeze decision with `record.read`. Confirm that it names the version, such as `0.1.0`, that `status` and `approval.status` in its text both read `accepted`, and that its `approval.decision_sha256` equals the `decision_sha256` the read returned. An edit after the approval leaves the text saying `accepted`, but the decision reads as proposed. If any of these doesn't hold, show the user the decision, ask them again, and record their answer with `record.approve_decision` before you go on. Release only that version.
 2. Call `release.prepare` with the `version`. A version with no kept build gives `release.not_built`: build it with `model.build` first. A view too large for one reply comes in parts: call `result.retrieve` with the handle in the next actions until no part is left, and join each list's parts in order.
-3. Read the gate view:
+3. Read the gate view. It is of the version and the one build it keeps, named by `build_commit`, never of a later attempt that the build discarded as `kept`:
    - `checks`: one result for each release check and subject, `requirements_met` once for each `must` requirement;
    - `failed`: each (check, subject) that fails, which no waiver covers;
-   - `waivable`: each (check, subject) that is `warn` or `unknown`, which needs a waiver;
-   - `payload`: every file of the zip but `manifest.json`, with its sha256 and size;
+   - `waivable`: each (check, subject) that needs a waiver, whether it reads `warn`, `unknown` or `missing`, which is a check the build expected and has no result of;
+   - `payload`: the files of the kept build and the source that the approval covers, each by its path in the zip, with its sha256 and size;
    - `missing`: the source files kept out of the zip.
 
-   A check that reads `not_applicable` needs no waiver.
-4. While a pair fails, the release is blocked. Fix the design, save and build a new version, and start again from the design freeze. Use `flow.loop_back` when the fix belongs to an earlier stage.
+   A check that reads `not_applicable` needs no waiver. The zip also holds two files that aren't in `payload`: `manifest.json` and `okh.toml`, written from the approval when the release is composed.
+4. While a pair fails, the release is blocked. Fix the design, save and build a new version, and start again from the design freeze. First call `flow.loop_back` to the design freeze, or to the earlier stage the fix belongs to, then take up that stage's work.
 5. Show the user the version, the gate view and the files of the zip. Present them as structured lists or tables, never as inline prose:
    - the print and make files, and the STEP files;
    - the parts to buy, with their designations or order codes, and each open identity with its reason;
    - the checks and their results;
    - each waivable pair with its status and reasons.
-6. Give every file as an absolute path on its own line.
+6. Give each file of the zip by its path in the zip, such as `step/product.step`, on its own line. The zip doesn't exist until the release is composed.
 7. Ask the user to approve the release of the version, and to give a reason for each waivable pair.
-8. Only after the user approves, call `release.approve` with the `version`, the `view_sha256` that `release.prepare` returned, the user's name as `by`, the `channel`, their own words as the `quote`, and one waiver for each waivable pair with the user's reason. It stores the approval as a pending release and writes no zip.
+8. Only after the user approves, call `release.approve` with the `version`, the `view_sha256` that `release.prepare` returned, the user's name as `by`, the `channel`, their own words as the `quote`, and one waiver for each pair in `waivable`, `missing` ones included, with the user's reason. Never waive a pair in `failed`. It stores the approval as a pending release and writes no zip.
 9. Call `release.compose` with the `version`. It writes the zip under `exports/` and creates the release tag, such as `release/v0.1.0`. A tag that git didn't sign comes with the warning `release.unsigned`.
 10. Call `version.verify` with the `version`. Report each of its checks that isn't `pass`.
 
@@ -39,12 +39,18 @@ Only the user's explicit approval opens the way past this stage. Never take appr
 `release.approve` writes nothing when it refuses:
 
 - `release.stale`: the view changed since `release.prepare`. Show the user the fresh view and ask again.
-- `release.view_unserved`: this session didn't read the whole view. Retrieve every part, show it, and ask again.
+- `release.view_unserved`: this session didn't read the whole view. Retrieve every part, show it, and ask again. When it still refuses, or the refusal says that a refit dropped findings, call `release.prepare` again, show the user the fresh view and ask again. A view with a part that holds `envelope.part_unshowable` can't be approved here: tell the user that the command line shows it whole, and stop.
 - `release.blocked`: a pair fails, or a waivable pair has no waiver.
 - `waiver.on_fail`: a waiver names a pair that fails.
 - `release.released`: the version has a release tag already. A change needs a new version.
 
-`release.compose` tags nothing when it stops. `release.not_approved` means that no approval is stored. `release.missing_output` names a file of the zip that isn't in the build as approved. After `release.sign_failed`, or a crash, call `release.compose` again: the approval stays pending until the tag is there. To drop a pending approval before it is composed, and only when the user asks, call `release.withdraw` with the `pending_commit` that `release.approve` returned.
+`release.not_approved` means that no approval is stored. `release.missing_output` names a file of the zip that isn't in the build as approved. When `release.compose` stops with an error, read `publication` in its reply before you report anything, and never infer that no tag exists:
+
+- `published`: the release tag is in place and the release is issued. Check it with `version.verify`.
+- `not_published`: no tag is in place and the approval stays pending. Call `release.compose` again.
+- `unknown`: the tag may be in place. Call `release.compose` again once the disk reads work; it finishes the release when its tag is there and issues it when not.
+
+After `release.sign_failed`, or a crash, call `release.compose` again: the approval stays pending until the tag is there. To drop a pending approval before it is composed, and only when the user asks, call `release.withdraw` with the `pending_commit` that `release.approve` returned.
 
 ```json https://benchhand.dev/contracts/release/approve.schema.json
 {
@@ -73,7 +79,9 @@ Report the version, the release tag, the zip as an absolute path with its sha256
 ## Tools
 
 - `record.read`
+- `record.approve_decision`
 - `release.prepare`
+- `model.build`
 - `result.retrieve`
 - `release.approve`
 - `release.compose`

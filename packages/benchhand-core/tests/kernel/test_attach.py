@@ -58,6 +58,7 @@ from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, pause, signal_file
 from benchhand_core.project.refs import REF_ROOT
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release.view import Prepared, prepare
 from git_support import git
 from pause_support import wait_until_ready
 from project.save_support import World, saved, world
@@ -211,6 +212,41 @@ def test_a_second_whole_build_of_the_version_keeps_the_first_and_is_discarded(
     assert (second.outcome, second.ref, second.commit) == (KEPT, first.ref, first.commit)
     assert [each.code for each in second.findings] == [ATTACH_KEPT]
     assert _project_refs(project) == {first.ref: str(first.commit)}
+
+
+def test_a_kept_attempt_leaves_the_release_view_on_the_first_build_s_checks(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The design-freeze guide reads the build evidence of a `kept` attempt from `release.prepare`, not from the
+    attempt (PR #1689 review r1): the second build reads a print back as unknown and is discarded, and the release
+    view, still of the first build, holds that pair as the first build's pass, with no waiver to ask for."""
+    project, version, _ = lamp
+    first = _attached(project, _build(project, version))
+    readback = [
+        each
+        for each in json.loads(_tree_bytes(project, first.commit, "checks.json"))["checks"]
+        if each["check"] == "fdm.print_readback"
+    ]
+    pn = readback[0]["subject"]
+    assert readback[0]["status"] == "pass"
+    unknown = {"pn": pn, "status": "unknown", "failures": [], "reason": "readback.oracle_missing"}
+    evict(
+        PartCache.of(_store(project), project.open().project_id), keep=0
+    )  # so the second build exports again
+
+    done = _build(project, version, Launching(readback={pn: unknown}))
+    second = _attached(project, done)
+
+    attempt = {(each.check, each.subject): each.status.value for each in done.checks}
+    assert attempt[("fdm.print_readback", pn)] == "unknown"
+    assert second.outcome == KEPT
+    prepared = prepare(project.open(), version)
+    assert isinstance(prepared, Prepared), prepared
+    assert prepared.view.build_commit == str(first.commit)
+    pair = ("fdm.print_readback", pn)
+    covered = {(each.check, each.subject) for result in prepared.view.checks for each in result.covers}
+    unsettled = {(each.check, each.subject) for each in [*prepared.view.waivable, *prepared.view.failed]}
+    assert pair not in covered | unsettled, "the view read the discarded attempt's unknown readback"
 
 
 def test_a_build_ref_naming_anything_but_a_whole_build_of_its_version_is_wrong_version_and_left_as_it_is(

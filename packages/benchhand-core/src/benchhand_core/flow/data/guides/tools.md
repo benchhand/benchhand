@@ -90,7 +90,7 @@ Use it only to record the user's own answer to a proposed decision: who answered
 
 ## model.build
 
-Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its checks with `jobs.result`.
+Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its result with `jobs.result`. Its `attach.outcome` says whether this attempt became the version's build; `release.prepare` reads the checks of the build that the version keeps.
 
 ## analysis.topopt
 
@@ -186,7 +186,7 @@ Use it only to record the user's own approval of the release gate view that they
 
 ## release.compose
 
-Use it after `release.approve` to write the release zip and its release tag: pass the `version`. Call it again after `release.sign_failed` or a crash: it finishes the stored approval.
+Use it after `release.approve` to write the release zip and its release tag: pass the `version`. When it stops with an error, read `publication` in its reply: `published` means the release is issued, and after `not_published` or `unknown` call it again. Call it again after `release.sign_failed` or a crash too: it finishes the stored approval.
 
 ## release.withdraw
 

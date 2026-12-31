@@ -731,6 +731,15 @@ def selectable_checks() -> set[str]:
     return {CATALOGUE_NAME_OF_CHECK.get(check, check) for check in ids}
 
 
+def unlisted_checks() -> set[str]:
+    """The checks the rule list selects that a guide doesn't list: those no v8 tool serves. checks-by-iteration
+    retires in v8 (ADR-0032 §35), so `model.build`, which a v8 agent calls itself, is listed where a guide uses it
+    (PR #1689 review r1)."""
+    from benchhand_core.middleware.registry import v8_tool_names
+
+    return selectable_checks() - set(v8_tool_names())
+
+
 def listed_tools(text: str) -> list[str]:
     """The tools a guide lists: the bullets under its Tools heading."""
     return LISTED_TOOL.findall(section(text, "tools") or "")
@@ -792,7 +801,7 @@ def test_every_rendered_fragment_lists_tools_with_notes_and_none_is_a_rule_list_
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
     fragments = rendered_fragments(SHIPPED, shipped_guides, COVERED)
     assert "concept/cad-concept-designer" in fragments
-    problems = fragment_tool_problems(fragments, notes, selectable_checks(), catalogue_tools)
+    problems = fragment_tool_problems(fragments, notes, unlisted_checks(), catalogue_tools)
     assert problems == []
 
 
@@ -800,7 +809,7 @@ def test_the_open_project_guide_lists_tools_with_notes(catalogue_tools: set[str]
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
     text = OPEN_PROJECT.read_text(encoding="utf-8")
     assert listed_tools(text) != []
-    assert tool_problems(text, "open-project", notes, selectable_checks(), catalogue_tools) == []
+    assert tool_problems(text, "open-project", notes, unlisted_checks(), catalogue_tools) == []
 
 
 def test_the_variant_unit_lists_its_own_tools_and_none_of_the_lead_s(
@@ -1113,30 +1122,46 @@ def _named_tools(prose: str) -> list[str]:
 
 
 def _assert_served_tools(payload: Mapping[str, object]) -> None:
-    """Every tool the served steps name is a v8 tool the payload serves, each with a note. A tool the rule list
-    selects, such as `model.build`, is served by the rule list instead of the guide's Tools list."""
+    """Every tool the served steps name is a v8 tool the payload serves, each with a note."""
     served = {tool["tool"]: tool["note"] for tool in payload["tools"]}  # type: ignore[attr-defined]
-    named = set(_named_tools(_served_prose(payload))) - {"flow.guide"} - selectable_checks()
+    named = set(_named_tools(_served_prose(payload))) - {"flow.guide"} - unlisted_checks()
     assert named <= served.keys(), sorted(named - served.keys())
     assert [tool for tool, note in served.items() if not note.strip()] == []
 
 
+def _approval_holds(prose: str) -> bool:
+    """The served prose tells the agent that an approval holds only while both statuses read `accepted` and the
+    stored digest matches the one `record.read` returns, as the raw text alone still says `accepted` after an edit
+    (tests/project/test_decision_approve.py, the hand-edit case)."""
+    return all(marker in prose for marker in ("`status`", "`approval.status`", "`approval.decision_sha256`"))
+
+
 def test_the_served_design_freeze_saves_builds_and_records_the_user_s_answer_before_it_moves() -> None:
     """v8 has no seal, freeze or gate decision (design-v8.7 §5 Flow graph): the served freeze saves and builds the
-    version, judges the build by `attach.outcome`, writes the freeze as a proposed decision, records the user's answer
-    with `record.approve_decision`, and only then moves. Its example is the arguments `record.write_decision` takes."""
+    version, judges the attempt by `attach.outcome`, reads the build the version keeps from `release.prepare`, writes
+    the freeze as a proposed decision, records the user's answer with `record.approve_decision`, and only then moves.
+    Its example is the arguments `record.write_decision` takes, and it doesn't claim the user's answer."""
     payload = _served("design_freeze")
     prose = _served_prose(payload)
     named = _named_tools(prose)
-    order = ["version.save", "model.build", "jobs.result", "record.write_decision", "record.approve_decision"]
+    order = [
+        "version.save",
+        "model.build",
+        "jobs.result",
+        "release.prepare",
+        "record.write_decision",
+        "record.approve_decision",
+    ]
     assert [name for name in named if name in order] == order
     assert named.index("record.approve_decision") < named.index("flow.advance")
-    assert "`attach.outcome`" in prose and "`not_applicable`" in prose
+    assert "`attach.outcome`" in prose and "`not_applicable`" in prose and "`op_id`" in prose
     assert "seal" not in prose and "evidence.digest" not in prose
+    assert _approval_holds(prose)
     _assert_served_tools(payload)
     (fence,) = fences(str(payload["steps"]))
     assert fence.info == "yaml https://benchhand.dev/contracts/record/write-decision.schema.json"
     assert fence_problems(fence, "design_freeze") == []
+    assert "agreed" not in str(parse_yaml(fence.body)["body"])
 
 
 def test_the_served_release_prepares_approves_composes_and_verifies_with_every_release_tool() -> None:
@@ -1161,6 +1186,46 @@ def test_the_served_release_prepares_approves_composes_and_verifies_with_every_r
     assert fence.info == "json https://benchhand.dev/contracts/release/approve.schema.json"
     assert fence_problems(fence, "release") == []
     assert json.loads(fence.body)["waivers"] != []
+
+
+def test_the_served_release_states_what_the_view_covers_and_what_a_stopped_compose_issued() -> None:
+    """PR #1689 review r1: the freeze holds only while its approval binds; `waivable` holds `missing` pairs too
+    (tests/release/test_release_checks.py), and an approval that leaves one out is `release.blocked`
+    (tests/release/test_release.py); the zip holds `manifest.json` and `okh.toml` beside the payload
+    (tests/release/test_release_compose.py); and a stopped compose may have issued the release, so the agent reads
+    each `publication` value (tests/release/test_release_faults.py)."""
+    from benchhand_contracts.models.release.compose_schema import ReleaseComposePublication
+
+    prose = _served_prose(_served("release"))
+    assert _approval_holds(prose)
+    assert "`warn`, `unknown` or `missing`" in prose and "Never waive a pair in `failed`" in prose
+    assert "`manifest.json` and `okh.toml`" in prose and "aren't in `payload`" in prose
+    assert "`publication`" in prose
+    assert all(f"`{each.value}`:" in prose for each in ReleaseComposePublication)
+    assert "tags nothing when it stops" not in prose
+
+
+@pytest.mark.parametrize(
+    ("stage", "next_actions"),
+    [
+        pytest.param(Stage.design_freeze, [("flow.advance", {"to": "release"})], id="freeze-advice-met"),
+        pytest.param(Stage.release, [("record.read", {})], id="release-no-edge-out"),
+    ],
+)
+def test_the_live_freeze_and_release_serve_the_build_note_with_no_advice_naming_it(
+    stage: Stage, next_actions: list[tuple[str, dict[str, str]]]
+) -> None:
+    """PR #1689 review r1 (P2): `model.build` reaches the live payload from the engine's advice only while the
+    freeze edge's `outputs_present` is unmet, and the release has no edge out, so both guides list it: a freeze whose
+    advice is met and a release whose `release.prepare` says `release.not_built` still serve its note."""
+    from .test_guide_service import action, call, note_of, stage_state
+
+    state = stage_state(stage, checks=[], next_actions=[action(tool, args) for tool, args in next_actions])
+    payload = call(state).payload
+
+    assert (payload["stage"], payload.get("reference", False)) == (stage.value, False)
+    served = {tool["tool"]: tool["note"] for tool in payload["tools"]}
+    assert served.get("model.build") == note_of("model.build")
 
 
 def test_the_release_guide_lists_no_tool_the_rule_list_selects(

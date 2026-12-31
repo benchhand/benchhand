@@ -14,32 +14,35 @@ The lead does this stage itself, and it always asks the user. Nothing in benchha
 
 1. Read the record with `record.list` and `record.read`. Confirm that every critique finding has a disposition.
 2. Save the design with `version.save`, with a short `message` and a new `op_id`. It names a version such as `0.1.0`, under the tag `v0.1.0`. The save checks only record. When the reply is `save.no_change`, the newest version already holds the design.
-3. Build that version with `model.build`. Follow the job with `jobs.status` until it ends, then read `attach.outcome` in its `jobs.result`. `attached` and `kept` give the version a build. `failed`, or a result with no `attach`, gives it none, and the release needs a build. Never claim a result of an earlier version for this one.
-4. Read the checks of the save and the build. A check that the build didn't run reads `unknown`, never `pass`. Without a machine for a made part's process, the machine-dependent checks read `unknown`, and the save reports `machine.missing` or `machine.not_found`. A check that doesn't apply reads `not_applicable`, which is no unknown.
-5. Call `flow.guide`. The move to the release warns until the newest build's `outputs_present` passes.
-6. Show the user the version, its build, the checks that aren't `pass` or `not_applicable`, the findings with their dispositions, and the open unknowns. Give every file as an absolute path on its own line.
-7. Write the freeze as a decision with `record.write_decision`: its title names the version. Ask the user whether the version is the design to release.
-8. Only after the user agrees, record their answer with `record.approve_decision`: their name, the channel, their words as the quote, `accepted`, and the `decision_sha256` that the write or `record.read` returned. Then call `flow.advance` to move to the release.
+3. Build that version with `model.build`. Follow the job with `jobs.status` until it ends, then read `attach.outcome` in its `jobs.result`. It says what this attempt did, not which build the version has. `attached` makes this build the version's build. `kept` means the version had a whole build already: that earlier build stays the version's build, and this attempt is discarded, its checks with it. `failed`, or a result with no `attach`, means this attempt attached nothing; an earlier build of the version may still be there. Never claim a result of an earlier version for this one.
+4. Read the evidence of the version's build with `release.prepare`: pass the `version`. It reads the save checks and the checks of the build the version keeps, which is not always the attempt you ran, and writes nothing. A view too large for one reply comes in parts: call `result.retrieve` with the handle in the next actions until no part is left. `release.not_built` means that the version has no build yet: build it again. A check that the build didn't run reads `unknown`, never `pass`. Without a machine for a made part's process, the machine-dependent checks read `unknown`, and the save reports `machine.missing` or `machine.not_found`. A check that doesn't apply reads `not_applicable`, which is no unknown.
+5. Call `flow.guide` for the stage's advice. The move to the release warns until the newest build's `outputs_present` passes. The advice is no evidence of the version's build.
+6. Show the user the version, the build the view is of, the checks that aren't `pass` or `not_applicable`, the findings with their dispositions, and the open unknowns. Give every file as an absolute path on its own line.
+7. Write the freeze as a proposed decision with `record.write_decision`: its title names the version, and its body proposes the version and says that it waits for the user's answer. Ask the user whether the version is the design to release.
+8. Only after the user agrees, record their answer with `record.approve_decision`. Pass a new `op_id`, as `id` the decision that the write returned, such as `DR-003`, their name, the channel, their words as the quote, `accepted`, and the `decision_sha256` that the write or `record.read` returned. Go on only when that call succeeds and returns `accepted`. Then call `flow.advance` to move to the release.
 
 Only the user's explicit approval opens the way past this stage. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, leave the decision proposed and the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
 
-A change after the freeze needs a new version: save and build it, and ask the user again. An edit to an accepted decision makes it read as proposed again.
+A change after the freeze needs a new version: save and build it, and ask the user again. An edit to an accepted decision makes it read as proposed again, though its text still says `accepted`: the approval holds only while `status` and `approval.status` both read `accepted` and `approval.decision_sha256` equals the `decision_sha256` that `record.read` returns.
 
 ```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
 op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0WX
 title: Freeze version 0.1.0 for release
-body: The user agreed that version 0.1.0, as built, is the design to release.
+body: Proposed for release is version 0.1.0, as built. It waits for the user's answer.
 ```
 
-Report the version, its build's `attach.outcome`, the checks that aren't `pass`, the decision, and whether the user agreed.
+Report the version, its build's `attach.outcome`, the build the release view is of, the checks that aren't `pass`, the decision, and whether the user agreed.
 
 ## Tools
 
 - `record.list`
 - `record.read`
 - `version.save`
+- `model.build`
 - `jobs.status`
 - `jobs.result`
+- `release.prepare`
+- `result.retrieve`
 - `record.write_decision`
 - `record.approve_decision`
 - `flow.advance`
