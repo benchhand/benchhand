@@ -196,6 +196,24 @@ class StdioCaller:
             session.__exit__(None, None, None)
         self._sessions.clear()
 
+    def close_project(self, project: Path) -> None:
+        """End the server of ``project``, which a cell that is done with it needn't keep: a server is some 250 MB, so
+        the servers of all of a round's cells would not fit a hosted runner. A later call on ``project`` starts a new
+        one. Nothing happens when none runs."""
+        session = self._sessions.pop(project, None)
+        if session is not None:
+            session.__exit__(None, None, None)
+
+    def call_envelope_once(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """``call_envelope`` on a server that serves this call alone: it ends after the call, whatever the call
+        gave."""
+        try:
+            return self.call_envelope(project, tool, arguments, deadline_seconds)
+        finally:
+            self.close_project(project)
+
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
