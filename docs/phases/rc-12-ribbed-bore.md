@@ -59,10 +59,19 @@ The figure is the owner's stated rule (bead notes) and Cura's stated default. It
   - the wall's rib rays, with and without a rib set that resolves;
   - a `[features]` table's check.
 - `packages/benchhand-core/tests/process/test_fdm.py` covers the rib limit: its default, its calibration, an undeclared thin wall beside declared ribs, a rib set that didn't resolve, and malformed rib figures.
-- **On a copy of the private gate-test record**, built from this branch's installed wheels, the copy's parts state `[features]` tables written from a scratch face listing; the record itself was not changed. The ring's two sets of crush ribs, the bearing seat's and the hinge pin's, are each declared as a `ribbed_bore`. The PR's Testing section gives the results.
+- **On a copy of the private gate-test record**, built from this branch's installed wheels, the copy's parts state `[features]` tables written from a scratch face listing; the record itself was not changed. The copy carries the swapped ring STEP file. The ring's two sets of crush ribs, the bearing seat's and the hinge pin's, are each declared as a `ribbed_bore`. The M4 gate test (`tests/test_gate_m4.py`) ran on it twice:
+  - The first run's sweep timed out on the kernel's inspect job, so both joints' sides were `unknown` with `sweep.not_run`. The second run raised that job's timeout in the copy's `benchhand.toml` only.
+  - **IF-011** resolves as a ribbed bore, and every declared rib has a component it explains. `no_interference` passes for the bearing and the ring. The fit's limits stay "declared, not assessed", as for every fit in v1 (C-20).
+  - **IF-012** resolves as a press fit, and `no_interference` passes for the collar and the bearing.
+  - **`fdm.min_feature` on the ring** warns. Every rib ray clears the rib limit, 0.75 of the machine's nozzle. A wall outside the rib sets samples thinner than two nozzles but thicker than one, so it keeps the wall rule's warn.
+  - **j-001** is `unknown` with `sweep.clearance_unbounded` on both sides. The sweep resolves IF-011 and explains the contact at each pose, but a press fit bounds no interval between samples, so the engaged bearing and ring leave every interval unbounded. j-009 passes on both sides.
+  - `features_present` stays `unknown` with `features.unread` for every named feature, which the gate's record waiver names. This slice didn't look into it.
+  - **The gate test fails** (exit 1). It lists three waivable pairs that no waiver names: `fdm.min_feature` on the ring and both sides of j-001. No pair fails outright, and no stated waiver goes unused.
 
 ## Known gaps
 
 - A plain `bore`'s stated size isn't compared with its measured diameter. Only a `ribbed_bore`'s tips are.
 - A `drawing_features` hook can't state a rib count, so a hook's `ribbed_bore` is unresolved.
 - The face-listing query that would write a `[features]` table (bead `bhn-dyj9j`) isn't built. Tables are still written by hand.
+- A press fit that stays engaged through a joint's travel leaves the sweep `unknown`: a fit explains each sample but bounds no interval between them. j-001 can't pass until something bounds those intervals.
+- The gate's waivers name neither the ring's thin wall nor j-001, so the M4 gate on the record still fails.
