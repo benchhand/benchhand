@@ -43,7 +43,7 @@ cases aren't supported in 0.3.0 (see [The reference's cases](#the-references-cas
   the first view in record order that sees the rear view's direction in its plane (its base), pointing the way the
   rear view is seen, with the letter beyond its tail. The same letter stands over the rear view. The letter is the
   first one no detail or section view takes. A sheet whose other views all look along the rear view's direction has
-  no base, so its rear view stays in the row. The views are moved, not drawn again. `checks._reference_findings`
+  no base, so its rear view stays in the row. The fallback moves the drawn views as they are. `checks._reference_findings`
   refuses a rear view out of its projected place without its arrow and letters as painted, or with a letter
   another view takes (`drawing.characteristic_missing`). The arrow is a filled polygon and a line of role `arrow`,
   the letters are texts of role `label`, all owned by `view_<id>`. `drawing/sheet.schema.json` 0.4.1 describes this
