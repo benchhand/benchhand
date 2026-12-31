@@ -8,6 +8,10 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
 ``pip sync``:
 
 - ``FAKE_UV_REAL``: the real ``uv``; ``FAKE_UV_LOG``: a file that gets the name of every command it is given (``FAKE_UV_PIDS`` the pids of all but ``python list``);
+- ``FAKE_UV_READY``: a file that gets one ``<command>\t<pid>`` line per command but ``python list``, after the
+  command's name is in ``FAKE_UV_LOG`` and its pid in ``FAKE_UV_PIDS``: the one record that says both are visible;
+- ``FAKE_UV_GATE``: the command waits, once its name is in ``FAKE_UV_LOG`` and before it records its pid or says it
+  is ready, until the file ``FAKE_UV_RELEASE`` exists (at most a minute);
 - ``FAKE_UV_NOISE``: the command writes four lines to standard error first (a start marker, a 10 KB line, a
   1000-byte line that begins ``LONG-`` and an end marker), after it wrote its pid to ``FAKE_UV_PIDS``;
 - ``FAKE_UV_FAIL``: the command ends with status 1 once it has written its noise;
@@ -46,20 +50,36 @@ REAL = os.environ["FAKE_UV_REAL"]
 ARGUMENTS = sys.argv[1:]
 NAME = " ".join(ARGUMENTS[:2]) if ARGUMENTS[0] in ("pip", "python") else ARGUMENTS[0]
 WRITE_PID = "FAKE_UV_PIDS"
+GATE_SECONDS = 60.0
 
 
 def chosen(variable: str) -> bool:
     return os.environ.get(variable) == NAME
 
 
+def gate() -> None:
+    """``FAKE_UV_GATE``: wait for the release file."""
+    if not chosen("FAKE_UV_GATE"):
+        return
+    release = os.environ["FAKE_UV_RELEASE"]
+    end = time.monotonic() + GATE_SECONDS
+    while not os.path.exists(release) and time.monotonic() < end:
+        time.sleep(0.01)
+
+
 def record() -> None:
     with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
         log.write(NAME + "\n")
-    if (
-        WRITE_PID in os.environ and NAME != "python list"
-    ):  # the pids are of the build's tools, not of its queries
+    gate()
+    if NAME == "python list":  # the pids are of the build's tools, not of its queries
+        return
+    pid = os.getpid()
+    if WRITE_PID in os.environ:
         with open(os.environ[WRITE_PID], "a", encoding="utf-8") as pids:
-            pids.write(f"{os.getpid()}\n")
+            pids.write(f"{pid}\n")
+    if "FAKE_UV_READY" in os.environ:
+        with open(os.environ["FAKE_UV_READY"], "a", encoding="utf-8") as ready:
+            ready.write(f"{NAME}\t{pid}\n")
 
 
 def record_arguments() -> None:
