@@ -33,7 +33,8 @@ A section takes three kinds of annotation that no orthographic view holds (``spl
 
 They are placed once the sections are arranged, by the same placer and the same drawing as on the other views,
 against everything already painted and every view's edges, and are laid out again with the same choices once the
-sheet is centred. A scoring placer (M6.4d) can rank the same candidates across the views later.
+sheet is centred. The score of M6.4d (``layout.ranked``) orders each characteristic's orthographic views; a section
+holds only what none of them holds, and the sections are tried in record order.
 
 A ``depth`` whose planes no orthographic or section view of the sheet sees edge-on can't be drawn true to its value:
 the sheet draws no auxiliary view yet (after 0.3.0), so it is refused with ``drawing.unsupported``, naming the

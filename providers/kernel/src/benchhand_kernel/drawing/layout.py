@@ -13,8 +13,10 @@ note's flag (its painted number in a frame, within ``annotations.FLAG_REACH_MM``
 names, in a view that sees a face of it; ruling D4), and centre lines through each feature of size and each arc whose
 centre a radius locates. The placer puts the annotations in a fixed order: diameters with their frames, radii,
 datums, surface frames, flags, then linear dimensions from the shortest to the longest, so a
-shorter one sits nearer the view. For each it tries the views in record order, the sides away from the other views
-first, then the tiers or positions in a fixed order, and keeps the first placement that adds no overlap, no dimension
+shorter one sits nearer the view. For each it tries the views in the order ``ranked`` scores them for it (M6.4d):
+its feature at true size or edge-on, no hidden edge under it, its datum in the same view, ties to the earlier view in
+record order. In each view it tries the sides away from the other views first, then the tiers or positions in a fixed
+order, and keeps the first placement that adds no overlap, no dimension
 line along another, and whose own extension lines or leader pass their checks: a leader of a diameter or a radius
 must end where the view draws an edge of the feature's circle, not only on the circle the feature computes. An
 annotation with no such placement is refused with ``drawing.layout_unplaced``. The placer returns its choices, so
@@ -604,6 +606,88 @@ def centre_lines(view: View, feature: AxisFeature) -> list[Primitive]:
     return [line(a - reach, b + reach, NARROW_MM, tag, "chain")]
 
 
+# --- which view shows a characteristic best (M6.4d) -----------------------------------------------------------------
+
+
+def shows(view: View, feature: Feature) -> bool:
+    """Whether ``view`` shows the feature at true size or edge-on: a plane edge-on with its own edge drawn
+    (``edge_on``) or face-on, an axis end-on or square to the view."""
+    if isinstance(feature, PlaneFeature):
+        face_on = abs(abs(dot(feature.normal, view.plan.direction)) - 1) <= 1e-9
+        return edge_on(view, feature) or (face_on and (feature.floor_of is None or view.traces is not None))
+    if isinstance(feature, AxisFeature):
+        return along_view(view, feature) or abs(dot(feature.direction, view.plan.direction)) <= 1e-9
+    return False
+
+
+def _on_any(point: Point, segments: Sequence[Segment]) -> bool:
+    return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in segments)
+
+
+def _plane_clear(view: View, feature: PlaneFeature) -> bool:
+    if not edge_on(view, feature):
+        return False
+    trace = view.trace(feature.id)
+    if trace is not None:
+        return True  # edge_on: the section draws its own trace
+    owned = view.edge(feature.id)
+    if not owned:
+        return False  # unprobed: unknown is never clear
+    every = all(
+        any((view.to_sheet(v) - q).length() <= ON_GEOMETRY_MM for q in owned) for v in feature.vertices
+    )
+    return every and not any(_on_any(p, view.hidden) and not _on_any(p, view.visible) for p in owned)
+
+
+def clear(view: View, feature: Feature) -> bool:
+    """Whether ``view`` proves that no hidden edge is under the feature: a plane seen edge-on in a view of the whole
+    part has each projected corner among the corners the view draws as its own (``View.edges``), none of them on a
+    hidden stroke alone, and in a section its own trace; an axis seen end-on has its own rim at every leader angle
+    (``View.rims``), and one square to a section its own wall there (``View.wall``). Anything unprobed is not clear."""
+    if isinstance(feature, PlaneFeature):
+        return _plane_clear(view, feature)
+    if isinstance(feature, AxisFeature):
+        if along_view(view, feature):
+            return all((feature.id, angle) in view.rims for angle in LEADER_ANGLES)
+        return abs(dot(feature.direction, view.plan.direction)) <= 1e-9 and bool(view.wall(feature.id))
+    return False
+
+
+def _datum_seen(view: View, feature: Feature) -> bool:
+    """Whether a datum's indicator could stand in ``view`` on what the view draws of the datum's own feature, with
+    no hidden edge under it: a plane's on its edge (``clear``), an axis's on its diameter, in a view along it that
+    sees its own rim."""
+    if isinstance(feature, PlaneFeature):
+        return _plane_clear(view, feature)
+    return isinstance(feature, AxisFeature) and sees_rim(view, feature)
+
+
+def view_score(
+    view: View, names: Sequence[str], datums: Sequence[str], features: dict[str, Feature]
+) -> tuple[bool, bool, bool]:
+    """A view's marks for a characteristic on the features ``names`` whose frame names the datum features
+    ``datums``, in the order they rank: each feature shown (``shows``), each clear (``clear``), each datum where its
+    indicator could stand in the same view (``_datum_seen``). With no datum, every view has the third."""
+    own = [features[name] for name in names if name in features]
+    return (
+        bool(own) and len(own) == len(names) and all(shows(view, f) for f in own),
+        bool(own) and len(own) == len(names) and all(clear(view, f) for f in own),
+        all(name in features and _datum_seen(view, features[name]) for name in datums),
+    )
+
+
+def ranked(
+    views: dict[str, View], names: Sequence[str], datums: Sequence[str], features: dict[str, Feature]
+) -> dict[str, View]:
+    """``views`` with the best scoring first (``view_score``); ties keep their record order, so the earlier view
+    wins. The placer tries a characteristic's views in this order. It credits nothing: the checks read the painted
+    list alone."""
+    order = sorted(
+        views, key=lambda key: [not mark for mark in view_score(views[key], names, datums, features)]
+    )
+    return {key: views[key] for key in order}
+
+
 # --- the automatic placer -----------------------------------------------------------------------------------------
 
 
@@ -1043,35 +1127,43 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     for datum in annotations.datums:
         if datum.role == "axis":  # drawn on its feature's diameter, which the annotation model requires
             axis_datums.setdefault(datum.feature, []).append(datum.label)
+    labelled = {d.label: d.feature for d in annotations.datums}
+
+    def best(names: Sequence[str], frames: Sequence[ToleranceFrame] = ()) -> dict[str, View]:
+        datums = [labelled[label] for frame in frames for label in frame.datums if label in labelled]
+        return ranked(views, names, datums, features)
+
     dimensions = [d for d in annotations.dimensions if d.detail is None]  # a detail's are in detail_layout
     items = [
-        _diameter_item(d, features, views, on_size, axis_datums)
+        _diameter_item(d, features, best(d.features, on_size.get(d.features[0], ())), on_size, axis_datums)
         for operation in LEADER_OPERATIONS
         for d in dimensions
         if d.operation == operation and not d.across
     ]
     items += [
-        _across_item(d, features, views, axis_datums)
+        _across_item(d, features, best(d.features), axis_datums)
         for d in dimensions
         if d.across and _walled(d, features, views)
     ]
     items += [
-        _datum_item(d.label, _plane(features, d.feature), views)
+        _datum_item(d.label, _plane(features, d.feature), best((d.feature,)))
         for d in annotations.datums
         if d.role != "axis"
     ]
     items += [
-        _surface_item(f, _plane(features, f.feature), views)
+        _surface_item(f, _plane(features, f.feature), best((f.feature,), (f,)))
         for f in annotations.frames
         if f.feature not in on_size and f.characteristic not in RUNOUT
     ]
     items += [
-        _rim_item(f, features[f.feature], views) for f in annotations.frames if f.characteristic in RUNOUT
+        _rim_item(f, features[f.feature], best((f.feature,), (f,)))
+        for f in annotations.frames
+        if f.characteristic in RUNOUT
     ]
-    items += [_flag_item(flag, views) for flag in annotations.flags]
+    items += [_flag_item(flag, best((flag.feature,))) for flag in annotations.flags]
     linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
-    items += [_linear_item(d, features, views) for d in linear]
-    return items + [_profile_item(profile, views) for profile in annotations.profiles]
+    items += [_linear_item(d, features, best(d.features)) for d in linear]
+    return items + [_profile_item(p, best((p.frame.feature,), (p.frame,))) for p in annotations.profiles]
 
 
 def _walled(dimension: Dimension, features: dict[str, Feature], views: dict[str, View]) -> bool:
@@ -1166,7 +1258,7 @@ def _seen_places(
 ) -> Iterator[Place]:
     """Each place by a point of a feature a view sees: in each view, at each of ``distances``, round each of up to
     ``MAX_FLAG_ANCHORS`` seen points, at each of ``FLAG_ANGLES``."""
-    for view_id in (v for v in seen.views if v in views):
+    for view_id in (v for v in views if v in seen.views):
         anchors = seen.anchors(view_id)[:MAX_FLAG_ANCHORS]
         for distance in distances:
             for anchor in anchors:

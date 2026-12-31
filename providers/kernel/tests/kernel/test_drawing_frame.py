@@ -2044,3 +2044,45 @@ def test_the_head_s_insert_hole_coaxiality_is_refused_with_its_datum_where_datum
             "tolerance insert_hole_coaxiality: datum C isn't drawn, so neither is its frame",
         ),
     ]
+
+
+LAMP_VIEWS = {
+    "LMP-0001": {
+        "boss_diameter": "plan",
+        "seat_diameter": "plan",
+        "seat_perpendicularity": "plan",
+        "cavity_inner_wall_diameter": "underside",
+        "cavity_outer_wall_diameter": "underside",
+        "clip_pocket_diameter": "underside",
+        "rim_diameter": "underside",
+        "cavity_wall_height": "section_profile",
+        "cavity_roof_thickness": "section_profile",
+        "plate_thickness": "section_profile",
+    },
+    "LMP-0004": {
+        "counterbore_depth": "plan",
+        "knuckle_width": "plan",
+        "seat_diameter": "side",
+        "seat_counterbore_diameter": "side",
+        "seat_perpendicularity": "side",
+        "insert_hole_diameter": "underside",
+        "insert_hole_coaxiality": "underside",
+        "socket_boss_diameter": "underside",
+        "cap_diameter": "section_mid",
+        "insert_floor_thickness": "section_mid",
+        "cable_entry_depth": "section_mid",
+        "cap_inner_depth": "section_mid",
+    },
+}
+"""The golden of (characteristic, view) on the verbatim blocks with their fits: each placed dimension and frame in the
+view the score picks for it (design-v8.8 §M6.4d, bead bhn-bn3w.9.14), its feature at true size or edge-on, no hidden
+edge under it, its datum in the same view, ties to the earlier view. A section holds only what no orthographic view
+holds (``section_layout.split``)."""
+
+
+def test_each_lamp_characteristic_lands_in_the_view_its_score_picks(shapes: dict[str, Any]) -> None:
+    for pn, expected in LAMP_VIEWS.items():
+        sheet = _fitted(shapes, pn, REFERENCE_BLOCKS[pn])
+        assert check_sheet(sheet) == [], pn
+        placed = {d.id: d.view for d in sheet.dimensions} | {f.id: f.view for f in sheet.frames}
+        assert placed == expected, pn
