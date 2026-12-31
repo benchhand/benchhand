@@ -27,7 +27,7 @@ import pytest
 from hypothesis import strategies as st
 from release_eval import job_fuzz
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.budget import BudgetCounter, Deadline, active_profile, cap_seconds, target_budget
 from release_eval.fuzz import CaseSite, FuzzCell, FuzzRun, Judged, first_failure
 from release_eval.job_fuzz import (
     EXPECTED_STATE,
@@ -375,7 +375,7 @@ def build_f09_run(
     seed: int,
 ) -> FuzzRun:
     """Both F9 cells, each made on first use on its own project copies, under the target's one cap."""
-    deadline = Deadline.after(CAP_SECONDS["F9"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F9"))
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 
     def make(case: str) -> FuzzCell:

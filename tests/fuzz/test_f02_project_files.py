@@ -45,12 +45,13 @@ from project_loads import LoadReply, ProjectLoadWorker
 from release_eval import runner
 from release_eval.boundary import ProjectCopies, call_bounded, worst
 from release_eval.budget import (
-    CAP_SECONDS,
     NO_TIME_LEFT,
     BudgetCounter,
     Cap,
     Deadline,
     ExampleSource,
+    active_profile,
+    cap_seconds,
     dispatch_within,
     target_budget,
 )
@@ -68,7 +69,7 @@ from release_eval.fuzz import (
     not_dispatched,
     replay_targets,
 )
-from release_eval.mutate import mutated_documents
+from release_eval.mutate import HUGE_LIST, mutated_documents
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
     CallLimit,
@@ -363,7 +364,7 @@ def build_project_file_run(
     """Every cell of ``target`` (F2 or F3), each made on first use on its own copy of the project, under the
     target's one cap and its one stop switch: a sentinel change stops every cell of the target at once, and the
     input that caused it is kept as found, never shrunk against the changed sentinel."""
-    deadline = Deadline.after(CAP_SECONDS[target])
+    deadline = Deadline.after(cap_seconds(active_profile(), target))
     budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), target, "document")
     halt = context.halts[target]
 
@@ -587,6 +588,19 @@ def test_a_second_load_held_open_ends_at_its_limit_and_the_next_cell_runs(plante
     assert stalled.failure.oracle == "O2"
     assert after.failure is None
     assert {result.outcome for result in after.results.values()} == {Outcome.passed}
+
+
+def test_a_load_reply_past_the_runner_s_default_bound_is_still_observed(planter: Planter) -> None:
+    """The flow file's transitions made 2000 copies of themselves reply with 1.4 MB, which the runner's 1 MiB default
+    cut, leaving every oracle unobserved whatever the seed."""
+    flow = BY_NAME["flow"]
+    document = document_of(flow)
+    document["transitions"] = [document["transitions"]] * HUGE_LIST
+
+    judged = planter.cell(flow).check(document, 0)
+
+    assert judged.dispatched
+    assert {result.outcome for result in judged.results.values()} <= {Outcome.passed, Outcome.failed}
 
 
 def test_a_draw_left_undispatched_takes_no_o6_sample_slot(planter: Planter) -> None:

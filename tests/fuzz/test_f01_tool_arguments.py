@@ -53,7 +53,14 @@ from release_eval.boundary import (
     refused_with,
     schema_refusal,
 )
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSource, target_budget
+from release_eval.budget import (
+    BudgetCounter,
+    Deadline,
+    ExampleSource,
+    active_profile,
+    cap_seconds,
+    target_budget,
+)
 from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
@@ -624,7 +631,7 @@ def build_f01_run(
 
     def make(case: str) -> FuzzCell:
         tool = case.split("/")[1]
-        deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
+        deadline = deadlines.setdefault(tool, Deadline.after(cap_seconds(active_profile(), "F1")))
         over_stdio = case.endswith("/stdio")
         caller: Caller = stdio.caller if over_stdio else v8_worker
         copies = ProjectCopies.plant(

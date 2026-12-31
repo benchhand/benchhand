@@ -845,6 +845,43 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
 
 
 @pytest.mark.parametrize(
+    ("heavy", "event", "expected"),
+    [
+        ("true", "schedule", "heavy 0"),
+        ("false", "merge_group", "ci -"),
+        ("false", "pull_request", "ci -"),
+    ],
+)
+def test_only_a_heavy_run_takes_the_heavy_fuzz_profile_with_a_pinned_seed(
+    tmp_path: Path, heavy: str, event: str, expected: str
+) -> None:
+    fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "task.log"
+    task = bin_dir / "task"
+    task.write_text(
+        '#!/bin/sh\necho "${HYPOTHESIS_PROFILE:-ci} ${BENCHHAND_FUZZ_SEED:--}" >> "$TASK_LOG"\n',
+        encoding="utf-8",
+    )
+    task.chmod(0o755)
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"HYPOTHESIS_PROFILE", "BENCHHAND_FUZZ_SEED"}
+    } | {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "TASK_LOG": str(log),
+        "HEAVY": heavy,
+        "EVENT": event,
+    }
+
+    subprocess.run(["bash", "-euo", "pipefail", "-c", fuzz["run"]], env=env, check=True)
+
+    assert log.read_text(encoding="utf-8").splitlines() == [expected]
+
+
+@pytest.mark.parametrize(
     ("event", "expected"),
     [
         # A pull request runs the default tests without the heavy ones, in the same six shards.

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import secrets
 import shutil
 import sys
 from collections import defaultdict
@@ -32,7 +31,7 @@ import pytest
 from benchhand.flags import FLAGS_FILE
 from hypothesis import settings
 from hypothesis import strategies as st
-from release_eval.budget import BudgetCounter, load_profile, register_profiles
+from release_eval.budget import BudgetCounter, load_profile, register_profiles, run_seed
 from release_eval.fuzz import MEMORY_CAP_BYTES, DebugWorker, Halt, named_round_dir, schema_examples
 from release_eval.guard import installed_run_failure
 from release_eval.job_fuzz import HostPlace, flags_with_jobs_start
@@ -99,9 +98,9 @@ def o6_volatile_fields() -> dict[str, frozenset[str]]:
 
 @pytest.fixture(scope="session")
 def fuzz_seed() -> int:
-    """The run's seed, which each reproducer records: fixed under ``ci``, random under ``nightly`` and
-    ``round``."""
-    return 0 if PROFILE == "ci" else secrets.randbits(32)
+    """The run's seed, which each reproducer records: fixed under ``ci``; under ``heavy``, ``nightly`` and ``round``
+    the one ``BENCHHAND_FUZZ_SEED`` names, else random."""
+    return run_seed(PROFILE, os.environ)
 
 
 @pytest.fixture(scope="session")
@@ -379,10 +378,12 @@ def project_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def project_load_worker(lane: Lane, scratch_root: Path) -> Iterator[Any]:
     """F2 and F3's load worker (``project_loads.py``) on the session's lane, under the debug-entry worker's bounds."""
     from project_loads import (
+        LOAD_OUTPUT_BOUND_BYTES,
         ProjectLoadWorker,  # not at import: the guard's copy of this file has no helpers beside it
     )
 
-    worker = ProjectLoadWorker(lane, Placement(scratch_root, scratch_root), ChildLimits(MEMORY_CAP_BYTES))
+    limits = ChildLimits(MEMORY_CAP_BYTES, output_bound_bytes=LOAD_OUTPUT_BOUND_BYTES)
+    worker = ProjectLoadWorker(lane, Placement(scratch_root, scratch_root), limits)
     yield worker
     worker.close()
 

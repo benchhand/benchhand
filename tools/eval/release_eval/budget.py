@@ -4,9 +4,13 @@
 
 """The fuzz profiles and the budget counter (spec 017 FR-028, research R1, plan "The CI and nightly split").
 
-``ci`` runs 25 examples per generating cell, derandomized, in the merge queue and on a heavy-tier run (an ordinary PR
-replays the corpus only); ``nightly`` runs 200 with a random seed that its run records; ``round`` runs each target's budget from the spec's Fuzz budgets table, which the dry run freezes.
-``tests/fuzz/conftest.py`` registers the three and loads the one ``HYPOTHESIS_PROFILE`` names.
+``ci`` runs 25 examples per generating cell, derandomized, in the merge queue (an ordinary PR replays the corpus
+only); ``heavy`` is the heavy tier's job (the nightly, a ``ci:heavy`` pull request, the release-candidate gate): a
+fixed count per cell from ``HEAVY_BUDGETS``, sized to the job's measured cost, with the run's seed free and no
+wall-clock cap, so the work a run does never depends on how long it has taken (bead bhn-caxbf); ``nightly`` runs 200
+with a random seed that its run records; ``round`` runs each target's budget from the spec's Fuzz budgets table,
+which the dry run freezes. ``tests/fuzz/conftest.py`` registers the four and loads the one ``HYPOTHESIS_PROFILE``
+names.
 
 A target's budget counts only generated examples checked against every oracle that applies. An example with an
 applicable oracle left unobserved is ``incomplete`` and counts nothing. A corpus replay, a shrink step, a skipped
@@ -15,6 +19,9 @@ keeps its own count: a failing cell records the failure and goes on."""
 
 from __future__ import annotations
 
+import math
+import os
+import secrets
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
@@ -43,6 +50,8 @@ the dry run freezes (FR-028). F4 has none: each of its cells runs its own exampl
 MATRIX_BUDGET = 1
 """The examples of one matrix cell of F6 or F7: the full matrix runs once (Fuzz budgets)."""
 PROFILE_EXAMPLES = {"ci": 25, "nightly": 200}
+SEED_VARIABLE = "BENCHHAND_FUZZ_SEED"
+CAPPED_PROFILES = frozenset({"nightly", "round"})
 ROUND_BUDGETS: dict[tuple[str, str], int] = {
     ("F1", "valid"): 1000,
     ("F1", "invalid"): 1000,
@@ -66,6 +75,36 @@ matrix; F7 its matrix alone; F8 random interleavings per write tool, and two-ses
 child kills; F10 start-cancel races. The dry run freezes them before rc.10."""
 
 
+HEAVY_BUDGETS: dict[tuple[str, str], int] = {
+    ("F1", "valid"): 25,
+    ("F1", "invalid"): 25,
+    ("F2", "document"): 25,
+    ("F3", "document"): 25,
+    ("F4", "expression"): 25,
+    ("F4", "rule_list_or_bundle"): 25,
+    ("F5", "path"): 25,
+    ("F6", "random"): 25,
+    ("F7", "matrix"): MATRIX_BUDGET,
+    ("F8", "interleaving"): 25,
+    ("F8", "two_session"): 25,
+    ("F9", "service_kill"): 10,
+    ("F9", "child_kill"): 10,
+    ("F10", "race"): 25,
+}
+"""The generated examples per cell at the ``heavy`` profile, by target and cell kind: a fixed count, never a time
+(bead bhn-caxbf). Sized from two full runs of the target's tests, at 25 and at 50 to 100 examples a cell (on a
+local arm host, whose time up to the 95% mark matched the hosted nightly of 2026-12-31 within 5%): an F1 in-process
+example costs about 0.3 s, an F1 stdio example about 0.6 s, an F2 to F8 example 0.06 to 0.2 s, and an F10 race 2.4 s.
+The job's fixed cost, with no example at all, is about 26 minutes (the 126 F1 stdio cells' server starts, 8 to 10 s
+each, and the harness tests) and 25 examples a cell add about 6, so the job takes about 32 minutes. Fewer examples
+would take F1's generation below what ``ci`` runs, and the heavy tier is the only one that generates F1; more
+would cost F1 about 0.3 s an example a cell. The count never decides whether a cell reaches its budget: a draw that
+leaves an oracle unobserved does, and F2's did while its load worker's output bound (1 MiB) cut the reply of a huge
+list (``project_loads.LOAD_OUTPUT_BOUND_BYTES``). F9
+stays at 10, which its 5 service and 2 child kills, all it can draw, never reach. F1 splits its count 10% over
+stdio (``share_of``)."""
+
+
 def register_profiles(settings: Any) -> None:
     """Register ``ci``, ``nightly`` and ``round`` on hypothesis's ``settings``, each on hypothesis's own defaults
     whatever profile is loaded. The harness keeps no example database: a reproducer lives in its round's scratch
@@ -73,6 +112,7 @@ def register_profiles(settings: Any) -> None:
     base = {"parent": settings.get_profile("default"), "deadline": None, "database": None}
     settings.register_profile("ci", max_examples=PROFILE_EXAMPLES["ci"], derandomize=True, **base)
     settings.register_profile("nightly", max_examples=PROFILE_EXAMPLES["nightly"], derandomize=False, **base)
+    settings.register_profile("heavy", max_examples=max(HEAVY_BUDGETS.values()), derandomize=False, **base)
     settings.register_profile("round", max_examples=max(ROUND_BUDGETS.values()), derandomize=False, **base)
 
 
@@ -89,7 +129,30 @@ def target_budget(profile: str, target: str, kind: str) -> int:
         raise KeyError(f"{target} has no {kind} cells")
     if profile == "round":
         return ROUND_BUDGETS[target, kind]
+    if profile == "heavy":
+        return HEAVY_BUDGETS[target, kind]
     return PROFILE_EXAMPLES[profile]
+
+
+def active_profile(environ: Mapping[str, str] = os.environ) -> str:
+    """The profile ``HYPOTHESIS_PROFILE`` names, ``ci`` when unset."""
+    return environ.get(PROFILE_VARIABLE, DEFAULT_PROFILE)
+
+
+def cap_seconds(profile: str, target: str) -> float:
+    """The wall-clock cap of ``target`` at ``profile``: the spec's starting value at ``nightly`` and ``round``,
+    and none (infinite) in the CI tier, which runs a fixed count per cell and never stops on the clock. A call's
+    own limit still bounds a hung call; only the cell's time budget goes."""
+    return CAP_SECONDS[target] if profile in CAPPED_PROFILES else math.inf
+
+
+def run_seed(profile: str, environ: Mapping[str, str] = os.environ) -> int:
+    """The seed of a run: 0 under ``ci``, which is derandomized; ``BENCHHAND_FUZZ_SEED`` where it is set, so a
+    run can be repeated or varied on purpose; else random, which each reproducer records."""
+    if profile == "ci":
+        return 0
+    named = environ.get(SEED_VARIABLE)
+    return int(named) if named else secrets.randbits(32)
 
 
 class ExampleSource(StrEnum):
