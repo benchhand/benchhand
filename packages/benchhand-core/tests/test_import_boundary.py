@@ -205,6 +205,12 @@ def test_the_builtin_manifests_modules_are_in_the_forbidden_set() -> None:
         assert module in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
 
 
+def test_the_manifest_module_scan_reads_dash_m_and_the_imports_of_dash_c() -> None:
+    assert command_modules(["python", "-m", "pkg.sub"]) == {"pkg"}
+    assert command_modules(["freecadcmd", "-c", "import a.b; from c import d; from . import e"]) == {"a", "c"}
+    assert command_modules(["python", "provider.py"]) == set()
+
+
 def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environment_module() -> None:
     environ = dict(os.environ)
     loaded = import_core(environ)
@@ -489,6 +495,24 @@ def test_acceptance_no_provider_module_and_not_the_mount_imports_a_middleware_st
     found = scan_step_imports(sources)
     assert len(found) == len(sources)  # each file, a package's __init__.py among others, is kept on its own
     assert {name: imports for name, imports in found.items() if imports} == {}
+
+
+def test_acceptance_the_scan_keeps_a_step_import_in_a_package_initializer_another_initializer_shares_a_name_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys.modules[__name__], "SRC", tmp_path)
+    providers = tmp_path / "benchhand-core" / "src" / "benchhand_core" / "providers"
+    (providers / "environments").mkdir(parents=True)
+    (providers / "__init__.py").write_text("from ..middleware import chain\n")
+    (providers / "environments" / "__init__.py").write_text("")
+    sources = [providers / "__init__.py", providers / "environments" / "__init__.py"]
+
+    found = scan_step_imports(sources)
+
+    assert found == {
+        "benchhand-core/src/benchhand_core/providers/__init__.py": ["benchhand_core.middleware.chain"],
+        "benchhand-core/src/benchhand_core/providers/environments/__init__.py": [],
+    }
 
 
 def test_acceptance_the_step_scan_finds_each_way_to_import_a_middleware_step_and_no_shape() -> None:

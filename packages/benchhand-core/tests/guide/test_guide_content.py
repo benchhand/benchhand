@@ -898,6 +898,28 @@ def test_the_rule_list_selects_checks_by_their_catalogue_names(catalogue_tools: 
     assert "cad-analyst" not in selectable_checks()
 
 
+def test_a_guide_that_lists_the_validate_check_under_its_catalogue_name_fails(
+    catalogue_tools: set[str],
+) -> None:
+    guide = "# Probe\n\n## Tools\n\n- `record.validate`\n"
+    notes = {"record.validate": "Use it after you change the record."}
+    assert tool_problems(guide, "probe", notes, selectable_checks(), catalogue_tools) == [
+        "probe: record.validate is a check the rule list selects, so the guide does not list it"
+    ]
+
+
+def test_the_tool_checks_can_fail() -> None:
+    notes = {"record.read": "Use it to read the record."}
+    guide = "# Probe\n\n## Tools\n\n- `record.read`\n- `record.add_part`\n- `fits.stackup`\n"
+    problems = tool_problems(guide, "probe", notes, {"fits.stackup"}, {"record.read", "fits.stackup"})
+    assert problems == [
+        "probe: record.add_part has no note in tools.md",
+        "probe: record.add_part is no tool of the catalogue",
+        "probe: fits.stackup has no note in tools.md",
+        "probe: fits.stackup is a check the rule list selects, so the guide does not list it",
+    ]
+
+
 def test_the_no_project_guide_opens_with_the_project_open_call() -> None:
     text = OPEN_PROJECT.read_text(encoding="utf-8")
     assert first_paragraph(text).startswith("Goal: ")
@@ -1184,6 +1206,23 @@ def test_examples_use_lamp_arm_part_numbers_only(
 ) -> None:
     """The examples name parts of the lamp-arm example product, whose part numbers start with LMP."""
     assert foreign_part_numbers(guide_text(shipped_guides, stage)) == []
+
+
+def test_the_part_number_check_sees_every_valid_prefix_length() -> None:
+    """The pn scalar allows two to five capital letters, so `AB-0001` and `WIDGT-0001` are part numbers too."""
+    for pn in ("AB-0001", "WIDGT-0001", "ABC-0001"):
+        assert foreign_part_numbers(
+            f"```yaml https://x.test/y.json\nPN: {pn}\nparts: [LMP-0001, {pn}]\n```\n"
+        ) == [pn]
+    assert foreign_part_numbers("```yaml https://x.test/y.json\nPN: LMP-0001\n```\n") == []
+
+
+def test_the_order_check_can_fail() -> None:
+    assert_in_order("one two three", ("one", "two", "three"))
+    with pytest.raises(AssertionError):
+        assert_in_order("one two three", ("one", "three", "two"))
+    with pytest.raises(AssertionError):
+        assert_in_order("one two", ("one", "four"))
 
 
 def test_the_layout_guide_records_saves_and_builds_the_layout_and_asks_before_it_moves_on(

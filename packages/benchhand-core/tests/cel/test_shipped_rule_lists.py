@@ -243,3 +243,9 @@ def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
     others = [other for other in STEMS.values() if other != stem]
     assert not any(f"fresh compile: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
     assert (copied / f"{stem}.cel.toml").read_bytes() == (DATA / f"{stem}.cel.toml").read_bytes()
+
+
+def test_ci_runs_the_recompile_check() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "run: task cel-bundles-recompile" in workflow
+    assert "run: task cel-bundles-check" in workflow

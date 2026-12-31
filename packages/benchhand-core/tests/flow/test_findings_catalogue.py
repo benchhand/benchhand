@@ -866,7 +866,7 @@ def test_the_code_strings_are_distinct_and_the_summaries_cover_them() -> None:
     assert findings.summary(findings.CONTRACT) == findings.SUMMARIES[findings.CONTRACT]
 
 
-# --- planted faults: one for each part of the static check, run through it -------------------------------------
+# --- planted faults: each form the static check refuses, run through it ----------------------------------------
 
 _CATALOGUE = 'NOT_BOOLEAN = "flow.load.not_boolean"\nNOT_YAML = "flow.load.not_yaml"\n'
 # A clean emitter: it imports and uses each catalogue constant, so a fixture's one fault is the only one.
@@ -916,47 +916,143 @@ _HELPER = "def h(message):\n    return Finding(code=NOT_YAML, message=message)\n
 _WRITE = "\ndef g(text, other):\n    "
 
 PLANTED: dict[str, Planted] = {
+    # the catalogue
     "a code literal outside the catalogue": Planted(
         emitter='x = "flow.load.c"', faults=("m.py: flow.load.c",)
     ),
     "a code assembled by an f-string": Planted(
         emitter='x = f"flow.{area}.x"', faults=("m.py: f'flow.{area}.x'",)
     ),
+    "a code assembled by +": Planted(
+        emitter='x = "flow.load." + area', faults=("m.py: 'flow.load.' + area",)
+    ),
+    "a code assembled by %": Planted(emitter='x = "flow.%s.x" % area', faults=("m.py: 'flow.%s.x' % area",)),
+    "a code assembled by .format": Planted(
+        emitter='x = "flow.{}.x".format(area)', faults=("m.py: 'flow.{}.x'.format(area)",)
+    ),
     "a catalogue entry no module uses": Planted(
         catalogue=_CATALOGUE + 'UNUSED = "flow.load.unused"\n',
         faults=("catalogue: UNUSED is imported and used by no module",),
     ),
+    # a message that isn't fixed text
+    "a message built by .format": Planted(
+        emitter=_msg('"at {}".format(text)'),
+        faults=("m.py:f: `'at {}'.format(text)` is a Call, not a permitted message form",),
+    ),
+    "a message built by +": Planted(
+        emitter=_msg('"at " + text'),
+        faults=("m.py:f: `'at ' + text` is a BinOp, not a permitted message form",),
+    ),
     "a message that is an f-string with an unlisted interpolation": Planted(
         emitter=_msg('f"at {text}"'), faults=("m.py:f: interpolates {text}",)
+    ),
+    "a message that is a conditional with an unlisted interpolation": Planted(
+        emitter=_msg('f"at {text}" if text else "x"'), faults=("m.py:f: interpolates {text}",)
+    ),
+    "a message that is a name bound elsewhere": Planted(
+        emitter=_msg("OTHER_NAME"), faults=("m.py:f: `OTHER_NAME` is bound elsewhere",)
+    ),
+    "a message looked up in a table of unfixed values": Planted(
+        emitter=_msg("OPEN[text]", "OPEN = {1: other}\n"),
+        faults=("m.py:f: in m.py:<module>: `other` is bound elsewhere",),
+    ),
+    "a message looked up with an unfixed default": Planted(
+        emitter=_msg("TABLE.get(text, text)", _TABLE),
+        faults=("m.py:f: a binding that isn't a plain assignment",),
+    ),
+    # a name that isn't bound to fixed text
+    "a message name extended by +=": Planted(
+        emitter='def f(text):\n    message = "x"\n    message += text\n    return Finding(code=NOT_YAML, message=message)',
+        faults=("m.py:f: a binding that isn't a plain assignment",),
+    ),
+    "a message name bound twice at module level": Planted(
+        emitter='FIXED = "a"\nFIXED = "b"\n' + _msg("FIXED"), faults=("m.py:f: `FIXED` is bound elsewhere",)
+    ),
+    # across calls
+    "a parameter passed on, checked at its call site": Planted(
+        emitter=_HELPER + "def f():\n    return h(missing)", faults=("m.py:f: `missing` is bound elsewhere",)
     ),
     "a parameter passed on that no call site checks": Planted(
         emitter=_HELPER.rstrip("\n"),
         faults=("m.py:h: passes a parameter on to a finding, and no call site is checked",),
+    ),
+    "a message through a helper of a helper": Planted(
+        emitter=_HELPER + 'def g(text):\n    return h(text)\ndef f():\n    return g(f"at {nope}")',
+        faults=("m.py:f: interpolates {nope}",),
     ),
     "an interpolation at a site that doesn't list it": Planted(
         emitter='def f(line):\n    return Finding(code=NOT_YAML, message=f"at {line}")\n' + _COPY,
         allowed={"m.py:f": {"line": "a line number"}},
         faults=("m.py:g: interpolates {text}",),
     ),
+    # a code that isn't a catalogue constant
+    "a code that is a string literal": Planted(
+        emitter=_CODE.format('"decision.x"'),
+        faults=("m.py:f: code is `'decision.x'`, no catalogue constant",),
+    ),
     "a listed code expression at a site that doesn't list it": Planted(
         emitter=_CODE.format("text.code") + "\n" + _CODE.format("text.code").replace("def f", "def g"),
         codes={"m.py:f": {"text.code": "a record-layer code"}},
         faults=("m.py:g: code is `text.code`, no catalogue constant",),
     ),
+    "a helper's code literal at its call site": Planted(
+        emitter='def h(code, message):\n    return Finding(code=code, message=message)\ndef f():\n    return h("decision.x", "fixed")',
+        faults=("m.py:f: code is `'decision.x'`, no catalogue constant",),
+    ),
+    "a code argument the scan can't see": Planted(
+        emitter='def f(candidate):\n    return Finding(**{"code": candidate}, message="fixed")\ndef g(args):\n    return Finding(*args, message="fixed")',
+        faults=(
+            "m.py:f: code is `**{'code': candidate}`, no catalogue constant",
+            "m.py:g: code is `*args`, no catalogue constant",
+        ),
+    ),
+    # another package
+    "a flow code literal in another package": Planted(
+        other='def f():\n    return Finding(code="flow.load.not_yaml", message="x")',
+        faults=(
+            "other.py: flow.load.not_yaml",
+            "other.py:f: code is `'flow.load.not_yaml'`, no catalogue constant",
+        ),
+    ),
     "a code that is a call in another package": Planted(
         other='def f(a):\n    return Finding(code=pick(a), message="x")',
         faults=("other.py:f: code is `pick(a)`, no catalogue constant",),
+    ),
+    "a code argument in a ** mapping in another package": Planted(
+        other='def f(a):\n    return Finding(**a, message="x")',
+        faults=("other.py:f: code is `**a`, no catalogue constant",),
+    ),
+    "an unlisted message of a catalogue code in another package": Planted(
+        other='def f(text):\n    return Finding(code=NOT_YAML, message=f"at {text}")',
+        faults=("other.py:f: interpolates {text}",),
+    ),
+    # a table that is written to
+    "a table with a subscript store": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + 'TABLE["k"] = text',
+        faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE['k']",),
+    ),
+    "a table with a del": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + "del TABLE[1]",
+        faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE[1]",),
+    ),
+    "a table with an augmented assignment": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + "TABLE |= other",
+        faults=("m.py:f: `TABLE` is no module-level table of messages",),
     ),
     "a table with a mutator call": Planted(
         emitter=_TABLE + _LOOKUP + _WRITE + "TABLE.update(other)",
         faults=("m.py:f: `TABLE` is written to, so it isn't fixed text: TABLE.update(other)",),
     ),
+    "a table that is bound again": Planted(
+        emitter=_TABLE + _LOOKUP + _WRITE + 'TABLE = {1: "x"}',
+        faults=("m.py:f: `TABLE` is no module-level table of messages",),
+    ),
 }
 
 
-@pytest.mark.parametrize("case", PLANTED.values(), ids=list(PLANTED))
-def test_the_static_check_refuses_a_planted_fault(case: Planted) -> None:
-    assert _planted_faults(case) == list(case.faults)
+def test_the_static_check_refuses_each_planted_fault() -> None:
+    found = {label: _planted_faults(case) for label, case in PLANTED.items()}
+    assert found == {label: list(case.faults) for label, case in PLANTED.items()}
 
 
 @pytest.mark.parametrize("missing", ["emitter", "other source", "catalogue code"])

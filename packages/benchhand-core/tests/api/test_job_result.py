@@ -203,6 +203,7 @@ def test_a_kept_result_whose_bytes_changed_is_served_as_it_now_reads(
     kept(project, job_id).write_bytes(edited)
     assert delivered(job_result(service, job_id)) == edited
     assert rows(project)[job_id]["resultSha256"] == digest
+    assert finding_table()["jobs.result_changed"] == "none"  # superseded, as this read shows
 
 
 # -- the chain's finaliser ------------------------------------------------------------------------------------------

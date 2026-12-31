@@ -42,13 +42,19 @@ def package_codes(package_emissions: list[codes.Emission]) -> frozenset[str]:
 
 
 def test_every_registered_code_is_a_finding_code_of_the_contract() -> None:
-    refused = []
+    refused, changed = [], {}
     for code in sorted(codes.CODES):
         try:
-            Finding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})
+            finding = Finding.model_validate(
+                {"code": code, "severity": "info", "message": "m", "subject": "s"}
+            )
         except ValidationError:
             refused.append(code)
+            continue
+        if finding.code != code:
+            changed[code] = finding.code
     assert refused == []
+    assert changed == {}
     assert [code for code, summary in codes.CODES.items() if summary.strip() != summary or not summary] == []
 
 
