@@ -31,10 +31,11 @@
       ],
       "matchStrings": [
         "# ci-workflows (?<currentValue>v\\d+\\.\\d+\\.\\d+)\\n[^\\n]*\\n\\s+--from \"git\\+https://github\\.com/sjors-agentic/ci-workflows@(?<currentDigest>[0-9a-f]{40})\"",
-        "SCANNER_REF = \"(?<currentDigest>[0-9a-f]{40})\"  # (?<currentValue>v\\d+\\.\\d+\\.\\d+)"
+        "(?:^|\\n)SCANNER_REF = \"(?<currentDigest>[0-9a-f]{40})\"  # (?<currentValue>v\\d+\\.\\d+\\.\\d+)(?:\\n|$)"
       ],
       "depNameTemplate": "sjors-agentic/ci-workflows",
-      "datasourceTemplate": "github-tags"
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^(?<version>v\\d+\\.\\d+\\.\\d+)$"
     },
     {
       "customType": "regex",

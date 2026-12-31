@@ -169,6 +169,28 @@ def test_a_regex_manager_reads_each_pinned_download_url_in_a_manifest_and_in_the
     assert not any("ccx_2.21" in str(match) for match in in_manifest)
 
 
+def test_a_regex_manager_reads_each_ci_workflows_scanner_pin_and_only_release_tags() -> None:
+    release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    smoke = (ROOT / "tools" / "celcheck" / "wheel_smoke.py").read_text(encoding="utf-8")
+
+    in_release = regex_managers_matching(release, ".github/workflows/release.yml")
+    in_smoke = regex_managers_matching(smoke, "tools/celcheck/wheel_smoke.py")
+
+    assert len(in_release) == 1
+    assert in_smoke == in_release
+    other = f'OLD_SCANNER_REF = "{in_smoke[0]["currentDigest"]}"  # {in_smoke[0]["currentValue"]}\n'
+    assert regex_managers_matching(other, "tools/celcheck/wheel_smoke.py") == []
+    # ci-workflows also publishes moving tags such as `v3`, which neither matcher could read back.
+    [manager] = [
+        manager
+        for manager in renovate()["customManagers"]
+        if manager.get("depNameTemplate") == "sjors-agentic/ci-workflows"
+    ]
+    extract = manager["extractVersionTemplate"].replace("(?<", "(?P<")
+    assert re.search(extract, "v3.11.0")
+    assert not re.search(extract, "v3")
+
+
 def test_dependabot_version_updates_are_not_configured() -> None:
     assert not (ROOT / ".github" / "dependabot.yml").exists()
     assert not (ROOT / ".github" / "dependabot.yaml").exists()
