@@ -306,9 +306,15 @@ class Annotations:
     """The frames of each profile tolerance, one on each surface it controls (ruling D6), which ``compose`` adds
     (``profile``). The contract's annotation model lists each among its frames."""
     cited: tuple[ToleranceFrame, ...] = ()
-    """The sheet's frames, on the annotations only the section views hold, which have none of their own
-    (``section_layout``): a refusal to place a datum there names the frames that refer to it. Not part of the
-    contract's annotation model."""
+    """The sheet's frames and its profile frames (``every_frame``), on the annotations only the section views hold,
+    which have none of their own (``section_layout``): a refusal to place a datum there names the frames that refer
+    to it. Not part of the contract's annotation model."""
+
+    @property
+    def every_frame(self) -> tuple[ToleranceFrame, ...]:
+        """The sheet's frames and each profile frame (``profiles``): a refusal of a datum names each frame that
+        refers to it, a profile's too."""
+        return (*self.frames, *(p.frame for p in self.profiles))
 
     def contract(self) -> dict:
         """The annotation model as ``drawing/annotations`` ``DrawingAnnotations``."""
@@ -334,7 +340,7 @@ class Annotations:
                     "zone": f.zone,
                     "datums": list(f.datums),
                 }
-                for f in (*self.frames, *(p.frame for p in self.profiles))
+                for f in self.every_frame
             ],
             "datums": [{"label": d.label, "feature": d.feature} for d in self.datums],
             "notes": list(self.notes),

@@ -198,7 +198,7 @@ def _unstood_findings(annotations: Annotations, datum: Datum, why: str = "") -> 
     """The datum refused as one with no diameter, and each frame that refers to it (``undrawn_datum_frames``)."""
     return [
         Finding(UNSUPPORTED, _unstood(datum, why)),
-        *undrawn_datum_frames({datum.label}, annotations.frames),
+        *undrawn_datum_frames({datum.label}, annotations.every_frame),
     ]
 
 
@@ -280,7 +280,7 @@ def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum
         datums=datums,
         flags=(),
         profiles=(),
-        cited=ordinary.frames,
+        cited=ordinary.every_frame,
     )
 
 
