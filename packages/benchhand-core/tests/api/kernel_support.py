@@ -295,6 +295,16 @@ class FakeKernel:
         return {"parts": rows}, ()
 
     def _step_query(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        kind = request["select"]["kind"]
+        if kind == "face_list":
+            face = {
+                "face": 0,
+                "type": "plane",
+                "witness": {"point_mm": [0.0, 7.5, 10.0], "normal": [0.0, 0.0, 1.0]},
+            }
+            return {"total_faces": 18, "first": request["select"].get("first", 0), "face_list": [face]}, ()
+        if kind == "features":
+            return {"toml": '[features.top]\nkind = "plane_face"\n'}, ()
         return {"faces": 18}, ()
 
     def _export(self, out_dir: Path, request: dict[str, Any]) -> KernelReply:

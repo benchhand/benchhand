@@ -1,0 +1,314 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``step_query`` lists a STEP file's faces and writes the part.toml ``[features]`` table for the faces its caller
+chose (bead bhn-dyj9j; protocol 2.33.0; design note bhn-7m48k section 1). Driven over the protocol against the real
+provider and the real kernel, on a tube this suite writes with the provider's own writer;
+`task kernel-test -- cadquery|build123d` runs it. The lead's regression: a face cited from the listing, in a table the
+kernel wrote or in one a caller wrote from a listed witness, passes a build's validation of the part's STEP."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_kernel import adapters, step
+from provider_driver import Result, provider
+
+SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
+if SUITE not in adapters.KERNELS:
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
+
+PN = "IMP-0003"
+TUBE_FACES = 4
+
+
+def _tube(chamfer: bool = False) -> Any:
+    """A tube about z from z 0 to 10: its bore of radius 5 and its outside of radius 10, and with ``chamfer`` a cone
+    that widens the bore from radius 5 to radius 6 over its top millimetre."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut  # noqa: PLC0415 - the kernel's OCCT, imported in its suite
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder  # noqa: PLC0415
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt  # noqa: PLC0415
+
+    def axis(z: float) -> Any:
+        return gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1))
+
+    tube = BRepAlgoAPI_Cut(
+        BRepPrimAPI_MakeCylinder(axis(0.0), 10.0, 10.0).Shape(),
+        BRepPrimAPI_MakeCylinder(axis(-1.0), 5.0, 12.0).Shape(),
+    ).Shape()
+    if not chamfer:
+        return tube
+    return BRepAlgoAPI_Cut(tube, BRepPrimAPI_MakeCone(axis(9.0), 5.0, 6.0, 1.0).Shape()).Shape()
+
+
+class Study:
+    """A tube written as a STEP file below a project, which a test queries and builds."""
+
+    def __init__(self, base: Path, shape: Any) -> None:
+        self.base = base
+        self.project, self.scratch = base / "project", base / "tmp"
+        for folder in (self.project / "parts" / PN, self.scratch):
+            folder.mkdir(parents=True)
+        self.path = self.project / "parts" / PN / "part.step"
+        step.write_step(shape, "Vendor tube", self.path)
+        self.sha = hashlib.sha256(self.path.read_bytes()).hexdigest()
+        self.runs = 0
+        self._rows: list[dict[str, Any]] | None = None
+
+    def query(self, select: dict[str, Any]) -> Result:
+        self.runs += 1
+        request = {
+            "operation": "step_query",
+            "step": {"path": str(self.path), "sha256": self.sha},
+            "select": select,
+        }
+        with provider(self.project, self.scratch) as host:
+            return host.inspect(self.project / f"out-{self.runs}", request)
+
+    def values(self, select: dict[str, Any]) -> dict[str, Any]:
+        output = self.query(select).result["output"]
+        assert output["operation"] == "step_query", output
+        assert "invalid" not in output, output
+        return output["values"]
+
+    def refused(self, select: dict[str, Any]) -> dict[str, str]:
+        result = self.query(select)
+        output = result.result["output"]
+        assert set(output) == {"operation", "kernel", "invalid"}, "one finding, no value"
+        assert result.result["coverage"]["status"] == "fail"
+        return output["invalid"]
+
+    def rows(self) -> list[dict[str, Any]]:
+        """Every listed face, asked once: the file doesn't change."""
+        if self._rows is None:
+            found: list[dict[str, Any]] = self.values({"kind": "face_list"})["face_list"]
+            self._rows = found
+        return self._rows
+
+    def face(self, kind: str, radius: float | None = None, normal_z: float | None = None) -> int:
+        """The index of the one listed face of type ``kind``, with ``radius`` and a witness normal of ``normal_z``
+        along z where given."""
+        found = [
+            row["face"]
+            for row in self.rows()
+            if row["type"] == kind
+            and (radius is None or row["radius_mm"] == pytest.approx(radius))
+            and (normal_z is None or row["witness"]["normal"][2] == pytest.approx(normal_z))
+        ]
+        assert len(found) == 1, (kind, radius, normal_z, found)
+        return found[0]
+
+    def build(self, table: dict[str, Any]) -> dict[str, Any]:
+        """The part built from this STEP file with ``table`` as its ``[features]`` table, as the build validates it."""
+        out = self.base / "out"
+        folder = out / "parts" / PN
+        folder.mkdir(parents=True, exist_ok=True)
+        request = {
+            "pn": PN,
+            "model": str(self.path),
+            "modelFormat": "step",
+            "kernel": SUITE,
+            "outputs": {
+                "step": str(folder / "part.step"),
+                "glb": str(folder / "part.glb"),
+                "record": str(folder / "build.json"),
+                "features": str(folder / "features.json"),
+            },
+            "expectedSolids": 1,
+            "sources": {"root": str(self.project), "files": {f"parts/{PN}/part.step": self.sha}},
+            "recordFeatures": table,
+        }
+        with provider(self.project, self.scratch) as host:
+            ((row,),) = (host.build(out, [request], 1).parts,)
+        return row
+
+
+@pytest.fixture
+def tube(tmp_path: Path) -> Study:
+    return Study(tmp_path, _tube())
+
+
+def _written(tube: Study, features: dict[str, Any]) -> dict[str, Any]:
+    """The ``[features]`` table the kernel writes for ``features``, parsed as a part.toml parses it."""
+    values = tube.values({"kind": "features", "features": features})
+    assert set(values) == {"toml"}
+    return tomllib.loads(values["toml"])["features"]
+
+
+def test_the_listing_gives_each_face_its_type_axis_radius_witness_and_outward_normal(tube: Study) -> None:
+    values = tube.values({"kind": "face_list"})
+    assert (values["total_faces"], values["first"]) == (TUBE_FACES, 0)
+    by_face = {row["face"]: row for row in values["face_list"]}
+    assert sorted(by_face) == [0, 1, 2, 3]
+    assert sorted((row["type"], row.get("radius_mm")) for row in by_face.values()) == [
+        ("cylinder", pytest.approx(5.0)),
+        ("cylinder", pytest.approx(10.0)),
+        ("plane", None),
+        ("plane", None),
+    ]
+    for row in by_face.values():
+        point, normal = row["witness"]["point_mm"], row["witness"]["normal"]
+        assert math.hypot(*normal) == pytest.approx(1.0, abs=1e-12)
+        if row["type"] == "plane":
+            assert ("axis" not in row) and ("radius_mm" not in row)
+            assert (round(point[2], 9), round(normal[2], 9)) in {(10.0, 1.0), (0.0, -1.0)}
+            continue
+        assert abs(row["axis"]["direction"][2]) == pytest.approx(1.0)
+        assert row["axis"]["point_mm"][:2] == pytest.approx([0.0, 0.0], abs=1e-9)
+        assert math.hypot(point[0], point[1]) == pytest.approx(row["radius_mm"], abs=1e-9)
+        outward = (normal[0] * point[0] + normal[1] * point[1]) / row["radius_mm"]
+        assert round(outward, 9) == (1.0 if round(row["radius_mm"], 9) == 10.0 else -1.0)
+
+
+def test_the_listing_is_read_in_pages_with_the_files_face_count(tube: Study) -> None:
+    whole = tube.rows()
+    page = tube.values({"kind": "face_list", "first": 1, "limit": 2})
+    assert (page["total_faces"], page["first"]) == (TUBE_FACES, 1)
+    assert page["face_list"] == whole[1:3]
+    past = tube.values({"kind": "face_list", "first": 4, "limit": 10})
+    assert (past["total_faces"], past["face_list"]) == (TUBE_FACES, [])
+
+
+def test_a_listed_witness_cited_in_a_table_validates_in_the_build(tube: Study) -> None:
+    """The lead's regression: the witness of a listed face, cited by hand in a table, is accepted by the build."""
+    bore = next(row for row in tube.rows() if row["type"] == "cylinder" and round(row["radius_mm"], 9) == 5.0)
+    table = {
+        "bore": {
+            "kind": "bore",
+            "patches": [
+                {
+                    "support_type": bore["type"],
+                    "point_mm": bore["witness"]["point_mm"],
+                    "normal": bore["witness"]["normal"],
+                }
+            ],
+        }
+    }
+    assert tube.build(table)["status"] == "pass"
+
+
+def test_the_table_the_kernel_writes_for_chosen_faces_validates_in_the_build(tube: Study) -> None:
+    bore, outside, top = (
+        tube.face("cylinder", 5.0),
+        tube.face("cylinder", 10.0),
+        tube.face("plane", normal_z=1.0),
+    )
+    table = _written(
+        tube,
+        {
+            "bore": {"kind": "bore", "faces": [bore]},
+            "outer_diameter": {"kind": "shaft", "faces": [outside, top]},
+            "top_face": {"kind": "plane_face", "faces": [top]},
+        },
+    )
+    assert list(table) == ["bore", "outer_diameter", "top_face"]
+    assert [(name, feature["kind"], len(feature["patches"])) for name, feature in table.items()] == [
+        ("bore", "bore", 1),
+        ("outer_diameter", "shaft", 2),
+        ("top_face", "plane_face", 1),
+    ]
+    assert [patch["support_type"] for patch in table["outer_diameter"]["patches"]] == ["cylinder", "plane"]
+    assert all("region" not in patch for feature in table.values() for patch in feature["patches"])
+    assert tube.build(table)["status"] == "pass"
+
+
+def test_the_witness_a_table_cites_is_the_one_the_listing_gives(tube: Study) -> None:
+    top = next(row for row in tube.rows() if row["type"] == "plane" and row["witness"]["normal"][2] > 0)
+    table = _written(tube, {"top_face": {"kind": "plane_face", "faces": [top["face"]]}})
+    assert table["top_face"]["patches"] == [
+        {"support_type": "plane", "point_mm": top["witness"]["point_mm"], "normal": top["witness"]["normal"]}
+    ]
+
+
+def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(tmp_path: Path) -> None:
+    chamfered = Study(tmp_path, _tube(chamfer=True))
+    bore, cone = chamfered.face("cylinder", 5.0), chamfered.face("cone")
+    table = _written(chamfered, {"bore": {"kind": "bore", "faces": [bore, cone], "lead_in": [cone]}})
+    assert [(patch["support_type"], patch.get("region")) for patch in table["bore"]["patches"]] == [
+        ("cylinder", None),
+        ("cone", "lead_in"),
+    ]
+    assert chamfered.build(table)["status"] == "pass"
+
+
+def test_the_listing_gives_a_cone_its_axis_and_a_radius(tmp_path: Path) -> None:
+    chamfered = Study(tmp_path, _tube(chamfer=True))
+    (cone,) = [row for row in chamfered.rows() if row["type"] == "cone"]
+    assert abs(cone["axis"]["direction"][2]) == pytest.approx(1.0)
+    assert cone["radius_mm"] > 0.0
+    assert 9.0 <= cone["witness"]["point_mm"][2] <= 10.0
+
+
+def _touching_boxes() -> Any:
+    """Two 10 mm cubes, one on the other, as one compound that fuses nothing: the top face of the lower and the bottom
+    face of the upper are one square, each of whose points lies on two faces."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    whole, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(whole)
+    for z in (0.0, 10.0):
+        builder.Add(whole, BRepPrimAPI_MakeBox(gp_Pnt(0, 0, z), 10.0, 10.0, 10.0).Shape())
+    return whole
+
+
+def test_a_face_with_no_point_on_it_alone_has_no_witness_and_is_refused_when_chosen(tmp_path: Path) -> None:
+    stacked = Study(tmp_path, _touching_boxes())
+    rows = stacked.rows()
+    bare = [row["face"] for row in rows if "witness" not in row]
+    assert len(rows) == 12
+    assert len(bare) == 2, rows
+    assert all(row["type"] == "plane" for row in rows)
+    finding = stacked.refused(
+        {"kind": "features", "features": {"seam": {"kind": "plane_face", "faces": bare[:1]}}}
+    )
+    assert finding["code"] == "kernel.query_invalid"
+    assert (
+        finding["message"] == f"seam: face {bare[0]} has no point that lies on it alone, so it can't be cited"
+    )
+    held = next(row["face"] for row in rows if "witness" in row)
+    assert (
+        _written(stacked, {"side": {"kind": "plane_face", "faces": [held]}})["side"]["kind"] == "plane_face"
+    )
+
+
+REFUSED = [
+    (
+        "a kind the face doesn't hold",
+        lambda t: {"bore": {"kind": "bore", "faces": [t.face("cylinder", 10.0)]}},
+        "it isn't a bore",
+    ),
+    (
+        "a face the file lacks",
+        lambda t: {"top": {"kind": "plane_face", "faces": [99]}},
+        "the STEP file has no face 99, it has 4",
+    ),
+    (
+        "a lead_in of a kind with none",
+        lambda t: {"top": {"kind": "plane_face", "faces": [0], "lead_in": [0]}},
+        "a plane_face has no lead_in faces, only a bore has",
+    ),
+    (
+        "a lead_in of a face it doesn't carry",
+        lambda t: {"bore": {"kind": "bore", "faces": [0], "lead_in": [1]}},
+        "lead_in names face 1, which isn't one of its faces",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "features", "message"), REFUSED)
+def test_a_table_the_build_would_refuse_is_refused_with_its_reason(
+    tube: Study, name: str, features: Any, message: str
+) -> None:
+    finding = tube.refused({"kind": "features", "features": features(tube)})
+    assert finding["code"] == "kernel.query_invalid", name
+    assert message in finding["message"]

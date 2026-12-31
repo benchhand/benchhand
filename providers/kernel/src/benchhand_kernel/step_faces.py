@@ -1,0 +1,217 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The authoring aid of a part.toml ``[features]`` table for a part imported as STEP (bead bhn-dyj9j; design note
+bhn-7m48k section 1). Nobody types a witness to 1e-6 mm, so ``step_query`` lists a STEP's faces and writes the table
+for the faces its caller chose, on the shape ``step_query`` reads the file as.
+
+- **Listing.** :func:`listing` gives each face of a page: its B-rep index, which is the index ``measure.faces_of`` and
+  ``features.located`` count, its surface type (``record_features.support_type``), its axis and radius where it has
+  them, and a witness: a point the kernel found on this face and on no other within ``features.WITNESS_TOLERANCE_MM``,
+  with the face's outward normal there from ``measure.normal_at``, the function that validates a witness's normal. A
+  face with no such point has no witness and can't be cited in a table, and the row says so by omitting it.
+- **Table.** :func:`table` takes the witness of each chosen face, builds the table as ``features.from_record`` reads
+  one, and holds it to what a build holds it to, ``features.located`` and ``record_features.check``. A table that
+  fails either raises :class:`StepFacesError` with the build's own message: the kernel writes no table the build
+  would refuse. It then renders the table as TOML text, which holds only enumerated names and floats.
+
+The functions answer for the shape they are given and say nothing of the part's own STEP: a part builds from the file
+its record names, and its table is checked again at the build."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from benchhand_contracts.models.store.features_schema import RecordFeatures
+from pydantic import ValidationError
+
+from benchhand_kernel import features, measure, record_features
+
+DEFAULT_PAGE = 100
+"""The faces of a page when the request names no ``limit``."""
+LEAD_IN = "lead_in"
+"""The region of a bore's entry cones."""
+_ROUNDS = 3
+"""The most samples of a face tried as its witness: the middle one, then the first and the last."""
+
+Vector = tuple[float, float, float]
+
+
+class StepFacesError(Exception):
+    """A query the shape can't answer: a face it doesn't have, one with no witness, or a table a build would refuse."""
+
+
+_ANALYTIC = {"cylinder": "Cylinder", "cone": "Cone", "sphere": "Sphere", "torus": "Torus"}
+"""The ``BRepAdaptor_Surface`` accessor of each surface type that has a radius."""
+_RADIUS = {"cylinder": "Radius", "cone": "RefRadius", "sphere": "Radius", "torus": "MajorRadius"}
+"""The accessor of that surface's radius: a cone's is the one where its axis point lies on it."""
+
+
+def _xyz(point: Any) -> list[float]:
+    return [point.X(), point.Y(), point.Z()]
+
+
+def _shape_facts(face: Any, surface_type: str) -> dict[str, Any]:
+    """``face``'s axis, for a cylinder, a cone or a torus, and its radius, for those and a sphere, in the shape's
+    coordinates. A radius of 0, as a cone's at its apex, is left out."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+
+    accessor = _ANALYTIC.get(surface_type)
+    if accessor is None:
+        return {}
+    analytic = getattr(BRepAdaptor_Surface(face, True), accessor)()
+    facts: dict[str, Any] = {}
+    if surface_type != "sphere":
+        axis = analytic.Axis()
+        facts["axis"] = {"point_mm": _xyz(axis.Location()), "direction": _xyz(axis.Direction())}
+    if (radius := float(getattr(analytic, _RADIUS[surface_type])())) > 0.0:
+        facts["radius_mm"] = radius
+    return facts
+
+
+def _candidates(face: Any) -> list[tuple[Vector, Vector]]:
+    """The points of ``face`` to try as its witness, in order: the middle sample of ``measure.face_samples``, then the
+    first and the last."""
+    samples = measure.face_samples(face)
+    order = dict.fromkeys([len(samples) // 2, 0, len(samples) - 1])
+    return [samples[each] for each in order if 0 <= each < len(samples)][:_ROUNDS]
+
+
+def _outward(face: Any, point: Vector) -> Vector | None:
+    """The unit outward normal ``features.located`` finds at ``point``, or None where the surface has none."""
+    found = measure.normal_at(face, point, features.WITNESS_TOLERANCE_MM)
+    return None if found is None or not all(math.isfinite(each) for each in found) else found
+
+
+def witnesses(shape: Any, indexes: Sequence[int]) -> dict[int, tuple[Vector, Vector]]:
+    """The witness of each face of ``indexes``, those that have one: a point that lies on that face alone within
+    ``features.WITNESS_TOLERANCE_MM``, with the face's outward normal there. One face index must name a face of
+    ``shape``. Each round measures one candidate of every face still without a witness, in one pass over the shape's
+    faces."""
+    faces = measure.faces_of(shape)
+    pending = {index: _candidates(faces[index]) for index in indexes}
+    found: dict[int, tuple[Vector, Vector]] = {}
+    for round_ in range(_ROUNDS):
+        trying = [
+            (index, each[round_])
+            for index, each in pending.items()
+            if index not in found and round_ < len(each)
+        ]
+        if not trying:
+            break
+        on = measure.faces_at(shape, [point for _, (point, _normal) in trying], features.WITNESS_TOLERANCE_MM)
+        for (index, (point, _normal)), held in zip(trying, on, strict=True):
+            outward = _outward(faces[index], point) if held == [index] else None
+            if outward is not None:
+                found[index] = (point, outward)
+    return found
+
+
+def listing(shape: Any, first: int, limit: int) -> dict[str, Any]:
+    """The ``face_list`` values: the file's face count, ``first`` and the rows of the faces from ``first``, at most
+    ``limit``, in B-rep order."""
+    faces = measure.faces_of(shape)
+    indexes = list(range(first, min(first + limit, len(faces))))
+    found = witnesses(shape, indexes)
+    rows = []
+    for index in indexes:
+        kind = record_features.support_type(faces[index])
+        row: dict[str, Any] = {"face": index, "type": kind, **_shape_facts(faces[index], kind)}
+        if index in found:
+            row["witness"] = {"point_mm": list(found[index][0]), "normal": list(found[index][1])}
+        rows.append(row)
+    return {"total_faces": len(faces), "first": first, "face_list": rows}
+
+
+def _patches(
+    name: str, chosen: Mapping[str, Any], faces: Sequence[Any], known: Mapping[int, tuple[Vector, Vector]]
+) -> list[dict[str, Any]]:
+    """The patches of feature ``name``, one for each of its faces, in the request's order."""
+    lead_in = set(chosen.get(LEAD_IN) or ())
+    patches = []
+    for index in chosen["faces"]:
+        if index not in known:
+            raise StepFacesError(
+                f"{name}: face {index} has no point that lies on it alone, so it can't be cited"
+            )
+        point, normal = known[index]
+        patch = {
+            "support_type": record_features.support_type(faces[index]),
+            "point_mm": list(point),
+            "normal": list(normal),
+        }
+        patches.append({**patch, "region": LEAD_IN} if index in lead_in else patch)
+    return patches
+
+
+def _chosen_faces(chosen: Mapping[str, Mapping[str, Any]], count: int) -> list[int]:
+    """Every face the request names, once, in order. ``StepFacesError`` for one the shape lacks, or a ``lead_in`` of
+    a face the feature doesn't carry or of a kind that has none."""
+    named: dict[int, None] = {}
+    for name, feature in chosen.items():
+        lead_in = feature.get(LEAD_IN) or []
+        if lead_in and feature["kind"] != "bore":
+            raise StepFacesError(f"{name}: a {feature['kind']} has no lead_in faces, only a bore has")
+        if stray := sorted(set(lead_in) - set(feature["faces"])):
+            raise StepFacesError(f"{name}: lead_in names face {stray[0]}, which isn't one of its faces")
+        for index in feature["faces"]:
+            if index >= count:
+                raise StepFacesError(f"the STEP file has no face {index}, it has {count}")
+            named[index] = None
+    return list(named)
+
+
+def _built(chosen: Mapping[str, Mapping[str, Any]], shape: Any) -> dict[str, Any]:
+    """The features of ``chosen`` as ``features.from_record`` stores them, each patch's witness on one face."""
+    faces = measure.faces_of(shape)
+    known = witnesses(shape, _chosen_faces(chosen, len(faces)))
+    table = {
+        name: {"kind": feature["kind"], "patches": _patches(name, feature, faces, known)}
+        for name, feature in chosen.items()
+    }
+    try:
+        RecordFeatures.model_validate(table)
+        found = features.from_record(table)
+        features.located(found, shape, features.TABLE)
+        record_features.check(found, shape)
+    except (features.FeaturesInvalid, ValidationError) as error:
+        raise StepFacesError(str(error)) from None
+    return table
+
+
+def _number(value: float) -> str:
+    if not math.isfinite(value):
+        raise StepFacesError("a witness isn't a finite number")
+    return repr(float(value))
+
+
+def _array(values: Sequence[float]) -> str:
+    return "[" + ", ".join(_number(each) for each in values) + "]"
+
+
+def _toml(table: Mapping[str, Any]) -> str:
+    """``table`` as the ``[features]`` table of a part.toml. Each id matches ``^[a-z][a-z0-9_]*$``, a bare TOML key, and
+    each string is a kind, a surface type or a region, none of which holds a character TOML escapes."""
+    lines: list[str] = []
+    for name, feature in table.items():
+        lines += [f"[features.{name}]", f'kind = "{feature["kind"]}"', ""]
+        for patch in feature["patches"]:
+            lines += [
+                f"[[features.{name}.patches]]",
+                f'support_type = "{patch["support_type"]}"',
+                f"point_mm = {_array(patch['point_mm'])}",
+                f"normal = {_array(patch['normal'])}",
+                *([f'region = "{patch["region"]}"'] if "region" in patch else []),
+                "",
+            ]
+    return "\n".join(lines)
+
+
+def table(shape: Any, chosen: Mapping[str, Mapping[str, Any]]) -> str:
+    """The part.toml ``[features]`` table, as TOML text, for the faces ``chosen`` names by feature id: each
+    ``{"kind": ..., "faces": [...], "lead_in": [...]}``. ``StepFacesError`` when a face doesn't exist or has no witness,
+    or the table fails what a build holds it to."""
+    return _toml(_built(chosen, shape))

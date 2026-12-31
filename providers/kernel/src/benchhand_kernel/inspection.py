@@ -68,7 +68,9 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelPointRef,
     KernelSectionInput,
     KernelStepBounds,
+    KernelStepDistance,
     KernelStepFace,
+    KernelStepFaceList,
     KernelStepFaces,
     KernelStepQueryInput,
     KernelSupportMapInput,
@@ -81,7 +83,18 @@ from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
-from benchhand_kernel import collision, fit_surface, measure, mount, reach, skins, step, supports, sweep
+from benchhand_kernel import (
+    collision,
+    fit_surface,
+    measure,
+    mount,
+    reach,
+    skins,
+    step,
+    step_faces,
+    supports,
+    sweep,
+)
 
 MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
@@ -781,6 +794,16 @@ def _step_end(ref: Any, shape: Any) -> Any:
     return measure.vertex(ref.point)
 
 
+def _step_features(shape: Any, select: Any) -> Outcome:
+    """The ``features`` select: the table of the chosen faces, which the build would hold as the kernel did. A table
+    it would refuse is ``kernel.query_invalid``."""
+    chosen = select.features.model_dump(mode="json", exclude_none=True)
+    try:
+        return Outcome({"toml": step_faces.table(shape, chosen)})
+    except step_faces.StepFacesError as error:
+        raise Refusal(QUERY_INVALID, str(error)) from None
+
+
 def op_step_query(request: KernelStepQueryInput, work: Work) -> Outcome:
     shape = measure.compound(load_step(request.step, work, "the STEP file"))
     select = request.select
@@ -788,6 +811,11 @@ def op_step_query(request: KernelStepQueryInput, work: Work) -> Outcome:
         return Outcome({"faces": measure.count_faces(shape)})
     if isinstance(select, KernelStepBounds):
         return Outcome({"bounds_mm": _bounds_value(measure.bounds_of(shape))})
+    if isinstance(select, KernelStepFaceList):
+        page = select.limit or step_faces.DEFAULT_PAGE
+        return Outcome(step_faces.listing(shape, select.first or 0, page))
+    if not isinstance(select, KernelStepDistance):
+        return _step_features(shape, select)
     ends = [_step_end(ref, shape) for ref in (select.from_, select.to)]
     return Outcome({"distance_mm": measure.distance(*ends)})
 

@@ -465,6 +465,44 @@ def test_a_step_file_query_hashes_the_file_the_call_opened(project: Path) -> Non
     assert "studies/bracket.step" in {item.path for item in result.provenance.inputs}
 
 
+@pytest.mark.parametrize(
+    ("select", "step"),
+    [
+        (
+            {"kind": "face_list", "first": 2, "limit": 1},
+            {
+                "total_faces": 18,
+                "first": 2,
+                "face_list": [
+                    {
+                        "face": 0,
+                        "type": "plane",
+                        "witness": {"point_mm": [0.0, 7.5, 10.0], "normal": [0.0, 0.0, 1.0]},
+                    }
+                ],
+            },
+        ),
+        (
+            {"kind": "features", "features": {"top": {"kind": "plane_face", "faces": [0]}}},
+            {"toml": '[features.top]\nkind = "plane_face"\n'},
+        ),
+    ],
+    ids=["face_list", "features"],
+)
+def test_a_step_file_query_lists_its_faces_and_writes_a_features_table(
+    project: Path, select: dict[str, Any], step: dict[str, Any]
+) -> None:
+    (project / "studies").mkdir()
+    (project / "studies" / "bracket.step").write_bytes(b"ISO-10303-21;\n")
+    kernel = FakeKernel()
+
+    result = call_tool(project, "model.inspect", {"step": "studies/bracket.step", "select": select}, kernel)
+
+    assert result.payload == {"operation": "inspect", "step": step}
+    ((_hook, request),) = kernel.requests
+    assert request["select"] == select
+
+
 # --------------------------------------------------------------------------- model.export
 
 EXPORT = {"version": SAVED, "parts": ["LMP-0001", "LMP-0004"], "formats": ["stl", "3mf"]}

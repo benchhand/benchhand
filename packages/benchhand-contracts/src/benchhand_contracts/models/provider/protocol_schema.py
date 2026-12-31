@@ -1335,6 +1335,41 @@ class KernelStepFace(ContractModel):
     face: Annotated[int, Field(ge=0)]
 
 
+class KernelStepFaceIndex(RootModel[int]):
+    root: Annotated[int, Field(ge=0)]
+    """
+    A B-rep face of the file by its index, counted from 0 as `distance` counts them and as the kernel's checks of a part.toml `[features]` table count the faces of the shape its STEP reads back as
+    """
+
+
+class KernelStepFaceList(ContractModel):
+    """
+    Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. A `first` past the last face gives no row
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Literal["face_list"]
+    first: Annotated[int | None, Field(ge=0, le=10000000)] = None
+    limit: Annotated[int | None, Field(ge=1, le=500)] = None
+
+
+class KernelStepChosenFeature(ContractModel):
+    """
+    One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: features_schema.RecordFeatureKind
+    faces: Annotated[list[KernelStepFaceIndex], Field(max_length=64, min_length=1)]
+    lead_in: Annotated[list[KernelStepFaceIndex] | None, Field(max_length=64)] = None
+
+
 class KernelSheetFit1(ContractModel):
     """
     One fit of a feature of the part: the ISO 286 tolerance class of this part's side, such as H7 on the hole's part, with the nominal size its designation names, if any; or the side's stated size and limit deviations in millimetres, unconfirmed when their source isn't known. A class carries no limit deviations and no unconfirmed
@@ -2071,6 +2106,18 @@ class KernelStepDistanceValue(ContractModel):
         populate_by_name=True,
     )
     distance_mm: Annotated[float, Field(ge=0.0)]
+
+
+class KernelStepFeaturesValue(ContractModel):
+    """
+    The `[features]` table of a part.toml as TOML text: one `[features.<id>]` table for each feature, with its `kind` and one `[[features.<id>.patches]]` for each face, in the order the request gave them. It holds the faces of a STEP the kernel read, and says nothing of any other file
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    toml: Annotated[str, Field(max_length=524288, min_length=1)]
 
 
 class KernelRefusalCode(Enum):
@@ -4009,6 +4056,26 @@ class KernelMountDistanceInput(ContractModel):
     """
 
 
+class KernelStepChosenFeatures(
+    RootModel[
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)],
+            KernelStepChosenFeature,
+        ]
+    ]
+):
+    root: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$", max_length=64)],
+            KernelStepChosenFeature,
+        ],
+        Field(max_length=16, min_length=1),
+    ]
+    """
+    1 to 16 features by lower_snake_case id
+    """
+
+
 class KernelDiffInput(ContractModel):
     """
     The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
@@ -4405,6 +4472,44 @@ class KernelMountMeasure(ContractModel):
     """
     parent: KernelMountSide
     child: KernelMountSide
+
+
+class KernelStepAxis(ContractModel):
+    """
+    A line through `point_mm` along the unit vector `direction`
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    point_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+    direction: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+
+
+class KernelStepWitness(ContractModel):
+    """
+    A point of a face and the face's unit outward normal there, as a `[features]` patch's `point_mm` and `normal`
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    point_mm: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+    normal: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
 
 
 class KernelSheetRefused(ContractModel):
@@ -5109,6 +5214,19 @@ class KernelStepDistance(ContractModel):
     """
 
 
+class KernelStepFeatures(ContractModel):
+    """
+    Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks). A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. It writes no file: the table is in the reply, to be placed in the part's part.toml
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: Literal["features"]
+    features: KernelStepChosenFeatures
+
+
 class KernelDrawSheetInput(ContractModel):
     """
     The draw_sheet operation, which kernel-build123d serves: one part's sheet from its STEP, built or reused, so the sheet shows the geometry the zip ships (design-v8.7 §10 Part sheets, M4.11). It resolves each [drawing] feature id to the faces of the STEP that hold that id's witness points in features.json, measures every value on the STEP, draws the views with build123d's drawing_view, lays out the annotations, composes the smallest of the product's sheet sizes that holds them and runs the sheet's checks. A file the provider can't use gives one KernelQueryInvalidOutput finding, as step_query's does
@@ -5218,17 +5336,20 @@ class KernelMountDistanceOutput(ContractModel):
     values: Values9
 
 
-class KernelStepQueryOutput(ContractModel):
+class KernelStepFaceRow(ContractModel):
+    """
+    One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel found no point that lies on this face alone within 1e-6 mm with that normal: such a face can't be cited in a table, and is none an author can pick. Every number is in the coordinates of the STEP file, in mm
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    operation: Literal["step_query"]
-    kernel: KernelIdentity
-    values: KernelStepFacesValue | KernelStepBoundsValue | KernelStepDistanceValue
-    """
-    The answer to the query's select: the face count, the bounds, or the distance
-    """
+    face: Annotated[int, Field(ge=0)]
+    type: features_schema.FeatureSupport
+    axis: KernelStepAxis | None = None
+    radius_mm: Annotated[float | None, Field(gt=0.0)] = None
+    witness: KernelStepWitness | None = None
 
 
 class KernelDiffOutput(ContractModel):
@@ -5482,6 +5603,20 @@ class KernelToolReachOutput(ContractModel):
     values: Values8
 
 
+class KernelStepFaceListValue(ContractModel):
+    """
+    The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    total_faces: Annotated[int, Field(ge=0)]
+    first: Annotated[int, Field(ge=0)]
+    face_list: Annotated[list[KernelStepFaceRow], Field(max_length=500)]
+
+
 class KernelStepQueryInput(ContractModel):
     """
     A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -5493,9 +5628,12 @@ class KernelStepQueryInput(ContractModel):
     )
     operation: Literal["step_query"]
     step: KernelFileRef
-    select: Annotated[KernelStepFaces | KernelStepBounds | KernelStepDistance, Field(discriminator="kind")]
+    select: Annotated[
+        KernelStepFaces | KernelStepBounds | KernelStepDistance | KernelStepFaceList | KernelStepFeatures,
+        Field(discriminator="kind"),
+    ]
     """
-    What a STEP query asks for: the file's faces, its bounds, or the distance between two endpoints
+    What a STEP query asks for: the count of the file's faces, its bounds, the distance between two endpoints, a listing of its faces (`face_list`), or a `[features]` table written for faces chosen from that listing (`features`)
     """
 
 
@@ -5610,6 +5748,25 @@ class KernelInspectInput(
     ]
     """
     What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
+    """
+
+
+class KernelStepQueryOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["step_query"]
+    kernel: KernelIdentity
+    values: (
+        KernelStepFacesValue
+        | KernelStepBoundsValue
+        | KernelStepDistanceValue
+        | KernelStepFaceListValue
+        | KernelStepFeaturesValue
+    )
+    """
+    The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table
     """
 
 
