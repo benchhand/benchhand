@@ -10,6 +10,7 @@ from benchhand.cli.config import config
 from benchhand.cli.debug import debug
 from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import LimitOption
+from benchhand.cli.init import init
 from benchhand.cli.install import install
 from benchhand.cli.mcp import mcp
 from benchhand.cli.recovered import recovered
@@ -34,6 +35,8 @@ CORE_COMMANDS = frozenset(
         # FR-001: the diagnosis and the settings
         "doctor",
         "setup",
+        # bead bhn-hiwen: the creation of a project from the CLI, as project.open with init
+        "init",
         "policy",
         "rules",
         "debug",
@@ -79,6 +82,7 @@ def version(limit: LimitOption = None) -> None:
 
 
 app.command("doctor")(doctor)
+app.command("init")(init)
 app.command("mcp")(mcp)
 app.command("serve")(serve)
 app.command("install")(install)

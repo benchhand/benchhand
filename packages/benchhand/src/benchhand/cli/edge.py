@@ -152,6 +152,12 @@ classification needs it, inside a project or outside one, and outside a project 
 provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 DEBUG_CALL = ("debug", "call")
 """The command path of ``debug call``, the one command that runs a job service (FR-048)."""
+INIT_COMMAND = ("init",)
+"""The command path of ``benchhand init [FOLDER]``, the one command whose run binds a folder that holds no project
+yet: its ``FOLDER`` argument, or the working directory, is the run's project folder, so its ``project.open`` call with
+``init`` is the session's own folder (``_session``; bead bhn-hiwen)."""
+INIT_FOLDER_PARAM = "folder"
+"""The name of ``benchhand init``'s ``FOLDER`` argument, which ``read_invocation`` reads as the run's project."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -596,13 +602,17 @@ def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
         return Invocation(project=None, limits=(), help=False)
     project = _project_of(ctx for ctx, _ in reversed(parsed))
     last, words = parsed[-1]
+    command = tuple(ctx.info_name or "" for ctx, _ in parsed[1:])
+    if command == INIT_COMMAND:
+        value = last.params.get(INIT_FOLDER_PARAM)
+        project = None if value is None else Path(value)
     asks_help = any(_help_given(ctx) for ctx, _ in parsed) or (last.command.no_args_is_help and not words)
     return Invocation(
         project=project,
         limits=_limits_of(ctx for ctx, _ in parsed),
         help=asks_help,
         json=_json_of(ctx for ctx, _ in reversed(parsed)),
-        command=tuple(ctx.info_name or "" for ctx, _ in parsed[1:]),
+        command=command,
     )
 
 
@@ -726,7 +736,9 @@ def _refuse_old_layout(given: Path | None, cwd: Path) -> None:
         raise EdgeFailed([finding], OLD_LAYOUT_REFUSED)
 
 
-def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | None, ProjectSession]:
+def _session(
+    given: Path | None, host: Host, *, server: bool, command: Sequence[str] = ()
+) -> tuple[Path | None, ProjectSession]:
     """The run's project and session. A command's is bound once at start, to the folder ``benchhand mcp`` would bind,
     ``given`` or the working directory, when its ``benchhand.toml`` marks it (``resolve_server_project``;
     design-v8.7 §1), with a v8 session; outside a project it binds none. Before it binds anything, a command refuses a
@@ -736,7 +748,15 @@ def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | No
     bind later; a ``--project`` folder that holds the prototype's layout is refused as a one-shot command's is, before
     any binding, and one that isn't a v8 project is a start error, ``EdgeFailed`` (FR-026). Without
     ``--project`` the server's session starts unbound: the working directory binds only once the client's roots are
-    known or unavailable (``benchhand.server.session.RootsDiscovery``), because a client root outranks it."""
+    known or unavailable (``benchhand.server.session.RootsDiscovery``), because a client root outranks it.
+
+    ``benchhand init`` (``INIT_COMMAND``) binds its folder, ``given`` or the working directory, whatever else it
+    holds, so that its ``project.open`` call, which creates the project, opens the session's own folder. It refuses
+    the prototype's layout first, as every one-shot command does."""
+    if tuple(command) == INIT_COMMAND:
+        _refuse_old_layout(given, host.cwd)
+        folder = _folder(given, host.cwd)
+        return folder, _one_shot_session(folder, given, on_v8=folder is not None)
     if not server:
         _refuse_old_layout(given, host.cwd)
         project = resolve_server_project(given, host.cwd)
@@ -783,7 +803,7 @@ def build_edge(
     of the command that runs (``Invocation.command``): ``debug call`` runs a job service."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    project, session = _session(given, host, server=server)
+    project, session = _session(given, host, server=server, command=command)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,

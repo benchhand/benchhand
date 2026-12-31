@@ -17,6 +17,7 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `install --harness X [--user\|--project DIR] [--serve] [--force] [--dry-run]` | Registers benchhand with an agent host: merges one `benchhand` server into the host's own MCP configuration, which starts the installed program with `mcp`, and with `--project DIR` for a project. | `admin` (`harness.install`) | 6 | Built for `claude-code`, `claude-desktop`, `pi`, `codex`, `opencode` and `kiro`. [Install](#install). |
 | `doctor [--allow-unsupported] [--warm]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. With `--warm` it then starts building the provider environments (`env.warm`, `admin`) and waits for them, printing the first response time and the warm-up completion time apart. With `--json`, stdout is the doctor's envelope alone; the `env.warm` envelope and the times go to stderr. Plain `doctor` runs outside a project; `--warm` refuses there before any call, because there is no provider to warm. A `freecad` provider's environment is built when the provider starts, so `--warm` builds none for it: it names the provider `not_run` with its reason and exits 1, and so does any environment that isn't `ready` or `prebuilt` when the warm-up ends. | `read` (`env.doctor`); `admin` (`env.warm`) | 3, 4 | Built. |
 | `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
+| `init [FOLDER] [--allow-enclosing-repo]` | Creates a project in `FOLDER`, or the working directory, as an agent's `project.open` with `init` does, or opens the project the folder already holds. | `write` (`project.open`) | 3 | Built (bead bhn-hiwen). [Init](#init). |
 | `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
 | `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built, a job tool's wait included. |
 | `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
@@ -27,7 +28,7 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 
 No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, `config set` only a `benchhand.toml`, and `install` only the `benchhand` entry of a host's own MCP configuration file and, for Claude Code, Codex, OpenCode and Kiro, the bootstrap skill file, and for the last three one agent profile for each role.
 
-`doctor`, `setup`, `install`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
+`doctor`, `setup`, `init`, `install`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
 
 An `admin` tool runs only from its command. The registry leaves it out of the `mcp` and `debug` surfaces, so the MCP server doesn't offer it and `debug call` refuses it.
 
@@ -82,6 +83,16 @@ An `admin` tool runs only from its command. The registry leaves it out of the `m
 - **From MCP.** `serve.start` starts `serve` for the bound project inside the MCP server, on `127.0.0.1` and a free port, and gives its URL. A second call gives the same URL and starts nothing. `serve.status` says whether it runs, and `serve.stop` stops it, so its URL no longer answers. `benchhand mcp --serve` starts it as soon as the session is bound and logs its URL on stderr. Either way it is a thread of the server, so it ends when the server ends, also when the client goes away without `serve.stop` (bead bhn-bn3w.9.4).
 - **What it changes.** Nothing of the record. It takes no store lock. Its only write is the compare cache, plus a request folder under `.benchhand/work/kernel/` that it removes. It answers each request in a thread of its own. Each read of a connection waits at most 10 s, which is a timeout on each read, not on the whole request.
 - **Stopping.** Ctrl-C ends every event stream and stops it, and it exits 0.
+
+### `init`
+
+`benchhand init [FOLDER] [--allow-enclosing-repo]` creates a project without an agent host. It runs the tool `project.open` with `init: true` through the chain ([contract](contract/generated/server/project-open.md)) on `FOLDER`, or the working directory, and prints its envelope. Its result, its refusals and its exit code are the tool's.
+
+- **What it writes.** `benchhand.toml` with a new project id, and `flow.toml` with the shipped check lists when the folder holds none. With no git repository holding the folder, it creates one with an unborn `main`. It also records this worktree's id and the folder's location, as every open does. Files already in the folder stay.
+- **A repository above the folder.** When the git repository that holds the folder has its root above it, the first `init` in that worktree is refused with `git.enclosing_repo`, which names the root, and writes nothing. Exit 1. A fix line on stderr names the command that confirms the repository. `--allow-enclosing-repo` is that confirmation, the tool's `adopt_repository`: the project's history then goes into that repository.
+- **A folder that holds a project.** `init` opens it, keeps its id and writes no new `benchhand.toml`. Exit 0.
+- **Other refusals.** A folder in the prototype's layout (`design/` or `.benchhand/sealed/`) is refused before any call with `project.old_layout`, as every command refuses it, and exits 2. A folder that doesn't exist is the open's refusal, exit 1. Neither writes anything.
+- Once `init` has run, `setup --project FOLDER`, `doctor --project FOLDER` and every other command that works on a project run there.
 
 ### `debug call`
 

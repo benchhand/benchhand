@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 16 | 13 | 49 | 12 | 10 | 72 | 28 |
 
-MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 43 (13 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 44 (14 built, 17 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -87,7 +87,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 43 (13 built
 |---|---|---|---|---|---|---|---|---|
 | [mcp-server](#mcp-server) | MCP server | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 3 |
 | [cli-app](#cli-app) | The benchhand CLI | cli | `containers.md:cli` | partial | baseline | `packages/benchhand` | 0 | 7 |
-| [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 0 |
+| [project-session](#project-session) | Project session | mcp-surface | `containers.md:surface` | planned | baseline | `packages/benchhand` | 1 | 1 |
 | [env-doctor](#env-doctor) | Environment doctor | cli | `containers.md:cli` | planned | baseline | `packages/benchhand` | 1 | 2 |
 | [setup](#setup) | Setup and the managed FreeCAD install | cli | `containers.md:cli` | built | baseline | `packages/benchhand` | 0 | 1 |
 | [record-ops](#record-ops) | Typed record operations | mcp-surface | `containers.md:recordOps` | planned | baseline | `packages/benchhand`, `packages/benchhand-core` | 9 | 0 |
@@ -711,6 +711,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand machine list` | [machine-profile](#machine-profile) | planned | P3 | `machine.list` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand machine show` | [machine-profile](#machine-profile) | planned | P3 | `machine.show` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
 | `benchhand verify` | [version-snapshots](#version-snapshots) | planned | P3 | `version.verify` | read | read-only-adapter | code: `packages/benchhand/src/benchhand/cli/read_commands.py#V8_READ_ONLY_COMMANDS` |
+| `benchhand init` | [project-session](#project-session) | built | P3 | `project.open` | write | admin | code: `packages/benchhand/src/benchhand/cli/init.py#init` |
 
 ## Prototype commands
 
@@ -1747,7 +1748,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Owner: `packages/benchhand`
 - Contracts: –
 - MCP tools: `project.open`
-- CLI: –
+- CLI: `benchhand init`
 - Depends on: [mcp-server](#mcp-server), [record-store](#record-store)
 - ADRs: ADR-0001, ADR-0009
 - Note: Owner, 2026-12-03 (spec 014 clarify Q1), the GROUND stage spec (list item 1, bhn-ayew) owns the tool that creates a new project's record. Until it exists, project.open names flow.guide as its next action.

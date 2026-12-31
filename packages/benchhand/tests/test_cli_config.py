@@ -177,6 +177,7 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
         "setup",
         "version",
         "doctor",
+        "init",
         "mcp",
         "serve",
         "install",
