@@ -54,7 +54,7 @@ def _check_config(args: argparse.Namespace) -> int:
 
 def _inventory(args: argparse.Namespace) -> int:
     """The behaviour inventory check (release_gate.inventory): exit 0, 1 with the failing rows, 2 when it can't tell."""
-    code, text = inventory.report(args.root)
+    code, text = inventory.report(args.root.resolve())
     print(text)
     return code
 
