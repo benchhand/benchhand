@@ -624,6 +624,27 @@ def _on_any(point: Point, segments: Sequence[Segment]) -> bool:
     return any(distance_to_segment(point, s) <= ON_GEOMETRY_MM for s in segments)
 
 
+def _span_visible(view: View, owned: Sequence[Point]) -> bool:
+    """Whether the view's visible strokes run unbroken along the plane's whole projected span, between its two
+    farthest owned corners: the corners alone are point evidence, and a hidden stretch between two visible corners
+    isn't clear."""
+    far = max(owned, key=lambda q: (q - owned[0]).length())
+    span = Segment(max(owned, key=lambda q: (q - far).length()), far)
+    if span.length() <= ON_GEOMETRY_MM:
+        return True
+    along = [
+        s
+        for s in view.visible
+        if s.length() > 0
+        and distance_to_line(s.a, span) <= ON_GEOMETRY_MM
+        and distance_to_line(s.b, span) <= ON_GEOMETRY_MM
+    ]
+    return any(
+        collinear_overlap(run, span, ON_GEOMETRY_MM) >= span.length() - ON_GEOMETRY_MM
+        for run in runs(along, ON_GEOMETRY_MM)
+    )
+
+
 def _plane_clear(view: View, feature: PlaneFeature) -> bool:
     if not edge_on(view, feature):
         return False
@@ -636,13 +657,16 @@ def _plane_clear(view: View, feature: PlaneFeature) -> bool:
     every = all(
         any((view.to_sheet(v) - q).length() <= ON_GEOMETRY_MM for q in owned) for v in feature.vertices
     )
-    return every and not any(_on_any(p, view.hidden) and not _on_any(p, view.visible) for p in owned)
+    if not every or not _span_visible(view, owned):
+        return False
+    return not any(_on_any(p, view.hidden) and not _on_any(p, view.visible) for p in owned)
 
 
 def clear(view: View, feature: Feature) -> bool:
     """Whether ``view`` proves that no hidden edge is under the feature: a plane seen edge-on in a view of the whole
     part has each projected corner among the corners the view draws as its own (``View.edges``), none of them on a
-    hidden stroke alone, and in a section its own trace; an axis seen end-on has its own rim at every leader angle
+    hidden stroke alone, and its visible strokes run along its whole projected span between them; in a section its
+    own trace; an axis seen end-on has its own rim at every leader angle
     (``View.rims``), and one square to a section its own wall there (``View.wall``). Anything unprobed is not clear."""
     if isinstance(feature, PlaneFeature):
         return _plane_clear(view, feature)
@@ -663,21 +687,22 @@ def _datum_seen(view: View, feature: Feature) -> bool:
 
 
 def view_score(
-    view: View, names: Sequence[str], datums: Sequence[str], features: dict[str, Feature]
+    view: View, names: Sequence[str], datums: Sequence[str | None], features: dict[str, Feature]
 ) -> tuple[bool, bool, bool]:
     """A view's marks for a characteristic on the features ``names`` whose frame names the datum features
     ``datums``, in the order they rank: each feature shown (``shows``), each clear (``clear``), each datum where its
-    indicator could stand in the same view (``_datum_seen``). With no datum, every view has the third."""
+    indicator could stand in the same view (``_datum_seen``). A datum whose indicator the orthographic views don't
+    hold, one only a section draws, is None and fails the third. With no datum, every view has the third."""
     own = [features[name] for name in names if name in features]
     return (
         bool(own) and len(own) == len(names) and all(shows(view, f) for f in own),
         bool(own) and len(own) == len(names) and all(clear(view, f) for f in own),
-        all(name in features and _datum_seen(view, features[name]) for name in datums),
+        all(name is not None and name in features and _datum_seen(view, features[name]) for name in datums),
     )
 
 
 def ranked(
-    views: dict[str, View], names: Sequence[str], datums: Sequence[str], features: dict[str, Feature]
+    views: dict[str, View], names: Sequence[str], datums: Sequence[str | None], features: dict[str, Feature]
 ) -> dict[str, View]:
     """``views`` with the best scoring first (``view_score``); ties keep their record order, so the earlier view
     wins. The placer tries a characteristic's views in this order. It credits nothing: the checks read the painted
@@ -1118,6 +1143,11 @@ def _frames_on_size(
 LEADER_OPERATIONS = ("diameter", "radius")
 
 
+def _size_frames(dimension: Dimension, on_size: dict[str, list[ToleranceFrame]]) -> list[ToleranceFrame]:
+    """The frames a leader dimension carries: a diameter its feature's frames on size, a radius none."""
+    return on_size.get(dimension.features[0], []) if dimension.operation == "diameter" else []
+
+
 def _items(annotations: Annotations, views: dict[str, View], features: dict[str, Feature]) -> list[Item]:
     """Every annotation in placing order: diameters with their frames, radii, datums, surface frames, flags, the
     linear dimensions from the shortest, then the profile frames, which free leaders place where the rest leave
@@ -1130,12 +1160,13 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     labelled = {d.label: d.feature for d in annotations.datums}
 
     def best(names: Sequence[str], frames: Sequence[ToleranceFrame] = ()) -> dict[str, View]:
-        datums = [labelled[label] for frame in frames for label in frame.datums if label in labelled]
+        # every datum of the frame, None where these views hold no indicator of it
+        datums = [labelled.get(label) for frame in frames for label in frame.datums]
         return ranked(views, names, datums, features)
 
     dimensions = [d for d in annotations.dimensions if d.detail is None]  # a detail's are in detail_layout
     items = [
-        _diameter_item(d, features, best(d.features, on_size.get(d.features[0], ())), on_size, axis_datums)
+        _diameter_item(d, features, best(d.features, _size_frames(d, on_size)), on_size, axis_datums)
         for operation in LEADER_OPERATIONS
         for d in dimensions
         if d.operation == operation and not d.across

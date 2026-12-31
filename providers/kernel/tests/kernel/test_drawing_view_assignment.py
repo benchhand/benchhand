@@ -25,8 +25,13 @@ if SUITE != "build123d":
 import build123d as bd  # noqa: E402
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing  # noqa: E402
 from benchhand_kernel.drawing import checks  # noqa: E402
-from benchhand_kernel.drawing.compose import Asked, compose  # noqa: E402
-from benchhand_kernel.drawing.primitives import Line  # noqa: E402
+from benchhand_kernel.drawing.compose import Asked, _placed_views, compose  # noqa: E402
+from benchhand_kernel.drawing.geometry import Box, Point, Segment  # noqa: E402
+from benchhand_kernel.drawing.layout import clear, ranked  # noqa: E402
+from benchhand_kernel.drawing.plan import View, ViewPlan, _projected  # noqa: E402
+from benchhand_kernel.drawing.primitives import Line, Polygon, Text  # noqa: E402
+from benchhand_kernel.drawing.reference import Reference  # noqa: E402
+from benchhand_kernel.drawing.resolved import PlaneFeature  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
 from test_drawing_incline import DEFAULTS, TABLE, TITLE, _plane_patch  # noqa: E402
 
@@ -175,3 +180,109 @@ def test_a_pocket_s_detail_shows_the_hidden_edges_its_parent_view_draws() -> Non
     view = sheet.views["pocket"]
     assert view.hidden
     assert "stroke-dasharray" in view.svg
+
+
+def _edge_on_view(
+    view_id: str, visible: list[tuple[float, float]], hidden: list[tuple[float, float]]
+) -> View:
+    """A front view of a floor at z 0 from x 0 to 10, seen edge-on along the sheet's x at y 0, which owns both its
+    projected corners: ``visible`` and ``hidden`` are the x ranges of its strokes on that line."""
+    plan = ViewPlan(view_id, (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), "principal")
+    drawn, dashed = (
+        tuple(Segment(Point(a, 0.0), Point(b, 0.0)) for a, b in ranges) for ranges in (visible, hidden)
+    )
+    corners = ((FLOOR.id, (Point(0.0, 0.0), Point(10.0, 0.0))),)
+    return View(plan, 1.0, Point(0, 0), drawn, dashed, (), "", Box(0, -1, 10, 1), edges=corners)
+
+
+FLOOR = PlaneFeature(
+    "floor",
+    (0.0, 0.0, 1.0),
+    (5.0, 0.0, 0.0),
+    ((0.0, 0.0, 0.0), (10.0, 0.0, 0.0), (10.0, 5.0, 0.0), (0.0, 5.0, 0.0)),
+    (5.0, 2.5, 0.0),
+)
+
+
+def test_a_plane_whose_corners_are_visible_but_whose_middle_is_hidden_is_not_clear() -> None:
+    """Both projected corners of the floor are its own and visible, but the stretch between x 4 and 6 is a hidden
+    stroke: the corners alone are point evidence, so the view is not clear, and the view that draws the whole span
+    visible ranks first."""
+    broken = _edge_on_view("broken", [(0.0, 4.0), (6.0, 10.0)], [(4.0, 6.0)])
+    whole = _edge_on_view("whole", [(0.0, 10.0)], [])
+    assert not clear(broken, FLOOR)
+    assert clear(whole, FLOOR)
+    assert list(ranked({"broken": broken, "whole": whole}, ["floor"], [], {"floor": FLOOR})) == [
+        "whole",
+        "broken",
+    ]
+
+
+def test_a_tie_goes_to_the_earlier_record_view_though_the_rear_view_is_placed_last() -> None:
+    """The rear view is placed right of every other view, so it is positioned after the side, but it comes before
+    the side in the record: a tie in the score goes to it."""
+    front = ViewPlan("front", (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), "principal")
+    rear = _projected("rear", (0.0, 1.0, 0.0), front, "first_angle")
+    side = _projected("side", (1.0, 0.0, 0.0), front, "first_angle")
+    placed = _placed_views(_block(), [front, rear, side], 1.0)
+    assert placed["rear"].box.x0 > placed["side"].box.x1  # positioned last, right of the side
+    assert list(ranked(placed, ["unknown"], [], {})) == ["front", "rear", "side"]
+
+
+RELIEVED = [FRONT, RIGHT, REAR]
+"""Seen from the right, on the front's left in first angle, and from the rear, right of every view in the front's
+row."""
+
+
+def _relieved_table() -> dict[str, Any]:
+    """On A4 at 2:1, with no edges or texture notes, which would run under the title block there."""
+    table = _table(RELIEVED) | {"sheet": {"sizes": ["A4"], "orientation": "landscape", "scale": "2:1"}}
+    return {key: value for key, value in table.items() if key not in ("edges", "surface_texture")}
+
+
+def test_a_rear_view_with_no_room_in_the_row_is_lettered_and_packed_under_the_projected_views() -> None:
+    """At 2:1 on A4 the front's row of the right, front and rear views is wider than the drawing area: the rear view
+    goes below every other view, lettered A, with a reference arrow A on the right view, the first in record order
+    that sees its direction in its plane, pointing the way it is seen. The other views keep their projected places."""
+    sheet = _sheet(_relieved_table())
+    assert sheet.references == (Reference("rear", "right", "A"),)
+    views = sheet.views
+    rear, right, front = views["rear"], views["right"], views["front"]
+    assert rear.box.y0 > max(v.box.y1 for k, v in views.items() if k != "rear")
+    assert front.origin.y == right.origin.y, "projected views keep their row"
+    assert right.box.x1 < front.box.x0, "and their side"
+    labels = [p for p in sheet.annotations if p.owner == "view_rear" and isinstance(p, Text)]
+    assert [t.text for t in labels] == ["A", "A"]
+    (over,) = [t for t in labels if front.box.y1 < t.box.y0 and t.box.y1 <= rear.box.y0]
+    assert rear.box.x0 <= over.box.x0 <= over.box.x1 <= rear.box.x1
+    (head,) = [p for p in sheet.annotations if p.owner == "view_rear" and isinstance(p, Polygon)]
+    tip = head.points[0]
+    assert right.box.y0 <= tip.y <= right.box.y1 and right.box.x1 < tip.x < front.box.x0, (
+        "beside the right view"
+    )
+    assert all(p.x > tip.x for p in head.points[1:]), "pointing at it, the way the rear view is seen"
+
+
+def test_a_rear_view_with_room_stays_in_the_row_with_no_letter() -> None:
+    """On A2 at 2:1 the row fits, so the rear view stays right of every other view, level with the front."""
+    sheet = _sheet(
+        _table(RELIEVED) | {"sheet": {"sizes": ["A2"], "orientation": "landscape", "scale": "2:1"}}
+    )
+    views = sheet.views
+    assert sheet.references == ()
+    assert views["rear"].origin.y == views["front"].origin.y
+    assert views["rear"].box.x0 > max(v.box.x1 for k, v in views.items() if k != "rear")
+    assert not [p for p in sheet.annotations if p.owner == "view_rear"]
+
+
+def test_a_rear_view_out_of_its_place_without_its_arrow_and_letters_is_characteristic_missing() -> None:
+    """The relieved sheet with its reference arrow and letters taken off the painted list fails the check."""
+    sheet = _sheet(_relieved_table())
+    sheet.annotations = [p for p in sheet.annotations if p.owner != "view_rear"]
+    assert [f.message for f in checks.check_sheet(sheet) if f.code == "drawing.characteristic_missing"] == [
+        "view rear: out of its projected place: the sheet doesn't paint its letter A over it and by its arrow"
+    ]
+    sheet.references = ()
+    assert [f.message for f in checks.check_sheet(sheet) if f.code == "drawing.characteristic_missing"] == [
+        "view rear: out of its projected place, with no reference arrow and letter"
+    ]

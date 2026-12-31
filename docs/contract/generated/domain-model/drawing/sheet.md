@@ -99,7 +99,7 @@ One orthographic view: its id, where it sits beside the principal view, the mode
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `SheetSlug` | yes |  |
-| `beside` | `enum` | yes |  |
+| `beside` | `enum` | yes | Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>` |
 | `direction` | `SheetVec3` | yes | From the part toward the viewer, a unit vector in the coordinates of the part's STEP |
 | `up` | `SheetVec3` | yes | The model direction that points up the sheet, a unit vector |
 | `origin_mm` | `SheetPoint` | yes |  |
@@ -265,4 +265,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 |---|---|---|
 | `SheetFieldKey` | `legal_owner`, `creator`, `approval_person`, `document_type`, `document_status`, `date_of_issue`, `title`, `identification_number`, `revision`, `material`, `finish`, `general_tolerances`, `language`, `sheet`, `scale` |  |
 | `SheetRole` | `dimension`, `extension`, `leader`, `centre`, `arrow`, `frame`, `symbol`, `value`, `basic`, `datum`, `detail`, `texture`, `note`, `furniture`, `cell`, `label`, `hatch`, `section` | What a painted item is for. dimension, extension, leader, centre and arrow belong to a dimension or a leader; frame, symbol and value to a tolerance or datum frame or a dimension's value; basic is a basic dimension's box; datum a datum triangle; texture and note the general texture and the notes; detail a detail view's circle and its letter on the parent view; furniture, cell and label the border and the title block, and label also a detail view's label; hatch a section view's lining or solid fill, and section its cutting-plane line, arrows and letters and its label |
-| `SheetView.beside` | `principal`, `above`, `below`, `left`, `right`, `detail`, `section`, `rear` |  |
+| `SheetView.beside` | `principal`, `above`, `below`, `left`, `right`, `detail`, `section`, `rear` | Where the view sits beside the principal view. `rear`, the view opposite the principal, sits right of every other view in the principal's row, or, when that row doesn't fit the sheet, below the other views, lettered with a reference arrow of role `arrow` on another view and its letter, of role `label`, there and over it, all owned by `view_<id>` |
