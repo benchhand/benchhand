@@ -23,6 +23,7 @@ bound plus the margin of FR-038. A project value that fails that cross-check is 
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -37,6 +38,8 @@ from benchhand_core.config.limits import REGISTRY, LimitValue, ResolvedLimits, l
 from benchhand_core.config.load import CONFIG_FILE, ConfigPaths, LoadedConfig, load_config
 from benchhand_core.middleware import LimitsRefused
 
+log = logging.getLogger("benchhand.server")
+
 REQUEST_BOUND = "server.max_request_bytes"
 ARGUMENT_BOUND = "chain.max_arguments_bytes"
 REQUEST_MARGIN_BYTES = 64 * 1024
@@ -50,6 +53,8 @@ class Bound:
 
     settings: SettingsInForce
     loaded: LoadedConfig[BenchhandConfig]
+    ignored: tuple[Finding, ...] = ()
+    """The warnings of the project values the cross-check ignored, which the binding went ahead without."""
 
     @property
     def limits(self) -> ResolvedLimits:
@@ -96,7 +101,17 @@ class ProjectLimits:
 
     def _hold(self, root: Path, found: Bound) -> None:
         with self._lock:
+            previous = self._held.get(root)
             self._held[root] = found
+        if found.ignored and (previous is None or previous.ignored != found.ignored):
+            for finding in found.ignored:  # the stderr line of a value the binding went ahead without
+                log.warning("%s: %s", finding.code, finding.message)
+
+    def ignored_of(self, root: Path) -> tuple[Finding, ...]:
+        """The warnings of the project values the snapshot held for ``root`` ignored, or none."""
+        with self._lock:
+            held = self._held.get(root)
+        return () if held is None else held.ignored
 
     def bound(self, root: Path | None) -> Bound:
         """The snapshot of ``root``: the start's, the one its bind held or, for a binding made without one, read now
@@ -152,7 +167,7 @@ class ProjectLimits:
             return refusals
         checked, ignored = cross_checked(loaded, resolved, self.start.limits)
         findings = (*loaded.findings, *ignored)
-        return Bound(SettingsInForce(checked, findings=findings, reads=loaded.reads), loaded)
+        return Bound(SettingsInForce(checked, findings=findings, reads=loaded.reads), loaded, ignored)
 
 
 def cross_checked(

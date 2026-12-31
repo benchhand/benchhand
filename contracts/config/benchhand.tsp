@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.26.1",
+      note: """
+        `config/benchhand.schema.json` 0.26.1 changes descriptions only (bead `bhn-8c6eo`): the `server` table and its `max_in_flight_calls` and `max_waiting_calls` fields say that 0.3.0 accepts both keys but neither changes runtime behaviour, because calls run one at a time and the waiting limit is not enforced. No key, type, default or bound changes, so the patch version goes up. Migration note: none.
+        """,
+    },
+    #{
       version: "0.26.0",
       note: """
         `config/benchhand.schema.json` 0.26.0 returns `diff_time_budget_s` and `diff_reply_headroom_s` to the `kernel` table, through its `$ref` to `KernelSettings` (`kernel/settings` 0.5.0; bead `bhn-hdcaj.4`, M4.4): `model.diff` reads both again, so the retirement of 0.25.0 is undone for these two keys and stands for `escalate_after_attempts` and `max_view_packets`. Both are optional, so the change is additive and the minor version goes up. The loader no longer warns `settings.retired_key` for either key. Migration note: none, because a `0.25.0` file that leaves them out gets the defaults, and a file that kept them loads without the warning.
@@ -94,7 +100,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.dev/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.26.0")
+@extension("x-version", "0.26.1")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -124,7 +130,7 @@ model BenchhandConfig {
   /** The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) */
   envelope?: Envelope.Envelope.EnvelopeSettings;
 
-  /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) */
+  /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts `max_in_flight_calls` and `max_waiting_calls`, but neither changes runtime behaviour: calls run one at a time, and the waiting limit is not enforced */
   server?: ServerSettings;
 
   /** The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) */
@@ -282,11 +288,11 @@ model ServerSettings {
   @minValue(1048576)
   max_request_bytes?: integer = 2097152;
 
-  /** The most calls that run at once (spec 014, FR-039) */
+  /** The most calls that run at once (spec 014, FR-039). Accepted, but 0.3.0 doesn't read it: calls run one at a time */
   @minValue(1)
   max_in_flight_calls?: integer = 8;
 
-  /** The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039) */
+  /** The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Accepted, but 0.3.0 doesn't enforce it: no call is refused for it */
   @minValue(0)
   max_waiting_calls?: integer = 64;
 
