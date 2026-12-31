@@ -161,7 +161,10 @@ class ProjectFileCell:
         """The file an example is: a string carries its bytes as Latin-1 text, a document is dumped as the kind
         writes it; None when TOML can't hold the document, such as one with a null."""
         if isinstance(value, str):
-            return value.encode("latin-1")
+            try:
+                return value.encode("latin-1")
+            except UnicodeEncodeError:  # a saved input that isn't bytes carried as text names no file
+                return None
         try:
             return text_of(self.spec, value).encode("utf-8")
         except Exception:  # noqa: BLE001 - tomlkit refuses a document TOML can't hold, whatever it raises
@@ -404,10 +407,15 @@ def test_a_cell_counts_a_valid_file_and_a_damaged_one_without_a_failure(
     assert set(damaged.results) == set(OracleId) - {OracleId.O6}
 
 
-def test_a_document_toml_cannot_hold_is_not_dispatched(tmp_path: Path, project_seed: Path) -> None:
+@pytest.mark.parametrize(
+    "value", [{"title": None}, "a title of \u20ac"], ids=["a null", "text beyond Latin-1"]
+)
+def test_an_example_that_is_no_file_is_not_dispatched_and_counts_for_nothing(
+    tmp_path: Path, project_seed: Path, value: Any
+) -> None:
     cell = a_cell(tmp_path, BY_NAME["part"], project_seed)
 
-    judged = cell.check({"title": None}, 1)
+    judged = cell.check(value, 1)
 
     assert judged.failure is None
     assert {result.outcome for result in judged.results.values()} == {Outcome.incomplete}
