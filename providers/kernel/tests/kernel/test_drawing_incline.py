@@ -288,8 +288,9 @@ def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousa
     brk_0001: Built, tmp_path: Path
 ) -> None:
     """A counted radius on 1,000 features on a cone, each ``drawing.unsupported``, and after them in id order one that
-    the part's ``features.json`` doesn't hold, ``drawing.feature_unknown``: the reply carries 1,000 findings, and the last is the
-    hard one, so the core never reads the refusal as all ``drawing.unsupported`` and waives a failed sheet."""
+    the part's ``features.json`` doesn't hold, ``drawing.feature_unknown``: the reply carries 1,000 findings, the hard
+    one last but for the finding that counts the omitted, so the core never reads the refusal as all
+    ``drawing.unsupported`` and waives a failed sheet."""
     document = json.loads(brk_0001.features.read_text(encoding="utf-8"))
     entry = document["parts"]["BRK-0001"]["features"]
     cone = copy.deepcopy(entry["ramp_face"])
@@ -304,9 +305,10 @@ def test_a_refusal_past_the_reply_s_findings_keeps_a_hard_finding_after_a_thousa
     result = draw(tmp_path / "drawn", "BRK-0001", Built(brk_0001.step, features), table, defaults=DEFAULTS)
     found = refusal(result)
     assert len(found) == CAPPED
-    assert {code for code, _ in found[:-1]} == {"drawing.unsupported"}
-    assert found[-1][0] == "drawing.feature_unknown"
-    assert "zz_missing" in found[-1][1]
+    assert {code for code, _ in found[:-2]} == {"drawing.unsupported"}
+    assert found[-2][0] == "drawing.feature_unknown"
+    assert "zz_missing" in found[-2][1]
+    assert found[-1][1].startswith("2 further findings are omitted: ")
 
 
 # --- two pads on a rail: a section holds only what its kept side draws --------------------------------------------

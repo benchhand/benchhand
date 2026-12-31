@@ -2134,6 +2134,25 @@ def _distinct_frames(count: int) -> list[dict[str, Any]]:
     return [_tolerance("LMP-0004", "seat_perpendicularity") | {"id": f"seat_p{n}"} for n in range(count)]
 
 
+def _request(tmp_path: Path, table: dict[str, Any]) -> dict[str, Any]:
+    """A ``draw_sheet`` request for LMP-0004 with ``table``, over copies of its STEP and features in ``tmp_path``."""
+    (tmp_path / "project").mkdir()
+    (tmp_path / "tmp").mkdir()
+    step, features = (
+        Path(shutil.copy(FIXTURE / name, tmp_path / "project" / name))
+        for name in ("LMP-0004.step", "features.json")
+    )
+    return {
+        "operation": "draw_sheet",
+        "pn": "LMP-0004",
+        "step": _ref(step),
+        "features": _ref(features),
+        "drawing": table,
+        "defaults": DEFAULTS.model_dump(mode="json", by_alias=True, exclude_none=True),
+        "title_block": TITLE_BLOCK,
+    }
+
+
 def test_a_refusal_with_more_frames_than_a_reply_holds_keeps_its_cause_and_counts_the_omitted(
     tmp_path: Path,
 ) -> None:
@@ -2146,22 +2165,8 @@ def test_a_refusal_with_more_frames_than_a_reply_holds_keeps_its_cause_and_count
     # no fit reaches the provider here, so the insert hole is no interface size
     head = D_HEAD | {"features": D_HEAD["features"] | {"insert_hole": {"size": "general"}}}
     table = _without_side(head, diameter, _distinct_frames(400))
-    (tmp_path / "project").mkdir()
-    (tmp_path / "tmp").mkdir()
-    step, features = (
-        Path(shutil.copy(FIXTURE / name, tmp_path / "project" / name))
-        for name in ("LMP-0004.step", "features.json")
-    )
-    request = {
-        "operation": "draw_sheet",
-        "pn": "LMP-0004",
-        "step": _ref(step),
-        "features": _ref(features),
-        "drawing": table,
-        "defaults": DEFAULTS.model_dump(mode="json", by_alias=True, exclude_none=True),
-        "title_block": TITLE_BLOCK,
-    }
     least = 65536
+    request = _request(tmp_path, table)
     sent = framing.dumps(
         {
             "jsonrpc": "2.0",
@@ -2189,10 +2194,51 @@ def test_a_refusal_with_more_frames_than_a_reply_holds_keeps_its_cause_and_count
     )
     assert (code, last) == (
         "drawing.layout_unplaced",
-        f"{400 - len(frames)} further findings are omitted: a reply holds {least - 4096} bytes",
+        f"{400 - len(frames)} further findings are omitted: a reply holds {least - 4096} bytes and 1000 findings",
     )
     assert answer.result["coverage"]["reason"].startswith(
         f"the sheet is refused: drawing.layout_unplaced: dimension {diameter}:"
+    )
+
+
+def test_a_refusal_of_an_axis_datum_cited_by_more_frames_than_a_reply_holds_counts_every_omitted_frame(
+    tmp_path: Path,
+) -> None:
+    """Datum D on the knuckle's round, whose axis the sheet can't prove, is cited by 1,000 frames, the most a sheet
+    holds: the refusal has 1,001 findings, the datum's and one for each frame, and the request and the findings
+    all fit the reply's bytes. The reply holds 1,000 findings, the last of which counts the two it omits, so no
+    frame goes unmarked (PR #1678 review r1, P2)."""
+    head = D_HEAD | {
+        "datum_features": D_HEAD["datum_features"] | {"D": {"feature": "knuckle_round", "role": "axis"}},
+        "features": D_HEAD["features"]
+        | {
+            "insert_hole": {"size": "general"},
+            "knuckle_round": {"size": "general"},
+            "seat": {"size": "general"},
+        },
+        "dimensions": [
+            *D_HEAD["dimensions"],
+            {"id": "knuckle_round_diameter", "operation": "diameter", "features": ["knuckle_round"]},
+        ],
+        "geometric_tolerances": [
+            _tolerance("LMP-0004", "insert_hole_coaxiality")
+            | {"id": f"coax_{n}", "features": ["seat"], "datum_frame": ["D"]}
+            for n in range(1000)
+        ],
+    }
+    request = _request(tmp_path, head)
+    with provider(tmp_path, tmp_path / "tmp") as host:
+        answer = host.inspect(tmp_path / "out", request)
+    found = refusal(answer.result)
+    assert len(found) == 1000
+    assert found[0][1].startswith("datum D: role axis: knuckle_round isn't a whole bore or shaft")
+    assert found[1:-1] == [
+        ("drawing.unsupported", f"tolerance coax_{n}: datum D isn't drawn, so neither is its frame")
+        for n in range(998)
+    ]
+    assert found[-1] == (
+        "drawing.unsupported",
+        "2 further findings are omitted: a reply holds 12582912 bytes and 1000 findings",
     )
 
 

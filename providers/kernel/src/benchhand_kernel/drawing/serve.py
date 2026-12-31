@@ -36,7 +36,8 @@ from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import Refusal, Work, read_features, refused, scratch, verified_copy
 
 MAX_FINDINGS = 1000
-"""The most findings a refused sheet's reply carries, in the order the stage found them (``bounded``)."""
+"""The most findings a refused sheet's reply carries, its omission finding included, in the order the stage found
+them (``bounded``)."""
 REPLY_ENVELOPE_BYTES = 4096
 """What a reply keeps of the negotiated maxMessageBytes for its JSON-RPC envelope, its coverage, its operation and
 its kernel's name and version, a few hundred bytes; the sheet's values get the rest, so even the protocol's least
@@ -98,18 +99,19 @@ def _refusal(findings: list[Finding], budget: int) -> tuple[dict[str, Any], str]
     """A refusal's reply values and its coverage reason, within ``budget`` bytes, so the transport never replaces a
     refusal with ``message-too-large``. The first finding is the primary cause and always stays, its message cut to
     what the budget holds if need be. Each later one, a companion such as a frame drawn with the annotation that has
-    no place, stays while it fits beside a last finding that says how many are omitted."""
+    no place, stays while it fits beside a last finding that says how many are omitted: those past ``MAX_FINDINGS``
+    (``bounded``) and those the bytes don't hold, counted together."""
     found = [{"code": f.code, "message": f.message[:4000]} for f in bounded(findings)]
     primary, reason, used = _primary(found[0], budget)
     kept = [primary]
-    reserve = _size(_omitted(found, found, budget)) + 1  # the comma before it
+    reserve = _size(_omitted(found, found, len(findings), budget)) + 1  # the comma before it
     for each in found[1:]:
         used += _size(each) + 1
         if used + reserve > budget:
             break
         kept.append(each)
-    if len(kept) < len(found):
-        kept.append(_omitted(kept, found[len(kept) :], budget))
+    if len(kept) < len(findings):
+        kept.append(_omitted(kept, found[len(kept) :], len(findings) - len(kept), budget))
     return {"findings": kept}, reason
 
 
@@ -124,26 +126,33 @@ def _primary(finding: dict[str, str], budget: int) -> tuple[dict[str, str], str,
         finding = finding | {"message": finding["message"][: len(finding["message"]) // 2]}
 
 
-def _omitted(kept: list[dict[str, str]], dropped: list[dict[str, str]], budget: int) -> dict[str, str]:
-    """The finding that says how many findings the reply omits. It has the first finding's code, unless every kept
-    finding is ``drawing.unsupported`` and a dropped one isn't: it has that one's, so the core, which waives a refusal
-    whose every finding is unsupported, never reads a failed sheet as one the layer can't draw."""
+def _omitted(
+    kept: list[dict[str, str]], dropped: list[dict[str, str]], count: int, budget: int
+) -> dict[str, str]:
+    """The finding that says how many findings, ``count``, the reply omits, whether past ``MAX_FINDINGS`` or past
+    ``budget`` bytes; ``dropped`` are those of them that ``bounded`` let through. It has the first finding's code,
+    unless every kept finding is ``drawing.unsupported`` and a dropped one isn't: it has that one's, so the core,
+    which waives a refusal whose every finding is unsupported, never reads a failed sheet as one the layer can't
+    draw."""
     source = kept[0]
     if all(each["code"] == UNSUPPORTED for each in kept):
         source = next((each for each in dropped if each["code"] != UNSUPPORTED), source)
-    return {"code": source["code"]} | {
-        "message": f"{len(dropped)} further findings are omitted: a reply holds {budget} bytes",
-    }
+    held = f"a reply holds {budget} bytes and {MAX_FINDINGS} findings"
+    return {"code": source["code"]} | {"message": f"{count} further findings are omitted: {held}"}
 
 
 def bounded(findings: list[Finding]) -> list[Finding]:
-    """At most ``MAX_FINDINGS`` of a refusal's findings, in order. The core waives a refusal whose every finding is
-    ``drawing.unsupported``, so when the first ``MAX_FINDINGS`` are all that and a later finding isn't, the first such
-    finding takes the last place: a cut reply never reads as a sheet the layer can't draw when it is a failed one."""
-    kept = findings[:MAX_FINDINGS]
+    """The findings a refusal's reply carries before the bytes cut it, in order: all of them up to ``MAX_FINDINGS``,
+    else the first ``MAX_FINDINGS - 1``, the last place being the omission finding's (``_refusal``). The core waives a
+    refusal whose every finding is ``drawing.unsupported``, so when those are all that and a later finding isn't,
+    the first such finding takes the last place kept: a cut reply never reads as a sheet the layer can't draw when it
+    is a failed one."""
+    if len(findings) <= MAX_FINDINGS:
+        return findings
+    kept = findings[: MAX_FINDINGS - 1]
     if any(f.code != UNSUPPORTED for f in kept):
         return kept
-    hard = next((f for f in findings[MAX_FINDINGS:] if f.code != UNSUPPORTED), None)
+    hard = next((f for f in findings[len(kept) :] if f.code != UNSUPPORTED), None)
     return kept if hard is None else [*kept[:-1], hard]
 
 
