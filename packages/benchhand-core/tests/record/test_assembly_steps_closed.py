@@ -6,14 +6,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
-from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.rules import assembly_steps as ops
 from benchhand_core.record.rules.assembly import Inventory
@@ -41,14 +38,6 @@ from .assembly_steps_support import (
 )
 
 # --------------------------------------------------------------------------- fail closed
-
-
-def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
-    """Apply `change` to the record's parsed assembly.yaml and write it back."""
-    path = root / documents.ASSEMBLY.path
-    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
-    change(assembly)
-    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
 
 
 @pytest.mark.parametrize(

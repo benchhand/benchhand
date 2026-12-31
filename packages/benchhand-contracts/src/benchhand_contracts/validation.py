@@ -43,15 +43,14 @@ from referencing.jsonschema import DRAFT202012
 
 from ._legacy_engine import LegacyValidator
 from ._rs_errors import ErrorTree
-from .models.config.benchhand_schema import RecordSettings
 from .quantity import dimension_mismatch
 
 SCHEMA_SUFFIX = ".schema.json"
 I_JSON_RULE = "i-json"
 """The message of a violation for a string or key that holds a lone surrogate, which no schema keyword judges."""
-QUOTE_MAX_CHARS: int = RecordSettings.model_fields["quote_max_chars"].default
-"""The most characters of a violation's ``quote``: the contract default of ``record.quote_max_chars``, since this
-package reads no settings."""
+QUOTE_MAX_CHARS = 120
+"""The most characters of a violation's ``quote``: a fixed bound, the default of the retired
+``record.quote_max_chars`` (``config/benchhand`` 0.27.0), since this package reads no settings."""
 UNEXPECTED_MAX_KEYS = 3
 """The most keys a violation's ``unexpected`` names."""
 

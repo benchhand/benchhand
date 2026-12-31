@@ -105,25 +105,6 @@ class AssemblySettings(ContractModel):
     """
 
 
-class RecordSettings(ContractModel):
-    """
-    The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    quote_max_chars: Annotated[int, Field(ge=1)] = 120
-    """
-    The most characters of a quote a finding shows (spec 007, FR-040)
-    """
-    yaml_max_bytes: Annotated[int, Field(ge=1024)] = 1048576
-    """
-    The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-    """
-
-
 class EvidenceSettings(ContractModel):
     """
     The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
@@ -305,10 +286,6 @@ class BenchhandConfig(ContractModel):
     assembly: AssemblySettings | None = None
     """
     The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21)
-    """
-    record: RecordSettings | None = None
-    """
-    The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
     """
     evidence: EvidenceSettings | None = None
     """

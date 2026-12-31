@@ -195,41 +195,13 @@ packages/benchhand-core/tests/record/profile/test_record.py::test_a_second_recor
 packages/benchhand-core/tests/record/test_assembly_budget.py::test_validate_at_the_occurrence_bound_builds_the_inventory  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/test_assembly_budget.py::test_validate_one_past_the_occurrence_bound_gives_one_too_large_before_the_order_walk  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_cited_decision_whose_status_is_no_status_is_one_reference_finding  # 1.1 s slowest of 8 cases
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_recovery_killed_at_each_step_is_finished_by_the_next_store_open  # 1.5 s slowest of 5 cases
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_save_killed_at_each_step_on_a_fresh_project_is_left_whole_or_absent_by_the_next_store_open  # 1.0 s slowest of 10 cases
-packages/benchhand-core/tests/record/test_record_store.py::test_the_lamp_arm_record_round_trips_through_save_and_load  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_busy  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_validate.py::test_a_second_parent_or_a_self_joint_ends_the_check_before_the_cycles  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/record/test_record_yaml_limit.py::test_a_project_file_raises_the_limit_and_a_larger_file_is_read  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_record_yaml_limit.py::test_a_public_save_of_a_document_past_the_limit_is_refused_and_leaves_the_file  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/record/test_step_state_budget.py::test_a_record_at_the_caps_whose_states_would_pass_the_bound_is_refused_before_they_are_made  # 4.1 s slowest of 1 case
-packages/benchhand-core/tests/record/test_step_state_budget.py::test_steps_that_change_nothing_share_their_state_so_a_record_at_the_caps_keeps_it_bounded  # 3.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_validate_review_gate.py::test_t020_validate_gate_fails_a_record_validate_never_read  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_part_added_after_the_parts_are_counted_is_never_read  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_part_file_saved_into_a_listed_empty_folder_after_the_count_is_never_opened  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_record_at_the_part_file_bound_gives_one_conflict_per_part  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_record_past_the_part_file_bound_gives_one_work_limit_and_nothing_else  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_work_limits.py::test_the_lamp_arm_with_its_annotations_stays_under_every_bound  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_committed_intent_whose_build_json_is_unreadable_refuses_the_retry_and_removes_nothing  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_listed_check_already_at_its_target_with_other_bytes_is_check_conflict_and_changes_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_listed_check_whose_staged_file_changed_by_one_byte_is_carry_lost  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_listed_check_whose_staged_manifest_changed_or_is_gone_is_carry_lost  # 1.1 s slowest of 2 cases
-packages/benchhand-core/tests/storage/test_publication.py::test_a_next_seal_refused_by_a_label_collision_leaves_the_interrupted_seal_unchanged  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_next_seal_refused_off_the_main_line_leaves_the_interrupted_seal_unchanged  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_planned_cleanup_lists_no_staged_build_so_a_failing_listing_never_skips_it  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_a_version_with_neither_claim_nor_intent_gets_its_claim  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_eio_classifying_a_staged_check_subfolder_refuses_the_retry_and_removes_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_eio_on_any_read_of_the_recovery_plan_refuses_the_retry_and_changes_no_byte  # 4.3 s slowest of 4 cases
-packages/benchhand-core/tests/storage/test_publication.py::test_an_eio_on_the_verification_read_of_a_staged_manifest_refuses_the_retry_and_removes_nothing  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_intent_whose_build_json_is_gone_is_cleaned_up_with_seal_incomplete_and_a_new_build_to_run  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_intent_whose_version_digest_differs_from_the_published_manifest_is_check_conflict_and_changes_nothing  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_unreadable_build_json_refuses_the_retry_and_removes_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_unreadable_claim_after_a_kill_in_cleanup_refuses_the_retry_and_hands_nothing_back  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_an_unreadable_staged_result_file_refuses_the_retry_and_removes_nothing  # 1.0 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_recovery_leaves_a_folder_and_a_temporary_name_that_no_seal_made  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_recovery_of_two_interrupted_seals_keeps_the_later_build_until_its_own_completion  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/storage/test_publication.py::test_recovery_refuses_a_managed_file_linked_outside_the_project_before_it_reads_or_writes  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/storage/test_seal.py::test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_each_label_is_published_once  # 12.8 s slowest of 1 case
 packages/benchhand-core/tests/storage/test_seal.py::test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavailable_publishes_each_label_once  # 12.7 s slowest of 1 case
 packages/benchhand-core/tests/test_codes.py::test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted  # 7.7 s slowest of 1 case
@@ -441,30 +413,13 @@ packages/benchhand-core/tests/record/test_annotations.py::test_a_bare_pn_of_one_
 packages/benchhand-core/tests/record/test_assembly_steps_unit_base.py::test_validate_gives_base_absent_and_declared_interference_none_for_a_heat_set_install  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_cited_version_that_is_no_string_is_one_reference_finding  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_decision_citations.py::test_a_relaxation_reads_no_version_from_the_cited_scope  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_no_hw_writes.py::test_every_record_service_writer_lands_under_design_and_none_under_hw  # 1.9 s slowest case
 packages/benchhand-core/tests/record/test_print_settings.py::test_an_infill_of_half_as_a_dimensionless_ratio_gives_none_and_one_of_two_gives_one  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_print_settings.py::test_two_contact_regions_on_one_face_with_a_trade_off_for_one_give_one_finding_naming_the_other  # 1.1 s slowest case
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_journal_2_whose_earlier_copy_is_not_ascii_is_unrecoverable_and_changes_nothing  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_restore_whose_new_folder_was_removed_finds_the_file_absent_and_retires_the_journal  # 1.7 s slowest case
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_an_edit_between_a_kill_and_the_recovery_gives_recovery_conflict_and_changes_nothing  # 3.2 s slowest case
-packages/benchhand-core/tests/record/test_record_journal_durability.py::test_an_edit_saved_after_the_recovery_check_and_before_its_restore_gives_recovery_conflict_and_stands  # 1.6 s slowest case
-packages/benchhand-core/tests/record/test_record_store.py::test_a_crlf_decision_body_round_trips_byte_for_byte  # 1.4 s slowest case
-packages/benchhand-core/tests/record/test_record_store.py::test_a_whole_save_between_the_first_and_last_file_of_a_read_is_detected_and_the_read_retried  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_record_store.py::test_the_prototype_record_is_refused_by_its_version_first  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_record_torque.py::test_a_refused_inventory_at_parts_gives_one_skip_and_no_torque_finding  # 1.2 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_decision_id_is_allocated_under_the_project_lock_so_two_writers_never_share_one  # 2.1 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_journal_that_cant_be_restored_refuses_every_write  # 1.4 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_read_while_another_process_holds_a_transaction_reports_it_open_and_no_validity  # 1.5 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refused_and_touches_neither  # 1.5 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_restore_a_killed_recovery_left_unflushed_has_its_folder_flushed_before_the_journal_is_retired  # 1.2 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_writer_killed_after_its_first_write_is_rolled_back_by_the_next_store_open  # 1.5 s slowest case
 packages/benchhand-core/tests/record/test_record_trials.py::test_a_file_past_the_trial_count_limit_is_one_finding_and_no_trial_is_checked  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_record_trials.py::test_a_text_past_the_length_limit_is_refused_and_one_at_it_is_not  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_record_trials.py::test_save_record_replaces_trials_yaml_and_keeps_its_mode  # 2.5 s slowest case
 packages/benchhand-core/tests/record/test_record_validate.py::test_csv_row_width_of_a_short_and_a_long_row_is_one_finding_each_and_neither_row_counts  # 1.2 s slowest case
-packages/benchhand-core/tests/record/test_record_yaml_limit.py::test_a_transaction_staged_under_a_raised_limit_is_restored_under_the_default  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_product_file_nested_past_the_depth_bound_gives_one_work_limit_from_the_profile_check  # 1.1 s slowest case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_product_file_over_the_byte_bound_gives_one_work_limit_from_the_profile_check  # 1.6 s slowest case
 packages/benchhand-core/tests/record/test_work_limits.py::test_a_product_file_with_an_alias_chain_past_the_bound_gives_one_work_limit_from_the_profile_check  # 1.2 s slowest case
@@ -477,7 +432,6 @@ packages/benchhand-core/tests/record/test_work_limits.py::test_notes_that_name_n
 packages/benchhand-core/tests/record/test_work_limits.py::test_notes_within_the_bound_give_one_duplicate_id_per_repeat  # 7.7 s slowest case
 packages/benchhand-core/tests/rules/test_rules_compile.py::test_provider_lists_compile_beside_them  # 2.0 s slowest case
 packages/benchhand-core/tests/storage/test_project_lock.py::test_a_wait_past_the_bound_is_refused_with_storage_busy  # 1.3 s slowest case
-packages/benchhand-core/tests/storage/seal/test_publish.py::test_a_version_manifest_over_the_reader_cap_is_refused_before_the_publish  # 1.1 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_a_code_listed_as_unemitted_has_no_emission_site  # 10.7 s slowest case
 packages/benchhand-core/tests/test_codes.py::test_the_provider_host_emits_derived_codes_the_registry_holds  # 8.2 s slowest case
 packages/benchhand-core/tests/topopt/test_remodel.py::test_the_remodelled_part_gets_fea_strength_and_stiffness_from_its_solves_and_its_report_cites_no_field  # 1.9 s, a save and a build of topopt-cantilever-remodel with its report rendered (bhn-ni4ib.23); the field-is-never-a-check guards (requirement.field_not_check in test_save_checks.py, analysis.topopt in test_tool.py) stay on PRs

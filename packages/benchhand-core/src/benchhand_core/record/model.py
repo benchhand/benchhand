@@ -86,22 +86,6 @@ def profile_digest(product: Any) -> str | None:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-AUDIT_ONLY_EXCLUDED = ("accepts", "confirms", "migrated_gate")
-"""The fields a recheck record never carries: it scopes no acceptance, confirms no migrated decision and traces no
-prototype gate (spec 013, FR-043; lead ruling 12-18)."""
-
-
-def recheck_exclusive_fields(decision: Decision | DecisionFront) -> tuple[str, ...]:
-    """The fields of `AUDIT_ONLY_EXCLUDED` that `decision`, a decision or its front matter, carries beside `recheck`:
-    none for a decision without `recheck`. Every decision write refuses a decision that has one and record validation
-    reports it, both as `decision.recheck_exclusive`; the schema leaves the pairing open, so record/decision stays an
-    additive minor version."""
-    front = decision.front if isinstance(decision, Decision) else decision
-    if not is_recheck_record(front):
-        return ()
-    return tuple(name for name in AUDIT_ONLY_EXCLUDED if getattr(front, name, None) is not None)
-
-
 @dataclass(frozen=True)
 class Decision:
     """A decision record file: its front matter (decision.schema.json), slug and verbatim Markdown body."""
@@ -132,8 +116,8 @@ class Decision:
 @dataclass
 class Record:
     """Every record document of one project. Parts are keyed by their directory name, decisions by the id in
-    their file name, manufacturing documents by name (capabilities, materials, selection, findings, evidence)
-    and guideline sets by file stem. Optional documents that are absent are left out (policy and trials are None)."""
+    their file name and manufacturing documents by name (capabilities, materials, selection, findings, evidence).
+    Optional documents that are absent are left out (policy is None)."""
 
     product: Product
     requirements: Requirements
@@ -144,6 +128,4 @@ class Record:
     parts: dict[str, Part] = field(default_factory=dict)
     decisions: dict[str, Decision] = field(default_factory=dict)
     manufacturing: dict[str, ContractModel] = field(default_factory=dict)
-    guidelines: dict[str, Guideline] = field(default_factory=dict)
     policy: Policy | None = None
-    trials: Trials | None = None

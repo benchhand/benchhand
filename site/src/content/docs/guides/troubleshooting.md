@@ -34,7 +34,7 @@ It checks that the image matches the pinned version, and that a project file can
 
 A finding is one problem, in the shape of the [finding contract](/reference/contracts/common/finding/):
 
-- `code`, a stable name such as `record.version_unsupported`;
+- `code`, a stable name such as `project.old_layout`;
 - `severity`: `error`, `warning` or `info`;
 - `path`, the file it is about;
 - `message`, what is wrong;
@@ -70,7 +70,7 @@ A gate that needs the check to pass stays closed.
 | The only tool the server offers is `env.doctor`. | The container launcher couldn't reach the container runtime. | Call `env.doctor` for the fix. On macOS, start Docker Desktop, Colima (`colima start`), OrbStack, Rancher Desktop or podman machine (`podman machine start`). |
 | Containers are left running after the host was killed. | The launcher was killed before it could stop its container. | The next start removes them, or run `benchhand doctor --clean`. |
 | FreeCAD is refused. | Its version isn't on the supported list. | The finding names the supported versions. Run `benchhand setup` to download one. |
-| The record is refused with `record.version_unsupported`. | It is a prototype record, or has no `record_version`. | [Migrate it](/guides/migration/). |
+| The folder is refused with `project.old_layout`. | It holds a prototype project, with `design/` or `.benchhand/sealed/`. | [Start a new project](/guides/migration/). |
 | The flow doesn't load, and names `benchhand rules compile`. | A rule list changed, or a benchhand upgrade changed its scope, so its compiled entry is stale or missing. | Run `benchhand rules compile --project .` ([Writing CEL rules](/guides/writing-cel-rules/#when-a-list-fails-to-load)). |
 | A gate stays open after you answered. | An empty or declined answer is no answer. | Approve explicitly, or name the change you want. |
 | Claude Desktop doesn't find the project. | Claude Desktop starts servers without a project directory. | Set the project in the bundle's settings, or have the agent call `project.open`. |

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The built benchhand-contracts wheel validates by $id when installed outside this checkout, and the
-benchhand-core wheel beside it saves and loads a record against the packaged record contracts."""
+benchhand-core wheel beside it reads a v8 decision file against the packaged decision contract."""
 
 from __future__ import annotations
 
@@ -56,33 +56,25 @@ from benchhand_contracts.quantity import unit_entry
 entry = unit_entry("deg_C")
 assert entry is not None and (entry.dimension, entry.factor, entry.offset) == ("temperature", 1, 273.15), entry
 
-# A record made of the packaged examples saves and loads through the record contracts in the wheel.
-import tempfile
-from pathlib import Path
+# A v8 decision file that the core wheel renders reads back through the packaged project/decision contract, and
+# one that breaks it is refused at the field.
+from benchhand_core.project.decisions import decision_digest, parsed, read_status, render
 
-from benchhand_core.record import store
-from benchhand_core.record.model import (
-    Assembly, BomRow, Interfaces, Product, Record, Requirements, VerificationRow
-)
-
-
-def example(name):
-    path = files("benchhand_contracts") / "examples" / "record" / f"{name}.examples.json"
-    cases = json.loads(path.read_text())
-    return cases["cases"][0]["valid"][0]
-
-
-record = Record(
-    product=Product.model_validate(example("product")),
-    requirements=Requirements.model_validate(example("requirements")),
-    interfaces=Interfaces.model_validate(example("interfaces")),
-    assembly=Assembly.model_validate(example("assembly")),
-    bom=[BomRow.model_validate(example("bom-row"))],
-    verification=[VerificationRow.model_validate(example("verification-row"))],
-)
-root = Path(tempfile.mkdtemp())
-store.save_record(root, record)
-assert store.load_record(root) == record
+body = "Approved.\\n"
+document = {"id": "DR-001", "title": "Go with the concept", "status": "accepted", "date": "2026-12-12"}
+document["approval"] = {
+    "by": "The owner",
+    "channel": "chat",
+    "quote": "Yes.",
+    "at": "2026-12-12T10:00:00Z",
+    "status": "accepted",
+    "decision_sha256": decision_digest(document, body),
+}
+path = "decisions/DR-001-concept.md"
+current = parsed(path, "concept", render(document, body), "DR-001")
+assert read_status(current.document, current.body) == ("accepted", None), current
+refused = parsed(path, "concept", render({**document, "title": ""}, body), "DR-001")
+assert (refused.code, refused.pointer) == ("record.schema", "/title"), refused
 """
 
 

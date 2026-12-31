@@ -30,7 +30,6 @@ export interface BenchhandConfig {
   flow?: FlowSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
-  record?: RecordSettings;
   evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
@@ -202,19 +201,6 @@ export interface AssemblySettings {
    * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
    */
   max_depth?: number;
-}
-/**
- * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
- */
-export interface RecordSettings {
-  /**
-   * The most characters of a quote a finding shows (spec 007, FR-040)
-   */
-  quote_max_chars?: number;
-  /**
-   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-   */
-  yaml_max_bytes?: number;
 }
 /**
  * The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
@@ -629,19 +615,6 @@ export interface AssemblySettings1 {
    * How many levels of subassemblies one assembly may nest (spec 006, FR-055)
    */
   max_depth?: number;
-}
-/**
- * The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
- */
-export interface RecordSettings1 {
-  /**
-   * The most characters of a quote a finding shows (spec 007, FR-040)
-   */
-  quote_max_chars?: number;
-  /**
-   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
-   */
-  yaml_max_bytes?: number;
 }
 /**
  * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
 from benchhand_contracts import ContractRefusal, VerificationRow, violations
-from benchhand_core.record.formats import parse_csv, render_csv
+from benchhand_core.record.formats import parse_csv
 
 VERIFICATION_ROW_ID = "https://benchhand.dev/contracts/record/verification-row.schema.json"
 REPO = Path(__file__).resolve().parents[1]
@@ -100,7 +100,7 @@ def test_the_model_keeps_the_columns_the_caller_set() -> None:
     )
 
 
-def test_a_matrix_with_the_new_columns_reads_a_blank_cell_as_null_and_writes_it_back() -> None:
+def test_a_matrix_with_the_new_columns_reads_a_blank_cell_as_null() -> None:
     text = (
         "requirement,method,criteria,result,evidence,reason,decision\n"
         "REQ-001,T,Measure head travel,planned,,,\n"
@@ -114,7 +114,6 @@ def test_a_matrix_with_the_new_columns_reads_a_blank_cell_as_null_and_writes_it_
         ("Too short a run.", "DR-005"),
     ]
     assert [violations(VERIFICATION_ROW_ID, row) for row in rows] == [[], [], []]
-    assert render_csv(rows, SCHEMA) == text
 
 
 @needs_ajv

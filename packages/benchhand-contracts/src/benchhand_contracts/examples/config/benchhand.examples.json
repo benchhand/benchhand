@@ -22,9 +22,6 @@
             "max_issues": 50,
             "excerpt_max_chars": 400
           },
-          "record": {
-            "quote_max_chars": 200
-          },
           "audit": {
             "retention_days": 60
           },
@@ -80,9 +77,6 @@
               "max_issues": 50,
               "excerpt_max_chars": 400
             },
-            "record": {
-              "quote_max_chars": 200
-            },
             "audit": {
               "retention_days": 60
             },
@@ -112,9 +106,6 @@
             "flow": {
               "max_issues": 50,
               "excerpt_max_chars": 400
-            },
-            "record": {
-              "quote_max_chars": 200
             },
             "audit": {
               "retention_days": 60

@@ -23085,7 +23085,7 @@
    "phase": 2,
    "status": "planned",
    "reason": "",
-   "note": "paths are in documents.py; sealed bundles come later",
+   "note": "paths are in documents.py; the v8 store has no sealed bundles (ADR-0032)",
    "inferred": true,
    "summary": "The canonical hw/ layout: resolve, classify and audit paths, and publish sealed bundles.",
    "entry_points": [

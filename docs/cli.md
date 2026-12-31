@@ -255,13 +255,13 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `providers.stderr_ring_bytes` | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
 | `providers.stderr_tail_bytes` | 010 | 4,096 | 1 | 65,536 | bytes |
 | `providers.warm_pool_size` | 010 | 4 | 1 | 64 | entries |
-| `record.quote_max_chars` | 007 | 120 | 1 | 1,920 | chars |
-| `record.yaml_max_bytes` | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
 | `server.max_in_flight_calls` | 014 | 8 | 1 | 64 | entries |
 | `server.max_request_bytes` | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
 | `server.max_waiting_calls` | 014 | 64 | 0 | 1,024 | entries |
 | `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
 | `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
+
+Bead `bhn-isx4j` retires the two keys of the `record` table, which nothing read: `record.yaml_max_bytes`, since the record store that applied it went in M5.7 slice (f), and `record.quote_max_chars`, since the record rules went in slice (f2). A violation's quote is cut at a fixed 120 characters. A file that sets either still loads, with `settings.retired_key`, and `config list` shows neither.
 
 Two keys were registry entries that nothing read. Bead `bhn-04j49` retires them: `flow.escalate_after_attempts` and `flow.max_view_packets`. Every open finding that fails or reads unknown asks the owner, with no count of attempts (spec 001, FR-070, amended 2026-12-20). Bead `bhn-mol-g7o.25` holds the count. No issue view holds packets. A file that sets one still loads, with `settings.retired_key`. Each returns as a setting with the code that reads it. Every command reads every other entry above from the limits in force for the call. Two entries are the exception: `server.max_in_flight_calls` and `server.max_waiting_calls`. Nothing enforces them yet (bead `bhn-l4na2`).
 

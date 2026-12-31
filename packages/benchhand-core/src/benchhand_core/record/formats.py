@@ -213,10 +213,6 @@ def parse_yaml(text: str, *, line_offset: int = 0) -> Any:
         loader.dispose()
 
 
-def render_yaml(document: Any) -> str:
-    return yaml.safe_dump(document, sort_keys=False, allow_unicode=True, default_flow_style=False, width=110)
-
-
 # --- CSV ---------------------------------------------------------------------------------------------------
 
 _INTEGER = re.compile(r"[+-]?[0-9]+")
@@ -436,28 +432,6 @@ def _csv_row(
     return row
 
 
-def render_csv(rows: list[dict[str, Any]], row_schema: dict[str, Any]) -> str:
-    """The CSV text of `rows`: the required columns, the grouped columns when a row states one, and each loose
-    column that a row states (see `_Layout`). Every row then states every grouped column, since a blank cell
-    reads back as null; a row that omits a loose column gets a blank cell."""
-    layout = _layout(row_schema)
-    header = layout.header(set().union(*rows))
-    for index, row in enumerate(rows):
-        missing = [name for name in header if name not in row and name not in layout.loose]
-        if missing:
-            raise FormatError(
-                f"row {index} lacks the columns {', '.join(missing)} that another row states; "
-                "every row states the optional columns, or none does"
-            )
-    out = io.StringIO()
-    writer = csv.writer(out, lineterminator="\n")
-    writer.writerow(header)
-    by_name = {column.name: column for column in columns(row_schema)}
-    for row in rows:
-        writer.writerow([by_name[name].write(row.get(name)) for name in header])
-    return out.getvalue()
-
-
 # --- decision files --------------------------------------------------------------------------------------
 
 FRONT_MATTER = re.compile(r"\A---\r?\n(?P<front>.*?\n)?---\r?\n(?P<body>.*)\Z", re.DOTALL)
@@ -471,10 +445,6 @@ def split_front_matter(text: str) -> tuple[Any, str]:
         raise FormatError("no YAML front matter between --- lines at the top of the file")
     # The front matter starts on line 2, after the opening ---, so a YAML error names the line in the file.
     return parse_yaml(match["front"] or "", line_offset=1), match["body"]
-
-
-def join_front_matter(front: dict[str, Any], body: str) -> str:
-    return f"---\n{render_yaml(front)}---\n{body}"
 
 
 # --- rewriting -------------------------------------------------------------------------------------------

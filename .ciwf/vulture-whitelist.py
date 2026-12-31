@@ -17,7 +17,7 @@ _ = (
     _.parent_schema,  # jsonschema-rs's KeywordValidator protocol (benchhand_contracts/validation.py)
     _.exc_type,  # the arguments of __exit__ (benchhand_core/jobs/service.py)
     _.tb,
-    _.traceback,  # the same, as process.py, residency.py and record/store.py name it
+    _.traceback,  # the same, as process.py and residency.py name it
     _.exc_val,  # the arguments of __aexit__ as the MCP SDK's WriteStream protocol names them (benchhand/server/stdio.py)
     _.exc_tb,
 )

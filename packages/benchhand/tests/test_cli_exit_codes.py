@@ -435,8 +435,8 @@ def test_a_bad_limit_value_refuses_a_command_that_reads_it(
 
 REPORTED_BAD_VALUES = {
     **{kind: (text, code) for kind, (text, code, _, _) in BAD_LIMIT_VALUES.items()},
-    "record-limit-quoted": ('[record]\nquote_max_chars = "5"\n', "settings.invalid_value"),
-    "record-limit-below": ("[record]\nquote_max_chars = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
+    "evidence-limit-quoted": ('[evidence]\njob_threshold_packets = "5"\n', "settings.invalid_value"),
+    "evidence-limit-below": ("[evidence]\njob_threshold_packets = 0\n", SETTINGS_LIMIT_OUT_OF_RANGE),
 }
 """Each bad limit value of the refusal matrix, and two of a record limit, which shares the gate."""
 
@@ -559,8 +559,7 @@ def test_a_misspelt_key_in_the_providers_table_leaves_the_command_running(
 ) -> None:
     """PR #210 review r2 (spec 009, FR-073): a key of ``[providers]`` that is no limit, such as a misspelt
     ``manifests``, with both provider limits set to valid values, refuses nothing: the loader's finding is printed
-    and the command runs. Only an unusable limit value refuses; ``[record]`` is the one table whose unknown key
-    does."""
+    and the command runs. Only an unusable limit value refuses."""
     _write_config(
         isolated_host, user="[providers]\nmanfiests = []\nhook_timeout_s = 300\nlong_hook_timeout_s = 3600\n"
     )
@@ -609,9 +608,6 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
     ("layer", "text", "code"),
     [
         pytest.param(
-            "user", "[record]\nquote_max_char = 1\n", "settings.unknown_key", id="misspelt in [record]"
-        ),
-        pytest.param(
             "project",
             '[providers]\nhook_timeout_s = "30"\n',
             "settings.invalid_value",
@@ -625,12 +621,12 @@ def test_a_refused_field_that_is_no_limit_in_a_limit_table_leaves_the_command_ru
         ),
     ],
 )
-def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
+def test_a_bad_provider_limit_refuses_the_command(
     layer: str, text: str, code: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """PR #184 review r3 and PR #210 review r1 (spec 009, FR-073): a key of ``[record]`` the contract doesn't
-    declare may be a record limit spelt wrong, so it leaves the table's limits unknown, and a bad value at a provider limit's own path is that limit's. Either refuses the command before dispatch
-    with the loader's or the registry's finding, quoting no value."""
+    """PR #210 review r1 (spec 009, FR-073): a bad value at a provider limit's own path is that limit's. It refuses
+    the command before dispatch with the loader's or the registry's finding, quoting no value. PR #184 review r3's
+    misspelt ``[record]`` key went with the table's last limit (config/benchhand 0.27.0)."""
     _write_config(isolated_host, **{layer: text})
 
     status, out, err = _run_main_split(["version"], capsys)
@@ -646,13 +642,18 @@ def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
 @pytest.mark.parametrize(
     ("layer", "text", "code"),
     [
-        pytest.param("user", '[record]\nquote_max_chars = "5"\n', "settings.invalid_value", id="user quotes"),
         pytest.param(
-            "project", '[record]\nquote_max_chars = "64"\n', "settings.invalid_value", id="project quotes"
+            "user", '[evidence]\njob_threshold_packets = "5"\n', "settings.invalid_value", id="user quotes"
         ),
-        pytest.param("user", "record = 5\n", "settings.invalid_value", id="user record is not a table"),
         pytest.param(
-            "user", "[record]\nquote_max_chars = 0\n", "settings.limit_out_of_range", id="user below"
+            "project",
+            '[evidence]\njob_threshold_packets = "64"\n',
+            "settings.invalid_value",
+            id="project quotes",
+        ),
+        pytest.param("user", "evidence = 5\n", "settings.invalid_value", id="user evidence is not a table"),
+        pytest.param(
+            "user", "[evidence]\njob_threshold_packets = 0\n", "settings.limit_out_of_range", id="user below"
         ),
     ],
 )
@@ -762,17 +763,17 @@ def test_a_missing_config_file_still_gives_the_defaults(
     assert "settings." not in err
 
 
-LOWERED = "4321"
-"""The record limit each broken file lowers, which no line of the refusal may quote."""
+LOWERED = "123"
+"""The evidence limit each broken file lowers, which no line of the refusal may quote."""
 
 # Each kind of file that exists and can't be used: its text, and the loader's own finding code.
 BROKEN_SETTINGS: dict[str, tuple[str, str]] = {
-    "toml-syntax": (f"[record\nquote_max_chars = {LOWERED}\n", "settings.parse_error"),
+    "toml-syntax": (f"[evidence\njob_threshold_packets = {LOWERED}\n", "settings.parse_error"),
     "whole-file-check": (
-        f"[record]\nquote_max_chars = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
+        f"[evidence]\njob_threshold_packets = {LOWERED}\n[providers]\nmanifests = [0x" + "f" * 5000 + "]\n",
         "settings.invalid_value",
     ),
-    "record-wrong-type": (f'[record]\nquote_max_chars = "{LOWERED}"\n', "settings.invalid_value"),
+    "evidence-wrong-type": (f'[evidence]\njob_threshold_packets = "{LOWERED}"\n', "settings.invalid_value"),
 }
 
 

@@ -41,15 +41,3 @@ reason = "record.write_exploration through the chain (bhn-bn3w.9.28, M6.10b): cr
 path = "packages/benchhand-core/tests/project/test_exploration_write_kills.py"
 disposition = "keep"
 reason = "record.write_exploration killed at its pause points in a real process (bhn-bn3w.9.28, M6.10b): a create's number kept for its retry, a round plan finished by resume or abort, an abort that keeps a file the plan never published, and a moved round never recreated (C-17)"
-
-[[module]]
-path = "packages/benchhand-core/tests/project/test_gc.py"
-disposition = "port"
-bead = "M5.2"
-reason = "new v8 test module, which reaches the record bundle manifest through kernel/test_attach.py and release/test_release_compose.py: benchhand gc's collection of <C>/large/ and <C>/pins/ (bhn-dvcjf.2, C-07): a live-job pin from another worktree keeps an old file, a gone owner's pin is removed, a young or second-linked file is kept, an unreadable root deletes nothing, a second open keeps a live job's directory, recovered slots and a pending release survive every sweep, and the ported KT/storage/test_collect.py:181,215,435 cases"
-
-[[module]]
-path = "packages/benchhand-core/tests/project/test_gc_faults.py"
-disposition = "port"
-bead = "M5.5"
-reason = "new v8 test module, which reaches the record bundle manifest through project/test_gc.py: an ENOSPC or EIO that stops the sweep of gone worktrees is published false, removes no large file, and the next gc clears the rest (bhn-dvcjf.5)"

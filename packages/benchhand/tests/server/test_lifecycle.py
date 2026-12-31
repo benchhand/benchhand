@@ -301,7 +301,6 @@ class Inputs:
     jobs: JobServicePort
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
-    yaml_max_bytes: int | None = None
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)

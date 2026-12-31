@@ -66,8 +66,6 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
 | providers.stderr_tail_bytes | 010 | 4,096 | 1 | 65,536 | bytes |
 | providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
-| record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
-| record.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
 | server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |
 | server.max_request_bytes | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
 | server.max_waiting_calls | 014 | 64 | 0 | 1,024 | entries |
@@ -92,7 +90,7 @@ The re-measure's section 4 named these. Each is settled here, with what was done
 | `flow.max_issues`, `flow.excerpt_max_chars` | Wired: the flow loader and the policy service read them in force; an excerpt is cut to the bound. |
 | `flow.escalate_after_attempts`, `flow.max_view_packets` | Retired (`settings.retired_key`): no attempts are counted and no issue view exists. |
 | `jobs.writer_hold_ms`, `writer_wait_ms`, `journal_max_rows`, `journal_retention_days` | Wired: the job service of the bound project builds its journal with them. |
-| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` is. |
+| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` was. Both `record` keys were retired later, once nothing read them (`config/benchhand` 0.27.0, bead `bhn-isx4j`). |
 | `envelope.store_max_result_bytes`, `store_max_session_bytes`, `store_max_session_results`, `handle_max_rows`, `handle_retention_days` | Wired: the result store and the handle rows read them in force. A session limit under one marker's size (256 bytes) keeps no marker either: the handle is expired, and the session never holds more than the limit. |
 | `providers.hook_timeout_s`, `long_hook_timeout_s`, `initialize_timeout_s` | Already read from the files; the host now also takes the run's `--limit` values. |
 | `providers.shutdown_timeout_s`, `request_queue_length` | Wired: the connection reads them from the host's deadline policy. |
@@ -120,10 +118,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |
 | jobs.JOB_HANDLE_MAX_BYTES | 004 | 11,264 | bytes |
 | storage.LOCK_WAIT_SECONDS | 003 | 10 | seconds |
-| storage.busy_timeout_s | 003 | 5 | seconds |
-| storage.quick_check_s | 003 | 10 | seconds |
-| storage.quick_check_max_pages | 003 | 65,536 | pages |
-| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |
 | cel.COMPILE_TIMEOUT_SECONDS | 002 | 10 | seconds |
 | cel.MAX_ARTIFACT_BYTES | 002 | 4,194,304 | bytes |
 | cel.MAX_JSON_DEPTH | 002 | 64 | levels |
@@ -220,8 +214,8 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 - The 29 registry entries and their ceilings: no ceiling was measured, and no ceiling run exists for any entry, and no entry's default was run together with its ceiling (ADR-0024 decision 7). There is no spec 006 verdict.
 - `jobs.journal_max_rows`, `jobs.log_max_bytes`, `jobs.max_running_jobs`, `jobs.writer_wait_ms`: no run fills one.
 - Recheck stamp and verify and their bounds (20,000 entries, 64 MiB, 1 GiB, 30 s of Git, 100 changed inputs): needs a Git project with `design/`. The tool lists that set, and no copy was available.
-- The assembly caps (5,000, 1,000, 2,000, 10,000) and the storage marker cap (4,097 bytes).
-- The storage state checks (`busy_timeout_s`, `quick_check_s`, `quick_check_max_pages`) and the project lock wait.
+- The assembly caps (5,000, 1,000, 2,000, 10,000).
+- The project lock wait. The state database's checks and its marker cap went with the old storage in M5.7 slice (f).
 - The doctor probe caps (`env/probe.py`: 5 s, 64 KiB).
 - Real-record parsing against the YAML and CSV bounds: only the stand-in was scanned.
 

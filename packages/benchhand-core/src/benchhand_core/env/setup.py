@@ -140,8 +140,7 @@ PackageRead = Callable[[str, bytes], None]
 read, so the stamp names them too (FR-058)."""
 Reported = Callable[[Mapping[str, str]], None]
 """Tells the call's report the project files a source read by itself, each by its project-relative path with the
-sha256 of the bytes read, as ``storage.ignores.stale_managed_files`` hands them (spec 003, FR-051), so the stamp
-names them too (FR-058)."""
+sha256 of the bytes read, so the stamp names them too (FR-058)."""
 
 
 @dataclass(frozen=True)

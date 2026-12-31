@@ -15,8 +15,8 @@ FR-051; research R13; ADR-0020, "Presence semantics").
    unbound, so a rule that reads it fails its evaluation (``cel.eval.unknown``, FR-028) and never passes.
 2. Each variable's whole value is validated against the schema node its ``ScopeVariable`` names: the published
    schema's ``$id`` with ``pointer`` as its fragment, through ``benchhand_contracts.validation.violations``. The
-   records the activation is built from were validated when the record store read them (spec 001, FR-007), so
-   this checks the activation itself, a forbidden ``null`` or a builder fault included.
+   project files the activation is built from were checked against their contracts when they were loaded (spec
+   001, FR-007), so this checks the activation itself, a forbidden ``null`` or a builder fault included.
 3. Each number is checked against the field that will hold it: an integer outside the range of its ``int64``
    field, or one that a ``double`` field can only round, gives ``cel.activation.unrepresentable`` (FR-051).
 4. Only then is each value read as its typed message with ``json_format.ParseDict`` and unknown fields ignored.

@@ -49,13 +49,6 @@ class RunInputs(Protocol):
         ...
 
     @property
-    def yaml_max_bytes(self) -> int | None:
-        """The record YAML file bound the run resolved, ``record.yaml_max_bytes`` from the user's file, the
-        project's file or ``--limit``; None for its registry default. The wiring puts it in force around each
-        built body."""
-        ...
-
-    @property
     def session(self) -> ProjectSession:
         """The session's project binding, which ``project.open`` reads and sets (spec 014, FR-027)."""
         ...

@@ -69,7 +69,6 @@ class _RunInputs:
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
-    yaml_max_bytes: int | None = None
     home: Path | None = None
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)

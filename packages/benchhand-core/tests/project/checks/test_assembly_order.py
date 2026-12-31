@@ -989,6 +989,28 @@ def test_steps_at_the_bound_with_no_tool_make_no_access_request(
     assert made == []
 
 
+def test_unchanged_steps_share_one_state_so_an_assembly_past_one_state_per_step_still_passes(
+    tmp_path: Path,
+) -> None:
+    """record test_step_state_budget test_steps_that_change_nothing_share_their_state_so_a_record_at_the_caps_keeps_
+    it_bounded: a thousand rings joined to the housing one step each, then an inspection per step left. Once they are
+    in place one snapshot of the build fits the walk's state bound and one per inspection would pass it. A step that
+    changes nothing shares the snapshot before it, so every step passes rather than the walk stopping with
+    ``assembly.too_large``."""
+    rings = 1_000
+    layout = {
+        "occurrences": {
+            "housing": {"pn": "TST-0101"},
+            **{f"ring-{number}": {"pn": "TST-0104"} for number in range(rings)},
+        }
+    }
+    joins = [{**BRACKET, "id": f"join-{number}", "part": f"@ring-{number}"} for number in range(rings)]
+    looks = _inspections(MAX_STEPS - rings)
+    assert rings * rings // 2 < walk.MAX_STEP_STATE < len(looks) * (rings + 1)
+    results = order(project(tmp_path, joins + looks, layout))
+    assert (len(results), {each.status.value for each in results.values()}) == (MAX_STEPS + 1, {"pass"})
+
+
 def test_an_older_save_list_still_gets_assembly_order_but_never_credited(tmp_path: Path) -> None:
     flow = '[save]\nchecks = ["schema", "references", "assembly_lint", "assembly_operations"]\n'
     results = order(project(tmp_path, steps(*VALID), flow=flow))

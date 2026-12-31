@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-import-old-storage
+valid:
+  # the kept storage modules
+  - from benchhand_core.storage.atomic import write_atomic
+  - from benchhand_core.storage import atomic, lock
+  - import benchhand_core.storage.inside as inside
+  - from benchhand_core.storage.observed import observing
+  - from benchhand_core.storage import served, user_folders as folders
+  - from benchhand_core import storage
+  # the kept record modules, and v8's own store
+  - from benchhand_core.record import documents, formats
+  - from benchhand_core.project.store import StoreLock
+  - from benchhand_core.project import store
+  - import benchhand_core.project.store
+  # a name that is a deleted module's elsewhere
+  - from benchhand_core.project.version_tree import layout
+  - from benchhand_core.project import git_locks, state
+  - from benchhand_core.record.formats import state
+  - from benchhand_core.storage.lock import store
+  # another package's own module
+  - import other_package.storage.layout
+  - from other_package.record import store
+  - from benchhand_core_extra.storage.state import run
+  - '"benchhand_core.record.store"'
+invalid:
+  - import benchhand_core.record.store
+  - import benchhand_core.record.store.reading as reading
+  - from benchhand_core.record.store import save_decision
+  - from benchhand_core.record.store.bounds import byte_limit
+  - from benchhand_core.record import store
+  - from benchhand_core.record import documents, store as record_store
+  - import benchhand_core.storage.layout
+  - import benchhand_core.storage.state as state
+  - from benchhand_core.storage.hashing import snapshot
+  - from benchhand_core.storage.seal import seal
+  - from benchhand_core.storage.version_verify import verify_version
+  - from benchhand_core.storage import layout
+  - from benchhand_core.storage import atomic, bundles
+  - from benchhand_core.storage import state_tables as tables
+  - |
+    def late():
+        from benchhand_core.storage import staging

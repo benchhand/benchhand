@@ -11,11 +11,9 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from benchhand_core.config.limits import DEPTH_CEILING
 from benchhand_core.record.rules import assembly_steps
 from benchhand_core.record.rules.assembly import (
@@ -169,10 +167,3 @@ def test_a_malformed_link_in_a_raw_record_is_left_to_the_schema(entry: dict[str,
     raw = {"subassemblies": [entry, subassembly("b")], "joints": [], "operations": []}
     assert too_large(raw) is None
     assert assembly_steps.normalize(raw).items == ()
-
-
-def edit_assembly(root: Path, change: Callable[[dict[str, Any]], None]) -> None:
-    file = root / "design" / "assembly.yaml"
-    record = yaml.safe_load(file.read_text(encoding="utf-8"))
-    change(record)
-    file.write_text(yaml.safe_dump(record, sort_keys=False, allow_unicode=True), encoding="utf-8")

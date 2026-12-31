@@ -6,7 +6,7 @@
 research R3; security review S4).
 
 Before a kernel request is dispatched, the host makes every output destination under a fresh request root,
-``outDir`` (``new_request_root``, ``part_outputs``, ``model_outputs``, ``prepare_destinations``). A destination
+``outDir`` (``new_request_root``, ``prepare_destinations``). A destination
 outside the root, or one that two outputs share, is refused with ``kernel.destination_refused`` before any
 provider writes. Two destinations whose names differ only in case, such as those of the subassembly ``lmp-0001``
 and the part ``LMP-0001``, are one file on a case-insensitive volume, so they are refused with
@@ -110,19 +110,6 @@ class BuiltPart:
 def new_request_root(parent: Path) -> str:
     """A new, empty request root below ``parent``, which exists. Only the host's user can enter it."""
     return tempfile.mkdtemp(prefix="kernel-", dir=parent)
-
-
-def part_outputs(out_dir: str, pn: str, *, manufacture: bool = False) -> tuple[ExpectedOutput, ...]:
-    """The files a ``parts`` request asks for one part, each under ``<out_dir>/parts/<pn>/``."""
-    roles = [STEP, GLB, PART_BUILD] + ([MANUFACTURE_STEP] if manufacture else [])
-    return tuple(ExpectedOutput(pn, role, f"{out_dir}/parts/{pn}/{_PART_FILES[role]}") for role in roles)
-
-
-def model_outputs(out_dir: str, model: str) -> tuple[ExpectedOutput, ...]:
-    """The four files an ``assemble`` request asks for one model, each under ``<out_dir>/models/<model>/``."""
-    return tuple(
-        ExpectedOutput(model, role, f"{out_dir}/models/{model}/{name}") for role, name in _MODEL_FILES.items()
-    )
 
 
 def _beneath(out_dir: str, path: str) -> list[str]:

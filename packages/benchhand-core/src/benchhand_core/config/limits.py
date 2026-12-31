@@ -31,9 +31,6 @@ from benchhand_core.config.lines import KeyPath
 from benchhand_core.config.load import ConfigLayer
 from benchhand_core.record.finding import Severity
 
-RECORD_TABLE = "record"
-"""The table whose every key a refusal leaves its limits unknown (``_leaves_unknown``)."""
-
 DEFAULT_CEILING_FACTOR = 16
 """An entry's ceiling is this many times its default unless it states its own (ADR-0024, decision 7)."""
 DEPTH_CEILING = 256
@@ -314,9 +311,8 @@ def limit_refusals(
     2026-12-05). ``reads`` names the limits the reader reads. Each refusal is the loader's or the resolver's own finding, which names the file and the key and
     never quotes the value:
 
-    - a value or key the loader refused at the limit or below it, at the table or document that holds it, or
-      anywhere in the ``[record]`` table for a limit of that table, quoted, wrong-typed, malformed or misspelt
-      (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
+    - a value or key the loader refused at the limit or below it, or at the table or document that holds it,
+      quoted, wrong-typed or malformed (PR #184 review r3), from ``ConfigLayer.refusals`` (``_leaves_unknown``);
     - a value the resolver refused as out of the limit's range, from ``ResolvedLimits.by_limit``.
 
     Each is matched by its key path or limit name, never by a finding's text. A reader that gets a finding refuses; only a reporter, ``doctor``,
@@ -343,13 +339,12 @@ def _leaves_unknown(parts: KeyPath, key_path: tuple[str, str]) -> bool:
     (spec 009, FR-063, FR-073; PR #184 review r3; PR #210 review r1). It does when ``parts`` is
 
     - the limit itself, or anything below it;
-    - an ancestor of the limit: the table that holds it, or the whole document;
-    - anything in the ``[record]`` table when the limit is one of its own, since a key of it that the contract
-      doesn't declare may be a bound spelt wrong.
+    - an ancestor of the limit: the table that holds it, or the whole document.
+
+    The ``[record]`` table's rule, that any key of it the contract doesn't declare may be a bound spelt wrong, went
+    with its last limit (``config/benchhand`` 0.27.0).
 
     Another table's refusal is the limit's only when it is at the limit's own path. A key there that is no limit,
     such as a misspelt ``providers.manifests``, or the ``providers.timeouts`` overrides, leaves every limit known,
     however it is malformed; the loader's finding reports it and the command runs."""
-    if key_path[: len(parts)] == parts or parts[: len(key_path)] == key_path:
-        return True
-    return key_path[0] == RECORD_TABLE and parts[:1] == key_path[:1]
+    return key_path[: len(parts)] == parts or parts[: len(key_path)] == key_path
