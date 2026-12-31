@@ -1263,7 +1263,7 @@ def test_the_layout_guide_lays_out_each_clearance_at_its_minimum_plus_the_margin
     assert "inside the margin is a warning, never a failure. Below the minimum it fails" in text
 
 
-def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_before_the_full_check(
+def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_before_the_review(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     text = lead_prose(shipped_guides, "parts")
@@ -1275,25 +1275,26 @@ def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_befor
             "Accept a part delivery only when its scratch build passed",
             "Merge only the accepted deliveries",
             "save one integrated version with `version.save`, which runs its save checks",
+            "The version is built only when the payload's `attach.outcome` is `attached` or `kept`",
             "call `flow.guide` to see what each condition of the move out of this stage says",
-            "Run the full check on the same version, and start the light review beside it",
+            "Start the light review on the same version",
             "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
             "prepare the summary for the user",
             "ask whether the parts are right",
             "Otherwise call `flow.advance` to move on",
         ),
     )
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     assert "A report that says background work is still running is partial" in text
 
 
 def test_the_parts_guide_waits_for_both_light_reviews_and_loops_back_for_an_earlier_change(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """The full check counts as done once both light reviews returned, and a change of an earlier stage goes back
+    """The version counts as checked once both light reviews returned, and a change of an earlier stage goes back
     with `flow.loop_back`; no gate stays pending, since the conditions only warn (design-v8.7 §5 Flow graph)."""
     text = lead_prose(shipped_guides, "parts")
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     moving = text[text.index("Show the user the summary before you move on") :]
     assert "When the work of an earlier stage has to change, call `flow.loop_back`" in moving
     assert "stays pending" not in text and "The parts gate runs in three steps" not in text

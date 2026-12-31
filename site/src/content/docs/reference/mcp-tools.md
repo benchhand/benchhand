@@ -31,7 +31,7 @@ Its `status` is the outcome of the call, not a judgement of the design.
 | `status` | Meaning | Also set |
 |---|---|---|
 | `ok` | The call did the requested work. | nothing |
-| `refused` | The call can't run as asked, for example `project.open` on a folder that holds no project. | `reason`, and usually an entry in `next_actions` |
+| `refused` | The call can't run as asked, for example `project.open` on a folder that holds no project. | `reason`, and at least one entry in `next_actions` |
 | `pending` | The work runs as a job. | `job`, the [job handle](/reference/contracts/jobs/job/) |
 | `error` | The tool failed. | at least one entry in `findings` |
 
@@ -44,7 +44,7 @@ The other parts of the envelope:
   Each one names a tool and the arguments the server can fill in, and sets `needs_user` when the call has to wait for you.
 - `artifacts` lists the files the call wrote or names, each by its absolute path.
 - `guidance` tells the agent what the result means and how to go on.
-- `warm` says whether every provider the call used was already running, and `warm_reason` names the first cold one.
+- `warm` says whether every provider the call used was already running. When it is false, `warm_reason` names the first cold provider, or says `no provider ran`.
 
 ## Long calls
 
@@ -55,6 +55,6 @@ The [job contracts](/reference/contracts/jobs/job/) give the handle's fields.
 ## Check statuses
 
 A check result in a payload, such as each save check that `version.save` returns, has its own `status`: `pass`, `fail`, `warn`, `unknown` or `not_applicable`.
-`unknown` means the check had no evidence, such as a printer check of a project with no machine for its process.
+`unknown` means the check had no evidence, such as `fdm.fits_build_volume` for a project with no machine for its process.
 `not_applicable` means the check doesn't apply to that subject, and it carries the reason.
 Neither one is a pass.

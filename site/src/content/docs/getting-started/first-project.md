@@ -16,11 +16,21 @@ Open your agent host in the folder for the project, and ask the agent to start a
 > Start a benchhand project for a wall bracket that holds a 2 kg shelf.
 
 `benchhand mcp --project DIR` starts the server on a folder that already holds a `benchhand.toml`, and refuses a folder without one.
-Without `--project`, the server starts with no project bound, and the agent binds one with `project.open`.
+Without `--project`, the server starts with no project bound and binds one as soon as it finds one:
 
+- When the agent host gives the server client roots, the one root folder that holds a `benchhand.toml` binds. When several do, the one that is the server's working directory binds, and when none of them is, none binds.
+- When no root holds a project, or the host gives no roots, the working directory binds if it holds a `benchhand.toml`.
+- Otherwise the session stays unbound until the agent binds a folder with `project.open`.
+
+A folder for a new project holds no `benchhand.toml` yet, so the session stays unbound.
 The agent calls `project.open` with the absolute path of the folder.
 For a folder that holds no project, the call is refused with `project.not_found`.
 Its `next_actions` then offers `project.open` with `init` set to true, marked `needs_user`, so the agent asks you before it creates the project.
+
+When the folder lies inside a git repository whose root is above it, the call is refused with `git.enclosing_repo`, which names that root, and nothing is written.
+Its `next_actions` offers `project.open` again with `adopt_repository` set to true, marked `needs_user`, so the agent asks you whether the project's versions go in that repository.
+To skip that question, start in an empty folder that no git repository holds, as this walkthrough assumes.
+
 A create does this:
 
 - It creates a git repository in the folder when no repository holds it.
@@ -42,7 +52,10 @@ For the project's current stage, it returns:
 - The open gates, and what each one needs.
 - The next action.
 
-With a `stage` other than the current one, or with no project open, it returns reference guidance instead: the goal, the steps and the tools, marked `reference`, with no open gates and no next action.
+With a `stage` other than the current one, it returns reference guidance instead: the goal, the steps and the tools, marked `reference`, with no open gates and no next action.
+
+With no project bound, a call without `stage` returns the guide to opening a project, and its next action is `project.open`.
+A call with a `stage` returns that stage's reference guidance.
 
 Every benchhand tool returns the same [result envelope](/reference/mcp-tools/#the-result-envelope), and each envelope lists `next_actions`: the calls that make sense next, most useful first.
 An entry with `needs_user` set waits for you.

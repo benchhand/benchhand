@@ -89,7 +89,8 @@ def test_the_served_parts_guide_shows_a_part_toml_its_contract_accepts() -> None
     part = "https://benchhand.dev/contracts/project/part.schema.json"
     opening = f"```toml {part}\n"
     assert steps.count(opening) == 1
-    body = steps.partition(opening)[2].partition("\n```")[0]
+    body, closing, _ = steps.partition(opening)[2].partition("\n```\n")
+    assert closing, "the example has no closing fence"
     assert violations(part, tomllib.loads(body)) == []
 
 

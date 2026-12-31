@@ -32,18 +32,22 @@ Each file below links to the reference page that lists its fields.
 | [`interfaces.toml`](/reference/contracts/project/interfaces/) | Each interface between two parts, `IF-nnn`, with its kind, its fit and its clearance. |
 | [`materials.toml`](/reference/contracts/project/materials/) | The project's own materials. A part can also name a material that its process provides. |
 | [`machines.toml`](/reference/contracts/project/machines/) | The project's overrides of machines in your machine library, `~/.config/benchhand/machines.toml`. |
-| `lib/`, `assets/` | Shared files that every part's build stages beside its model, and files such as fonts. A version keeps both. |
+| `lib/` | Shared Python files. Every part's build stages them beside its model. A version keeps them. |
+| `assets/` | Files such as fonts and images. A version keeps them, but a part's build stages none by default: a model opens one only through a `[build.inputs]` entry of `benchhand.toml`, bound to one of its parameters in the `[inputs]` table of its `part.toml`. |
 | `rules/<name>.cel.toml` | The project's own rule lists. |
 
 A part number is two to five capital letters, a hyphen and four digits, such as `LMP-0001`.
 
-Some things are derived, never written: the bill of materials, each part's revision, its mass and a decision's superseded status.
+Some things are derived, never written: the bill of materials, each part's revision and a decision's superseded status.
+A part's mass is calculated from its solid volume and its density.
+A `part.toml` can also declare a measured or reported mass, in its `[mass]` table with a `value` and a `source`, and a motion case then uses that mass.
 
 ## Edit the files
 
 The agent creates a new file with its own editor.
 `record.list` lists the project's files with their sha256, and `record.read` returns one.
-`record.edit` replaces the text of a file that exists, and writes nothing when the new text breaks the file's contract.
+`record.edit` replaces the text of an existing file that has a contract: `benchhand.toml`, an assembly file, `requirements.toml`, `interfaces.toml`, `materials.toml`, `machines.toml`, `flow.toml` or a `part.toml`.
+It refuses any other file, such as `spec.md`, a `model.py` or a decision, with `record.edit_unsupported`, and it writes nothing when the new text breaks the file's contract.
 `record.write_decision` writes a decision, always as `proposed`, and `record.approve_decision` records your approval.
 
 Nothing stops you or the agent from editing a file directly.
@@ -54,13 +58,13 @@ A file that can't be read as one document per id, such as a TOML parse error, re
 
 | Where | What it holds |
 |---|---|
-| A git tag `v<semver>`, such as `v0.1.0` | A version that `version.save` saved: a commit of the project's source files. |
+| A git tag `<prefix><semver>`, such as `v0.1.0` with the default prefix `v` | A version that `version.save` saved: a commit of the project's source files. |
 | `.benchhand/version/` | Committed with each version: its `manifest.json`, its `checks.json` and one JSON document per entity under `entities/`. |
 | `refs/benchhand/<project-id>/builds/<version-commit>` | The build kept for a version. |
 | `.benchhand/tmp/job-<ulid>/` | A build job's folder: the STEP, GLB, report and check results of the build. |
 | `.benchhand/exports/<version>/` | The STL and 3MF files that `model.export` writes. |
 | `exports/` | The handover zip of each release. The release tag is `release/<prefix><semver>`. |
-| `.benchhand/recovered/` | Every file a benchhand write displaced. Only you remove it. |
+| `.benchhand/recovered/` | The earlier bytes of a file that a project write, such as `project.open`, `record.write_decision` or `record.edit`, replaced or moved aside. Regenerated output, such as an export that `model.export` writes again, isn't kept there. Only you remove it. |
 
 The first save adds `.benchhand/*`, `!.benchhand/version/` and `exports/` to the project's `.gitignore`, so everything under `.benchhand/` except `version/` stays out of git.
 [Versions and the freeze](/concepts/record/versions-and-freeze/) explains how versions are saved and checked.
