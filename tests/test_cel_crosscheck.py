@@ -10,10 +10,8 @@ until the approvals spec), is read from tests/fixtures/cel/slot-expressions.yaml
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -32,6 +30,7 @@ from cel_crosscheck.run import (
     problems,
     tool_checker,
 )
+from celcheck_support import shared_celcheck
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLOW = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml"
@@ -43,18 +42,7 @@ pytestmark = pytest.mark.skipif(shutil.which("go") is None, reason="needs go (mi
 
 @pytest.fixture(scope="module")
 def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    binary = tmp_path_factory.mktemp("celcheck-bin") / "benchhand-celcheck"
-    built = subprocess.run(
-        ["go", "build", "-o", str(binary), "."],
-        cwd=REPO_ROOT / "tools" / "celcheck",
-        env={**os.environ, "GOTOOLCHAIN": "local"},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=600,
-    )
-    assert built.returncode == 0, built.stderr
-    return binary
+    return shared_celcheck(tmp_path_factory)
 
 
 def _flow_with(tmp_path: Path, edit: dict[str, object]) -> Path:

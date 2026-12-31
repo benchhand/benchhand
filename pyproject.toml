@@ -359,6 +359,7 @@ ignore_names = [
   "exc_val",                       # the arguments of __aexit__ as the MCP SDK's WriteStream protocol names them (server/stdio.py)
   "exc_tb",
   "missing_ok",                    # a test's stand-in for Path.unlink keeps its signature
+  "built_once",                    # tools/pytest_env/built_once_support.py: tests/celcheck_support.py calls it, and vulture does not read it
   "wanted_version",                # tools/ci/freecad_real.py: the real-FreeCAD tests (providers/freecad/tests, tests/) call both, and vulture reads neither folder
   "real_freecadcmd",
   "bundled_tools",
