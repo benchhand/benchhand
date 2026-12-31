@@ -12,6 +12,16 @@ from dataclasses import dataclass
 
 JOIN_GAP_MM = 1e-6  # two trace segments are one stretch only if they share an end at model-space precision
 EPSILON_MM = 0.05  # a box shrinks by this before an overlap test, so touching is not overlapping
+ROUNDOFF = 1e-9
+"""The relative slack an extent shortcut leaves the exact distance it skips. That distance projects points as
+``a + (b - a) * t``, which can round toward the other object by a few units in the last place of the largest
+coordinate: a shortcut that only answers when its gap clears the cutoff by this much of that scale never answers
+where the exact distance would differ (bead bhn-d02sq)."""
+
+
+def roundoff_slack(*values: float) -> float:
+    """How far past its cutoff an extent gap must lie before it settles the exact distance among ``values``."""
+    return ROUNDOFF * (1.0 + max(abs(v) for v in values))
 
 
 @dataclass(frozen=True)
@@ -208,7 +218,11 @@ _TOUCH_MM = 1e-9  # how near an end must lie to the other segment to touch it (`
 
 
 def _apart(first: Segment, second: Segment, gap: float) -> bool:
-    """Whether the segments' extents on an axis are more than ``gap`` apart, so they can't meet or come within it."""
+    """Whether the segments' extents on an axis are more than ``gap`` apart, so they can't meet or come within it.
+    The gap carries the roundoff slack of the exact test it skips, so near the cutoff that test decides."""
+    gap += roundoff_slack(
+        first.a.x, first.a.y, first.b.x, first.b.y, second.a.x, second.a.y, second.b.x, second.b.y
+    )
     return (
         max(first.a.x, first.b.x) + gap < min(second.a.x, second.b.x)
         or max(second.a.x, second.b.x) + gap < min(first.a.x, first.b.x)

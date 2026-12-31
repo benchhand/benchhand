@@ -104,8 +104,8 @@ def pytest_command(python: Path, paths: Sequence[str], workers: int) -> list[str
         "no:cacheprovider",
         f"--durations={SLOWEST_TESTS}",
     ]
-    if workers > 1:
-        command += ["-n", str(workers), "--dist", "loadscope"]
+    # One worker passes ``-n 0``, so a ``-n`` in PYTEST_ADDOPTS, which pytest reads first, can't start workers anyway.
+    command += ["-n", str(workers), "--dist", "loadscope"] if workers > 1 else ["-n", "0"]
     return [*command, *paths]
 
 

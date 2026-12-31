@@ -56,3 +56,13 @@ def test_a_stroke_covers_a_box_only_within_its_reach(segment: Segment, width: fl
 )
 def test_two_segments_cross_only_where_they_meet(first: Segment, second: Segment, expected: bool) -> None:
     assert segments_cross(first, second) is expected
+
+
+def test_a_stroke_just_past_its_reach_by_extent_covers_where_the_exact_distance_rounds_inside() -> None:
+    # Extents 0.20000000000000107 apart, past the 0.2 reach; the corner projection rounds to 0.1999999999999975.
+    assert covers(seg(100, 10, 10.3, 10), 0.5, Box(1, 10, 10.1, 11)) is True
+
+
+def test_segments_just_apart_by_extent_cross_where_the_exact_distance_rounds_inside() -> None:
+    # The extents lie just over 1e-9 apart; the trimmed end's projection rounds to 9.999894245993346e-10.
+    assert segments_cross(seg(0, 0, 0, 10), seg(200, 0.05, 1.0000000000000003e-9, 0.05)) is True

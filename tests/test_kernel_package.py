@@ -496,14 +496,14 @@ def test_kernel_test_runs_four_xdist_workers_a_module_to_a_worker_and_lists_the_
     assert command[-1] == "providers/kernel/tests/kernel"
 
 
-def test_kernel_test_with_one_worker_starts_no_xdist_workers_and_keeps_the_named_paths(
+def test_kernel_test_with_one_worker_turns_xdist_off_and_keeps_the_named_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     command = _pytest_runs(
         monkeypatch, tmp_path, "cadquery", "--workers", "1", "providers/kernel/tests/kernel/a.py"
     )
 
-    assert "-n" not in command
+    assert command[command.index("-n") + 1] == "0"
     assert "--dist" not in command
     assert command[-1] == "providers/kernel/tests/kernel/a.py"
 

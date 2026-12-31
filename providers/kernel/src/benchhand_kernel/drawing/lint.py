@@ -27,6 +27,7 @@ from benchhand_kernel.drawing.geometry import (
     Point,
     Segment,
     distance_to_segment,
+    roundoff_slack,
     segment_box_distance,
     segments_cross,
 )
@@ -124,11 +125,13 @@ def covers(segment: Segment, width: float, box: Box) -> bool:
     a, b = segment.a, segment.b
     # The distance is at least the gap between the segment's and the box's extents on either axis, so a gap of
     # ``reach`` or more settles it without the exact distance, which most strokes of a sheet are far enough to skip.
+    # The gap must clear ``reach`` by the exact distance's roundoff, so near the cutoff that distance decides.
+    far = reach + roundoff_slack(a.x, a.y, b.x, b.y, box.x0, box.y0, box.x1, box.y1, reach)
     if (
-        min(a.x, b.x) - box.x1 >= reach
-        or box.x0 - max(a.x, b.x) >= reach
-        or min(a.y, b.y) - box.y1 >= reach
-        or box.y0 - max(a.y, b.y) >= reach
+        min(a.x, b.x) - box.x1 >= far
+        or box.x0 - max(a.x, b.x) >= far
+        or min(a.y, b.y) - box.y1 >= far
+        or box.y0 - max(a.y, b.y) >= far
     ):
         return False
     return segment_box_distance(segment, box) < reach
