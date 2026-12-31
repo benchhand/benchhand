@@ -40,8 +40,6 @@ GATED = (
     "fuzz",
     "test-ui",
 )
-# Planned only outside pull requests, or on a pull request that changes the files it depends on.
-FULL_ONLY = {"wheels"}
 # Planned on a pull request that changes the companion page's inputs (ui/, its toolchain and this workflow), and on every
 # other event: the merge queue, the nightly run and a release candidate run the browser tests whatever changed.
 UI_INPUTS_ON_PR = {"test-ui"}
@@ -185,10 +183,11 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
             expected = event == "merge_group" and not heavy
         elif job in UI_INPUTS_ON_PR:
             expected = event != "pull_request"
+        elif job == "wheels":
+            # A heavy-tier pull request runs the `heavy` wheel tests, whatever its diff.
+            expected = event != "pull_request" or heavy
         else:
-            expected = (event != "pull_request" or job not in FULL_ONLY) and (
-                event != "schedule" or job not in NOT_NIGHTLY
-            )
+            expected = event != "schedule" or job not in NOT_NIGHTLY
         assert plan[job] is expected, (event, heavy, job)
     assert outputs["heavy"] == ("true" if heavy else "false")
 
@@ -219,6 +218,8 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         (("tests/test_release_dist.py",), True),
         (("tests/_rc_wheels.py",), True),
         (("tests/taskfile_support.py",), True),
+        # The list that decides which wheel tests carry `heavy`, so which ones the job runs.
+        (("tests/heavy-tests.txt",), True),
         (("tests/fixtures/lamp-fdm/project.toml",), True),
         (("tools/release/release_gate/gate.py",), True),
         (("tools/ci/freecad_real.py",), True),

@@ -10,13 +10,14 @@
 # PyPI project has one trusted publisher: this file and the environment `pypi`. release-candidate.yml built rc.1 to
 # rc.9 and is gone; its push runs still prove those candidates (release-provenance.yml).
 #
-# This workflow runs no tests. Pull request CI and the merge queue (ci.yml) test every commit of main, and
-# `task release-gate` is the lead's local milestone gate before a cut; neither is a step here.
+# This workflow runs no tests. Pull request CI and the merge queue (ci.yml) test every commit of main, a candidate
+# also needs a green heavy run of ci.yml at its commit, and `task release-gate` is the lead's local milestone gate
+# before a cut; none of them is a step here.
 #
 # validate parses the tag and outputs its kind, `rc` (rc/vX.Y.Z-rc.N, version X.Y.ZrcN) or `stable` (vX.Y.Z), and
 # fails the run on any other kind. Every later job gates on that kind as well. Both kinds run: validate
-# (require the commit on main, the tag's release configuration, the tag on the commit and a successful merge-queue
-# run of ci.yml at it) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the
+# (require the commit on main, the tag's release configuration, the tag on the commit, a successful merge-queue
+# run of ci.yml at it and, for a candidate, a successful heavy (workflow_dispatch) run of ci.yml at it) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the
 # built wheels the way the docs say, and check `benchhand version`). Then:
 # - a candidate: release-rc (attest, adopt release-please's draft prerelease, attach every asset, check the tag
 #   ruleset and the uploaded digests, publish the prerelease) -> pypi;
@@ -179,6 +180,24 @@ jobs:
           count="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&status=success&per_page=1" --jq .total_count)"
           if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::no successful ci.yml merge_group run was found for ${GITHUB_SHA} (count: ${count:-none}); tag a commit the merge queue merged to main with a green ci run"
+            exit 1
+          fi
+      # The merge queue leaves out the heavy tier, so a candidate also needs a heavy run of ci.yml at this commit. A
+      # workflow_dispatch run is the one kind that is always heavy (a nightly of an unchanged main isn't). The jq
+      # filter judges each run again, so a filter the API ignores can't let another run count. A stable tag has its
+      # candidate's tree, so it needs no run of its own.
+      - name: The candidate's commit passed the heavy tier
+        if: github.event_name == 'push' && steps.tag.outputs.kind == 'rc'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          runs="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100")"
+          count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
+          if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::no successful heavy ci.yml run was found for ${GITHUB_SHA}; dispatch ci.yml on ${TAG} and re-run this run once it is green (gh workflow run ci.yml --ref ${TAG})"
             exit 1
           fi
 

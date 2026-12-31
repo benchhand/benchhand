@@ -50,18 +50,19 @@ permissions:
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check, in two parallel parts) runs beside them. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): six shards without the `heavy` tests, the fuzz corpus replay only, and
-# no shard coverage check, and `wheels` only when the pull request changes what the wheels build or their tests read. The queue
+# no shard coverage check, and `wheels` only when the pull request changes what the wheels build or their tests read, or has the heavy tier. The queue
 # adds the check and `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the
 # shards, with the retry, for the gate.
 #
 # The heavy tier (T3 of sjors-agentic/ci-workflows docs/test-tiers.md) holds the line coverage of the shards, the
-# generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
+# generated and random examples of the fuzz targets, the `heavy` wheel tests, and `provider-conformance` with the spec 016 kernel suites. It
 # runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
 # green nightly, and in a `workflow_call` run on a push, which no workflow makes since #1458 (release.yml runs no tests).
 # The shared plan action decides it (the first steps of `changes`). An unlabelled pull
 # request and a merge group run the shards without coverage and the fuzz targets' fixed cases (a pull request: the corpus replay alone), and skip `provider-conformance`.
-# A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
+# A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it. release.yml
+# publishes a candidate only with a green dispatch run of this workflow at its commit.
 # `changes` plans the run: one boolean per gated job, the steps of `lint` it selects, the shard count and the heavy tier. `check`, the job the `main`
 # ruleset requires, runs the shared ci-gate as a step (ci-workflows v3.0.0, docs/ci-gate.md#composite-action): it fails
 # unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
@@ -145,10 +146,10 @@ jobs:
           # uv the wheel tests run) and the licence the packages ship; every file under packages/ and providers/ (their
           # sources and package data are the wheels' contents, and their wheel tests live beside them); tools/ (the
           # release tools, and the modules the wheel tests import through pytest's pythonpath); the prototype's examples
-          # and the provider guide the acceptance tests read; the wheel tests of tests/ with the helpers and fixtures they
+          # and the provider guide the acceptance tests read; the wheel tests of tests/ with their `heavy` list and the helpers and fixtures they
           # use; and the files that define how the job runs. tests/test_ci_runner_routing.py fails when a file carrying
           # the `wheel` marker, or a tests/ module one imports, falls outside it.
-          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|celcheck_install|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
+          WHEEL_INPUTS: ^(pyproject\.toml|uv\.lock|\.python-version|\.gitignore|mise\.toml|LICENSE|packages/.+|providers/.+|tools/.+|reference/.+|site/src/content/docs/guides/writing-a-provider\.md|tests/(conftest\.py|heavy-tests\.txt|_[^/]+\.py|[^/]+_support\.py|fixtures/.+|test_(acceptance_[^/]+|celcheck_install|freecad_package|fresh_install|hold_cost|installed_registry|package_licences|provider_conformance|release_[^/]+|solver_calculix_host)\.py)|\.github/workflows/ci\.yml|Taskfile\.yml|\.taskrc\.yml|\.github/actions/setup-ci/.+)$
           # The files that define how `verapdf` and `kernel-lock` run, so a change to either check selects both (bead
           # bhn-6e8x6): this workflow, the Taskfile, the setup action, and the root manifest and lock.
           PR_CHECKS: ^(\.github/workflows/ci\.yml|Taskfile\.yml|\.github/actions/setup-ci/.+|pyproject\.toml|uv\.lock)$
@@ -172,7 +173,8 @@ jobs:
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674), and on every other event.
+          # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674) or has the heavy tier, and
+          # on every other event.
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
           # (tests/heavy-tests.txt): that is about 5,100 of the 9,300 recorded test-seconds (tests/.test_durations), in
           # the same six shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
@@ -197,7 +199,7 @@ jobs:
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            if grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            if [ "$HEAVY" = true ] || grep -zEq "$WHEEL_INPUTS" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             if grep -zEq "$PR_CHECKS" "$RUNNER_TEMP/changed.txt"; then verapdf=true; kernel_lock=true; fi
             if grep -zEq "$VERAPDF" "$RUNNER_TEMP/changed.txt"; then verapdf=true; fi
@@ -516,8 +518,13 @@ jobs:
       # so the release smoke has the runner's uv provide it, as a user's own uv does.
       - name: CPython 3.12, which the kernel providers' environments need
         run: uv python install 3.12
+      # A heavy-tier run runs every wheel test. Any other run leaves out the `heavy` ones (tests/heavy-tests.txt): the
+      # two lamp-fdm builds on the real kernels.
       - name: Built wheels run outside the checkout
-        run: task test-wheel
+        env:
+          HEAVY: ${{ needs.changes.outputs.heavy }}
+        run: |
+          if [ "$HEAVY" = true ]; then task test-wheel; else task test-wheel-no-heavy; fi
 
   # The CEL compile tool's platform wheel (ADR-0020; spec 009, research R9; bead bhn-mol-rk7c.6): `task celcheck-wheel`
   # builds `benchhand-celcheck`'s wheel and sdist from tools/celcheck/, checks what they ship with ci-workflows'

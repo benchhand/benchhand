@@ -1,5 +1,6 @@
 # The tests a pull request leaves out: the `heavy` marker (tools/pytest_env/benchhand_pytest_env.py reads this file).
-# The merge queue, the nightly run and a release candidate run them (docs/testing.md, "Test tiers").
+# The merge queue, the nightly run and a release candidate run them (docs/testing.md, "Test tiers"). A `wheel` test
+# listed here is left out of the merge queue too: the `wheels` job runs it on a heavy-tier run only.
 #
 # One entry per line, then `#` and the reason. An entry is a test file, a function (every parametrised case of it), a
 # class or a full node id. A test of 1 s or more stays off pull requests unless it carries a one-line
@@ -306,6 +307,8 @@ tests/test_provider_conformance.py::test_one_manifest_runs_alone_with_only_the_c
 tests/test_provider_conformance.py::test_the_echo_provider_serving_one_call_at_a_time_fails_the_concurrent_case_inside_the_deadline  # 10.9 s slowest of 1 case
 tests/test_provider_conformance.py::test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass  # 26.9 s slowest of 1 case
 tests/test_provider_conformance.py::test_the_recipe_runs_both_of_two_built_in_manifests_and_the_reference_provider  # 1.6 s slowest of 1 case
+tests/test_release_providers.py::test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files  # `wheel`, 250 s in the `wheels` job, builds two kernel environments; heavy tier only, not the merge queue
+tests/test_release_providers.py::test_an_installed_candidate_sweeps_every_joint_of_lamp_fdm_on_the_real_kernels_one_result_per_side  # `wheel`, 364 s in the `wheels` job, builds two kernel environments; heavy tier only, not the merge queue
 tests/test_server_contracts.py::test_no_python_source_declares_either_contracts_shapes_by_hand  # 1.3 s slowest of 1 case
 tests/test_tsp_install_guard.py::test_no_tracked_file_can_run_tsp_install_or_tsp_init  # 6.9 s slowest of 1 case
 tools/eval/tests/test_agent_relay.py::test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end  # 1.3 s slowest of 1 case
