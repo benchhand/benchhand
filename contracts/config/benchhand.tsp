@@ -23,7 +23,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.26.1",
       note: """
-        `config/benchhand.schema.json` 0.26.1 changes descriptions only (bead `bhn-8c6eo`): the `server` table and its `max_in_flight_calls` and `max_waiting_calls` fields say that 0.3.0 accepts both keys but neither changes runtime behaviour, because calls run one at a time and the waiting limit is not enforced. No key, type, default or bound changes, so the patch version goes up. Migration note: none.
+        `config/benchhand.schema.json` 0.26.1 changes descriptions only (bead `bhn-8c6eo`): the `server` table and its `max_in_flight_calls` and `max_waiting_calls` fields say that 0.3.0 accepts and resolves both keys but enforces neither, because tool execution runs one call at a time and no call is refused for the waiting limit. No key, type, default or bound changes, so the patch version goes up. Migration note: none.
         """,
     },
     #{
@@ -130,7 +130,7 @@ model BenchhandConfig {
   /** The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) */
   envelope?: Envelope.Envelope.EnvelopeSettings;
 
-  /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts `max_in_flight_calls` and `max_waiting_calls`, but neither changes runtime behaviour: calls run one at a time, and the waiting limit is not enforced */
+  /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit */
   server?: ServerSettings;
 
   /** The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) */
@@ -288,11 +288,11 @@ model ServerSettings {
   @minValue(1048576)
   max_request_bytes?: integer = 2097152;
 
-  /** The most calls that run at once (spec 014, FR-039). Accepted, but 0.3.0 doesn't read it: calls run one at a time */
+  /** The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time */
   @minValue(1)
   max_in_flight_calls?: integer = 8;
 
-  /** The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Accepted, but 0.3.0 doesn't enforce it: no call is refused for it */
+  /** The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it */
   @minValue(0)
   max_waiting_calls?: integer = 64;
 

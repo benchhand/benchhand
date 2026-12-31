@@ -41,8 +41,8 @@ log = logging.getLogger("benchhand.server")
 
 
 def alongside(edge: Edge, *, serve: bool) -> Callable[[], None]:
-    """What the server runs each time the session may have been bound: the bound project's provider host, and with
-    ``serve`` its serve, each made once."""
+    """What the server runs each time the session may have been bound: the bound project's provider host, the
+    stderr line of each value its snapshot ignored, and with ``serve`` its serve, each made once."""
 
     tried: set[Path] = set()
     lock = threading.Lock()
@@ -50,6 +50,8 @@ def alongside(edge: Edge, *, serve: bool) -> Callable[[], None]:
     def bound() -> None:
         edge.start_bound_host()
         binding = edge.session.binding()
+        if binding is not None and edge.bound_limits is not None:
+            edge.bound_limits.published(binding.root)  # a value the published binding ignored, logged once
         if not serve or binding is None:
             return
         root = binding.root

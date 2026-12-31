@@ -23,9 +23,11 @@ bound plus the margin of FR-038. A project value that fails that cross-check is 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -61,6 +63,19 @@ class Bound:
         return self.settings.limits
 
 
+@dataclass(frozen=True)
+class _Admitted:
+    """The snapshot one call was admitted under (``ProjectLimits.admitted``): its project and that project's settings,
+    or the refusal of settings that can't be known."""
+
+    limits: ProjectLimits
+    root: Path | None
+    found: Bound | LimitsRefused
+
+
+_ADMITTED: ContextVar[_Admitted | None] = ContextVar("benchhand_admitted_limits", default=None)
+
+
 class ProjectLimits:
     """The binding snapshot of each project a run's calls are on (``ChainSlots.limits_for``). ``start`` is the run's
     own, for no project and the start's; every other project's is read once, at its bind, and held."""
@@ -80,6 +95,8 @@ class ProjectLimits:
         """The ``--limit`` values of the run, by name."""
         self._lock = threading.Lock()
         self._held: dict[Path, Bound] = {}
+        self._published: set[Path] = set()
+        """The roots whose ignored values were logged, once their binding was published."""
         self.discovery_refusal: Callable[[], tuple[Finding, ...]] = tuple
         """The findings of the root discovery's latest refusal while the session is unbound, or none."""
 
@@ -101,11 +118,19 @@ class ProjectLimits:
 
     def _hold(self, root: Path, found: Bound) -> None:
         with self._lock:
-            previous = self._held.get(root)
             self._held[root] = found
-        if found.ignored and (previous is None or previous.ignored != found.ignored):
-            for finding in found.ignored:  # the stderr line of a value the binding went ahead without
-                log.warning("%s: %s", finding.code, finding.message)
+
+    def published(self, root: Path | None) -> None:
+        """Log, once, each project value the snapshot of ``root``, the binding now published, ignored: the stderr line
+        of a value the binding went ahead without. A candidate that never bound, such as one whose open was refused
+        after its settings were read, logs nothing."""
+        with self._lock:
+            held = None if root is None or root in self._published else self._held.get(root)
+            if held is None or root is None:
+                return
+            self._published.add(root)
+        for finding in held.ignored:
+            log.warning("%s: %s", finding.code, finding.message)
 
     def ignored_of(self, root: Path) -> tuple[Finding, ...]:
         """The warnings of the project values the snapshot held for ``root`` ignored, or none."""
@@ -114,9 +139,32 @@ class ProjectLimits:
         return () if held is None else held.ignored
 
     def bound(self, root: Path | None) -> Bound:
-        """The snapshot of ``root``: the start's, the one its bind held or, for a binding made without one, read now
-        and held. Raises ``LimitsRefused`` when that read is refused, holding nothing, so a fixed file is read by
-        the next call."""
+        """The snapshot of ``root``: the one the call was admitted under (``admitted``), the start's, the one its bind
+        held or, for a binding made without one, read now and held. Raises ``LimitsRefused`` when that read is
+        refused, holding nothing, so a fixed file is read by the next call."""
+        admitted = _ADMITTED.get()
+        if admitted is not None and admitted.limits is self and admitted.root == root:
+            if isinstance(admitted.found, LimitsRefused):
+                raise LimitsRefused(admitted.found.findings)
+            return admitted.found
+        return self._bound(root)
+
+    @contextlib.contextmanager
+    def admitted(self, root: Path | None) -> Iterator[Bound | LimitsRefused]:
+        """Read the snapshot of ``root`` once, as one call is admitted on it, and give it to every read of ``root``'s
+        settings in the block, so the call's chain, ``env.doctor`` and its tool read one snapshot throughout (spec
+        014, FR-040). Only the block's context holds it."""
+        try:
+            found: Bound | LimitsRefused = self._bound(root)
+        except LimitsRefused as refused:
+            found = refused
+        token = _ADMITTED.set(_Admitted(self, root, found))
+        try:
+            yield found
+        finally:
+            _ADMITTED.reset(token)
+
+    def _bound(self, root: Path | None) -> Bound:
         if root is None:
             return self._unbound()
         if root == self._start_root:

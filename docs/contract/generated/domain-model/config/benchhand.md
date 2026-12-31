@@ -49,7 +49,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
 | `envelope` | `EnvelopeSettings` | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
-| `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts `max_in_flight_calls` and `max_waiting_calls`, but neither changes runtime behaviour: calls run one at a time, and the waiting limit is not enforced |
+| `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit |
 | `freecad` | `FreecadSettings` | no | The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) |
 | `kernel` | `settings` | no | The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) |
 | `project` | `ProjectSettings` | no | The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2) |
@@ -111,8 +111,8 @@ The server table of benchhand.toml. Each field is a limit in spec 009's limit re
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `max_request_bytes` | `integer` | no | The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038) |
-| `max_in_flight_calls` | `integer` | no | The most calls that run at once (spec 014, FR-039). Accepted, but 0.3.0 doesn't read it: calls run one at a time |
-| `max_waiting_calls` | `integer` | no | The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Accepted, but 0.3.0 doesn't enforce it: no call is refused for it |
+| `max_in_flight_calls` | `integer` | no | The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time |
+| `max_waiting_calls` | `integer` | no | The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it |
 | `shutdown_grace_s` | `integer` | no | How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006) |
 | `roots_discovery_timeout_s` | `integer` | no | How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026) |
 

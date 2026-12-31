@@ -177,11 +177,11 @@ class ServerSettings(ContractModel):
     """
     max_in_flight_calls: Annotated[int, Field(ge=1)] = 8
     """
-    The most calls that run at once (spec 014, FR-039). Accepted, but 0.3.0 doesn't read it: calls run one at a time
+    The most calls that run at once (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: tool execution runs one call at a time
     """
     max_waiting_calls: Annotated[int, Field(ge=0)] = 64
     """
-    The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Accepted, but 0.3.0 doesn't enforce it: no call is refused for it
+    The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039). Resolved, but 0.3.0 doesn't enforce it: no call is refused for it
     """
     shutdown_grace_s: Annotated[int, Field(ge=1)] = 10
     """
@@ -328,7 +328,7 @@ class BenchhandConfig(ContractModel):
     """
     server: ServerSettings | None = None
     """
-    The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts `max_in_flight_calls` and `max_waiting_calls`, but neither changes runtime behaviour: calls run one at a time, and the waiting limit is not enforced
+    The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040). In 0.3.0 the server accepts and resolves `max_in_flight_calls` and `max_waiting_calls`, but enforces neither: tool execution runs one call at a time, and no call is refused for the waiting limit
     """
     freecad: FreecadSettings | None = None
     """

@@ -67,6 +67,8 @@ class _Edge:
     providers: Any = None
     runtime: _Runtime | None = field(default_factory=_Runtime)
     limits: Any = None
+    bound_limits: Any = None
+    """No binding snapshots, so no ignored value is logged."""
     session: _Session = field(init=False)
     roots: tuple[Path, ...] = (Path("/providers/external"),)
 
