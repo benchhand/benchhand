@@ -1063,7 +1063,7 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
     linear dimensions from the shortest, then the profile frames, which free leaders place where the rest leave
     room."""
     on_size = _frames_on_size(annotations, features)
-    frames = annotations.cited or annotations.frames  # the section views' hold none of their own
+    frames = annotations.cited or annotations.every_frame  # the section views' hold none of their own
     axis_datums: dict[str, list[str]] = {}
     for datum in annotations.datums:
         if datum.role == "axis":  # drawn on its feature's diameter, which the annotation model requires

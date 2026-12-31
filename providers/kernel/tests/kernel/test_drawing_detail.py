@@ -456,6 +456,32 @@ def test_a_frame_on_a_feature_whose_only_diameter_is_in_its_detail_goes_beneath_
     assert detail_view["box"]["x0"] <= frame["box"]["x0"] <= detail_view["box"]["x1"]
 
 
+def test_a_refusal_of_a_detail_diameter_no_place_takes_names_each_frame_beneath_it(brk_0001: Built) -> None:
+    """The hole's only diameter is its detail's, so its position frames hang beneath it there. With the hole's detail
+    stacked above the bend's and ten frames, the stack runs into the bend's detail at every tier, so no place takes
+    the diameter: the refusal names each frame beside it (PR #1667 review r1, P2; bead bhn-002ws)."""
+    views = sorted(TABLE["views"], key=lambda v: v["id"] == "detail_bend")  # the hole's detail first
+    position = next(t for t in TABLE["geometric_tolerances"] if t["id"] == "hole_position")
+    frames = [position | {"id": f"hole_position_{n}"} for n in range(10)]
+    table = {
+        **TABLE,
+        "views": views,
+        "dimensions": [d for d in TABLE["dimensions"] if d["id"] != "hole_diameter"],
+        "geometric_tolerances": frames,
+    }
+    assert _refused(brk_0001, table) == [
+        ("drawing.layout_unplaced", "dimension hole_diameter_detail: no placement passes the overlap lint"),
+        *(
+            (
+                "drawing.layout_unplaced",
+                f"tolerance hole_position_{n}: its frame is drawn with dimension hole_diameter_detail, which has "
+                "no place",
+            )
+            for n in range(10)
+        ),
+    ]
+
+
 BLOCK = """
 import build123d as bd
 
