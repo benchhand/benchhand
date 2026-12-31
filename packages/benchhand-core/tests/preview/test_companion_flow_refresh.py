@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``task companion-flow`` runs in the caller's environment, which can be a git hook's: it must leave the caller's
+index alone and write only the two flow files."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+import pytest
+from companion_flow_support import FIXTURE, SOURCE, refresh
+from git_support import git
+
+
+@pytest.mark.enable_socket
+def test_a_refresh_run_with_the_callers_git_index_exported_leaves_that_index_head_and_staged_diff_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    git(checkout, "init", "-q", "-b", "main")
+    (checkout / "a.txt").write_text("1\n2\n3\n")
+    git(checkout, "add", "a.txt")
+    git(checkout, "commit", "-q", "-m", "first")
+    (checkout / "a.txt").write_text("one\n2\n3\n")
+    git(checkout, "add", "a.txt")
+    (checkout / "a.txt").write_text("one\n2\nthree\n")  # a partial stage: the second edit is not staged
+    index = checkout / ".git" / "index"
+    before = (index.read_bytes(), git(checkout, "diff", "--cached"), git(checkout, "rev-parse", "HEAD"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+    source, fixture = tmp_path / "lamp-flow.json", tmp_path / "flow.json"
+    shutil.copy(SOURCE, source)
+    fixture.write_bytes(b"{}\n")  # stale, so the run has something to replace
+
+    refresh(source, fixture)
+
+    after = (index.read_bytes(), git(checkout, "diff", "--cached"), git(checkout, "rev-parse", "HEAD"))
+    assert after == before
+    assert source.read_bytes() == SOURCE.read_bytes()
+    assert fixture.read_bytes() == FIXTURE.read_bytes()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["checkout", "flow.json", "lamp-flow.json"]

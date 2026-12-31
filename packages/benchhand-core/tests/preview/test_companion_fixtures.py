@@ -12,9 +12,7 @@ exactly when it has a kept build."""
 
 from __future__ import annotations
 
-import http.client
 import json
-import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -22,9 +20,8 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 from benchhand_core.preview.api_record import reading
-from benchhand_core.preview.host import LOOPBACK, PreviewHost, start
 from benchhand_core.project.explorations import concept_total
-from project.save_support import world
+from companion_flow_support import REGENERATE, capture_lamp_flow
 from repo_support import CHECKOUT
 
 ROOT = CHECKOUT / "ui" / "companion" / "fixtures"
@@ -256,28 +253,10 @@ def test_the_lamp_s_flow_is_the_body_the_host_serves_for_lamp_fdm_at_specify_wit
     whose requirements.toml is emptied: the shipped flow with each stage's phase, and both conditions out of
     ``specify`` unknown with their message and next action (bead bhn-bn3w.9.7). The browser tests of the band's
     popover and the flow view read this body, so the fixture can't drift from its producer."""
-    project = world(tmp_path, lamp=True)
-    (project.folder / "requirements.toml").write_bytes(b"")
-    with (project.folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
-        settings.write('\n[flow]\nstage = "specify"\n')
-    host = start(project.folder)
-    assert isinstance(host, PreviewHost), host
-    thread = threading.Thread(target=host.serve, daemon=True)
-    thread.start()
-    try:
-        connection = http.client.HTTPConnection(
-            LOOPBACK, int(host.url.rsplit(":", 1)[1].rstrip("/")), timeout=30
-        )
-        connection.request("GET", "/api/flow")
-        response = connection.getresponse()
-        body = json.loads(response.read())
-        connection.close()
-    finally:
-        host.stop()
-        thread.join(10)
+    status, body = capture_lamp_flow(tmp_path)
 
-    assert response.status == 200  # noqa: PLR2004
-    assert body == _read("lamp", "flow")
+    assert status == 200  # noqa: PLR2004
+    assert body == _read("lamp", "flow"), f"the lamp's flow fixture is stale: run `{REGENERATE}`"
     assert (
         body["current"],
         [(each["message"], each["next"], each["result"]) for each in body["conditions"]],
