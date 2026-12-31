@@ -364,6 +364,18 @@ def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture(scope="session")
+def project_seed(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project folder holding the first valid file of every kind, planted once and copied for each cell."""
+    from project_fuzz_support import (
+        plant,
+    )  # not at import: the guard's copy of this file has no helpers beside it
+
+    root = tmp_path_factory.mktemp("f02-seed") / "project"
+    plant(root)
+    return root
+
+
+@pytest.fixture(scope="session")
 def v8_worker(lane: Lane, scratch_root: Path) -> Iterator[DebugWorker]:
     """The debug-entry worker on ``benchhand mcp``'s edge over a v8 project, with a user configuration folder of its
     own, whose machine library is empty: F6, F7 and F8's v8 cells."""

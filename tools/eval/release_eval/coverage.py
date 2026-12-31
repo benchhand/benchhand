@@ -198,17 +198,7 @@ def _f8() -> dict[str, str]:
     }
 
 
-RETIRED_TARGETS: Mapping[str, str] = {
-    "F2": (
-        "the old layout's record file kinds went with record.validate in M5.7 slice (f2) (design-v8.7 §1, D15); "
-        "tests/fuzz/test_f02_project_files.py fuzzes the v8 project file kinds, with no round budget yet"
-    ),
-    "F3": (
-        "the old layout's decision records and design/policy.yaml went with record.validate in M5.7 slice (f2) "
-        "(design-v8.7 §1, D15); tests/fuzz/test_f02_project_files.py fuzzes the v8 decision front matter and "
-        "flow.toml, with no round budget yet"
-    ),
-}
+RETIRED_TARGETS: Mapping[str, str] = {}
 """The targets retired whole, with why: every cell of theirs is named not covered, never run and never credited
 (``not_covered``), and the round's report lists them as retired (``report.py``)."""
 

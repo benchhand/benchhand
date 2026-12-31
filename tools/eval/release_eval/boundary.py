@@ -10,9 +10,8 @@ example in ten the same input runs on a twin copy too, for O6. A call that chang
 ``.benchhand/`` leaves the working copy to be restored from the seed before the next example.
 
 F1 judges each call on O1 to O5 and O7, O6 on the sample, and on its cell's intended result: a valid argument set
-gives the tool's intended result or a named refusal, and an invalid one the intended refusal. F2's record cells,
-which ran record validation and the read tool ``record.validate``, went with the old layout in M5.7 slice (f2)
-(``coverage.RETIRED_TARGETS``): no cell here claims ``record.validate``."""
+gives the tool's intended result or a named refusal, and an invalid one the intended refusal. F2 and F3 load the
+v8 project's file kinds in process (``tests/fuzz/test_f02_project_files.py``), so nothing here claims them."""
 
 from __future__ import annotations
 
