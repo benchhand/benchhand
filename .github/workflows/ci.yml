@@ -951,7 +951,7 @@ jobs:
         tools/celcheck/internal/contracts/**
         docs/contract/generated/**
 
-  # The package-contents check of the shared static-checks workflow (ci-workflows v3.8.0, docs/package-contents.md) at
+  # The package-contents check of the shared static-checks workflow (ci-workflows, docs/package-contents.md) at
   # `block`, and no other part of it: `uv build` of each project below into a temporary directory, then a failure on
   # any agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml and the rest of the deny list) in
   # an sdist or a wheel. It lives here, not in security.yml, so that it is a job `check` judges on a pull request and
