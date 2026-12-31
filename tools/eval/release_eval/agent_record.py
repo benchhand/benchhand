@@ -37,7 +37,7 @@ SPEC_FILE = "spec.md"
 
 NEGATION = re.compile(
     r"(?i)\b(?:not|no|never|nor|none|without|cannot|can't|mustn't|shan't|won't|isn't|aren't|don't|doesn't|"
-    r"prohibit\w*|forbid\w*|avoid\w*|exclud\w*|disallow\w*|ban|bans|banned)\b"
+    r"prohibit\w*|forbid\w*|avoid\w*|exclu(?:de|des|ded|ding|sion)|disallow\w*|ban|bans|banned)\b"
 )
 """A word that turns a clause against what it names, so the clause states no constraint of the brief."""
 _CLAUSE_END = re.compile(r"[;\n]|\.(?=\s|$)")
