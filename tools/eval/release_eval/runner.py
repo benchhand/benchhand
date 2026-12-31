@@ -411,17 +411,23 @@ class ContainedChild:
         self.reap()
 
     def _watch(
-        self, deadline_seconds: float, done: Callable[[], bool], settle_seconds: float = 0.0
+        self,
+        deadline_seconds: float,
+        done: Callable[[], bool],
+        settle_seconds: float = 0.0,
+        until: float | None = None,
     ) -> tuple[Breach | None, float, int, float, bool]:
         """Sample the child until ``done`` or a breach; with ``settle_seconds``, keep sampling memory and scratch
         while what the child launched gets up to that long to end by itself, so a breach in the grace is the
         result too. Scratch is checked once more off the sample schedule before the grace, since a
         shutdown can remove a file that passed the total between two samples. Gives the breach, the seconds until
         ``done`` or the breach, the peak RSS, the wall time then, before any grace, which is when the call ended,
-        and whether the call was monitored, decided then too. The caller reaps, then checks scratch last."""
+        and whether the call was monitored, decided then too. ``until`` is an absolute monotonic deadline that
+        replaces ``deadline_seconds`` as the end, for a call that is part of a longer one. The caller reaps, then
+        checks scratch last."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
-        end = start + deadline_seconds
+        end = start + deadline_seconds if until is None else until
         while True:
             # One sample before the first ``done``, so a call that ends at once still had its memory observed.
             breach = watch.breach(time.monotonic(), end)
@@ -484,13 +490,19 @@ class ContainedChild:
         )
 
     def request(
-        self, line: bytes, deadline_seconds: float, accept: Callable[[bytes], bool] = lambda reply: True
+        self,
+        line: bytes,
+        deadline_seconds: float,
+        accept: Callable[[bytes], bool] = lambda reply: True,
+        until: float | None = None,
     ) -> ContainedRun:
         """Write ``line`` to a session child and wait for the first stdout line ``accept`` takes, skipping the
         others, all within ``deadline_seconds``. The write runs on its own thread, so a child that stops reading
         still meets the deadline, and the skipped lines are read in batches with a watchdog sample between two.
         A breach reaps the child; so does its exit, which ``returncode`` then reports. A reply taken after the deadline,
-        once a watchdog sample that ran past it returned, is a deadline breach, and the run carries no reply."""
+        once a watchdog sample that ran past it returned, is a deadline breach, and the run carries no reply. With
+        ``until``, the absolute monotonic time the deadline is, ``deadline_seconds`` only says what the call was
+        given: a request that is one step of a longer call is cut at the longer call's end."""
         if self.process.stdin is None:
             raise RuntimeError("Popen gave no stdin")
         replies: list[bytes] = []
@@ -507,7 +519,7 @@ class ContainedChild:
 
         data = line.rstrip(b"\n") + b"\n"
         threading.Thread(target=_write_all, args=(self.process.stdin, data), daemon=True).start()
-        breach, elapsed, peak, ended_at, monitored = self._watch(deadline_seconds, replied)
+        breach, elapsed, peak, ended_at, monitored = self._watch(deadline_seconds, replied, until=until)
         if breach is not None or not replies:
             self.reap()
         breach = self._scratch_last(breach)

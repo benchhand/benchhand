@@ -220,30 +220,59 @@ class StdioCaller:
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
         """The tool's envelope within ``deadline_seconds`` of the call, a new server's start and ``initialize``
-        included: the call gets what is left of it, and its run reports the whole call's deadline and time, so a cut
-        at the cell's cap is told from one at the call's limit. A server that ends or is cut while it starts leaves
-        no session behind, and a deadline that passes during the start sends nothing."""
+        included. One absolute deadline, set when the call begins, bounds the start, the request and the reply, so
+        a reply taken after it is a deadline breach however late the request went out. The run reports the whole
+        call's deadline and time, so a cut at the cell's cap is told from one at the call's limit, and it holds the
+        evidence of the start with the call's. A server that ends, is cut or answers ``initialize`` with an error
+        leaves no session behind and gets no tool call, and a deadline that passes during the start sends nothing."""
         started = time.monotonic()
+        until = started + deadline_seconds
+        decoded = json.loads(arguments)
         session = self._sessions.get(project)
+        opened: ContainedRun | None = None
+        fresh = session is None
         if session is None:
-            session = self._sessions[project] = McpStdioSession(
+            session = McpStdioSession(
                 self._lane, stdio_server_argv(self._benchhand, project), self._placement, self._limits
             )
-            opened = session.initialize(deadline_seconds).run
-            if opened.breach is not None or opened.returncode is not None:
-                self._sessions.pop(project).__exit__(None, None, None)
+            try:
+                reply = session.initialize(deadline_seconds, until=until)
+            except BaseException:
+                session.__exit__(None, None, None)
+                raise
+            opened = reply.run
+            if opened.breach is not None or opened.returncode is not None or not reply.succeeded:
+                session.__exit__(None, None, None)
                 return _whole(opened, started, deadline_seconds), None
-        left = deadline_seconds - (time.monotonic() - started)
-        if left <= 0:
-            return ContainedRun.unsent(deadline_seconds, time.monotonic() - started), None
-        reply = session.call_tool(tool, json.loads(arguments), left)
+        if time.monotonic() >= until:
+            if fresh:
+                session.__exit__(None, None, None)
+            unsent = ContainedRun.unsent(deadline_seconds, 0.0)
+            return _whole(unsent, started, deadline_seconds, opened), None
+        if fresh:
+            self._sessions[project] = session
+        reply = session.call_tool(tool, decoded, until - time.monotonic(), until=until)
         if reply.run.breach is not None or reply.run.returncode is not None:
-            self._sessions.pop(project).__exit__(None, None, None)
-        return _whole(reply.run, started, deadline_seconds), reply.envelope
+            self._sessions.pop(project, None)
+            session.__exit__(None, None, None)
+        return _whole(reply.run, started, deadline_seconds, opened), reply.envelope
 
 
-def _whole(run: ContainedRun, started: float, deadline_seconds: float) -> ContainedRun:
-    """``run`` as the whole call's: its deadline and the time since ``started``."""
+def _whole(
+    run: ContainedRun, started: float, deadline_seconds: float, opened: ContainedRun | None = None
+) -> ContainedRun:
+    """``run`` as the whole call's: its deadline and the time since ``started``. With ``opened``, the run of the
+    server's start, the evidence of both: the first breach, the peak memory, the output of both, and a call
+    monitored only when both phases were."""
+    if opened is not None:
+        run = dataclasses.replace(
+            run,
+            breach=opened.breach or run.breach,
+            peak_rss_bytes=max(opened.peak_rss_bytes, run.peak_rss_bytes),
+            stderr=opened.stderr + run.stderr,
+            dropped_bytes=opened.dropped_bytes + run.dropped_bytes,
+            monitored=opened.monitored and run.monitored,
+        )
     return dataclasses.replace(
         run, deadline_seconds=deadline_seconds, elapsed_seconds=time.monotonic() - started
     )
