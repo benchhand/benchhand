@@ -63,7 +63,7 @@ from repo_support import CHECKOUT
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
 REPOSITORY = CHECKOUT
-FLAGS = defined_flags(REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+FLAGS = defined_flags(REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
 PART = "parts/P-0001/part.toml"
 BRACKET = {
     "benchhand.toml": '[project]\ntitle = "Bracket"\nunits = "mm"\n\n[machines]\nfdm = "h2d"\n',

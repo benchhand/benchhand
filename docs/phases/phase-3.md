@@ -128,10 +128,10 @@ or, with every other item of the gate, `env BENCHHAND_GATE_TEST=<gate-test folde
 
 ### Owner scenario in Claude Code
 
-From the rc.9 wheels, the owner adds `benchhand mcp` to Claude Code and works on a copy of a record in it. The shipped wheels leave `model.build` off (`bhn-ir1q2`), so step 2 turns it on in the venv's copy of `flags.yaml`, and until `bhn-jathi` lands, the record must hold a modelled part, such as a copy of `lamp-fdm`.
+From the rc.9 wheels, the owner adds `benchhand mcp` to Claude Code and works on a copy of a record in it. The shipped wheels leave `model.build` off (`bhn-ir1q2`), so step 2 turns it on in the venv's copy of `flags.json`, and until `bhn-jathi` lands, the record must hold a modelled part, such as a copy of `lamp-fdm`.
 
 1. Install the candidate's host wheels into a fresh venv outside any checkout, as `docs/release/candidates.md` describes, and set `BENCHHAND_WHEELHOUSE` to the downloaded wheel folder.
-2. In `<venv>/lib/python3.*/site-packages/benchhand/flags.yaml`, set `kernel-tools`' `defaultVariant` to `"on"`.
+2. In `<venv>/lib/python3.*/site-packages/benchhand/flags.json`, set `kernel-tools`' `defaultVariant` to `"on"`. (Since 0.3.0 the file is flagd JSON, and a wheel upgrade resets it to the shipped defaults.)
 3. Copy the record: `cp -R <record folder> <copy>`.
 4. Add the server: `claude mcp add benchhand -- <venv>/bin/benchhand mcp --project <copy>`.
 5. In `<copy>`, start `claude` and ask: "Save this benchhand project as a version and build it. Tell me what the checks found. Then change one part, save and build again, and tell me which parts were reused."

@@ -1,0 +1,44 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# No shipped package imports yaml (design-v8.7 §1 and §13, M5.7 slice (g); beads bhn-dvcjf.7, bhn-b201o). v8 project
+# files are TOML and JSON, the flags are flagd JSON (flags.json) and the shipped flow is flow.toml, so PyYAML is in no
+# shipped package's runtime dependencies. The rule reads the source of every wheel's package folder, packages/*/src
+# and providers/*/src, so it also covers the providers, which import-linter's root packages don't include, and a
+# dangling import of a module that isn't installed. Tests and the dev tooling under tools/ keep PyYAML through the
+# workspace's `yaml-tools` dependency group.
+id: no-import-yaml-shipped
+language: python
+severity: error
+message: Don't import yaml in a shipped package. PyYAML isn't a runtime dependency; its files are TOML or JSON (M5.7 slice (g)).
+note: Read TOML with tomllib or benchhand_core.project.toml, and JSON with json. tools/strict_yaml is the dev tooling's YAML reader.
+files:
+  - packages/*/src/**/*.py
+  - providers/*/src/**/*.py
+rule:
+  any:
+    # import yaml[.x] [as m]
+    - kind: dotted_name
+      regex: ^yaml(\.\w+)*$
+      inside:
+        any:
+          - kind: import_statement
+          - kind: aliased_import
+    # from yaml[.x] import y
+    - kind: dotted_name
+      regex: ^yaml(\.\w+)*$
+      inside:
+        kind: import_from_statement
+        field: module_name
+    # importlib.import_module("yaml"), import_module("yaml.x") or __import__("yaml")
+    - kind: call
+      all:
+        - has:
+            field: function
+            regex: ^(importlib\.import_module|import_module|__import__)$
+        - has:
+            field: arguments
+            has:
+              kind: string
+              regex: ^["']yaml(\.\w+)*["']$

@@ -29,8 +29,7 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
   storage layout still describe `flow.yaml`, gate modes, sealing and `design/`. Each bead that
   replaces the code changes its spec text in the same PR (Development Workflow, Superseding
   decisions). Templates: no change; the plan template reads the principles at run time.
-- Follow-up TODOs: `packages/benchhand/src/benchhand/flags.yaml` stays until the bead that moves
-  the flags to `flags.json` lands (design v8.3, section 13). The `store`, `renderer`, `solver` and
+- Follow-up TODOs: the `store`, `renderer`, `solver` and
   `collision` kinds in `contracts/provider/protocol.tsp` are removed or reserved in a later
   contract change (ADR-0006 amendment).
 -->

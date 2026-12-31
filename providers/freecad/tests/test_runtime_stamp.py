@@ -44,7 +44,7 @@ from freecad_stand_in import (
 )
 
 MANIFEST = CAD_APP / "freecad-addons.toml"
-FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
+FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.json")
 SHEET_METAL = {
     "url": "https://github.com/shaise/FreeCAD_SheetMetal",
     "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",

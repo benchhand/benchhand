@@ -41,7 +41,7 @@ RULE_LIST_COMPILE_REF = "../cel/bundle.schema.json#/$defs/RuleListCompile"
 SHA256_REF = "../provider/protocol.schema.json#/$defs/Sha256"
 DIGEST = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 TOOLS = files("benchhand_contracts") / "tools"
 
 # plan.md, Spec 011 conformance: each tool's descriptor fields.

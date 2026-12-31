@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from ajv_support import CALLS, VALIDATORS, ajv_verdicts, needs_ajv, run_ajv
 from benchhand.flags import FLAGS, FLAGS_FILE
 from benchhand.flags import KERNEL_TOOLS as KERNEL_TOOLS_FLAG
@@ -1677,7 +1676,7 @@ class _RunInputs:
         return None
 
 
-SHIPPED_FLAGS = defined_flags(ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+SHIPPED_FLAGS = defined_flags(ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
 
 
 def _mcp_kernel_view(enabled: set[str], tmp_path: Path) -> list[str]:
@@ -1715,7 +1714,7 @@ def test_the_kernel_tools_flag_ships_on_with_its_owner_and_removal_date() -> Non
     )
     assert KERNEL_TOOLS_FLAG.remove_by == date(2027, 6, 30)
     assert KERNEL_TOOLS_FLAG in FLAGS
-    shipped = yaml.safe_load(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]["kernel-tools"]
+    shipped = json.loads(FLAGS_FILE.read_text(encoding="utf-8"))["flags"]["kernel-tools"]
     assert shipped["variants"][shipped["defaultVariant"]] is True
 
 

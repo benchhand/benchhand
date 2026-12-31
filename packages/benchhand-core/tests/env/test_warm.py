@@ -60,7 +60,7 @@ from env.provider_support import SYSTEM, UV, Session, manifest_text, session, wr
 
 WAIT = 30.0
 
-FLAGS_FILE = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 
 
 @dataclass(frozen=True)

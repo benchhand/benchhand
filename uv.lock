@@ -149,7 +149,6 @@ dependencies = [
     { name = "mcp" },
     { name = "openfeature-sdk" },
     { name = "platformdirs" },
-    { name = "pyyaml" },
     { name = "typer" },
 ]
 
@@ -162,7 +161,6 @@ requires-dist = [
     { name = "mcp", specifier = "==2.3.0" },
     { name = "openfeature-sdk", specifier = "==0.10.0" },
     { name = "platformdirs", specifier = ">=4.14" },
-    { name = "pyyaml", specifier = ">=6.0" },
     { name = "typer", specifier = ">=0.15" },
 ]
 
@@ -209,7 +207,6 @@ dependencies = [
     { name = "protobuf" },
     { name = "pydantic" },
     { name = "pygit2" },
-    { name = "pyyaml" },
     { name = "rfc8785" },
     { name = "tomlkit" },
     { name = "typst" },
@@ -227,7 +224,6 @@ requires-dist = [
     { name = "protobuf", specifier = "==7.36.2" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pygit2", specifier = "==1.21.1" },
-    { name = "pyyaml", specifier = ">=6.0" },
     { name = "rfc8785", specifier = ">=0.1.4" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
     { name = "typst", specifier = "==0.15.2" },
@@ -308,6 +304,9 @@ dev = [
     { name = "tzdata" },
     { name = "vulture" },
 ]
+yaml-tools = [
+    { name = "pyyaml" },
+]
 
 [package.metadata]
 
@@ -335,6 +334,7 @@ dev = [
     { name = "tzdata", specifier = "==2025.2" },
     { name = "vulture", specifier = "==2.16" },
 ]
+yaml-tools = [{ name = "pyyaml", specifier = ">=6.0" }]
 
 [[package]]
 name = "black"

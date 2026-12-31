@@ -5,7 +5,7 @@
 """Guide fragments: a ``FlowGuideFragment`` resolved to a file and a heading, read by name from the shipped guide
 resources (spec 008, B5; FR-021, FR-050, FR-052; ADR-0026).
 
-A fragment such as ``guides/parts-units.md#part-unit`` is a path relative to the shipped ``flow.yaml`` and an optional
+A fragment such as ``guides/parts-units.md#part-unit`` is a path relative to the shipped ``flow.toml`` and an optional
 heading anchor. ``resolve`` splits the two after checking the fragment against the contract's
 ``FlowGuideFragment`` pattern, so ``..``, an absolute path or a stray character is refused before any file is
 read. ``GuideReader`` then reads the file, or the tool notes ``tools.md``, by name from the package resources
@@ -56,7 +56,7 @@ __all__ = [
 
 FRAGMENT_INVALID = "guide.fragment_invalid"
 """A fragment or tool-notes path outside the guide folder, or a heading the file lacks (data-model.md)."""
-SHIPPED_FLOW = "flow/data/flow.yaml"
+SHIPPED_FLOW = "flow/data/flow.toml"
 """The shipped flow, relative to the package folder. A fragment is relative to its folder."""
 TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""

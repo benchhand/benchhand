@@ -61,7 +61,7 @@ FRAGMENT_SAFE = "/!$&'()*+,;=:@?"
 """The characters RFC 3986 allows in a fragment besides the unreserved ones; any other is percent-encoded."""
 TOOLS_BASE_URI = f"{BASE_URI}tools/"
 """The ``$id`` of a bundled schema is its file name below this base, so it never collides with a contract's."""
-FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 
 
 class ToolRegistryError(Exception):

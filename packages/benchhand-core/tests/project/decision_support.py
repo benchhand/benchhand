@@ -40,7 +40,7 @@ from benchhand_core.project.ulid import new_ulid
 from git_support import repository, snapshot
 from repo_support import PACKAGES
 
-FLAGS = defined_flags(PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml")
+FLAGS = defined_flags(PACKAGES / "benchhand" / "src" / "benchhand" / "flags.json")
 WRITE = "record.write_decision"
 APPROVE = "record.approve_decision"
 READ = "record.read"

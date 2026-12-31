@@ -13,9 +13,3 @@ path = "packages/benchhand-contracts/tests/test_nested_findings.py"
 disposition = "port"
 bead = "M5.7h"
 reason = "a nested finding in an Envelope stays held to the finding schema; the EvidenceAssessment case goes with the evidence contract"
-
-[[module]]
-path = "packages/benchhand-contracts/tests/test_validation.py"
-disposition = "port"
-bead = "M5.7g"
-reason = "the I-JSON walk stays (a container that holds itself, a shared node, deep nesting, a set, bytes, a key that is no string); the cases at :345-415 build their input with yaml.safe_load, so M5.7g builds it in Python"

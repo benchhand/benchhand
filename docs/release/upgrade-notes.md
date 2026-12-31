@@ -2,6 +2,14 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## The feature flags are flags.json, and PyYAML isn't installed (0.3.0)
+
+The shipped feature flags moved from `flags.yaml` to `flags.json` in the installed `benchhand` package, in flagd's JSON format, with the same flags and defaults: `kernel-tools` on, `jobs-start` off (M5.7 slice (g)). No shipped package depends on PyYAML or imports it any more.
+
+- **An upgrade resets both flags to their shipped defaults.** The flags file lives inside the installed package, so any wheel upgrade replaces it, as it always did. An earlier edit to `flags.yaml` doesn't carry over, and nothing converts it: `kernel-tools` is on again and `jobs-start` is off again, whatever you set before. Set each flag again after the upgrade if you want it otherwise.
+- **To set a flag after the upgrade,** open `<venv>/lib/python3.*/site-packages/benchhand/flags.json` (or the `benchhand/flags.json` in your checkout's `packages/benchhand/src`) and change that flag's `defaultVariant` to `"on"` to turn it on or `"off"` to turn it off. `kernel-tools` is `"on"` by default; `"off"` hides the `model.*` tools. `jobs-start` is `"off"` by default; `"on"` lists `jobs.start`. Restart `benchhand mcp` to pick it up. The next wheel upgrade resets the file again.
+- **PyYAML isn't installed with benchhand.** A script that ran in benchhand's environment and imported `yaml` needs PyYAML installed beside it.
+
 ## The prototype layout's storage is gone (0.3.0)
 
 0.3.0 opens only a v8 project, a folder with `benchhand.toml`, whose git repository is its version store. Every command refuses a folder that holds `design/` or `.benchhand/sealed/` with `project.old_layout`, and writes nothing there. The code that read that layout went in M5.7 slice (f): the record store and its journal, the sealed bundles, the object store, staging and the state database.

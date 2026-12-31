@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Feature flags
 
-benchhand reads its feature flags through the OpenFeature SDK. A small provider in `packages/benchhand/src/benchhand/flag_provider.py` serves them from `flags.yaml`, which is in the flagd format. `flags.py` decides each flag once per run, and `benchhand-core` evaluates none.
+benchhand reads its feature flags through the OpenFeature SDK. A small provider in `packages/benchhand/src/benchhand/flag_provider.py` serves them from `flags.json`, in the flagd JSON format. `flags.py` decides each flag once per run, and `benchhand-core` evaluates none.
 
 The owner chose this provider over `openfeature-provider-flagd` on 2026-11-27. This page records what that choice gave up, what it saves, and when to reverse it.
 
@@ -18,7 +18,7 @@ The owner chose this provider over `openfeature-provider-flagd` on 2026-11-27. T
 - **In-process mode.** It syncs the flag definitions from a flagd daemon or another sync source over gRPC, then evaluates them in the process.
 - **Remote mode (RPC).** Each evaluation is a gRPC call to a flagd daemon, with an optional cache.
 - **Targeting rules.** The flagd-format rules (JSON Logic with flagd's extra operators, such as `fractional`, `sem_ver` and `starts_with`) pick a variant from the evaluation context. benchhand has no targeting; a flag serves its `defaultVariant`.
-- **Change events.** The provider emits OpenFeature configuration-changed events when the flag source changes, so a running process gets a new value without a restart. benchhand reads `flags.yaml` on each evaluation and decides once per run, so it has no use for them.
+- **Change events.** The provider emits OpenFeature configuration-changed events when the flag source changes, so a running process gets a new value without a restart. benchhand reads `flags.json` on each evaluation and decides once per run, so it has no use for them.
 
 ## Why it needs grpcio and protobuf
 
@@ -44,4 +44,4 @@ Switch to `openfeature-provider-flagd` when one of these is true:
 - **Targeting.** A flag must serve different variants by user, project or percentage, which needs the flagd rules engine.
 - **A hosted flag service.** The team moves to a service that speaks flagd or has its own OpenFeature provider. The service's provider then replaces this one.
 
-Until then, keep the in-repo provider: the `flags.yaml` format is already flagd's, so a switch changes only the provider that `flags.py` binds, not the flag file. A switch also adds `grpcio` and `protobuf` to every install, including the wheel that `task test-wheel` builds.
+Until then, keep the in-repo provider: the `flags.json` format is already flagd's, so a switch changes only the provider that `flags.py` binds, not the flag file. A switch also adds `grpcio` and `protobuf` to every install, including the wheel that `task test-wheel` builds.

@@ -287,4 +287,4 @@ Size M. After BK-5 to BK-9.
 
 **Scope.** `tests/e2e/test_lamp_arm_build.py` builds, exports, inspects and diffs the public lamp-arm example through MCP. Then the flag `kernel-tools` goes, and the kernel section of the Phase 4 page is written.
 
-**Acceptance.** The end-to-end test passes on Linux CI, an unchanged rebuild rebuilds no part, and the flag is gone from `packages/benchhand/src/benchhand/flags.yaml`.
+**Acceptance.** The end-to-end test passes on Linux CI, an unchanged rebuild rebuilds no part, and the flag is gone from `packages/benchhand/src/benchhand/flags.json`.

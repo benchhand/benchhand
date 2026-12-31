@@ -125,7 +125,7 @@ SHIPPED_TOOLS = [
     entry["descriptor"]["name"]
     for entry in json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
 ]
-SHIPPED_FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+SHIPPED_FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
 """The flag keys the CLI defines, which the shipped registry's flag-gated tools name."""
 
 

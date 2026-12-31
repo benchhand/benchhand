@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 
+import strict_yaml
 import yaml
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.flow.definition import LoadIssue
@@ -29,10 +30,12 @@ from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH, parse_arguments
 from benchhand_core.project.toml import parse_toml
 from benchhand_core.record import formats
-from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
+from benchhand_core.record.formats import MAX_TEXT_BYTES
 
 YAML_SUFFIXES = frozenset({".yaml", ".yml"})
 TEXT_SUFFIXES = YAML_SUFFIXES | {".md", ".csv", ".cel.toml", ".json"}
+NESTED_LEVELS = 64
+"""How deep the nested-array input of `flow_bounds` is: the YAML depth bound the record reader had (M5.7g)."""
 REPEATS = 3
 """Each timed bound is run this many times and the best time is kept."""
 STARTS = 300
@@ -43,7 +46,7 @@ CONTRACT = files("benchhand_contracts") / "schemas" / "jobs" / "job.schema.json"
 @dataclass(frozen=True)
 class RecordScan:
     """What a record copy holds, against the bounds a record read keeps. The YAML depth and alias counts and the
-    CSV row count come from the production readers of `record.formats`. The YAML figures are node composition
+    CSV row count come from the readers of `strict_yaml` (the dev tooling's YAML reader) and `record.formats`. The YAML figures are node composition
     only: production's duplicate-key check is not run, so a file counted as composing may still be refused.
     `refused_csv_files` counts CSV files the reader refused, which are not counted in `max_csv_rows`. The scan
     applies no row cutoff; production refuses a CSV past `MAX_CSV_ROWS` (100,000)."""
@@ -62,18 +65,18 @@ class RecordScan:
 
 
 def _yaml_shape(text: str) -> tuple[int, int] | None:
-    """The deepest nesting and the alias uses of one YAML text as `record.formats`' bounded loader counts them
+    """The deepest nesting and the alias uses of one YAML text as `strict_yaml`'s bounded loader counts them
     (an alias counts once plus the aliases of the node it names, and adds that node's depth), or None when the
     loader refuses the text: invalid, an undefined alias, or past a bound. A collection at the top is level 1."""
     try:
-        loader = formats._bounded_loader(text)  # noqa: SLF001 - the production loader, which holds the counts
-    except formats.FormatError:
+        loader = strict_yaml.bounded_loader(text)
+    except strict_yaml.FormatError:
         return None
     try:
         loader.get_single_node()
         heights = [height for height, _ in loader.composed.values()]
         return max(heights, default=0), loader.alias_uses
-    except (formats.FormatError, yaml.YAMLError, ValueError, RecursionError):
+    except (strict_yaml.FormatError, yaml.YAMLError, ValueError, RecursionError):
         return None
     finally:
         loader.dispose()
@@ -174,7 +177,7 @@ def flow_bounds() -> dict[str, str]:
     row = '[[stages]]\nid = "s000000"\ntitle = "S"\nphase = "develop"\nguides = {}\noutputs = []\n\n'
     at_cap = (row * (MAX_TEXT_BYTES // len(row))).encode()
     one_mib = (row * ((1 << 20) // len(row))).encode()
-    nested = ("a = " + "[" * MAX_YAML_DEPTH + "]" * MAX_YAML_DEPTH).encode()
+    nested = ("a = " + "[" * NESTED_LEVELS + "]" * NESTED_LEVELS).encode()
     issue = LoadIssue("flow.load.example", "flow.toml", "", 1, 1, None, "", "an issue")
     many = tuple(issue for _ in range(10_000))
     line = LoadIssue("flow.load.example", "flow.toml", "", 1, 500_000, "x" * 1_000_000, "", "an issue")
@@ -185,7 +188,7 @@ def flow_bounds() -> dict[str, str]:
         f"file_bound, the same sequence at {len(one_mib):,} bytes": observed(
             lambda: file_bound("flow.toml", one_mib)
         ),
-        f"file_bound, {MAX_YAML_DEPTH} nested levels in {len(nested)} bytes": observed(
+        f"file_bound, {NESTED_LEVELS} nested levels in {len(nested)} bytes": observed(
             lambda: file_bound("flow.toml", nested)
         ),
         f"capped, {len(many):,} issues to {DEFAULT_LIMITS.max_issues}": observed(

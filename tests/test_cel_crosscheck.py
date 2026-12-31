@@ -33,7 +33,7 @@ from cel_crosscheck.run import (
 from celcheck_support import shared_celcheck
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLOW = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml"
+FLOW = REPO_ROOT / "tests/fixtures/cel/legacy-flow.yaml"
 FLOW_TOML = REPO_ROOT / "packages/benchhand-core/src/benchhand_core/flow/data/flow.toml"
 SLOTS_FILE = REPO_ROOT / "tests/fixtures/cel/slot-expressions.yaml"
 

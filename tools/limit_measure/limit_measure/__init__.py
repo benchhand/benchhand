@@ -6,5 +6,5 @@
 have built code, on a copy of a project record and on synthetic worst cases built to each bound, and prints the
 registry's entries with the fixed constants beside them. It is a dev tool, not packaged. Run it as::
 
-    PYTHONPATH=tools/limit_measure uv run python -m limit_measure --record-copy <copy of a project with hw/>
+    PYTHONPATH=tools/limit_measure:tools/strict_yaml uv run python -m limit_measure --record-copy <copy of a project with hw/>
 """

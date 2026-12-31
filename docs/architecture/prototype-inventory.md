@@ -2618,7 +2618,7 @@ Commands: 12 command lines. A script with no command line found is listed with i
 | `scripts/selection.py` | `exit_status` | `def exit_status(report: Mapping[str, Any]) -> int` | 0 when every decision may be confirmed final, 2 for an invalid record, otherwise 1. | `benchhand-core/record/selection.py` | P2 | planned |
 | `scripts/selection.py` | `render_markdown` | `def render_markdown(report: Mapping[str, Any]) -> str` | The report as Markdown: use-case readiness, a comparison table per decision, the proposal and the findings. | `benchhand-core/record/selection.py` | P2 | planned |
 | `scripts/selection.py` | `main` | `def main(argv: list[str] \| None=None) -> int` | – | `benchhand-core/record/selection.py` | P2 | planned |
-| `scripts/stages.py` | `stages` | `def stages() -> tuple[str, ...]` | The workflow stages in order. | `flow/flow.yaml` | P2 | planned |
+| `scripts/stages.py` | `stages` | `def stages() -> tuple[str, ...]` | The workflow stages in order. | `flow/flow.toml` | P2 | planned |
 | `scripts/store.py` | `StoreError` | `class StoreError(RuntimeError)` | A store operation that would risk a sealed file, such as gc with an unreadable manifest. | `benchhand-core/middleware/cache.py` | P2 | planned |
 | `scripts/store.py` | `Lookup` | `class Lookup` | A record found by \`Store.record\`: the record, or None and why (\`miss: ...\` or \`stale: ...\`). | `benchhand-core/middleware/cache.py` | P2 | planned |
 | `scripts/store.py` | `file_sha` | `def file_sha(path: Path) -> str` | – | `benchhand-core/middleware/cache.py` | P2 | planned |

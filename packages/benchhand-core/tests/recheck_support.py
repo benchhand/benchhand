@@ -23,7 +23,7 @@ from repo_support import CHECKOUT, PACKAGES
 
 REFERENCE = CHECKOUT / "reference"
 TEMPLATE_HW = REFERENCE / "skills" / "cad-record" / "assets" / "project-template" / "hw"
-FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.json"
 IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
 GIT_SECONDS = 60
 

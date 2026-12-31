@@ -1,6 +1,6 @@
 {
   "uv": "0.14.0",
-  "requirements_sha256": "cbc9c8f20a488057cbed3f05e8977b3e7881b3886df612e5c2b9166aab9f413c",
+  "requirements_sha256": "5339281d0d43e6876c1fdfb14a307734560fd3595589d66c614cf22f47f323cb",
   "resolves": {
     "x86_64-manylinux_2_17": {
       "3.12": "cel-expr-python",

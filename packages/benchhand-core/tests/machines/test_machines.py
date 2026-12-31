@@ -51,7 +51,7 @@ from repo_support import CHECKOUT
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
-FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
 H2D = {"build_volume_mm": [325, 320, 325], "nozzle_mm": [0.4], "hotend_max_c": 350}
 H2D_TOML = b"""# my printers
 [h2d]

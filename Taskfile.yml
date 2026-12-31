@@ -189,7 +189,7 @@ tasks:
   # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
   # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
   # or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on the shipped
-  # flow.toml, on spec 001's flow.yaml, whose expressions the gate machinery still evaluates until M5.7e, and on the
+  # flow.toml, on spec 001's flow.yaml, frozen as tests/fixtures/cel/legacy-flow.yaml for the old contract's slots, and on the
   # slot that flow leaves empty (reapproval_scope, refused by the loader until the approvals spec). The flows to check
   # are the arguments after `--`, one path each, so a path may hold a space or a quote; none means the three files
   # above. An empty argument names no flow, and when no flow is left the checker
@@ -202,14 +202,14 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         if [ $# -eq 0 ]; then
-            set -- packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml packages/benchhand-core/src/benchhand_core/flow/data/flow.toml tests/fixtures/cel/slot-expressions.yaml
+            set -- tests/fixtures/cel/legacy-flow.yaml packages/benchhand-core/src/benchhand_core/flow/data/flow.toml tests/fixtures/cel/slot-expressions.yaml
         else
             for flow in "$@"; do
                 shift
                 if [ -n "$flow" ]; then set -- "$@" "$flow"; fi
             done
         fi
-        PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck "$@"
+        PYTHONPATH=tools/cel_crosscheck:tools/strict_yaml uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck "$@"
 
   # The CEL specification's simple tests on both engines, against the failure baselines beside the suite
   # (tests/fixtures/cel/spec-simple/; spec 002, FR-037). It builds the compile tool first. It fails when an engine

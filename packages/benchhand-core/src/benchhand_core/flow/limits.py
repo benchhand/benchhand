@@ -4,12 +4,8 @@
 
 """The flow engine's bounds (spec 001, FR-063; research R18, R19; ADR-0024).
 
-A flow, policy or contribution file over the fixed text-read cap, or nested deeper than the fixed YAML depth, is
-refused with one `flow.load.limit_exceeded` finding that names the bound, before it is parsed. Both are the record
-store's constants, `MAX_TEXT_BYTES` and `MAX_YAML_DEPTH` (ADR-0026). One with an alias to a collection is
-refused with one `flow.load.alias_not_allowed` finding, since a shallow file of such aliases can expand without
-bound, or cycle, when it is built. `file_bound` is the check each loader runs on the bytes it was given. One load
-reports at most its issue bound, then one `flow.load.too_many_issues` finding with the count of the rest
+A flow file over the fixed text-read cap, `MAX_TEXT_BYTES` of `record.formats` (ADR-0026), is refused with one
+`flow.load.limit_exceeded` finding that names the bound, before it is parsed. One load reports at most its issue bound, then one `flow.load.too_many_issues` finding with the count of the rest
 (`capped`). A finding's excerpt is cut to its character bound around the column (`bounded_excerpt`).
 
 No finding quotes the file's text: each message names the bound and its value only.
@@ -43,7 +39,7 @@ LIMITS: tuple[LimitEntry, ...] = (
 packet bound (`flow.max_view_packets`: no issue view exists). They come back with the code that reads them (bead
 bhn-04j49). Each default and minimum comes from the `flow` table's
 generated field, and each ceiling is derived (ADR-0024, decision 7). Each layer overrides the ones below it within
-that range (ADR-0026). The file-size and YAML-depth bounds are fixed (security cut S23)."""
+that range (ADR-0026). The file-size bound is fixed (security cut S23)."""
 
 ENTRIES = MappingProxyType({entry.name: entry for entry in LIMITS})
 """Each entry by its name."""

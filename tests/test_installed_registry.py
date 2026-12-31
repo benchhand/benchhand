@@ -40,7 +40,7 @@ REFUSED_EXIT = 3
 
 # Runs in the clean venv, from a directory outside the checkout: bind a body to every entry the installed
 # registry.json names and load it from the installed package. Prints the loaded tool names, or exits REFUSED_EXIT
-# with each refusal's code and subject. The entries' own flags stand in for flags.yaml, which the benchhand
+# with each refusal's code and subject. The entries' own flags stand in for flags.json, which the benchhand
 # package ships and this venv doesn't install.
 LOAD_SCRIPT = f"""
 import json

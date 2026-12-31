@@ -52,7 +52,7 @@
       "maximum": 7
     },
     "flag": {
-      "description": "The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration",
+      "description": "The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.json, whose keys are lowercase words joined by hyphens, such as record-migration",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]*$"
     },

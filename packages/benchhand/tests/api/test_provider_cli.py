@@ -79,7 +79,7 @@ from provider_world import CLI_RUN, SYNTHETIC, World, manifest_text, world
 from repo_support import PACKAGES
 from typer.testing import CliRunner
 
-FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
+FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.json")
 DIGEST = "ab" * 32
 
 

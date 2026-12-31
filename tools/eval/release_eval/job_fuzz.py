@@ -37,8 +37,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from release_eval.oracles import (
     STATE_FOLDER,
     CallLimit,
@@ -127,15 +125,15 @@ FIXTURE_MODE = {
 
 
 def flags_with_jobs_start(shipped: Path, folder: Path) -> Path:
-    """A copy of the shipped ``flags.yaml`` in ``folder`` with ``jobs-start`` on (R11). A file with no
+    """A copy of the shipped ``flags.json`` in ``folder`` with ``jobs-start`` on (R11). A file with no
     ``jobs-start`` flag raises: the capability is missing."""
-    document = yaml.safe_load(shipped.read_text(encoding="utf-8"))
+    document = json.loads(shipped.read_text(encoding="utf-8"))
     flag = document.get("flags", {}).get(JOBS_START)
     if not isinstance(flag, dict):
         raise LookupError(f"{shipped} defines no {JOBS_START} flag")
     flag["defaultVariant"] = "on"
-    copy = folder / "flags.yaml"
-    copy.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
+    copy = folder / "flags.json"
+    copy.write_text(json.dumps(document, indent=2), encoding="utf-8")
     return copy
 
 

@@ -13,7 +13,7 @@ Status: run for bead `bhn-3muc.1` (spec 009, FR-071; ADR-0024; ADR-0026), on `ma
 ## Command
 
 ```
-PYTHONPATH=tools/limit_measure uv run python -m limit_measure --record-copy <copy of a project with an hw/ folder>
+PYTHONPATH=tools/limit_measure:tools/strict_yaml uv run python -m limit_measure --record-copy <copy of a project with an hw/ folder>
 ```
 
 The run reads the copy and writes nothing in it. It writes its journal measurement in a temp folder of its own. Each timed check is run 3 times and the smallest and largest are shown. The journal rows are 300 starts. Times are observed on a loaded host and are not bounds.
@@ -107,8 +107,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | Constant | Owner | Value | Unit |
 |---|---|---|---|
 | record.MAX_TEXT_BYTES | 007 | 4,194,304 | bytes |
-| record.MAX_YAML_DEPTH | 007 | 64 | levels |
-| record.MAX_YAML_ALIASES | 007 | 1,000 | aliases |
 | record.MAX_CSV_ROWS | 007 | 100,000 | rows |
 | assembly.MAX_OCCURRENCES | 006 | 5,000 | entries |
 | assembly.MAX_SUBASSEMBLIES | 006 | 1,000 | entries |

@@ -70,7 +70,7 @@ flowchart LR
         p16["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["providers/solver-calculix/"]
         h3["providers/freecad/"]
@@ -133,7 +133,7 @@ flowchart LR
         p2["fixtures/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-core/bom/"]
         h3["packages/benchhand-core/tests/"]
@@ -169,7 +169,7 @@ flowchart LR
         p4["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand/preview/"]
         h3["ui/concept/"]
@@ -221,7 +221,7 @@ flowchart LR
         p14["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["providers/kernel-cadquery/"]
         h3["providers/kernel-build123d/"]
@@ -315,7 +315,7 @@ flowchart LR
         p26["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["providers/freecad/"]
         h3["dropped: loads a sibling script by path; providers replace that"]
@@ -400,7 +400,7 @@ flowchart LR
         p4["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-core/fits/"]
     end
@@ -445,7 +445,7 @@ flowchart LR
         p10["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-provider/envs.py"]
         h3["providers/solver-calculix/"]
@@ -538,7 +538,7 @@ flowchart LR
         p28["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["providers/kernel-cadquery/"]
         h3["providers/kernel-build123d/"]
@@ -667,7 +667,7 @@ flowchart LR
         p20["references/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-core/motion/"]
         h3["benchhand-core/middleware/provenance.py"]
@@ -741,7 +741,7 @@ flowchart LR
         p1["scripts/stamp.py"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-core/recheck/"]
     end
@@ -804,7 +804,7 @@ flowchart LR
         p35["vendor/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand-core/record/rules/assembly.py"]
         h3["benchhand-core/record/rules/assembly_steps.py"]
@@ -828,7 +828,7 @@ flowchart LR
         h21["benchhand-core/record/selection.py"]
         h22["benchhand-core/middleware/cache.py"]
         h23["dropped: M5.7 slice (f2), design-v8.7 §1 and §13; its port, record/validate.py with its cross-document rules, read the old layout's record and went in M5.7f2 (bead bhn-dvcjf.7.1); the v8 project checks (project/checks/) judge a project's files"]
-        h24["dropped: replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over"]
+        h24["dropped: M5.7 slice (g), design-v8.7 §1 and §13: v8 project files are TOML and JSON, and no shipped package imports yaml or depends on PyYAML. Its port, the strict reader `parse_yaml` (a duplicate or non-text key refused, dates kept as text), left record/formats.py for the dev tooling's tools/strict_yaml; the prototype's libyaml fast path isn't carried over"]
         h25["benchhand-core/record/evidence/"]
         h26["benchhand-core/record/ignore.py"]
         h27["contracts/record/"]
@@ -957,7 +957,7 @@ flowchart LR
         p6["assets/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["providers/render-chromium/"]
     end
@@ -995,7 +995,7 @@ flowchart LR
         p0["SKILL.md"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
     end
     p0 -->|"P2"| h0
@@ -1019,7 +1019,7 @@ flowchart LR
         p0["SKILL.md"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
     end
     p0 -->|"P2"| h0
@@ -1052,7 +1052,7 @@ flowchart LR
         p9["assets/"]
     end
     subgraph next["benchhand"]
-        h0["flow/flow.yaml"]
+        h0["flow/flow.toml"]
         h1["flow/guides/"]
         h2["benchhand/preview/"]
         h3["ui/viewer/"]

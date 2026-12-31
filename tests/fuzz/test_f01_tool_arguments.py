@@ -120,7 +120,7 @@ STUB_BEADS = {
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS) - decide(file_provider()).enabled
-"""The release flags the shipped flags.yaml leaves off: a tool behind one isn't offered (lead ruling)."""
+"""The release flags the shipped flags.json leaves off: a tool behind one isn't offered (lead ruling)."""
 ENVIRONMENT_FINDINGS = {"env.doctor": "doctor."}
 """The tools whose seed also gets findings from the environment it runs in, with the code prefix they have. The
 doctor reports each check that isn't ``pass`` or ``skip`` as a finding (spec 009 FR-009), so the sandbox, which has

@@ -825,7 +825,7 @@ def test_a_profile_replaced_after_the_stamp_read_is_not_the_one_compiled_against
 @pytest.fixture
 def chain(tmp_path: Path) -> Any:
     """The chain over the production wiring, whose run discovered one policy provider, ``site/provider``."""
-    flags = defined_flags(REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+    flags = defined_flags(REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
     inputs = Inputs(policy_folders=lambda _context, _target: (tmp_path / "site" / "provider",))
     return build_chain(inputs, defined_flags=flags, enabled_flags=())[1]
 

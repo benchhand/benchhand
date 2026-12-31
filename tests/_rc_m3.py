@@ -8,7 +8,7 @@ gate (tests/test_gate_m3.py) on a copy of the owner's gate-test record.
 
 The candidate is the release tooling's (tests/_rc_candidate.py): its host wheels in a venv outside the checkout, and
 its own wheel folder as the user's `BENCHHAND_WHEELHOUSE`, from which the host builds each provider's environment.
-The shipped `flags.yaml` turns `kernel-tools`, and with it `model.build`, on. `run_m3` drives two servers with
+The shipped `flags.json` turns `kernel-tools`, and with it `model.build`, on. `run_m3` drives two servers with
 tests/_rc_mcp.py's client and keeps every reply and each build's job directory files; `check_m3` asserts on payloads, finding codes and files,
 never on prose:
 

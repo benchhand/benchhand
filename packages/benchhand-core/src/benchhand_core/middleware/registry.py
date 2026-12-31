@@ -123,7 +123,7 @@ class ToolRegistry:
         folder: Traversable = REGISTRY_FOLDER,
         v8_only: bool = False,
     ) -> ToolRegistry:
-        """The registry in ``folder`` with ``bodies`` bound by tool name, checked against the flags flags.yaml
+        """The registry in ``folder`` with ``bodies`` bound by tool name, checked against the flags flags.json
         defines and viewed through the flags the edge turned on. Raises ``RegistryRefused`` on a failed
         descriptor check, a body with no descriptor, an entry with no body, or a registry or bundled schema that
         fails the startup integrity checks (FR-001, FR-070, SC-001). A body that is a ``PlaceholderBody`` passes

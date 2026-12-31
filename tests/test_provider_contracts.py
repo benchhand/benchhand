@@ -38,7 +38,7 @@ PROTOCOL = f"{CONTRACTS}provider/protocol.schema.json"
 PACKAGE = Path(benchhand_contracts.__file__).parent
 DIGEST = "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a"
 MANIFEST = "providers/kernel-local/benchhand-provider.toml"
-FLAGS_FILE = Path(__file__).resolve().parents[1] / "packages/benchhand/src/benchhand/flags.yaml"
+FLAGS_FILE = Path(__file__).resolve().parents[1] / "packages/benchhand/src/benchhand/flags.json"
 
 
 def _published() -> dict[str, Any]:

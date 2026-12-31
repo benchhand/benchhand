@@ -33,8 +33,6 @@ class Fixed:
 
 FIXED: tuple[Fixed, ...] = (
     Fixed("record.MAX_TEXT_BYTES", "record.formats:MAX_TEXT_BYTES", "007", "bytes"),
-    Fixed("record.MAX_YAML_DEPTH", "record.formats:MAX_YAML_DEPTH", "007", "levels"),
-    Fixed("record.MAX_YAML_ALIASES", "record.formats:MAX_YAML_ALIASES", "007", "aliases"),
     Fixed("record.MAX_CSV_ROWS", "record.formats:MAX_CSV_ROWS", "007", "rows"),
     Fixed("assembly.MAX_OCCURRENCES", "record.rules.assembly:MAX_OCCURRENCES", "006", "entries"),
     Fixed("assembly.MAX_SUBASSEMBLIES", "record.rules.assembly:MAX_SUBASSEMBLIES", "006", "entries"),

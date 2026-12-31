@@ -45,7 +45,7 @@ from repo_support import CHECKOUT
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
-FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
+FLAGS = defined_flags(CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json")
 
 
 class ServerSession:

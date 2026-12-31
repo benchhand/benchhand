@@ -21,13 +21,13 @@ bead = "M1.6"
 reason = "a unit narrowing the guide to the engine's items stays under O3 (c): port part_unit_narrows, an unknown or ambiguous unit refused, an unrelated global blocker excluded and a shared gate listed"
 
 [[module]]
-path = "packages/benchhand-core/tests/guide/test_bootstrap_text.py"
-disposition = "port"
-bead = "M5.7g"
-reason = "the bootstrap skill and server instructions stay (spec 008 B9); the test reads the skill's front matter with PyYAML (:37), so M5.7g chooses the reader and the cases carry over unchanged"
-
-[[module]]
 path = "packages/benchhand-core/tests/guide/test_guide_content.py"
 disposition = "port"
-bead = "M5.7g"
-reason = "the served-guide checks stay (bhn-qgnn1, #1689; bhn-8riz8): every served guide of the 13 stages, each role and tools.md, names no retired v3 term and only registered v8 tools, each stage guide's tools are registered v8 tools, its codes are in the registry, and its examples validate against their contracts. It reads YAML front matter with PyYAML and the gate-state model, which M5.7g's reader choice and the flow contract cover, as for test_bootstrap_text.py"
+bead = "M5.7h"
+reason = "the served-guide checks stay (bhn-qgnn1, #1689; bhn-8riz8): every served guide of the 13 stages, each role and tools.md, names no retired v3 term and only registered v8 tools, each stage guide's tools are registered v8 tools, its codes are in the registry, and its examples validate against their contracts. It reads the stages through flow.loader.read_stages and a guide's YAML examples through the dev tooling's strict_yaml (M5.7g); it still imports the gate-state model, which M5.7h's flow contracts decide"
+
+[[module]]
+path = "packages/benchhand-core/tests/guide/test_guide_evidence.py"
+disposition = "port"
+bead = "M5.7h"
+reason = "what the served guides tell an agent to read as evidence stays (#1711, bhn-8riz8): the specify example judged by the release's requirements_met and build_checks, and a [drawing] table that plans no sheet without part-sheet defaults; it imports the gate-state model, which M5.7h's flow contracts decide"

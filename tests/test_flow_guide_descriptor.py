@@ -26,7 +26,7 @@ from capability_catalogue.cli import CATALOGUE_FILE
 CONTRACTS = "https://benchhand.dev/contracts/"
 TOOLS = files("benchhand_contracts") / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 DESCRIPTION = (
     "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the"
     " current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates"

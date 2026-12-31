@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import tomllib
 import typing
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
@@ -37,7 +38,6 @@ from benchhand_contracts.models.model.build_schema import BuildPayload
 from benchhand_contracts.models.project.decision_schema import DecisionFile
 from benchhand_core.checks.expected import DEFERRED, names
 from benchhand_core.codes import CODES
-from benchhand_core.record.formats import parse_yaml
 from pydantic import BaseModel
 from test_server_build import (
     Served,
@@ -58,8 +58,8 @@ __all__ = ["_locked", "_no_freecad", "served", "world"]  # the fixtures, importe
 
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
 STAGES = {
-    name: tuple(stage["guides"])
-    for name, stage in parse_yaml((SHIPPED / "flow.yaml").read_text(encoding="utf-8"))["stages"].items()
+    stage["id"]: tuple(stage["guides"])
+    for stage in tomllib.loads((SHIPPED / "flow.toml").read_text(encoding="utf-8"))["stages"]
 }
 TOOL_NOTES = SHIPPED / "guides" / "tools.md"
 
