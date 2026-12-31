@@ -846,6 +846,41 @@ def _envelope_of(reply: dict[str, Any]) -> dict[str, Any]:
     return reply["result"]["structuredContent"]
 
 
+def _host_made(client: RootsClient, root: Path) -> object | None:
+    """The provider host the server made for ``root``, or None; asking makes nothing."""
+    runtime = client.edge.runtime
+    assert runtime is not None
+    return runtime.hosts.made(root)
+
+
+def _warm_ups_started(client: RootsClient) -> list[Path]:
+    """The project root of each provider warm-up the server starts from now on, filled as the warm-ups start."""
+    runtime = client.edge.runtime
+    assert runtime is not None
+    assert runtime.hosts.warm is not None
+    real, roots = runtime.hosts.warm, []
+
+    def recorded(host: Any, root: Path) -> None:
+        roots.append(root)
+        real(host, root)
+
+    runtime.hosts.warm = recorded
+    return roots
+
+
+def _warm_ups_returned() -> None:
+    """Wait until every warm-up thread the server started has returned, so ``_warm_ups_started`` is complete."""
+    for each in threading.enumerate():
+        if each.name == "benchhand-warm-up":
+            each.join(WAIT_S)
+            assert not each.is_alive(), "a warm-up never returned"
+
+
+def _provider_checks(envelope: dict[str, Any]) -> list[str]:
+    """The ids of the provider checks of an ``env.doctor`` envelope: those of a provider host's inspection."""
+    return [each["id"] for each in envelope["payload"]["checks"] if each["id"].startswith("provider.")]
+
+
 def _config_facts(client: RootsClient) -> dict[str, str]:
     """The facts of ``env.doctor``'s ``config`` check: each limit in force that isn't the default, with its source."""
     doctor = client.call("env.doctor", {})
@@ -995,9 +1030,12 @@ def test_binding_snapshot_of_a_failed_rebind_leaves_the_earlier_snapshot_in_forc
     first = _with_settings(tmp_path, "first", "[chain]\nmax_arguments_bytes = 4096\n\n")
     other = _with_settings(tmp_path, "other", "[chain]\nmax_arguments_bytes = 16777217\n\n")
     client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+    warms = _warm_ups_started(client)
     opened = client.call("project.open", {"folder": str(first), "init": True})
+    host = _host_made(client, first)
 
     elsewhere = client.call("project.open", {"folder": str(other), "init": True})
+    _warm_ups_returned()
     settings = first / "benchhand.toml"
     settings.write_text(
         settings.read_text(encoding="utf-8").replace("= 4096", "= 16777217"), encoding="utf-8"
@@ -1006,8 +1044,12 @@ def test_binding_snapshot_of_a_failed_rebind_leaves_the_earlier_snapshot_in_forc
     bound = client.call("project.open", {})
 
     assert opened["status"] == "ok", _codes(opened)
-    assert _codes(elsewhere) == ["project.session_bound"]
+    assert (elsewhere["status"], _codes(elsewhere)) == ("refused", ["project.session_bound"])
     assert bound["payload"]["root"] == str(first)
+    assert host is not None  # FR-054: the first project's host stays the one its calls use
+    assert _host_made(client, first) is host
+    assert _host_made(client, other) is None  # no host for the refused project, so none to warm
+    assert warms == [first]
     assert TOO_LARGE in _codes(
         edit
     )  # the first file's 4096, as it was bound: a file edited since changes nothing
@@ -1057,11 +1099,16 @@ def test_binding_snapshot_leaves_a_call_admitted_before_the_bind_under_the_snaps
     client = _start(clients, tmp_path, _empty(tmp_path, "work"), Script(ROOTS, [[], [lamp.as_uri()]]))
 
     admitted_call, bound = _held_while_a_root_binds(client, monkeypatch, "env.doctor")
-    after = _doctor_facts(client.request("tools/call", {"name": "env.doctor", "arguments": {}}))
+    next_call = client.request("tools/call", {"name": "env.doctor", "arguments": {}})
+    after = _doctor_facts(next_call)
 
     assert bound is not None
     assert "chain.max_arguments_bytes" not in _doctor_facts(admitted_call)  # the start's, as at its admission
     assert after.get("chain.max_arguments_bytes") == "4096 (project, benchhand.toml)"
+    # FR-054, FR-056: no provider host as at its admission, though the bind made the lamp's while it was held
+    assert _provider_checks(_envelope_of(admitted_call)) == []
+    assert _host_made(client, bound.root) is not None
+    assert _provider_checks(_envelope_of(next_call)) != []
 
 
 def test_binding_snapshot_gives_a_guide_admitted_before_the_bind_the_guidance_of_no_project(
@@ -1101,9 +1148,14 @@ def test_binding_snapshot_logs_nothing_for_a_folder_whose_open_is_refused_after_
     settings = mixed / "benchhand.toml"
     settings.write_text("[chain]\nmax_arguments_bytes = 2097152\n\n" + settings.read_text(encoding="utf-8"))
     client = _start(clients, tmp_path, _empty(tmp_path, "work"))
+    warms = _warm_ups_started(client)
 
     refused = client.call("project.open", {"folder": str(mixed)})
+    _warm_ups_returned()
 
     logged = [record.getMessage() for record in caplog.records if record.name == "benchhand.server"]
-    assert _codes(refused) == ["project.old_layout"]
+    assert (refused["status"], _codes(refused)) == ("error", ["project.old_layout"])
+    assert client.edge.session.binding() is None
+    assert _host_made(client, mixed) is None  # FR-054: no host made for the refused folder, so none warms
+    assert warms == []
     assert not [message for message in logged if OUT_OF_RANGE in message]  # nothing bound, so nothing is used
