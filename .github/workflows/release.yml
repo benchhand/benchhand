@@ -176,8 +176,9 @@ jobs:
       # a successful workflow_dispatch run of ci.yml at this commit counts. A dispatch run, always heavy, runs every job
       # and check a merge_group run gates on (ci.yml's plan selects veraPDF, the shard collection check and a secret
       # scan for it too), and the next step needs that dispatch run anyway, so in practice it is a candidate's evidence.
-      # The jq filter judges each run again, so a filter the API ignores can't let another run count. This run tests
-      # nothing itself.
+      # The jq filter judges each run again (its event, that it completed, its conclusion and its exact commit), so a
+      # filter the API ignores can't let another run count. An answer that is not one runs list stops the step before
+      # it counts. This run tests nothing itself.
       #
       # A stable tag skips the step. Its tree is its candidate's, and the provenance job proves that a candidate of that
       # tree passed its own run of this workflow, these two steps included. The order holds that up: provenance
@@ -194,8 +195,15 @@ jobs:
           set -euo pipefail
           passed=false
           for event in merge_group workflow_dispatch; do
-            runs="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=${event}&head_sha=${GITHUB_SHA}&status=success&per_page=100")"
-            count="$(jq --arg event "${event}" --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == $event and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
+            url="repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=${event}&head_sha=${GITHUB_SHA}&status=success&per_page=100"
+            runs="$(gh api "${url}")"
+            # Exactly one JSON object with a workflow_runs list. A blank answer gives jq no input, so it would count
+            # nothing and exit 0, and the other event's run would then pass alone; an empty list is an answer.
+            if ! jq -e -s 'length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array")' <<< "${runs}" > /dev/null 2>&1; then
+              echo "::error::the API's answer for ci.yml's ${event} runs at ${GITHUB_SHA} is not one runs list; re-run this run, and if it fails again, read the answer of gh api '${url}'"
+              exit 1
+            fi
+            count="$(jq --arg event "${event}" --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == $event and .status == "completed" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
             if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then passed=true; fi
           done
           if [ "${passed}" != true ]; then
@@ -215,7 +223,7 @@ jobs:
         run: |
           set -euo pipefail
           runs="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100")"
-          count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
+          count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
           if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::no successful heavy ci.yml run was found for ${GITHUB_SHA}; dispatch ci.yml on ${TAG} and re-run this run once it is green (gh workflow run ci.yml --ref ${TAG})"
             exit 1

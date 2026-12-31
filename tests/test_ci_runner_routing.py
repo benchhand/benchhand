@@ -604,29 +604,98 @@ def lint_step_at(marker: str) -> tuple[str, int]:
     return found
 
 
+RECORDER = """\
+import json, os, sys
+with open(os.environ["CALL_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+"""
+
+
+def run_recorded(tmp_path: Path, scripts: list[str], env: dict[str, str]) -> list[list[str]]:
+    """Run each script with bash as a runner does, with `task`, `uv` and `sudo` stubs that record their calls and an
+    `ldconfig` that lists Mesa's EGL; return the calls, in order."""
+    tmp_path.mkdir(exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    if not bin_dir.exists():
+        bin_dir.mkdir()
+        for name in ("task", "uv", "sudo"):
+            (bin_dir / name).write_text(f"#!{sys.executable}\n{RECORDER}", encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
+        (bin_dir / "ldconfig").write_text("#!/bin/sh\necho libEGL.so.1\n", encoding="utf-8")
+        (bin_dir / "ldconfig").chmod(0o755)
+    log = tmp_path / "calls"
+    log.write_text("", encoding="utf-8")
+    for script in scripts:
+        done = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, **env, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALL_LOG": str(log)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, script + done.stdout + done.stderr
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def pytest_suites(calls: list[list[str]]) -> set[tuple[str, str]]:
+    """The (uv project, test path) of each `uv run --project P ... pytest PATH` call."""
+    return {
+        (call[call.index("--project") + 1], call[call.index("pytest") + 1])
+        for call in calls
+        if call[:2] == ["uv", "run"] and "--project" in call and "pytest" in call
+    }
+
+
 def test_a_dispatch_run_runs_every_job_and_check_a_merge_group_gates_on(tmp_path: Path) -> None:
     group = run_plan(tmp_path, "merge_group", "false", changed=("docs/a.md",))
     dispatch = run_plan(tmp_path, "workflow_dispatch", "true")
     group_plan, dispatch_plan = json.loads(group["plan"]), json.loads(dispatch["plan"])
 
-    # The one gated job a heavy run plans out is `provider-unit-tests`: `provider-conformance` runs each provider's
-    # unit tests in its own project.
+    # The one gated job a heavy run plans out is `provider-unit-tests`; `provider-conformance` takes its place.
     assert {job for job in GATED if group_plan[job] and not dispatch_plan[job]} == {"provider-unit-tests"}
     assert dispatch_plan["provider-conformance"] is True
-    conformance = run_scripts(JOBS["provider-conformance"])
-    for provider in plan_step()["env"]["PROVIDERS"].split():
-        assert f"task provider-{provider}" in conformance, provider
-        assert any(
-            f"providers/{provider}/tests" in command
-            for command in taskfile_support.commands(f"provider-{provider}")
-        )
+
+    # What the merge group's `provider-unit-tests` runs, with the providers its plan names.
+    unit = run_recorded(
+        tmp_path / "unit",
+        [step["run"] for step in JOBS["provider-unit-tests"]["steps"] if "run" in step],
+        {"PROVIDERS": " ".join(json.loads(group["providers"]))},
+    )
+    unit_suites = pytest_suites(unit)
+    assert {project for project, _ in unit_suites} == {
+        f"providers/{provider}" for provider in plan_step()["env"]["PROVIDERS"].split()
+    }
+
+    # What the dispatch run's `provider-conformance` runs: its steps, then each task it calls without arguments, with
+    # the Taskfile's own commands.
+    # Every step of the job runs once the job runs: a step with a condition of its own would need reading here.
+    assert [step["name"] for step in JOBS["provider-conformance"]["steps"] if "if" in step] == []
+    conformance = run_recorded(
+        tmp_path / "conformance",
+        [step["run"] for step in JOBS["provider-conformance"]["steps"] if "run" in step],
+        {},
+    )
+    tasks = [call[1] for call in conformance if call[0] == "task" and len(call) == 2]
+    expanded = run_recorded(
+        tmp_path / "tasks",
+        [
+            command.replace("{{.CLI_ARGS}}", "")
+            for name in tasks
+            for command in taskfile_support.commands(name)
+        ],
+        {},
+    )
+    assert unit_suites <= pytest_suites(expanded), unit_suites - pytest_suites(expanded)
 
     # Of `lint`'s checks, a dispatch run leaves out the kernel-lock check alone, which `provider-conformance` runs.
     # It scans its commit for secrets as a merge group scans its range (see the tests of that step below).
     left_out = lint_steps_that_run(group, "merge_group") - lint_steps_that_run(dispatch, "workflow_dispatch")
     kernel_python = ("contracts", [step.get("id") for step in JOBS["lint"]["steps"]].index("kernel-python"))
     assert left_out == {kernel_python, lint_step_at("task kernel-lock")}
-    assert "task kernel-lock -- --check" in conformance
+    lint_kernel_lock = run_recorded(tmp_path / "lint", [lint_step("task kernel-lock")["run"]], {})
+    assert lint_kernel_lock == [["task", "kernel-lock", "--", "--check"]]
+    assert lint_kernel_lock[0] in conformance
 
 
 @pytest.mark.parametrize(

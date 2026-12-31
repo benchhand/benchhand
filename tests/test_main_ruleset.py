@@ -29,14 +29,14 @@ def test_the_ruleset_targets_only_main_and_is_enforced() -> None:
     assert ruleset["bypass_actors"] == []
 
 
-def test_the_merge_queue_squashes_and_batches_up_to_five() -> None:
+def test_the_merge_queue_squashes_and_batches_up_to_four_and_needs_only_the_head_entry_green() -> None:
     queue = rule("merge_queue")
 
     assert queue == {
         "merge_method": "SQUASH",
-        "grouping_strategy": "ALLGREEN",
-        "max_entries_to_build": 3,
-        "max_entries_to_merge": 5,
+        "grouping_strategy": "HEADGREEN",
+        "max_entries_to_build": 2,
+        "max_entries_to_merge": 4,
         "min_entries_to_merge": 1,
         "min_entries_to_merge_wait_minutes": 2,
         "check_response_timeout_minutes": 120,
