@@ -24,8 +24,11 @@ extracts it under a path with spaces and checks it as §10's recipient test does
 **The backup** is §1's rule: the repo copied with no benchhand process running, restored into a clean folder, where
 the installed ``benchhand verify`` passes.
 
-``sheet-bracket`` runs here. ``lamp-fdm-full``, the lamp with its steps, sheets and FCStd, needs the lamp's part
-sheets (bhn-hdcaj.36), so its fixture isn't committed yet and its case is a strict xfail.
+``sheet-bracket`` and ``lamp-fdm-full``, the lamp with its steps, sheets and FCStd, run here. The lamp's run lowers the
+large-file threshold of the installed ``benchhand mcp`` (``LARGE_BYTES``), as ``release/test_backup.py`` does in
+process, so its backup holds a released large output. Its FreeCAD document needs a ``freecadcmd`` on the host
+(``tools/ci/freecad_real.py``): without one, ``cad.document`` is waived like every other waivable pair, and the one
+case that reads the document skips, which the FreeCAD qualification workflow counts as a failure.
 
 It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier."""
 
@@ -42,6 +45,7 @@ from typing import Any
 
 import pytest
 from _rc_candidate import Candidate, build_candidate, user_of
+from _rc_m4 import whole_prepare
 from _rc_mcp import Served
 from _rc_release import ALL_PASS, DXF_HEAD, PDF_HEAD, benchhand_verify, recipient, verdicts
 from _rc_wheels import ROOT, UV
@@ -58,7 +62,19 @@ FIXTURES = ROOT / "tests" / "fixtures"
 SHEET_BRACKET = FIXTURES / "sheet-bracket"
 LAMP_FDM = FIXTURES / "lamp-fdm"
 LAMP_FDM_FULL = FIXTURES / "lamp-fdm-full"
-"""The lamp with its steps, part sheets and FreeCAD document, which bhn-hdcaj.36's sheets complete."""
+"""The lamp with its steps (``lamp-fdm-steps``' assembly), its two reference sheets (``lamp-fdm-sheets``) and its
+FreeCAD document."""
+LARGE_BYTES = 1_000_000
+"""The lamp run's large-file threshold: under the viewer's size, so the release holds a large output, and far under
+the shipped 50 MB, so no lamp output needs to be that big."""
+LOWERED_MCP = (
+    "import sys\n"
+    "import benchhand_core.kernel.attach as attach\n"
+    "attach.LARGE_BYTES = int(sys.argv[1])\n"
+    "from benchhand.cli import main\n"
+    "main(sys.argv[2:])\n"
+)
+"""The installed ``benchhand`` with only the large-file threshold lowered, run by the venv's own Python."""
 BRACKET_BRIEF = (
     "# Bracket\n\n"
     "A 2 mm DC01 bracket for the shop's press brake `brake-a`: a 40 mm wide base, 30 mm deep, with two 90 degree\n"
@@ -193,8 +209,9 @@ def _build(served: Served, journey: Journey) -> str:
 
 
 def _released(served: Served, journey: Journey, version: str) -> None:
-    """Step 4: prepare, approve with a waiver of each waivable pair, compose, and verify twice."""
-    journey.replies["prepare"] = served.call("release.prepare", {"version": version})
+    """Step 4: prepare, with every part of a view over the MCP result bound (``whole_prepare``), approve with a
+    waiver of each waivable pair, compose, and verify twice."""
+    journey.replies["prepare"] = whole_prepare(served, served.call("release.prepare", {"version": version}))
     prepared = journey.payload("prepare")
     waivers = [
         {
@@ -240,13 +257,27 @@ def backed_up_and_restored(folder: Path, scratch: Path) -> Path:
     return restored / folder.name
 
 
+@dataclass(frozen=True)
+class Host:
+    """What a run adds to the user's machine: environment variables, and the served ``benchhand mcp``'s lowered
+    large-file threshold, when given."""
+
+    env: dict[str, str] = field(default_factory=dict)
+    large_bytes: int | None = None
+
+
 def run_journey(
-    candidate: Candidate, scratch: Path, source: Path, brief: str, extra: dict[str, str] | None = None
+    candidate: Candidate, scratch: Path, source: Path, brief: str, host: Host | None = None
 ) -> Journey:
-    """The whole journey on a copy of ``source`` written into an empty folder under ``scratch``."""
-    journey = _started(candidate, scratch, source.name, extra)
+    """The whole journey on a copy of ``source`` written into an empty folder under ``scratch``, on ``host``."""
+    host = host or Host()
+    journey = _started(candidate, scratch, source.name, host.env)
     _opened(candidate, journey, source, brief)
-    command = [str(candidate.venv / "bin" / "benchhand"), "mcp", "--project", str(journey.folder)]
+    if host.large_bytes is None:
+        command = [str(candidate.venv / "bin" / "benchhand")]
+    else:
+        command = [str(candidate.venv / "bin" / "python"), "-c", LOWERED_MCP, str(host.large_bytes)]
+    command += ["mcp", "--project", str(journey.folder)]
     served = Served(candidate.venv, journey.folder, Path(journey.env["HOME"]), journey.env, command=command)
     try:
         version = _build(served, journey)
@@ -255,12 +286,12 @@ def run_journey(
         served.close()
     finally:
         served.kill()
+        (scratch / "replies.json").write_text(json.dumps(journey.replies, indent=1), encoding="utf-8")
     journey.owner = benchhand_verify(candidate, journey.folder, journey.env)
     zip_name = journey.payload("compose")["zip"]
     journey.recipient = recipient(journey.folder / zip_name, scratch)
     journey.restored_folder = backed_up_and_restored(journey.folder, scratch)
     journey.restored = benchhand_verify(candidate, journey.restored_folder, journey.env)
-    (scratch / "replies.json").write_text(json.dumps(journey.replies, indent=1), encoding="utf-8")
     return journey
 
 
@@ -414,32 +445,118 @@ def test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what
     assert not set(lacking) & set(okh)
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="needs bhn-hdcaj.36: lamp part sheets")
-def test_the_lamp_fdm_full_release_holds_its_steps_sheets_and_document_and_the_recipient_opens_it(
-    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
-) -> None:
-    """[K-7] The journey on ``lamp-fdm-full``: the release holds the assembly guide, a part sheet for each made
-    part and the FreeCAD document, verify passes, and the recipient opens it."""
-    assert LAMP_FDM_FULL.is_dir(), (
-        f"{LAMP_FDM_FULL} is the lamp with its part sheets, which bhn-hdcaj.36 completes"
-    )
-    candidate: Candidate = request.getfixturevalue("candidate")
-    freecadcmd = real_freecadcmd(wanted_version())
-    extra = {"FREECADCMD": str(freecadcmd.absolute())} if freecadcmd else {}
-    lamp = run_journey(candidate, tmp_path_factory.mktemp("lamp"), LAMP_FDM_FULL, LAMP_BRIEF, extra)
+@dataclass(frozen=True)
+class FullLamp:
+    """One run of the journey on ``lamp-fdm-full``, and the ``freecadcmd`` its host gave the build, or None."""
 
-    assert lamp.payload("prepare")["view"]["failed"] == []
-    made = sorted(
+    journey: Journey
+    freecadcmd: Path | None
+
+
+@pytest.fixture(scope="module")
+def full(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> FullLamp:
+    """One run of the journey on lamp-fdm-full, for the module, with the large-file threshold lowered and this host's
+    FreeCAD, when it has one."""
+    freecadcmd = real_freecadcmd(wanted_version())
+    env = {"FREECADCMD": str(freecadcmd.absolute())} if freecadcmd else {}
+    scratch = tmp_path_factory.mktemp("lamp-full")
+    journey = run_journey(candidate, scratch, LAMP_FDM_FULL, LAMP_BRIEF, Host(env, LARGE_BYTES))
+    return FullLamp(journey, freecadcmd)
+
+
+def _made(source: Path) -> list[str]:
+    """The made parts of the record at ``source``."""
+    return sorted(
         path.parent.name
-        for path in LAMP_FDM_FULL.glob("parts/*/part.toml")
-        if 'supply = "make"' in path.read_text(encoding="utf-8")
+        for path in source.glob("parts/*/part.toml")
+        if tomllib.loads(path.read_text(encoding="utf-8")).get("supply") == "make"
     )
+
+
+def _drawn(source: Path) -> list[str]:
+    """The parts of the record at ``source`` that hold a ``[drawing]`` block, each of which has a sheet."""
+    return sorted(
+        path.parent.name
+        for path in source.glob("parts/*/part.toml")
+        if "drawing" in tomllib.loads(path.read_text(encoding="utf-8"))
+    )
+
+
+def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it(
+    full: FullLamp,
+) -> None:
+    """[K-7] The journey on ``lamp-fdm-full``: no release check fails; the zip holds the assembly guide its steps
+    make, a PDF sheet for each part with a drawing block (LMP-0001 and LMP-0004), and a STEP for each made part;
+    §10's recipient test finds every entry with its sha256 and size and every link local; and the agent's
+    ``version.verify`` and the owner's installed ``benchhand verify`` pass every check."""
+    lamp = full.journey
+    assert lamp.payload("prepare")["view"]["failed"] == []
+    assert lamp.replies["approve"]["status"] == "ok", lamp.replies["approve"]
+    composed = lamp.payload("compose")
+    assert composed["zip"].startswith("exports/lamp-fdm-full-v0.1.0-"), composed
+    drawn = _drawn(LAMP_FDM_FULL)
+    assert drawn == ["LMP-0001", "LMP-0004"]
     found = lamp.recipient
-    assert {"assembly.html", "cad/lamp-fdm-full.FCStd", *(f"drawings/{pn}.pdf" for pn in made)} <= set(
-        found["files"]
-    )
+    wanted = {
+        "assembly.html",
+        *(f"drawings/{pn}.pdf" for pn in drawn),
+        *(f"step/{pn}.step" for pn in _made(LAMP_FDM_FULL)),
+    }
+    assert wanted <= set(found["files"]), sorted(wanted - set(found["files"]))
+    assert set(found["files"]) == set(found["listed"]) | {"manifest.json", "okh.toml"}
     assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
-    assert all(found["heads"][f"drawings/{pn}.pdf"].startswith(PDF_HEAD) for pn in made)
-    assert lamp.owner is not None and lamp.restored is not None
-    assert [lamp.owner[0], lamp.restored[0]] == [0, 0]
-    assert verdicts(lamp.owner[1]["payload"]) == ALL_PASS
+    assert all(found["heads"][f"drawings/{pn}.pdf"].startswith(PDF_HEAD) for pn in drawn)
+    assert found["approved_by"] == OWNER
+    assert verdicts(lamp.payload("verify")) == ALL_PASS
+    assert verdicts(lamp.payload("verify.recompose")) == {**ALL_PASS, "recompose": "pass"}
+    assert lamp.owner is not None
+    code, envelope = lamp.owner
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+
+
+def test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made(full: FullLamp) -> None:
+    """[K-7] With a FreeCAD on the host, ``cad.document`` passes unwaived and the zip holds
+    ``cad/lamp-fdm-full.FCStd``, a zip archive as every FCStd is, with the manifest's sha256 and size. Without one
+    the build can make no document, so the case skips; the FreeCAD qualification workflow counts that as a failure."""
+    if full.freecadcmd is None:
+        pytest.skip(
+            "needs a freecadcmd (FREECADCMD, or one on PATH): the build makes no FreeCAD document without it"
+        )
+    lamp = full.journey
+    waived = {pair["check"] for pair in lamp.payload("prepare")["view"]["waivable"]}
+    assert "cad.document" not in waived
+    found = lamp.recipient
+    document = "cad/lamp-fdm-full.FCStd"
+    assert document in found["files"] and document in found["listed"]
+    assert document not in found["mismatched"]
+    assert (Path(found["folder"]) / document).read_bytes()[:4] == b"PK\x03\x04"
+
+
+def _large_files(restored_folder: Path) -> dict[str, int]:
+    """The files of ``<C>/large/`` in the restored repo's git dir, by name (their sha256), with their sizes."""
+    return {
+        path.name: path.stat().st_size
+        for path in (restored_folder.parent / ".git" / "benchhand").glob("*/large/*")
+        if path.is_file()
+    }
+
+
+def test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify(
+    full: FullLamp,
+) -> None:
+    """[C-35] §1's backup of the lamp's repo, restored into a clean folder: its ``<C>/large/`` holds a large output
+    the release ships, at the sha256 the manifest names, its ``.benchhand/recovered/`` holds the edit the restore
+    displaced, and the installed ``benchhand verify`` passes every check there, the zip present."""
+    lamp = full.journey
+    assert lamp.restored_folder is not None and lamp.restored is not None
+    manifest = json.loads((Path(lamp.recipient["folder"]) / "manifest.json").read_bytes())
+    large = _large_files(lamp.restored_folder)
+    shipped = [entry for entry in manifest["entries"] if entry["sha256"] in large]
+    assert shipped, (sorted(large), LARGE_BYTES)
+    assert all(entry["size"] >= LARGE_BYTES for entry in shipped)
+    slots = lamp.restored_folder / ".benchhand" / "recovered"
+    held = [path.read_text(encoding="utf-8") for path in slots.rglob(SPEC) if path.is_file()]
+    assert [text for text in held if text.endswith(EDIT)], sorted(str(path) for path in slots.rglob("*"))
+    code, envelope = lamp.restored
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+    assert envelope["payload"]["zip"]["present"] is True

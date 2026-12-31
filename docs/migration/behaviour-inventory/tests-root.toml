@@ -57,7 +57,7 @@ reason = "new v8 test module: the rc.10 acceptance's judgement of the lamp's she
 path = "tests/test_acceptance_journey.py"
 disposition = "keep"
 bead = "M5.6"
-reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; lamp-fdm-full is a strict xfail until bhn-hdcaj.36"
+reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; the same on lamp-fdm-full, the lamp with its steps, sheets and FreeCAD document, whose backup holds a released large output"
 
 [[module]]
 path = "tests/test_fresh_install.py"
@@ -448,6 +448,12 @@ path = "tests/test_gate_m4.py"
 disposition = "keep"
 bead = "bhn-hdcaj.24"
 reason = "new v8 test module: the M4 gate's owner scenario, M4's release flow from the release tooling's installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
+path = "tests/test_gate_m5.py"
+disposition = "keep"
+bead = "bhn-dvcjf.6"
+reason = "new v8 test module: the M5 gate's owner scenario, owed: the owner's own run of the M5.6 journey, whose two releases the release tooling's installed wheels verify and a recipient opens, on the backup of its repository that BENCHHAND_M5_OWNER_RUN names"
 
 [[module]]
 path = "tests/test_gate_m6.py"

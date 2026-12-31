@@ -1,0 +1,22 @@
+# Densities are not in the reference (its petg profile holds no properties, DR-005): PETG's is the M1.3
+# fixture's (tests/fixtures/project/materials.toml), the others are handbook estimates. See MAPPING.md.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.fdm]
+nozzle_c = [230, 250]
+bed_c = [70, 90]
+enclosure = "none"
+
+[aluminium]
+name = "Aluminum 6061-T6"
+density_g_cm3 = 2.70
+
+[brass-c36000]
+name = "Brass C36000"
+density_g_cm3 = 8.50
+
+[brass]
+name = "Brass"
+density_g_cm3 = 8.50

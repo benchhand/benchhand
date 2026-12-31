@@ -751,6 +751,30 @@ def test_rc12_s_acceptance_runs_only_in_a_gate_that_covers_rc12() -> None:
         assert results["acceptance-rc12"].status == FAIL, tag
 
 
+def test_rc11_names_the_owed_m5_gate_and_its_full_gate_fails_until_the_owner_s_run_passes() -> None:
+    """rc.11 names `gate-m5`, the owner's own run of M5.6's journey, pinned like every other scenario. Only a full
+    gate that covers rc.11 runs it: its test fails as not run without the owner's run, so the gate fails, and passes
+    once it passes."""
+    committed = _rc12_ready()
+    rc11 = next(c for c in gate.candidates(committed) if c.n == 11)
+    assert rc11.owner_scenario == "gate-m5"
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m5")
+    m5 = gate.TRUSTED_SCENARIOS["gate-m5"]
+    assert tuple(scenario["run"]) == m5
+    earlier = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, earlier, Path("/nonexistent"), tag="rc/v0.3.0-rc.10")
+    assert m5 not in earlier.ran
+
+    owed = Runner(bd([]) | gh(PROTECTED) | {m5: (1, "not run: the owner's M5.6 journey is owed\n1 failed")})
+    failed = run_gate(committed, owed, Path("/nonexistent"), tag="rc/v0.3.0-rc.11")
+    passing = Runner(bd([]) | gh(PROTECTED))
+    passed = run_gate(committed, passing, Path("/nonexistent"), tag="rc/v0.3.0-rc.11")
+
+    assert owed.ran.count(m5) == 1 and passing.ran.count(m5) == 1
+    assert by_id(failed)["gate-m5"].status == FAIL and exit_code(failed) == 1
+    assert by_id(passed)["gate-m5"].status == PASS, by_id(passed)["gate-m5"]
+
+
 def test_only_rc12_s_full_gate_runs_gate_m6_and_its_failure_fails_the_gate() -> None:
     committed = _rc12_ready()
     m6 = gate.TRUSTED_SCENARIOS["gate-m6"]

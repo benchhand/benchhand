@@ -23,6 +23,9 @@ name: freecad-qualification
 # - builds lamp-fdm through that installed host's own model.build, on the real kernel-cadquery and this FreeCAD, and
 #   reads the published cad/lamp-fdm.FCStd back with a freecadcmd of its own (tests/test_acceptance_document.py; M4.18,
 #   bead bhn-hdcaj.18): the one run of the document builder's acceptance, which skips, and so fails here, without it;
+# - runs M5.6's installed-wheel journey on lamp-fdm-full with this FreeCAD, and checks that its release holds
+#   cad/lamp-fdm-full.FCStd (tests/test_acceptance_journey.py; bead bhn-dvcjf.6): the heavy tier has no FreeCAD, so
+#   that one case skips there and runs only here;
 # - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
 #   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
 #   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
@@ -110,7 +113,7 @@ jobs:
           providers/freecad/tests/test_document_export_freecad.py
           tests/test_release_freecad.py
           tests/test_acceptance_document.py
-          providers/freecad/tests/test_solver_tools_freecad.py
+          tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made          providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       # M6.8a's render draws offscreen through VTK's EGL on Linux, which needs Mesa's EGL and software GL, as in
       # ci.yml's render jobs. A host that has them skips the install.
