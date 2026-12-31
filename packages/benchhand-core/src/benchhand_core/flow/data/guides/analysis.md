@@ -6,71 +6,74 @@ SPDX-License-Identifier: MPL-2.0
 
 # Analysis
 
-Goal: Run each analysis case on one integrated version, turn the results into verification rows tied to requirements, and show the version to the user. The joint sweep and the static FEA at its worst pose form the full check.
-
-The lead does this stage itself and dispatches the cases. One `cad-analyst` runs each case. A case is a sweep, a FreeCAD assembly, a stack-up, a static FEA or a motion case. The lead runs at most as many analysts at once as the cores divided by the solver threads, and never more than three.
+Goal: Set up each case on one integrated version, read its build's check results, tie each to the requirement it can credit, and show the user the version.
 
 ## Steps
 
-1. List the cases from the record: what the requirements, the use cases and the interfaces call for. Name each unit with its case and the version, so that a rerun on a fixed version is a fresh unit.
-2. Dispatch one analyst for each case in the first batch. A static FEA case at the worst-case pose waits: it needs the sweep's worst pose, so dispatch it as the next batch once the sweep returns. The brief is self-contained. It names the unit id, the kind, the version, the requirements and use cases the case must show, and the absolute paths of the inputs. It says that the analyst writes only in its own scratch folder.
-3. Merge each unit on its final report. A report that says background work is still running is partial: the unit is not done, so merge nothing from it. If the harness cannot run subagents in parallel, run the same briefs one after another.
-4. Before you change shared files, read each final report. Write a verification row in the record with `record.edit`, only from scoped evidence and tied to its requirement. Take the verdict from the result, never from a preview. A static simulation is never physical validation. A result that is missing or unknown stays unknown, and never passes.
-5. Accept a motion plan only when its coverage passes. Publish the accepted plan, and render the analysed version.
-6. Save the version with `version.save`, which runs its save checks. Then call `flow.guide` to see what the move out of this stage still needs.
-7. Run the full check on the same version: the joint sweep, then the static FEA at its worst pose, and every other FEA case. While it runs, prepare the summary for the user: the renders, the check and review results, the open findings, the unproved intervals of the sweep and a short summary.
-
-A change to the design, a load, a material or an interface makes the earlier cases stale. Rerun them from the earliest stage it affects.
+1. List the cases that the requirements, joints and loads call for. A load case is a `[[load_case]]` table in a made part's `part.toml`, whose `forces` name features of its `model.py`. A measurable requirement names its `quantity`, `limit` and `verified_by` pairs. Take elastic data from `materials.toml`, never a print preset: without `e_mpa` and `nu` the `fea.*` checks read `unknown` with `fea.material_missing`.
+2. Write what is missing, only from what the user or a source states. Create a missing `requirements.toml` or `materials.toml` with your own editor, since `record.edit` changes only a file that exists. Take the verdict from a check result, not a preview. A requirement is credited only by its own `requirements_met` result: `pass` with `credit` `measured` only when every pair in its `verified_by` passed and measured its `quantity` within its `limit`. One pair in range beside a pair that is `unknown` credits nothing. The requirement's own `status` credits nothing either.
+3. Save the version with `version.save`. Then call `flow.guide` to see what the move out of this stage still needs.
+4. Build the same version with `model.build`. Follow its job, check that the payload's `version` is the one `version.save` returned, and read `attach.outcome` in its `jobs.result`: only `attached` makes it the version's build, and `kept` discards its checks. Read the checks of the version's build with `release.prepare`.
+5. Read each pair that `release.prepare` covers with its status and its `reasons`: an `unknown` keeps its own reasons. A result that is missing or `unknown` stays unknown, and never passes. Give a `cad-analyst` one case of the saved version when a reading needs a measurement. A change to the design, a load, a material or an interface makes earlier results stale.
 
 ## Evidence rules
 
-- A sweep samples the joint range. It proves no continuous freedom from collisions. Take the worst-case pose from the sweep, never from intuition.
-- A load counts as covered only when the forces of the case add up to the load of the use case, in its direction. A reversed, rotated or cancelling force leaves the load uncovered.
-- A static case checks stiffness and, in its stress mode, strength, in the linear range. It proves nothing about fatigue, creep, wear, dynamics, life or physical performance. A material that the record does not tie to the real part and its condition cannot support acceptance.
-- A fast FEA run reports the displacement. One mesh's peak stress does not settle at a support or a load, so a strength claim needs a stress study that converged.
-- Even a converged study gives only regional strength. `fea.strength` reads the stress outside the zones round the held and loaded faces, and a stress raiser inside a zone can govern unseen. So it is never `pass` for the whole part: it is `unknown` with the region's safety factor, or `fail` when the region already fails. Claim whole-part strength only from evidence that covers the zones.
-- A stop's reaction comes from the modeled contact, never from a hand estimate.
-- Report every value with its units. State the assumptions, the mesh and the coverage that each result rests on.
+- The joint sweep checks the two ends of each revolute or prismatic joint's range and proves no continuous freedom from collisions between them. A fixed joint's pair reads `not_applicable`; a project with no joint reads `unknown` with `check.not_run`.
+- A load case counts only for the force and faces it names: a reversed, rotated or cancelling force leaves the load uncovered. A static case checks stiffness and strength in the linear range, never fatigue, creep, wear, dynamics, life or physical performance. A material the record does not tie to the real part and its condition cannot support acceptance.
+- `fea.stiffness` passes only when displacement and stress both converge. A sharp inner corner makes the stress rise with each finer mesh: the solve reads `fea.not_converged`, and both checks stay unknown until the model has fillets.
+- `fea.strength` reads the stress outside the zones round the held and loaded faces, so it is never `pass` for the whole part: it is `unknown` with `fea.strength_regional`, or `fail` when the region fails. Claim whole-part strength only from evidence that covers the zones. Without the solver, both checks read `unknown` with `fea.solver_missing`.
 
-```yaml https://benchhand.dev/contracts/record/verification-row.schema.json
-requirement: REQ-004
-method: A
-criteria: Static analysis at the worst-case pose shows the required margin.
-result: pass
-evidence: Static FEA case arm-sag on v3, at the worst pose of the sweep.
+```toml https://benchhand.dev/contracts/project/part.schema.json
+title = "Link"
+supply = "make"
+process = "cnc"
+
+[[load_case]]
+id = "reach"
+fixed = ["pivot_face"]
+forces = [{ feature = "head_seat", n = [0, 0, -8] }]
 ```
 
 ## Moving on
 
-Show the user the summary before you move on, and ask whether the analysis is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on.
+Show the user a summary and ask whether the analysis is right: the version, each case's status and reasons, the requirements credited and left uncredited, the open findings and the `attach.outcome`. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, or a check fails, fix it, save a new version and build it. When an earlier stage's work has to change, call `flow.loop_back`. Otherwise call `flow.advance` to move on.
 
-A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again. When the change belongs to an earlier stage, call `flow.loop_back` with that stage and the user's words as the reason.
-
-Report the version, each case with its result, the verification rows you wrote, the unproved intervals of the sweep, and whether the user agreed. Give every file as an absolute path on its own line.
+Report the summary with every value in its units and the assumptions, mesh and coverage behind it, whether the user agreed, and every file as an absolute path on its own line.
 
 ## Tools
 
 - `record.read`
 - `record.edit`
 - `version.save`
+- `model.build`
+- `jobs.status`
+- `jobs.result`
+- `release.prepare`
+- `result.retrieve`
+- `analysis.topopt`
 - `record.write_decision`
+- `record.approve_decision`
 - `flow.advance`
 - `flow.loop_back`
 
 ## Analysis case
 
-You are a `cad-analyst`. You run one analysis case on one integrated version, and you ask the user nothing. You change no shared workflow state and make no gate decision. You write only in your own scratch folder, never in the record, the versions or the verification rows.
+You are a `cad-analyst`. You examine one case of one built version, ask the user nothing, change no shared state and write nothing: you measure.
 
-1. Read your brief. It names the unit id, the kind (`sweep`, `assembly`, `stackup`, `fea` or `motion`), the version label, the requirements and the case inputs. A brief without a unit id, a kind or a version is blocked: say so and stop.
-2. Read the inputs bound to the version from its snapshot of the record. Keep drafts and explicit output overrides in your scratch folder. A producer's default output is an immutable bundle for its version. The same recipe reuses its bundle, and a changed recipe needs a replacement that keeps the old bundle.
-3. Run the case for the selected version. A static FEA case at a sweep pose uses the exact worst-pose model and evidence of the sweep. Run the sweep, the static FEA and the stack-up through `model.build`. Run a long case as a job, and read its result when it ends.
-4. A motion case shows the use cases of the brief as a plan. Start from the default plan, and name each segment, such as "fold to stowed" or "two revolutions", with a camera for each. Revise the plan until its coverage passes. A partial plan, with its reason, only accompanies a full one as a close-up. Render the plan, read the contact sheet and the sample frames, and revise the framing or the order for at most three rounds.
-5. Check the face selectors, the units, the material, the constraints, the inputs and the warnings before you rely on a result.
-6. Take the verdict from the exit state of the run: pass, a check failure, or no result. A run with no result is blocked: report it, and do not guess.
-7. Send your final report. Begin with `RESULT: PASS`, `RESULT: FAIL` or `RESULT: NO-RESULT`, then the unit, the case, the kind and the version. Give every result, model, case, stack-up, plan, contact-sheet and video file as its own absolute path on its own line. Give a motion case's coverage report. Propose verification rows as a list: each names its requirement and its evidence. Report collisions, clearances, stresses and safety factors as the result states them, with units. Never reprint a whole result file.
+1. Read your brief: unit id, kind (`sweep`, `fea`, `interference` or `motion`), version, requirements and case. Without a unit id, kind or version it is blocked: say so and stop.
+2. `record.read` reads the files as they are now, not a saved version, so first call `version.diff` with `from` the version and `to` `@working`. When it lists any change, or gives an error, read nothing as the version's load, joints or material, and report `RESULT: NO-RESULT` with the reason that the version's analysis is unavailable. Only when it lists no change, read the case with `record.read`: the load case, joints, material and the requirement.
+3. Measure with `model.measure`, `model.interference`, `model.mass_props`, `model.section` and `model.inspect`. They give numbers, no verdict: the verdict is the build's check results. Check face names, units, material, constraints and warnings before you rely on a number, and say where it and a check result disagree.
+4. Begin your report with `RESULT: DONE`, `RESULT: BLOCKED` or `RESULT: NO-RESULT`, then the unit, case, kind and version. Give every file as its own absolute path on its own line and every value as the tool gives it, with units. Never reprint a whole result.
 
-Never take a worst-case pose from intuition, and never claim continuous collision freedom from a sweep.
+Never take a worst-case pose from intuition, nor claim continuous collision freedom from a sweep's two ends.
 
 ### Tools
 
+- `version.diff`
 - `record.read`
+- `result.retrieve`
+- `model.measure`
+- `model.interference`
+- `model.mass_props`
+- `model.section`
+- `model.inspect`

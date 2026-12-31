@@ -30,7 +30,7 @@ Use it when you have no tool of your own to list the project folder. It names ev
 
 ## record.read
 
-It reads one file at a time, by its path in the project folder, so list the folder with your own tools first, or with `record.list`: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
+It reads one file at a time, as it is now in the project folder, never as a saved version holds it, so list the folder with your own tools first, or with `record.list`: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
 ## record.edit
 
@@ -55,26 +55,6 @@ Use it only when the user asks to go back to a saved version: it replaces the pr
 ## write.replay
 
 Use it when a call gives `write.interrupted`, or a restore stopped with `write.conflict`: it finishes the interrupted write plan, and every benchhand write waits until then. Always pass `direction`. Pass `resume` by default, which finishes the write the interrupted call meant to make. Pass `abort` only when the user asked to go back on that write, or when `resume` is refused: `write.checkout_changed` says git switched branches since, and a `write.conflict` you can't clear names a file an editor changed. Leave `folder` out. On `write.conflict`, tell the user which file it names and ask them to move it aside or make it equal the start or the goal, then call again. `write.result_recorded` means the plan already stored its reply in the other direction, such as the user's abort: call again with the direction its message names, and never try to reverse it.
-
-## record.add_requirement
-
-Use it to record one requirement, with its criteria, its source and its verification method. Record a requirement only from what the user or a source states.
-
-## record.add_part
-
-Use it to record a part with its function, its material or an unknown, its service scope and its route.
-
-## record.add_interface
-
-Use it to record an interface between two parts, with its fit, its datums, its dimension states and how it is verified.
-
-## record.add_bom_row
-
-Use it to record one row of the bill of materials: the part number, its revision, its quantity, make or buy, its material, its process, its supplier and its mass. Take each value from the part record. Leave a value that no source gives empty, and never invent a part number, a price, a rating or a source.
-
-## record.add_evidence
-
-Use it to record evidence bound to a requirement, a subject and a condition. Record only what a check or test showed. An unknown stays unknown.
 
 ## record.write_decision
 
@@ -104,38 +84,6 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. When the job has ended, read its result.
 
-## concept.add_variant
-
-Use it to add a variant to the concept scene. Keep at most four live.
-
-## concept.set_primitive
-
-Use it to add or change the primitive shapes of a variant. Keep node ids stable across variants.
-
-## concept.check
-
-Use it after every edit of the scene, and fix every error before you show the user.
-
-## concept.snapshot
-
-Use it to save an image of a live variant, for the user to compare.
-
-## layout.from_concept
-
-Use it once, after the variant gate has passed and the chosen variant is named. It does not work before that.
-
-## preview.serve
-
-Use it to start one viewer for the scene directory, and give the user its URL. Each saved edit reloads the open viewer.
-
-## preview.stop
-
-Use it to stop the viewer when the gate has passed or the session ends. Tell the user first that the URL is going away.
-
-## checks.run
-
-Use it to run the checks that the flow selects for a version, in their fail-fast order, and to read their results. Run it after you build a version, before a provisional gate, for the full check, and again for any result that has gone stale. A changed-only check or a smoke sweep is not a full check.
-
 ## result.retrieve
 
 Use it to read the rest of a result that a tool returned in part, with the handle that result gave. It only reads.
@@ -144,41 +92,9 @@ Use it to read the rest of a result that a tool returned in part, with the handl
 
 Use it to read the kept result of a job that has ended, with the job id of its handle. A job that is still queued or running, or was interrupted, has no result yet, and the call refuses it. A build that gives no result produced none. It only reads.
 
-## fea.case_from_requirement
-
-Use it to write a finite-element case from a requirement: the part, the supports, the loads and the mesh, with the load of the use case. Check the face selectors and the units before you run the case.
-
-## fea.stop_reaction
-
-Use it for the reaction of a hard stop that a load path depends on. It reads the modeled contact, never a hand estimate. Run it before a finite-element case that names the stop's reaction.
-
-## motion.plan
-
-Use it to write a motion plan from the use cases, with named segments and a camera for each, and to check that the plan covers them. Revise the plan until its coverage passes.
-
-## motion.access
-
-Use it to check that an assembly step has its insertion path and its tool access. Nominal motion and a seated final geometry do not prove either.
-
-## motion.play
-
-Use it to check the play and the clearance of a joint or an interface against its criterion.
-
-## motion.simulate
-
-Use it to simulate a mechanism in the assembly solver. In limit mode it refuses an assembly with coupled joints, because it would drive them independently. In cross-check mode it checks the coupled joints against the frames of the plan that you supply. Joint values that you drive, or that the plan supplies, are not independent evidence. Only what the solver solved counts.
-
-## docset.build
-
-Use it at the release, after the user approved the release gate; the release iteration of `checks.run` runs it. It builds the guides that the record derives for the frozen version and the revision, with the UTC date of the release run. It states only what the record states, and infers no tool or process setting.
-
-## release.package
-
-Use it at the release stage, after the user has approved the release gate; the release iteration of `checks.run` runs it. It seals the package of the frozen version for a revision, and it refuses and seals nothing while an item is missing, stale or failing. Never reuse a revision.
-
 ## release.prepare
 
-Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
+Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. It is also how you read the checks of a build, as a summary, not each result. Its `save_checks` and `build_checks` results list in `covers` only the pairs that aren't `pass` or `not_applicable`, each with its status and its `reasons`; a pair that passed or doesn't apply is left out. A pair the build expected and didn't run is covered as `missing`. Each `must` requirement gets its own `requirements_met` result on its id, whose status and `credit` say whether measurement credits it. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
 
 ## release.approve
 
@@ -196,26 +112,39 @@ Use it only when the user asks to drop an approval that `release.compose` hasn't
 
 Use it after `release.compose`, and whenever the user asks whether a version or its release still holds: pass the `version`. It only reads. Report each check whose verdict isn't `pass`.
 
-## work.init
 
-Use it to open the scratch workspace of one unit of work, and name every part number the unit may change. The unit writes only there, and the shared record stays untouched. If the workspace exists, resume it only for a retry that the brief names. Otherwise open it again clean.
+## serve.start
 
-## work.deliver
+Use it to give the user the viewer: it returns the URL of the index of the kept builds and the explorations of the saved versions. The page reads a saved version, never the folder as it is now, so save a version first when the user should see a change.
 
-Use it when the scratch build of the unit passed, to hand the unit's own part directories to the lead. It accepts only the source files of the part numbers that the workspace named, and it refuses and writes nothing when a conflict exists. Never retry a refusal by copying files by hand: report the unit as blocked.
+## serve.stop
 
-## fits.lookup
+Use it to stop the viewer when the user is done with it. Tell the user first that the URL is going away.
 
-Use it to read the limits and the deviations of a fit, such as 5 H7/p6, and the clearance or the interference that it gives, before you record the fit on an interface. It only reads. The stack-up check runs through `checks.run`.
+## machine.list
 
-## parts.search
+Use it to see the machines of the user's library and of the project's `machines.toml`, and which machine each process of the project uses. A made part with a process and no machine gives `machine.missing`, with `machine.new` as the next action.
 
-Use it to search the parts data for a purchased part. A hit gives a lead. Verify the identity, the rating and the interface against the record of the manufacturer or the supplier, and cite that source.
+## machine.new
 
-## parts.show
+Use it to add the user's printer or press brake to their machine library, with the values the user gave. When a required field is missing it names each one and writes nothing: ask the user, then call it again. Never invent a value.
 
-Use it to read one part that a search found, with its source. Cite the source, never the search.
+## model.measure
 
-## bom.rollup
+Use it to measure the exact distance between two references of a built version. It measures only and gives no verdict.
 
-Use it in a scratch workspace to draw up the rows of the bill of materials from the assembly and the part records. It writes its rows under the scratch folder, never over the record's bill of materials. The lead applies the rows.
+## model.interference
+
+Use it to read the overlap volume of each pair of placed occurrences of a built version. It measures only: the interference verdict belongs to the `no_interference` check.
+
+## model.mass_props
+
+Use it to read each part's volume, centre of mass and mass in a built version. A part whose record names no material gets no mass. It gives no verdict.
+
+## model.section
+
+Use it to cut a built version by a plane and read the section's area and perimeter, with its drawing. It gives no verdict.
+
+## model.inspect
+
+Use it to inspect the validity, solids, faces and bounds of the parts of a built version. It is a report, never a check.
