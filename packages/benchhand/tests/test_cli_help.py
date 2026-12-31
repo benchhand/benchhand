@@ -4,8 +4,11 @@
 
 """The CLI's command list (spec 009 FR-001) and help text (FR-012)."""
 
+import inspect
+
 import typer.main
 from benchhand.cli import cli_app as app
+from benchhand.cli.app import version
 from typer.testing import CliRunner
 
 # FR-001's top-level commands built so far; each later bead adds its own to this set.
@@ -42,4 +45,6 @@ def test_record_migrate_is_no_command() -> None:
 def test_top_level_help_says_what_each_command_does() -> None:
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "Print the benchhand version" in result.output
+    summary = inspect.getdoc(version)
+    assert summary
+    assert any(" version " in line and summary in line for line in result.output.splitlines()), result.output
