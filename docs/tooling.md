@@ -57,7 +57,7 @@ Each check is defined once, as a task in `Taskfile.yml`. Each layer calls that t
 | Workflow lint, offline | `lint-workflows` | A file under `.github/` | | Yes | `lint` job |
 | Workflow pins and zizmor, online | `lint-workflows-online` | | | | `lint` job |
 | Secrets in the staged diff | `secrets` | Yes | | | |
-| Secrets in the history | `secrets-history` | | | | `secrets` workflow |
+| Secrets in the history | `secrets-history` | | | | `secrets` workflow, every ref; `lint` job on a dispatch of `ci.yml`, the dispatched commit's ancestry |
 | Secrets in a pull request's commits | `secrets-range` | | | | `lint` job |
 | Python types | `typecheck-python` (in `typecheck`) | | A `.py` file, `pyproject.toml` or `uv.lock` | Yes | `lint` job, pre-push stage |
 | Dead code | `dead-code` | | A `.py` file or `pyproject.toml` | Yes | `lint` job, pre-push stage; the shared vulture at 100% in the `hygiene` job |

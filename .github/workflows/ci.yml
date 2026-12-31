@@ -706,10 +706,9 @@ jobs:
           fi
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
-  # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
-  # run's own commits. Two parts run side by side (matrix `part`), each with the same toolchain, so the longer
+  # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan. Two parts run side by side (matrix `part`), each with the same toolchain, so the longer
   # part, not the sum of all steps, sets the wall time (bead grp-tmu.40.1: one job took 165-235 s, the hooks alone about 60 s):
-  # - `hooks`: REUSE, every hook on every file, the secret scan of the commits;
+  # - `hooks`: REUSE, every hook on every file, the secret scan;
   # - `contracts`: the pinned downloads, the prose gate, the TypeScript types, the contracts, the CEL compile tool's
   #   tests, build and checks, and the small checks that were jobs of their own (bead grp-z4o.5): the shard coverage
   #   check, the kernel locks and veraPDF.
@@ -729,7 +728,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # The breaking-change check compares with the last v* release tag, and the secret scan reads the commits
-          # of the pull request or the merge group.
+          # of the pull request or the merge group, or on a dispatch the commit's whole history.
           fetch-depth: 0
           persist-credentials: false
       # vale: slopvac compiles the Vale styles; without `vale` on PATH it reports the files as unchecked and fails.
@@ -868,10 +867,10 @@ jobs:
         if: matrix.part == 'hooks'
         run: task hooks
       # The full history scan runs nightly, in security.yml. This range scan stays here rather than in the shared
-      # secrets-scan part: `task secrets-range` also scans what a merge's resolution added. A dispatch run scans its
-      # commit's own change, from its first parent: `main` takes squash commits only, and release.yml takes a
-      # candidate's dispatch run as its evidence in place of a merge_group run.
-      - name: Secrets in the commits of this pull request, merge group or dispatched commit
+      # secrets-scan part: both scans here also read what a merge's resolution added. A dispatch run scans its
+      # commit's whole ancestry, and no other ref: release.yml takes a candidate's dispatch run as its evidence in place
+      # of a merge_group run, so that evidence must not depend on other branches. The nightly run scans every ref.
+      - name: Secrets in the pull request's or merge group's commits, or in the dispatched commit's ancestry
         if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
         env:
           EVENT: ${{ github.event_name }}
@@ -880,13 +879,15 @@ jobs:
           MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then
+            task secrets-history -- HEAD
+            exit
+          fi
           # A merge group scans from its merge base with the target branch, not from `merge_group.base_sha`: that is
           # the queue entry ahead, and a HEADGREEN queue can land that entry's commits on this run's success.
           if [ "$EVENT" = merge_group ]; then
             git fetch -q origin "${MERGE_GROUP_BASE_REF:?the merge group names no base ref}"
             BASE_SHA=$(git merge-base FETCH_HEAD HEAD)
-          elif [ "$EVENT" = workflow_dispatch ]; then
-            BASE_SHA=$(git rev-parse HEAD^1)
           fi
           task secrets-range -- "$BASE_SHA"
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
