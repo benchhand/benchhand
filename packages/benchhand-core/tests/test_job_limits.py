@@ -105,6 +105,12 @@ def refusal_of(outcome: object) -> Refused:
     return outcome
 
 
+def assert_retry_is_the_same_call(busy: Refused, start: JobStart) -> None:
+    """A busy refusal advertises one next action: the start's own tool and validated arguments, to call again."""
+    [action] = busy.next_actions
+    assert (action.tool, action.arguments, action.needs_user) == (start.tool, start.arguments, False)
+
+
 # -- max_running_jobs ----------------------------------------------------------------------------------------------
 
 
@@ -251,12 +257,14 @@ def test_an_unkeyed_start_during_a_writer_wait_answers_busy_and_spawns_nothing(
     spawned, keyed or not. A job the journal never took would lose its record at a restart, so none runs."""
     writer_limits(monkeypatch, writer_wait_ms=50)
     service = open_service(project, services)
+    start = sleeper()
     with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")
-        busy = refusal_of(start_job(service, sleeper()))
+        busy = refusal_of(start_job(service, start))
         other.execute("ROLLBACK")
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
+    assert_retry_is_the_same_call(busy, start)
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None
     retried = start_job(service, sleeper())  # the same call, once the writer is free
@@ -298,9 +306,11 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
     monkeypatch.setattr(service_module, "JobsDatabaseFile", SlowInsertDatabase)
     service = open_service(project, services)
 
-    busy = refusal_of(start_job(service, make_start()))
+    start = make_start()
+    busy = refusal_of(start_job(service, start))
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
+    assert_retry_is_the_same_call(busy, start)
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None
     slow[0] = False

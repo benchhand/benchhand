@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,7 +24,7 @@ import pytest
 from benchhand_contracts import AuditEntry, ProvenanceStamp, schema_at, violations
 from benchhand_contracts import Envelope as CheckedEnvelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.jobs.job_schema import JobSettings, JobStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
@@ -34,7 +36,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.jobs import JobService, JobSpec, JobStart
+from benchhand_core.jobs import JobService, JobSpec, JobStart, Refused, start_job
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -51,6 +53,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
+from benchhand_core.tools.jobs_tools import refused_envelope
 from job_support import STARTUP_SECONDS, python, rows, wait_until
 from middleware.conftest import CONTRACTS, assert_findings_match_contract, encoded
 from middleware.test_audit_step import entries_in
@@ -229,7 +232,10 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
         if call.descriptor.execution_mode is ExecutionMode.sync_or_job and given.get("as_job"):
             spec = JobSpec(kind="synthetic/sweep", argv=python(WORKER))
             start = JobStart(name, call.arguments, spec, finaliser=call.job_finaliser())
-            envelope = build(ResultParts(status=EnvelopeStatus.pending, job=bench.service.start(start)))
+            outcome = start_job(bench.service, start)  # a refusal reaches the envelope as a real tool's does
+            if isinstance(outcome, Refused):
+                return refused_envelope(outcome)
+            envelope = build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
         else:
             payload = INVALID_PAYLOAD if given.get("invalid_result") else PAYLOAD
             envelope = build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
@@ -238,8 +244,28 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
     return body
 
 
+GENEROUS_WRITER_MS = 120_000
+"""The journal's writer wait and hold in a test that runs a real job: contention on a loaded host isn't the test."""
+
+
 @pytest.fixture
-def bench(project: Path, service: JobService) -> Bench:
+def bench(project: Path) -> Iterator[Bench]:
+    """A bench over a job service with generous writer limits (the precedent of ``test_job_keys``), so ordinary load
+    never answers ``jobs.journal_busy`` to a start these tests run to its end. ``quick_busy_bench`` is the one that
+    forces the refusal."""
+    limits = JobSettings(writer_wait_ms=GENEROUS_WRITER_MS, writer_hold_ms=GENEROUS_WRITER_MS)
+    with JobService(project, grace_seconds=0.5, journal_settings=limits) as service:
+        yield _bench_of(project, service)
+
+
+@pytest.fixture
+def quick_busy_bench(project: Path) -> Iterator[Bench]:
+    """A bench whose job service gives up on a held journal writer after 50 ms instead of the 5 s default."""
+    with JobService(project, grace_seconds=0.5, journal_settings=JobSettings(writer_wait_ms=50)) as service:
+        yield _bench_of(project, service)
+
+
+def _bench_of(project: Path, service: JobService) -> Bench:
     (project / INPUT).write_bytes(INPUT_BYTES)
     holder: list[Bench] = []
     declared = {
@@ -422,6 +448,36 @@ def test_a_job_started_through_the_chain_is_finalised_stamped_and_audited_once(b
     assert completion["provenance"] == result["provenance"]
     assert completion["arguments_sha256"] == start_entry["arguments_sha256"]
     assert bench.service.status(job_id).status is JobStatus.succeeded
+
+
+def test_a_job_start_that_finds_the_journal_busy_answers_journal_busy_with_its_retry_through_the_chain(
+    quick_busy_bench: Bench,
+) -> None:
+    """A start the journal can't take (bhn-ewpkx) reaches the caller as ``jobs.journal_busy`` with the same
+    validated call to make again, not as ``chain.tool.failed``: no job, no row, and the retry then starts one."""
+    bench = quick_busy_bench
+    given = arguments(as_job=True)
+    with closing(sqlite3.connect(bench.project / ".benchhand" / "jobs.sqlite")) as other:
+        other.execute("BEGIN IMMEDIATE")  # another connection holds the writer
+        busy, busy_entry = bench.call(JOB, encoded(given))
+        other.execute("ROLLBACK")
+
+    assert busy.status is EnvelopeStatus.error, busy.findings
+    assert [(item.code, item.subject) for item in busy.findings] == [("jobs.journal_busy", JOB)]
+    assert_findings_match_contract(busy.findings)
+    assert busy.job is None
+    assert (rows(bench.project), bench.service.list_jobs()) == ({}, [])
+    [retry] = busy.next_actions
+    assert (retry.tool, retry.arguments, retry.needs_user) == (JOB, given, False)
+    assert busy_entry["status"] == "error"
+    checked_stamp(busy, busy_entry)
+
+    # the advertised call, once the writer is free
+    again, _ = bench.call(retry.tool, encoded(retry.arguments))
+    assert again.status is EnvelopeStatus.pending, again.findings
+    assert again.job is not None
+    assert again.job.job_id in rows(bench.project)
+    wait_for_job(bench, again.job.job_id)
 
 
 ORDERED = arguments(points=["p0", "p1", "p2"])

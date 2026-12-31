@@ -10,19 +10,24 @@ The ``test_job_*`` tests call a tool that runs as a job and wait for its final r
 from __future__ import annotations
 
 import io
+import itertools
 import json
+import sqlite3
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import pytest
 from benchhand.cli import debug, main
+from benchhand.cli import edge as edge_module
 from benchhand.cli.edge import Edge, Host
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.envelope import ResultParts, build
+from benchhand_core.jobs import journal as journal_module
 from benchhand_core.middleware import Chain, Surface, ToolBody
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import RunInputs
@@ -310,8 +315,28 @@ def test_debug_arguments_secret_absent(
 # process), so they run in the heavy tier.
 
 
+GENEROUS_WRITER_MS = 120_000
+"""The journal's writer wait and hold in a test that runs a real job: contention on a loaded host isn't the test."""
+
+
 @pytest.fixture
-def lamp_build(
+def lamp_build(lamp_project: tuple[World, str], monkeypatch: pytest.MonkeyPatch) -> tuple[World, str]:
+    """``lamp_project`` with generous writer limits for the job service ``main()`` opens (``jobs.writer_wait_ms`` and
+    ``jobs.writer_hold_ms``), so ordinary load on a CI host doesn't answer ``jobs.journal_busy`` to a start that
+    these tests run to its end. ``lamp_project`` keeps the limits the project's settings give."""
+    opened = edge_module.project_job_service
+
+    def generous(root: Path, **limits: int | None) -> Any:
+        return opened(
+            root, **{**limits, "writer_wait_ms": GENEROUS_WRITER_MS, "writer_hold_ms": GENEROUS_WRITER_MS}
+        )
+
+    monkeypatch.setattr(edge_module, "project_job_service", generous)
+    return lamp_project
+
+
+@pytest.fixture
+def lamp_project(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
     monkeypatch: pytest.MonkeyPatch,
@@ -352,6 +377,28 @@ def test_job_completed_prints_final_result(
     assert (final["payload"]["job_id"], final["payload"]["version"]) == (started["job"]["jobId"], version)
     assert {row["state"] for row in final["payload"]["parts"]} == {"built"}
     assert err.splitlines()[1:] == ["debug call: ok"]
+
+
+def test_a_busy_journal_prints_the_busy_refusal_and_its_retry_and_exits_non_zero(
+    lamp_project: tuple[World, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """bhn-nx9ff: a start the journal can't take answers ``jobs.journal_busy`` on the default limits, never a
+    ``pending`` start: the refusal and the same call to make again are on stdout, stderr holds no ``pending`` line,
+    nothing is journaled, and the exit is non-zero (FR-006). Each read of the journal's clock is 10 s after the
+    last, so the start transaction is held past the default ``writer_hold_ms`` however fast the host is."""
+    opened, version = lamp_project
+    ticks = itertools.count(step=10)
+    monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=lambda: float(next(ticks))))
+    given = {"version": version}
+
+    code, out, err = _run(["debug", "call", "model.build", json.dumps(given), "--json"], capsys)
+
+    final = json.loads(out)
+    assert (code, final["status"], _codes(final)) == (1, "error", ["jobs.journal_busy"])
+    assert [(each["tool"], each["arguments"]) for each in final["next_actions"]] == [("model.build", given)]
+    assert "pending" not in err
+    with closing(sqlite3.connect(opened.lamp / ".benchhand" / "jobs.sqlite")) as database:
+        assert database.execute("SELECT count(*) FROM jobs").fetchone() == (0,)
 
 
 def test_job_interrupted_wait_says_the_wait_was_interrupted_and_names_the_job(
