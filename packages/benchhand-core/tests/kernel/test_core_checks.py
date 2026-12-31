@@ -182,5 +182,6 @@ def test_a_scene_lists_each_pair_once_in_scene_order() -> None:
 
 
 def test_a_scene_with_more_pairs_than_one_request_holds_lists_none() -> None:
+    assert interference.MAX_PAIRS == 10000
     assert len(interference.scene_pairs(_scene(141))) == 9870
     assert interference.scene_pairs(_scene(142)) == []

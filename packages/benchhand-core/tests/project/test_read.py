@@ -14,7 +14,10 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts import Finding
-from benchhand_core.project.read import TOML_CAP_BYTES, read_text
+from benchhand_core.project.read import read_text
+
+FOUR_MIB = 4 * 1024 * 1024
+"""The design's cap of a project file, written out so that a change of ``TOML_CAP_BYTES`` fails here."""
 
 
 def shape(finding: Finding | str) -> tuple[str, str, int | None, int | None]:
@@ -36,7 +39,7 @@ def test_a_regular_file_is_read_as_text(project: Path) -> None:
     assert read_text(project, "requirements.toml") == '[REQ-001]\ntext = "é"\n'
 
 
-@pytest.mark.parametrize("size", [TOML_CAP_BYTES - 1, TOML_CAP_BYTES])
+@pytest.mark.parametrize("size", [FOUR_MIB - 1, FOUR_MIB])
 def test_a_file_under_or_at_the_cap_is_read(project: Path, size: int) -> None:
     (project / "materials.toml").write_bytes(b"#" * size)
 
@@ -44,7 +47,7 @@ def test_a_file_under_or_at_the_cap_is_read(project: Path, size: int) -> None:
 
 
 def test_a_file_one_byte_over_the_cap_is_refused_and_names_the_file(project: Path) -> None:
-    (project / "materials.toml").write_bytes(b"#" * (TOML_CAP_BYTES + 1))
+    (project / "materials.toml").write_bytes(b"#" * (FOUR_MIB + 1))
 
     finding = read_text(project, "materials.toml")
 

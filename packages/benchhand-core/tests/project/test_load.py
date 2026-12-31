@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.project import load
 from benchhand_core.project.load import FileKind, Loaded, judge, load_decision, load_part
 from pydantic import BaseModel
@@ -85,7 +87,7 @@ def test_a_made_part_loads_with_its_typed_values(project: Path) -> None:
 
     part = load_part(project, "LMP-0004").model
 
-    assert part is not None
+    assert isinstance(part, PartFile)
     assert (part.title, part.supply.value, part.process, part.mass_target_g) == (
         "Lamp head housing",
         "make",
@@ -101,6 +103,8 @@ def test_v4_s_process_table_is_unrepresentable_and_names_its_line_and_column(pro
 
     assert (loaded.document, loaded.model) == (None, None)
     assert shape(loaded) == [("save.invalid", "parts/LMP-0004/part.toml", None, 7, 13)]
+    (found,) = loaded.findings
+    assert isinstance(found, Finding)
 
 
 def test_a_file_that_breaks_its_contract_keeps_its_document_and_names_each_failure(project: Path) -> None:

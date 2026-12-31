@@ -46,6 +46,12 @@ def _resolve(tmp_path: Path, project: str | None = None) -> tuple[LoadedConfig[A
     return loaded, resolve_limits(loaded.layers, registry=registry)
 
 
+def test_the_fixed_caps_are_no_registry_entries() -> None:
+    kernel = {e.name for e in limits_module.REGISTRY.entries() if e.name.startswith("kernel.")}
+
+    assert kernel == {*NAMES, *SOURCE_NAMES}
+
+
 def test_with_no_file_each_kernel_limit_has_its_default(tmp_path: Path) -> None:
     loaded, resolved = _resolve(tmp_path)
 
