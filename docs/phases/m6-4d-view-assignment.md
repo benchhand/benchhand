@@ -124,5 +124,7 @@ those proofs instead of sampling the outline.
 
 ## Verification
 
-`tests/test_acceptance_rc10.py` ran from wheels on a copy of `tests/fixtures/lamp-fdm-sheets`, both before and
-after the change. It passed both times.
+`tests/test_acceptance_rc10.py` ran from wheels on a copy of `tests/fixtures/lamp-fdm-sheets`, before and after
+round 1, and again after the review r1 fixes (`pytest -m rc10`: 1 passed). The kernel drawing suites
+(`task kernel-test -- build123d providers/kernel/tests/kernel/test_drawing*.py`) passed: 481 passed, 1 skipped. The
+new tests ran on 2dd25028 as the acceptance table says.
