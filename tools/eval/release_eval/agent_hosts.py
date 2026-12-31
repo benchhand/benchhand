@@ -8,9 +8,10 @@ on ``gpt-6.2-sol``, or Pi when Codex can't reach that model (lead question Q6).
 Each host gets the benchhand server, through the harness's relay, and its own file editor, with which the agent
 authors the v8 source files of its project copy (FR-022; design-v8.7 §14 M1.7, M2.11, M5.6; D20): its shell and
 every other tool of its own off, and no inherited project or user hooks, since its home is a fresh folder in the
-run's scratch. What the editor changes is judged by path from the trees the harness keeps, never by the tool used. Launch and
-resume are fixed argv built from the task's words, the harness's paths and an id the harness chose; no host output
-goes into them. ``config_problem`` names what a configuration leaves on, and such a host's runs are ``blocked``.
+run's scratch. What the editor changes is judged by path from the trees the harness keeps, never by the tool used.
+Launch and resume are fixed argv built from the task's words, the harness's paths and an id the harness chose; no
+host output goes into them. ``config_problem`` names what a configuration leaves on, and such a host's runs are
+``blocked``.
 
 Each host gets only its own credentials from the harness environment, and the server none (FR-047). The flags and
 the stream formats are taken from each host's ``--help`` and documentation, and are untested against a live model:

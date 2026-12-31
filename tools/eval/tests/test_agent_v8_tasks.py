@@ -22,7 +22,7 @@ import pytest
 from agent_fakes import FIXTURES, fake_tools, harness_environ
 from release_eval.agent_hosts import PROFILES
 from release_eval.agent_judge import RunCheck, RunEvidence, RunJudgement, RunStatus, authorable, judge_run
-from release_eval.agent_log import authored_since, entry, keep_tree, project_digest, read_log
+from release_eval.agent_log import AUTHORED_CAP, authored_since, entry, keep_tree, project_digest, read_log
 from release_eval.agent_runner import AgentSetup, run_agent
 from release_eval.agent_tasks import TASKS_FOLDER, AgentTask, load_task
 from release_eval.oracles import Outcome, tree_snapshot
@@ -341,6 +341,18 @@ def test_a_change_between_two_trees_that_no_entry_names_from_the_tree_before_fai
         Outcome.failed,
         "the project changed outside a benchhand call between launch and the version.save call",
     )
+
+
+def test_a_change_past_the_authored_cap_is_left_unnamed(tmp_path: Path) -> None:
+    """Past ``AUTHORED_CAP`` changed paths no entry names them, so the change fails FR-022 as an unnamed one."""
+    tree = tmp_path / "tree.json"
+    keep_tree(tree, {})
+
+    named = authored_since(tree, {f"lib/{number}.py": "a" * 64 for number in range(AUTHORED_CAP)})
+    unnamed = authored_since(tree, {f"lib/{number}.py": "a" * 64 for number in range(AUTHORED_CAP + 1)})
+
+    assert named is not None and len(named["changed"]) == AUTHORED_CAP
+    assert unnamed is None
 
 
 @pytest.mark.parametrize(

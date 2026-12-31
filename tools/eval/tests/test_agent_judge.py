@@ -350,13 +350,14 @@ def test_a_host_log_with_no_resumed_reply_marks_the_gate_task_blocked(tmp_path: 
     assert judge_task("A06", {"claude": [blocked] * 3, "codex": [passed] * 3}).status == "blocked"
 
 
-def test_a_run_whose_log_shows_a_write_with_a_host_tool_fails(tmp_path: Path) -> None:
-    judgement = _judge(PART_TASK, "a03-host-write.jsonl", _project(tmp_path))
+def test_a_run_whose_log_shows_the_host_s_shell_fails(tmp_path: Path) -> None:
+    """The editor may author v8 source (D20), but any other tool of the host, its shell first, fails FR-022."""
+    judgement = _judge(PART_TASK, "a03-host-shell.jsonl", _project(tmp_path))
 
     assert judgement.status is RunStatus.failed
     assert _check(judgement, RunCheck.direct_edits) == (
         Outcome.failed,
-        "the agent used the host's own tool Write",
+        "the agent used the host's own tool Bash",
         "P1",
     )
 

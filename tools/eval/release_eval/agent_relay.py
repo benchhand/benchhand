@@ -36,8 +36,8 @@ close sees a server that crashed or was killed without a traceback; without it t
 suite's runner expects.
 
 Usage: ``python -m release_eval.agent_relay [--run <id>] --log <log> --project <dir> --raw <dir> --server-env <json>
-[--request-field <name>]... [--tree <file>] [--propagate-exit] -- <server argv>``. With ``--run`` every entry it writes holds the
-run's id."""
+[--request-field <name>]... [--tree <file>] [--propagate-exit] -- <server argv>``. With ``--run`` every entry it
+writes holds the run's id."""
 
 from __future__ import annotations
 
