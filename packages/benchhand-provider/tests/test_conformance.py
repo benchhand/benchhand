@@ -412,8 +412,12 @@ def test_every_invalid_example_is_refused_with_its_schema_path() -> None:
     paths = {invalid.key: path for invalid, path in refusals()}
     assert set(paths) == _published_invalid()
     # A refusal inside a schema the protocol refers to is reported at that schema's own path: support_map's
-    # feature slugs are store/features' (M6.5b).
-    referred = (SCHEMA_URL + "#/", "https://benchhand.dev/contracts/store/features.schema.json#/")
+    # feature slugs are store/features', and a kernel step's vectors are project/shared's ProjectVec3.
+    referred = (
+        SCHEMA_URL + "#/",
+        "https://benchhand.dev/contracts/store/features.schema.json#/",
+        "https://benchhand.dev/contracts/project/shared.schema.json#/",
+    )
     assert all(path.startswith(referred) for path in paths.values())
     assert paths[("KernelSupportFeature", 2)] == f"{referred[1]}$defs/FeatureSlug/type"
     # Literal paths, one for each kind of mutation and each side of the wire.

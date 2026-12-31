@@ -228,3 +228,14 @@ def read_step(path: Path) -> ReadBack:
         measure.solid_measures(shape) if solids <= MAX_PER_SOLID else (),
         shape,
     )
+
+
+def read_back(shape: Any, name: str, path: Path) -> ReadBack:
+    """Write ``shape`` as the product ``name`` to ``path`` and read it back (:func:`write_step`, :func:`read_step`):
+    the shape a build checks a part's features against. ``StepError`` when either fails, or the product name reads
+    back as another."""
+    write_step(shape, name, path)
+    read = read_step(path)
+    if read.name != name:
+        raise StepError(f"the product name reads back as {read.name!r}, not {name!r}")
+    return read

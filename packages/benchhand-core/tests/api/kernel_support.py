@@ -201,6 +201,15 @@ def _volume(geometry: Mapping[str, Any]) -> float:
     return float(text.split("=")[1])
 
 
+STEP_WITNESS = {"point_mm": [0.0, 4.0, 15.0], "normal": [0.0, 0.0, 1.0]}
+"""The witness the fake kernel lists for a STEP face, the one its written table cites."""
+STEP_TABLE = (
+    '[features.top]\nkind = "plane_face"\n\n[[features.top.patches]]\nsupport_type = "plane"\n'
+    "point_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n"
+)
+"""The ``[features]`` table the fake kernel writes: one plane_face whose patch cites ``STEP_WITNESS``."""
+
+
 @dataclass
 class FakeKernel:
     """A kernel provider behind the link. ``refuse`` makes each inspection give its one named refusal, ``cracked``
@@ -295,6 +304,13 @@ class FakeKernel:
         return {"parts": rows}, ()
 
     def _step_query(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        kind = request["select"]["kind"]
+        if kind == "face_list":
+            first = request["select"].get("first", 0)
+            face = {"face": first, "type": "plane", "witness": STEP_WITNESS}
+            return {"total_faces": 18, "first": first, "face_list": [face]}, ()
+        if kind == "features":
+            return {"toml": STEP_TABLE}, ()
         return {"faces": 18}, ()
 
     def _export(self, out_dir: Path, request: dict[str, Any]) -> KernelReply:

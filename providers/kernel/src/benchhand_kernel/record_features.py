@@ -28,7 +28,7 @@ from typing import Any
 from benchhand_kernel import features, fit_surface, measure
 
 
-def _support_type(face: Any) -> str:
+def support_type(face: Any) -> str:
     """The ``FeatureSupport`` name of ``face``'s surface type."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
     from OCP.GeomAbs import (  # noqa: PLC0415
@@ -65,7 +65,7 @@ def _supported(name: str, feature: Mapping[str, Any], shape: Any) -> None:
     on = measure.faces_at(shape, [patch["point_mm"] for patch in patches], features.WITNESS_TOLERANCE_MM)
     faces = measure.faces_of(shape)
     for index, (patch, held) in enumerate(zip(patches, on, strict=True)):
-        found = _support_type(faces[held[0]]) if len(held) == 1 else None
+        found = support_type(faces[held[0]]) if len(held) == 1 else None
         if found != patch["support_type"]:
             raise features.FeaturesInvalid(
                 f"{features.TABLE} at {name}.patches.{index}: its support_type is {patch['support_type']}, but the "

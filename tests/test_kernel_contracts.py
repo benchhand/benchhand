@@ -98,6 +98,8 @@ KERNEL_DEFINITIONS = (
     "KernelStepBounds",
     "KernelStepDistance",
     "KernelStepFace",
+    "KernelStepFaceList",
+    "KernelStepFeatures",
     "KernelDiffInput",
     "KernelDiffPair",
     "KernelMeasureOutput",
@@ -130,6 +132,8 @@ KERNEL_DEFINITIONS = (
     "KernelStepFacesValue",
     "KernelStepBoundsValue",
     "KernelStepDistanceValue",
+    "KernelStepFaceListValue",
+    "KernelStepFeaturesValue",
     "KernelDiffOutput",
     "KernelQueryInvalidOutput",
     "KernelDrawSheetInput",
@@ -234,9 +238,14 @@ def test_the_three_new_contracts_of_spec_016_are_provisional(rel_path: str) -> N
 # ---- every example validates, and every generated invalid fixture is refused ---------------------------
 
 
-@pytest.mark.parametrize("name", KERNEL_DEFINITIONS)
-def test_every_kernel_definition_of_the_protocol_has_examples_and_each_validates(name: str) -> None:
-    examples = _protocol()["$defs"][name]["examples"]
+def _object_definitions() -> list[str]:
+    """Every object shape of the generated protocol schema, so a new one is a case without being listed."""
+    return sorted(name for name, body in _protocol()["$defs"].items() if body.get("type") == "object")
+
+
+@pytest.mark.parametrize("name", _object_definitions())
+def test_every_object_definition_of_the_protocol_has_examples_and_each_validates(name: str) -> None:
+    examples = _protocol()["$defs"][name].get("examples", [])
     assert examples
     assert [_paths(_def(name), each) for each in examples] == [[] for _ in examples]
 
@@ -827,6 +836,45 @@ def test_a_step_query_selects_one_of_faces_bounds_or_distance() -> None:
     assert _paths(_def("KernelStepQueryInput"), {**request, "select": {"kind": "distance"}}) == [
         ("/select", f"{_def('KernelStepDistance')}/required")
     ]
+
+
+def test_a_step_query_lists_faces_in_pages_of_at_most_500() -> None:
+    request = _example("KernelStepQueryInput", 1)
+    for select in ({"kind": "face_list"}, {"kind": "face_list", "first": 0, "limit": 500}):
+        assert _paths(_def("KernelStepQueryInput"), {**request, "select": select}) == [], select
+    for bad in ({"limit": 501}, {"limit": 0}, {"first": -1}, {"first": 10_000_001}, {"page": 1}):
+        assert _paths(_def("KernelStepQueryInput"), {**request, "select": {"kind": "face_list", **bad}}), bad
+
+
+def test_a_step_query_writes_a_table_for_1_to_16_features_of_1_to_64_faces() -> None:
+    request = _example("KernelStepQueryInput", 1)
+    chosen = {"kind": "bore", "faces": [4], "lead_in": [5]}
+
+    def paths(features: object) -> list[tuple[str, str]]:
+        select = {"kind": "features", "features": features}
+        return _paths(_def("KernelStepQueryInput"), {**request, "select": select})
+
+    assert paths({"press_bore": chosen}) == []
+    assert paths({f"f{n}": chosen for n in range(16)}) == []
+    assert paths({f"f{n}": chosen for n in range(17)})
+    assert paths({})
+    assert paths({"Press-Bore": chosen})
+    for bad in ({**chosen, "faces": []}, {**chosen, "faces": list(range(65))}, {**chosen, "faces": [1, 1]}):
+        assert paths({"press_bore": bad}), bad
+    assert paths({"press_bore": {**chosen, "faces": [-1]}})
+    assert paths({"press_bore": {**chosen, "kind": "hole"}})
+
+
+def test_the_face_listing_and_the_written_table_are_step_query_values() -> None:
+    rows = {
+        "total_faces": 1,
+        "first": 0,
+        "face_list": [{"face": 0, "type": "plane", "witness": {"point_mm": [0, 0, 1], "normal": [0, 0, 1]}}],
+    }
+    assert _paths(_def("KernelStepQueryValues"), rows) == []
+    assert _paths(_def("KernelStepQueryValues"), {"toml": "[features.a]\n"}) == []
+    assert _paths(_def("KernelStepQueryValues"), {"toml": ""})
+    assert _paths(_def("KernelStepQueryValues"), {**rows, "face_list": [{"face": 0, "type": "blob"}]})
 
 
 def test_a_diff_request_carries_its_pairs_and_a_budget_above_zero() -> None:

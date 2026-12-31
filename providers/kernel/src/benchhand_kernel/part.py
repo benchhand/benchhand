@@ -328,10 +328,7 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]], made: destinatio
     name = request["name"]
     step_path = made.claim(request["step"])
     try:
-        step.write_step(shape, name, step_path)
-        read = step.read_step(step_path)
-        if read.name != name:
-            raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
+        read = step.read_back(shape, name, step_path)
         readback.check_solids(read, request["expected_solids"])
         layout, verdict = _depict(read, made.claim(request["glb"]))
         if made_shape is not None:

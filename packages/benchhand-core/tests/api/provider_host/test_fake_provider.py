@@ -630,7 +630,11 @@ def test_fake_provider_every_invalid_example_of_the_schema_is_sent_tolerated_or_
         (name, index)
         for name, index, mutation in schema_invalid_examples()
         if mutation == messages.ADD_UNKNOWN
-    } == TOLERATED | {(name, index) for name, index in not_sent if index % 3 == 1}
+    } == TOLERATED | {
+        (name, index)
+        for name, index, mutation in schema_invalid_examples()
+        if (name, index) in not_sent and mutation == messages.ADD_UNKNOWN
+    }
 
 
 @pytest.mark.parametrize(("definition", "index"), list(REFUSED), ids=[f"{d}-{i}" for d, i in REFUSED])
