@@ -24,6 +24,7 @@ only where the view also draws a visible edge along the circle under it (``exten
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
@@ -80,9 +81,17 @@ def _sum(a: Vector, b: Vector) -> Vector:
     return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
 
 
+@functools.lru_cache(maxsize=2)
+def _reach(shape: bd.Shape) -> float:
+    """How far a probe from the part must run to leave it: twice its bounding box's diagonal, and a millimetre. A
+    probe runs once per ray and per corner of a sheet, and the box of a shape that doesn't change costs tens of
+    milliseconds, so it is measured once (``Shape`` hashes and compares by its TShape and location)."""
+    return 2 * shape.bounding_box().diagonal + 1.0
+
+
 def _ray_clear(shape: bd.Shape, start: bd.Vector, direction: Vector) -> bool:
     """Whether a ray from ``start`` toward the viewer along ``direction`` meets no material of the part."""
-    reach = 2 * shape.bounding_box().diagonal + 1.0
+    reach = _reach(shape)
     met = shape.intersect(bd.Edge.make_line(start, start + bd.Vector(*direction) * reach))
     return met is None or sum(e.length for e in met.edges()) <= RAY_MET_MM
 
@@ -325,7 +334,7 @@ def _attachment_clear(shape: bd.Shape, corner: Vector, axes: tuple[Vector, Vecto
     ``_coincident_ahead``'s to refuse."""
     normal, direction = axes
     across = cross(direction, normal)
-    reach = 2 * shape.bounding_box().diagonal + 1.0
+    reach = _reach(shape)
     origin = bd.Vector(*corner) - bd.Vector(*across) * band
     box = bd.Solid.make_box(2 * band, reach, band, bd.Plane(origin, x_dir=across, z_dir=normal))
     met = shape.intersect(box)
@@ -352,7 +361,7 @@ def _coincident_ahead(
     normal, direction = axes
     across = bd.Vector(*cross(direction, normal)) * band
     start = bd.Vector(*corner)
-    ahead = bd.Vector(*direction) * (2 * shape.bounding_box().diagonal + 1.0)
+    ahead = bd.Vector(*direction) * _reach(shape)
     strip = bd.Face(
         bd.Wire.make_polygon([start - across, start + across, start + across + ahead, start - across + ahead])
     )
