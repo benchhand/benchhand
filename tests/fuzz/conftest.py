@@ -73,7 +73,7 @@ def fuzz_budget() -> Iterator[BudgetCounter]:
     """The budget counter of this run: one independent cell per tool, path parameter or matrix cell. When the round
     names its folder, the session's end writes each cell's line to ``budget.json`` there, with the manifest's digest,
     which the round report reads for FR-043 item 5."""
-    counter = BudgetCounter()
+    counter = BudgetCounter(fixed=PROFILE == "heavy")
     yield counter
     folder = named_round_dir(os.environ)
     if folder is not None:

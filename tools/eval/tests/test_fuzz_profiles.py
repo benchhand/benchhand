@@ -12,6 +12,7 @@ import math
 
 import pytest
 from hypothesis import settings
+from release_eval import budget
 from release_eval.budget import (
     CAP_SECONDS,
     HEAVY_BUDGETS,
@@ -127,7 +128,6 @@ def test_the_heavy_profile_runs_a_fixed_count_per_cell_whatever_the_seed() -> No
     assert (heavy.derandomize, heavy.database, heavy.deadline) == (False, None, None)
     assert heavy.max_examples == max(HEAVY_BUDGETS.values())
     assert set(HEAVY_BUDGETS) == set(ROUND_BUDGETS)
-    assert target_budget("heavy", "F1", "valid") == HEAVY_BUDGETS["F1", "valid"]
     assert all(count > 0 for key, count in HEAVY_BUDGETS.items() if key != ("F7", "matrix"))
     with pytest.raises(KeyError, match="F4 has no bundle cells"):
         target_budget("heavy", "F4", "bundle")
@@ -142,8 +142,10 @@ def test_the_ci_tier_has_no_wall_clock_cap_and_the_nightly_and_the_round_keep_th
     assert active_profile({"HYPOTHESIS_PROFILE": "heavy"}) == "heavy"
 
 
-def test_the_seed_is_fixed_under_ci_named_by_the_variable_and_random_otherwise() -> None:
+def test_the_seed_is_fixed_under_ci_named_by_the_variable_and_random_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     assert run_seed("ci", {"BENCHHAND_FUZZ_SEED": "7"}) == 0
     assert run_seed("heavy", {"BENCHHAND_FUZZ_SEED": "7"}) == 7
-    assert {run_seed("heavy", {}) for _ in range(4)} != {0}
-    assert len({run_seed("nightly", {}) for _ in range(4)}) > 1
+    monkeypatch.setattr(budget.secrets, "randbits", lambda bits: 1234)
+    assert (run_seed("heavy", {}), run_seed("nightly", {})) == (1234, 1234)

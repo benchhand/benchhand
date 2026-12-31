@@ -164,6 +164,17 @@ def test_a_cell_that_exhausts_its_input_space_is_complete_with_its_distinct_inpu
     assert counter.clean()
 
 
+def test_a_heavy_cell_whose_input_space_runs_out_before_its_count_is_unspent_with_what_it_owes() -> None:
+    counter = BudgetCounter(fixed=True)
+    cell = cell_of(counter, CELL, 10, lambda _value, index: judged(index))
+
+    cell.generate(st.sampled_from(["a", "b"]))
+
+    assert (cell.budget.counted, cell.budget.spent, cell.budget.finished) == (2, False, False)
+    assert (counter.report()[CELL]["unspent"], counter.report()[CELL]["exhausted"]) == (8, None)
+    assert (counter.complete(), counter.clean()) == (False, False)
+
+
 def test_a_cell_that_runs_out_of_room_before_its_count_is_unspent() -> None:
     counter = BudgetCounter()
     cell = cell_of(counter, CELL, 25, lambda _value, index: judged(index, incomplete=index >= 10))

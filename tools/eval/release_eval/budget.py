@@ -87,8 +87,8 @@ HEAVY_BUDGETS: dict[tuple[str, str], int] = {
     ("F7", "matrix"): MATRIX_BUDGET,
     ("F8", "interleaving"): 25,
     ("F8", "two_session"): 25,
-    ("F9", "service_kill"): 10,
-    ("F9", "child_kill"): 10,
+    ("F9", "service_kill"): 5,
+    ("F9", "child_kill"): 2,
     ("F10", "race"): 25,
 }
 """The generated examples per cell at the ``heavy`` profile, by target and cell kind: a fixed count, never a time
@@ -101,7 +101,9 @@ would take F1's generation below what ``ci`` runs, and the heavy tier is the onl
 would cost F1 about 0.3 s an example a cell. The count never decides whether a cell reaches its budget: a draw that
 leaves an oracle unobserved does, and F2's did while its load worker's output bound (1 MiB) cut the reply of a huge
 list (``project_loads.LOAD_OUTPUT_BOUND_BYTES``). F9
-stays at 10, which its 5 service and 2 child kills, all it can draw, never reach. F1 splits its count 10% over
+runs each of its checkpoints once: 5 service and 2 child kills, all it can draw, so a larger count would be one
+its input space can't fill. A heavy cell owes its whole count (``BudgetCounter.fixed``): one whose strategy runs out
+first is unspent, and says how much. F1 splits its count 10% over
 stdio (``share_of``)."""
 
 
@@ -292,6 +294,9 @@ class CellBudget:
     halted: bool = False
     """The target's halt ended the cell: an oracle result of the target stopped it, here or in a sibling cell. A
     halt isn't a cap, so a halted cell is never ``finished``."""
+    fixed: bool = False
+    """The cell must run its declared count (the heavy tier): exhausting its input space short of the count
+    leaves it unspent, where a release round credits an exhausted cell as complete."""
     replayed: int = 0
     replay_incomplete: int = 0
     """Corpus replays with an applicable oracle left unobserved: each fails the cell, and none counts."""
@@ -328,9 +333,9 @@ class CellBudget:
 
     @property
     def spent(self) -> bool:
-        """The cell ran its whole budget, or every distinct input when its input space ran out first; a cell its
-        cap stopped is neither."""
-        return self.unspent == 0 or (self.exhausted and not self.capped)
+        """The cell ran its whole budget, or every distinct input when its input space ran out first (never in a
+        ``fixed`` cell, which owes its whole count); a cell its cap stopped is neither."""
+        return self.unspent == 0 or (self.exhausted and not self.capped and not self.fixed)
 
     @property
     def finished(self) -> bool:
@@ -349,7 +354,7 @@ class CellBudget:
     def report(self) -> dict[str, Any]:
         """The cell's line in the run's budget report: an exhausted cell names its count of distinct inputs and
         reports nothing unspent."""
-        exhausted = self.exhausted and not self.capped
+        exhausted = self.exhausted and not self.capped and not self.fixed
         skipped = {"skipped": self.skipped} if self.skipped else {}
         return {
             **skipped,
@@ -374,14 +379,15 @@ class UncoveredCellError(ValueError):
 @dataclass
 class BudgetCounter:
     """The cells of one fuzz run, each independent of the others. A retired cell gets no budget: an unobserved check
-    is uncovered, never spent."""
+    is uncovered, never spent. ``fixed`` makes every cell owe its whole count (the heavy tier)."""
 
     cells: dict[str, CellBudget] = field(default_factory=dict)
+    fixed: bool = False
 
     def cell(self, name: str, budget: int) -> CellBudget:
         if (why := not_covered(name)) is not None:
             raise UncoveredCellError(f"{name} is not covered: {why}")
-        return self.cells.setdefault(name, CellBudget(name, budget))
+        return self.cells.setdefault(name, CellBudget(name, budget, fixed=self.fixed))
 
     def complete(self) -> bool:
         """Budget completion: every cell spent its budget, or exhausted its input space, with no incomplete
