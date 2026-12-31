@@ -890,6 +890,13 @@ jobs:
             BASE_SHA=$(git merge-base FETCH_HEAD HEAD)
           fi
           task secrets-range -- "$BASE_SHA"
+      # The test cases that run the real gitleaks: the test shards install none, so they skip there. This part has it,
+      # and the variable makes a missing tool fail them instead.
+      - name: The test cases that need the real gitleaks
+        if: matrix.part == 'hooks'
+        env:
+          BENCHHAND_REQUIRE_GITLEAKS: "1"
+        run: uv run pytest -m gitleaks
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
       - name: Action pins match their version comments, and zizmor's online audits
         if: matrix.part == 'hooks' && github.event_name != 'pull_request' && github.event_name != 'merge_group'

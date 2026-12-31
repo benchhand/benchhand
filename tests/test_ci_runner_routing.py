@@ -1209,6 +1209,11 @@ def lint_step(marker: str) -> dict[str, Any]:
     return step
 
 
+def test_lint_hooks_runs_the_real_gitleaks_cases_and_forbids_skipping_them() -> None:
+    assert lint_step_at("pytest -m gitleaks")[0] == "hooks"
+    assert lint_step("pytest -m gitleaks")["env"] == {REQUIRE_GITLEAKS: "1"}
+
+
 def test_every_step_outcome_a_lint_step_reads_is_of_an_earlier_step() -> None:
     # An outcome of a step that isn't there is empty, which would skip the check and leave the job green.
     steps = JOBS["lint"]["steps"]
@@ -1320,7 +1325,11 @@ def test_a_pull_request_scans_for_secrets_from_its_base(tmp_path: Path) -> None:
 
 # Built at run time, so the repository's own secret scan finds nothing in this file.
 PLANTED_SECRET = "ghp_" + hashlib.sha256(b"planted").hexdigest()[:36]
-# The test shards install no gitleaks, so the stand-in always runs: the same `git log`, with one fixed pattern.
+# The test shards install no gitleaks, so the stand-in always runs: the same `git log`, with one fixed pattern. The real
+# gitleaks case skips there and runs in `lint`'s hooks part (`-m gitleaks`), which sets REQUIRE_GITLEAKS so that a
+# missing tool fails the case instead of skipping it.
+REQUIRE_GITLEAKS = "BENCHHAND_REQUIRE_GITLEAKS"
+MAY_SKIP = not os.environ.get(REQUIRE_GITLEAKS)
 STAND_IN_GITLEAKS = """#!/bin/sh
 printf '%s\\n' "$@" > "$GITLEAKS_ARGV"
 for arg; do case $arg in --log-opts=*) opts=${arg#--log-opts=} ;; esac; done
@@ -1329,10 +1338,14 @@ if git log -p -U0 ${opts:---all} | grep -qE '^\\+.*ghp_[0-9a-f]{36}'; then echo 
 SCANNERS = [
     "stand-in",
     pytest.param(
-        "gitleaks", marks=pytest.mark.skipif(shutil.which("gitleaks") is None, reason="needs gitleaks")
+        "gitleaks",
+        marks=[
+            pytest.mark.gitleaks,
+            pytest.mark.skipif(MAY_SKIP and shutil.which("gitleaks") is None, reason="needs gitleaks"),
+        ],
     ),
 ]
-needs_task = pytest.mark.skipif(shutil.which("task") is None, reason="needs task")
+needs_task = pytest.mark.skipif(MAY_SKIP and shutil.which("task") is None, reason="needs task")
 
 
 def merged_checkout(tmp_path: Path, branches: dict[str, str], resolution: str | None = None) -> Path:
