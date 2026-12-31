@@ -247,6 +247,22 @@ def test_a_pinned_file_name_that_repeats_refuses_the_manifest(tmp_path: Path, si
     )
 
 
+def test_a_requires_python_that_is_not_a_pep_440_specifier_refuses_the_manifest_and_names_the_field(
+    tmp_path: Path, site: Path
+) -> None:
+    """uv takes a bare ``3.12``, but the host intersects the field with the supported range, which a bare version
+    breaks (bhn-yy42e): the manifest is refused when it is read, and a specifier set beside it still loads."""
+    bare = 'kind = "uv"\nrequires-python = "3.12"\ndependencies = ["x"]'
+    ranged = 'kind = "uv"\nrequires-python = "~=3.12"\ndependencies = ["x"]'
+    write_manifest(tmp_path / "user" / "bare", "bare", environment=bare)
+    write_manifest(tmp_path / "user" / "ranged", "ranged", environment=ranged)
+    found = run(tmp_path, site, listed("bare/benchhand-provider.toml", "ranged/benchhand-provider.toml"))
+    assert names(found) == ["ranged"]
+    invalid = finding(found, "infra.provider.manifest_invalid")
+    assert invalid.subject == "providers.manifests bare/benchhand-provider.toml"
+    assert "/environment/requires-python: isn't a PEP 440 version specifier" in invalid.message
+
+
 def test_a_pinned_manifest_entry_is_read_as_its_path_and_its_sha256_is_ignored(
     tmp_path: Path, site: Path
 ) -> None:

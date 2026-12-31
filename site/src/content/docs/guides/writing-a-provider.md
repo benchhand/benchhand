@@ -55,7 +55,7 @@ summary = "Check the build123d environment."
 - **`protocol`** is the range of protocol major versions the provider speaks.
 - **`kinds` and `hooks`** list what it implements. A hook is `{kind, id}`, and its method is `<kind>/<id>`, such as `kernel/build`.
 - **`command`** starts it. benchhand runs it in the provider's environment, with the project root as its working directory.
-- **`environment`** is `uv`, with `requires-python` and pinned `dependencies`; `freecad`, to run under the Python of a supported FreeCAD; or `system`.
+- **`environment`** is `uv`, with `requires-python` and pinned `dependencies`; `freecad`, to run under the Python of a supported FreeCAD; or `system`. For `uv`, `requires-python` is a version specifier such as `>=3.12,<3.14`, never a bare `3.12`, and benchhand builds with CPython 3.12 to 3.14 only, so a range outside that fails the build.
 - **`needs`** declares FreeCAD, Chromium and the network.
 - **`resident`**, when true, keeps the provider up for the whole session, with its imports warm.
 - **`timeouts`**, optional, gives a hook method its deadline in seconds, such as `timeouts = { "solver/solve" = 3600 }`.

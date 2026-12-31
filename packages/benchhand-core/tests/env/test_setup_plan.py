@@ -906,6 +906,34 @@ def test_environment_step_refuses_a_host_with_no_supported_cpython_and_says_how_
     assert "venv" not in fake_uv.commands()
 
 
+def test_environment_step_refuses_a_provider_that_requires_an_unsupported_python_and_names_a_release_fix(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """A provider that needs ``>=3.15`` meets no CPython of the supported range, so no install could help even on a
+    host that has 3.14 and 3.15: the step fails with a finding that names both ranges and a provider release, not
+    `uv python install '>=3.15,>=3.12,<3.15'` (bhn-yy42e), and asks uv for nothing."""
+    host_pythons(tmp_path, fake_uv, "3.14.2", "3.15.0")
+    needs_new = UV_ENVIRONMENT.replace('">=3.12"', '">=3.15"')
+    live = session(tmp_path, wheels, fake_uv, {"beta": needs_new})
+    planner = SetupPlanner([environment_source(live)], machine.home)
+
+    applied = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+    live.host.close()
+
+    assert states(applied) == {"provider.environment.beta": "failed"}
+    fix = applied.result.steps[0].fix
+    assert fix is not None
+    assert "uv python install" not in fix
+    assert fix.startswith("Use a release of provider beta whose requires-python allows CPython 3.12 to 3.14")
+    failure = live.warmer.state("beta").failure
+    assert failure is not None
+    assert failure.message.startswith("provider beta requires an unsupported Python")
+    assert "'>=3.15'" in failure.message
+    assert "'>=3.12,<3.15'" in failure.message
+    assert "uv python install" not in failure.message
+    assert fake_uv.commands() == []
+
+
 def test_environment_step_plans_nothing_for_a_freecad_provider_the_warm_up_cant_build(
     machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:

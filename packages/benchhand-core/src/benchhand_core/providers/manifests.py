@@ -7,8 +7,8 @@
 A manifest is read as a regular file up to a fixed cap, parsed as TOML and validated against the published
 manifest schema before anything starts. A manifest that fails is a ``ManifestInvalid`` that holds each problem with
 the schema path of the rule that broke, so a finding can name both. The reader opens no other file, imports nothing
-and starts nothing (FR-040, FR-074). The repeat of a pinned file's name is a check of this module too: the schema
-can't state uniqueness by a field (FR-071).
+and starts nothing (FR-040, FR-074). The repeat of a pinned file's name and a ``requires-python`` that isn't a
+PEP 440 specifier set are checks of this module too: the schema can't state either (FR-071, bhn-yy42e).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from pathlib import Path
 from benchhand_contracts import ContractRefusal, ProviderManifest
 
 from benchhand_core.config.oserror import errno_name
+from benchhand_core.providers.environments.python_range import NotPep440, parse_specifiers
 
 MANIFEST_FILE = "benchhand-provider.toml"
 """The name of a provider's manifest file, in a built-in provider's folder and in an installed package."""
@@ -98,6 +99,23 @@ def _repeated_file_names(manifest: ProviderManifest) -> list[str]:
     return repeated
 
 
+def _unparsable_requires_python(manifest: ProviderManifest) -> str | None:
+    """The rule a ``uv`` environment's ``requires-python`` breaks when it isn't a PEP 440 specifier set, as ``>=3.12``
+    is: a bare selector such as ``3.12``, which uv takes, would break the intersection with the supported range
+    (bhn-yy42e). The empty string is the set that every Python meets."""
+    declared = getattr(manifest.environment, "requires_python", None)
+    if declared is None:
+        return None
+    try:
+        parse_specifiers(declared)
+    except NotPep440:
+        return (
+            "/environment/requires-python: isn't a PEP 440 version specifier such as '>=3.12,<3.14'; "
+            "a bare version such as '3.12' is not one (write '==3.12.*')"
+        )
+    return None
+
+
 def read_manifest(path: Path) -> tuple[ProviderManifest, str]:
     """The validated manifest at ``path`` and the sha256 of the exact bytes that were validated, read once, or a
     ``ManifestInvalid`` that says why not, with the sha256 of the bytes it refused when it read them whole (FR-001,
@@ -111,6 +129,8 @@ def read_manifest(path: Path) -> tuple[ProviderManifest, str]:
         if repeated:
             names = ", ".join(repeated)
             raise _invalid(f"/environment/files: the pinned file name {names} appears more than once")
+        if (rule := _unparsable_requires_python(manifest)) is not None:
+            raise _invalid(rule)
     except ManifestInvalid as invalid:
         invalid.sha256 = digest  # the bytes were read, so the call's report names them (FR-066)
         raise

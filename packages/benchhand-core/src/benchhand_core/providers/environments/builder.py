@@ -94,6 +94,7 @@ from benchhand_core.providers.environments.key import (
     environment_key,
 )
 from benchhand_core.providers.environments.lock import ResolvedSetError, names_index, parse_resolved_set
+from benchhand_core.providers.environments.python_range import meets_supported
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
     Bounds,
@@ -138,6 +139,8 @@ SUPPORTED_PYTHON = ">=3.12,<3.15"
 """The CPythons benchhand supports, 3.12 to 3.14 (the install page's platform table). Every provider environment is
 built with one: uv's own pick is the newest, and a CPython newer than the table has no wheels for some providers'
 packages (bhn-k2jkn)."""
+SUPPORTED_PYTHON_NAMES = "3.12 to 3.14"
+"""``SUPPORTED_PYTHON`` as the findings say it."""
 PYTHON_INSTALL_LOCK = "python-install.lock"
 """The lock under ``<cache>/envs`` that one ``uv python install`` at a time holds, across builds and servers."""
 GET_UV = "install uv with its official installer or your system's package manager"
@@ -533,6 +536,8 @@ class EnvironmentBuilder:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
         sources = self.sources()  # before any lookup: a found folder is never credited under another source
+        if not meets_supported(request.requires_python, SUPPORTED_PYTHON):
+            raise _unsupported_python(request)
         interpreter = self._interpreter(
             supported_python(request.requires_python), call, envs, install=install_python
         )
@@ -792,6 +797,22 @@ def supported_python(requires_python: str) -> str:
     return ",".join(kept)
 
 
+def _unsupported_python(request: BuildRequest) -> EnvironmentBuildFailure:
+    """The provider's ``requires-python`` leaves no CPython in ``SUPPORTED_PYTHON``, so no interpreter could be
+    installed for it: a failed build that names both ranges, whose fix is a release of the provider that supports
+    one, not an install command that can't succeed."""
+    return EnvironmentBuildFailure(
+        f"provider {request.provider} requires an unsupported Python: its requires-python is "
+        f"{request.requires_python!r} and benchhand supports CPython {SUPPORTED_PYTHON_NAMES} "
+        f"({SUPPORTED_PYTHON!r})",
+        state="finished",
+        fix=(
+            f"Use a release of provider {request.provider} whose requires-python allows CPython "
+            f"{SUPPORTED_PYTHON_NAMES}."
+        ),
+    )
+
+
 def _no_python(requires_python: str, output: bytes, call: _Call, *, tried: bool) -> EnvironmentBuildFailure:
     """No installed interpreter in the supported range matches the provider, and uv couldn't install one when it
     ``tried``: a failed build whose message names the command that installs one, with the end of the install's
@@ -799,7 +820,7 @@ def _no_python(requires_python: str, output: bytes, call: _Call, *, tried: bool)
     install = shlex.join(["uv", "python", "install", requires_python])
     why = " and uv couldn't install one" if tried else ""
     return EnvironmentBuildFailure(
-        f"no supported CPython (3.12 to 3.14) satisfies {requires_python!r}{why}: run `{install}`, then start the "
+        f"no supported CPython ({SUPPORTED_PYTHON_NAMES}) satisfies {requires_python!r}{why}: run `{install}`, then start the "
         "provider again",
         state="finished",
         output=output,
