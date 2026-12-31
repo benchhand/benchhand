@@ -64,10 +64,8 @@ permissions:
 # A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it. release.yml
 # publishes a candidate only with a green dispatch run of this workflow at its commit.
 #
-# No macOS job is on a critical path: none runs on a pull request (the `ci:heavy` label included), a merge group or a
-# push to `main`. The `macos` job (macos.yml) and the macOS leg of `celcheck-wheel` run on a heavy-tier run outside
-# those: a dispatch, a candidate's call, and the nightly run when `main` has a commit since the last green nightly
-# (`since-macos`). `check` needs them, so the dispatch run release.yml reads is green only with macOS green.
+# No job here runs on macOS, so no pull request, merge group or release candidate waits for it or fails with it. macOS
+# runs in macos.yml, report-only: nightly when `main` changed, and on a dispatch of that workflow.
 # `changes` plans the run: one boolean per gated job, the steps of `lint` it selects, the shard count and the heavy tier. `check`, the job the `main`
 # ruleset requires, runs the shared ci-gate as a step (ci-workflows v3.0.0, docs/ci-gate.md#composite-action): it fails
 # unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
@@ -83,7 +81,7 @@ permissions:
 # the `ci-gate` job of one loaded pull request run), so a pull request's control path is three jobs: `changes`, a shard
 # and `check`.
 #
-# Every Linux job runs on ubuntu-latest: the repository is public, and ci-workflows v2.0.0 and later have no runner selector. The pool
+# Every job runs on ubuntu-latest: the repository is public, and ci-workflows v2.0.0 and later have no runner selector. The pool
 # is off for public repositories, so no job reads a pool variable or the runner-select App key.
 # `fuzz` stays hosted on purpose: on the pool its oracle check failed in every merge-queue run (#667).
 
@@ -97,17 +95,6 @@ jobs:
       contents: read
       actions: read
 
-  # Nightly only: whether `main` moved since the last successful scheduled run, whatever that run's age. `since`
-  # reruns an unchanged head once the shared default age passes, to catch a dependency that moved; macOS does not.
-  since-macos:
-    if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
-    permissions:
-      contents: read
-      actions: read
-    with:
-      max-age-hours: 0
-
   # The plan of this run: the heavy tier, which gated job runs on this event, the shard count and the mode. Its `plan`
   # output is ci-gate's plan. The shared plan action (ci-workflows v3.0.0, docs/plan.md#as-a-step) runs in this job's
   # first steps, so the tier switch and the repository's own plan share one runner start. The heavy tier is on for a dispatch, the `ci:heavy` label, a
@@ -115,7 +102,7 @@ jobs:
   # because the candidate's run carries it (`release-pr-heavy: false`).
   changes:
     name: plan
-    needs: [since, since-macos]
+    needs: since
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -134,8 +121,6 @@ jobs:
       kernel-lock: ${{ steps.plan.outputs.kernel-lock }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
-      # The runners of `celcheck-wheel`: Linux on every event, and macOS too where the plan runs `macos`.
-      celcheck-os: ${{ steps.plan.outputs.celcheck-os }}
       # The providers `provider-unit-tests` runs, as a JSON list: those a pull request changes, all of them in a merge group.
       providers: ${{ steps.plan.outputs.providers }}
     steps:
@@ -187,8 +172,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ steps.tier.outputs.heavy }}
           HEAVY_REASON: ${{ steps.tier.outputs.heavy-reason }}
-          # 'false' on a nightly of an unchanged `main` alone; empty on every other event (`since-macos` is skipped).
-          MACOS_CHANGED: ${{ needs.since-macos.outputs.changed }}
         run: |
           set -euo pipefail
           # `wheels` runs on a pull request that changes one of its inputs (WHEEL_INPUTS, #674) or has the heavy tier, and
@@ -265,15 +248,6 @@ jobs:
           # release candidate build and check every project before anything lands or ships, and release.yml checks the
           # files it uploads. A nightly run of an unchanged `main` would repeat the merge queue's check.
           if [ "$EVENT" = schedule ]; then package=false; else package=true; fi
-          # macOS (the `macos` job and the macOS leg of `celcheck-wheel`) runs on a heavy-tier run that is no pull
-          # request and no merge group, and on a nightly only when `main` changed. `celcheck-wheel` runs on Linux on
-          # every event.
-          macos=false
-          if [ "$HEAVY" = true ] && [ "$EVENT" != pull_request ] && [ "$EVENT" != merge_group ] && [ "$MACOS_CHANGED" != false ]; then
-            macos=true
-          fi
-          celcheck_os='["ubuntu-latest"]'
-          if [ "$macos" = true ]; then celcheck_os='["ubuntu-latest","macos-latest"]'; fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only a `workflow_call` caller runs this workflow on a push, and none does since #1458 (release.yml runs no tests).
@@ -282,7 +256,7 @@ jobs:
             exit 1
           fi
           groups=$(seq 1 "$SPLITS" | paste -sd, -)
-          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"provider-unit-tests":'"$provider_unit_tests"',"test-ui":'"$test_ui"',"macos":'"$macos"'}'
+          plan='{"lint":true,"hygiene":true,"package-contents":'"$package"',"tests":true,"fuzz":true,"wheels":'"$wheels"',"celcheck-wheel":true,"provider-conformance":'"$heavy"',"provider-dynamics-mujoco-host":'"$heavy"',"provider-unit-tests":'"$provider_unit_tests"',"test-ui":'"$test_ui"'}'
           echo "$plan"
           {
             echo "plan=$plan"
@@ -292,7 +266,6 @@ jobs:
             echo "kernel-lock=$kernel_lock"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
-            echo "celcheck-os=$celcheck_os"
             echo "providers=$providers"
           } >> "$GITHUB_OUTPUT"
 
@@ -555,19 +528,13 @@ jobs:
   # sample project, and compares every bundle with the repository build's (tools/celcheck/wheel_smoke.py). It is the
   # wheel's test: release.yml builds and publishes the wheels of every release but runs no test. It builds into a
   # scratch folder, uploads nothing and publishes nothing; the same test in the container image stays with
-  # distribution (Phase 7). Linux runs on every event, whatever a pull request changes;
-  # macOS, where the plan runs `macos` (the plan's `celcheck-os`): a dispatch, a release candidate's call and the
-  # nightly run of a changed `main`.
+  # distribution (Phase 7). It runs on Linux on every event, whatever a pull request changes;
+  # the same task on macOS is macos.yml's `celcheck-wheel` job.
   celcheck-wheel:
-    name: celcheck-wheel (${{ matrix.os }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['celcheck-wheel'] }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        os: ${{ fromJSON(needs.changes.outputs.celcheck-os) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -1006,15 +973,6 @@ jobs:
         providers/topopt-scikit
         providers/dynamics-mujoco
 
-  # The macOS jobs of design-v8.7 §14 (macos.yml says what they cover), planned as the header says. A skipped run
-  # passes `check` only where the plan leaves them out.
-  macos:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).macos }}
-    uses: ./.github/workflows/macos.yml
-    permissions:
-      contents: read
-
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
   # for the tests, no fast gate and no chained gate. It fails unless every job the plan selected passed and every job
@@ -1024,7 +982,7 @@ jobs:
   # and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
   # merges coverage.py data.
   check:
-    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, wheels, celcheck-wheel, provider-conformance, provider-dynamics-mujoco-host, provider-unit-tests, fuzz, test-ui, macos]
+    needs: [changes, lint, hygiene, package-contents, test-shard, test-retry-plan, test-retry, wheels, celcheck-wheel, provider-conformance, provider-dynamics-mujoco-host, provider-unit-tests, fuzz, test-ui]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
