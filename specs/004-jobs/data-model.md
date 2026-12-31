@@ -188,7 +188,7 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | `jobs.kind_requires_own_tool` | `jobs.start` names an `OwnToolJobKind` | `refused`, next action: the kind's tool |
 | `jobs.key_conflict` | the key exists with another tool or digest | `refused`, the reason names the key; next action: `jobs.status` of the existing job |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start with the key once the journal is restored, or `jobs.status` of earlier work; the start without a key only as a separate, named choice (S6) |
-| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error` for every start, keyed or not, nothing spawned, and the journal stays on (FR-007, FR-050, FR-055) |
+| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error` for every start, keyed or not, nothing spawned, and the journal stays on; next action: the same call, once the writer is free (FR-007, FR-050, FR-055) |
 | `jobs.start_undetermined` | the commit raised, or the reread after it failed | `error`, nothing spawned; next action: the same call with the same key. A retry spawns a confirmed `queued` row once, or starts fresh when no row exists (FR-050) |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction, and the key starts a fresh run (FR-024, FR-050) |
 | `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job |

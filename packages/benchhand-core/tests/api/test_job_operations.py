@@ -732,6 +732,7 @@ NEXT_TOOLS = {
         SYNTHETIC_START,
     ],  # start_job's calls run as the synthetic tool
     "jobs.start_undetermined": [SYNTHETIC_START],
+    "jobs.journal_busy": [SYNTHETIC_START],  # the retry is the same call, here the synthetic start
     "jobs.owned_elsewhere": ["jobs.status"],
     "jobs.too_many_running": ["jobs.status"],
 }
