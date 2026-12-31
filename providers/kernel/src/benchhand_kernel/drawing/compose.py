@@ -38,7 +38,7 @@ from typing import Any
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
-from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, section_layout
+from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, reference, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
     NoteFlag,
@@ -284,6 +284,8 @@ def svg_budget(views: Iterable[View]) -> None:
 
 
 def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[str, View]:
+    """Each orthographic view drawn and placed beside the principal, a rear view right of every other, in the
+    record's order: the score's ties go to the earlier view (``layout.ranked``), whatever order places them."""
     drawn: dict[str, View] = {}
     for plan in plans:
         drawn[plan.id] = draw_view(shape, plan, scale)
@@ -304,7 +306,7 @@ def _placed_views(shape: bd.Shape, plans: list[ViewPlan], scale: float) -> dict[
         else:
             shift = Point(principal.box.x1 + VIEW_GAP_MM - view.box.x0, 0)
         placed[plan.id] = view.moved(shift)
-    return placed
+    return {plan.id: placed[plan.id] for plan in plans}
 
 
 def _extent(views: Iterable[View], primitives: list[Primitive]) -> Box:
@@ -613,25 +615,26 @@ def _placed_ordinary(
 def _laid_out(
     annotations: Annotations,
     features: dict[str, Feature],
-    local: dict[str, View],
-    drawn: list[DetailView],
-    sections: list[SectionView],
+    drawn: _Drawn,
+    references: Sequence[reference.Reference] = (),
 ) -> tuple[dict[str, View], detail_layout.Details, list[SectionView], _Choices, list[Primitive]]:
     """The annotations laid out on the ``local`` views at the origin, with the ``drawn`` detail views and the
     ``sections`` placed: every view but the sections, the placed details, the arranged sections, the placer's choices
-    and what is painted. The placer keeps the annotations clear of the detail circles and of the sections'
-    cutting-plane marks, the detail views are placed clear of both, and the sections go to the right of everything
-    else, each with the linear dimensions only a section view holds (``section_layout``)."""
+    and what is painted. The placer keeps the annotations clear of the detail circles, of the sections'
+    cutting-plane marks and of the ``references``' arrows and letters, the detail views are placed clear of them, and
+    the sections go to the right of everything else, each with the linear dimensions only a section view holds
+    (``section_layout``)."""
+    local, sections = drawn.local, drawn.sections
     ordinary, only = section_layout.split(annotations, local, sections, features)
-    circles = detail.circle_strokes(detail.callouts(drawn, local))
-    marks = _marks(sections, local)
+    circles = detail.circle_strokes(detail.callouts(drawn.details, local))
+    marks = _marks(sections, local) + reference.reference_marks(references, local)
     ordinary, only, chosen = _placed_ordinary(ordinary, only, local, features, (sections, circles, marks))
     laid_out = lay_out(ordinary, local, features, chosen).primitives
-    details = detail_layout.place_details(drawn, local, ordinary, features, [*laid_out, *marks])
+    details = detail_layout.place_details(drawn.details, local, ordinary, features, [*laid_out, *marks])
     every = {**local, **details.views}
     laid_out = laid_out + details.lay_out(every, ordinary, features).primitives
     placed = _arranged(sections, every, laid_out + marks)
-    labelled = laid_out + section_marks(placed, every)
+    labelled = laid_out + section_marks(placed, every) + reference.reference_marks(references, every)
     in_sections = section_layout.place_in_sections(only, placed, features, every.values(), labelled)
     painted = (
         labelled + in_sections.lay_out(placed, features).primitives
@@ -651,6 +654,16 @@ class _Choices:
 
 
 @dataclass(frozen=True)
+class _Drawn:
+    """Every view drawn at one scale, before any annotation is placed: the orthographic views placed in their row
+    and probed, at the origin, and the detail and section views."""
+
+    local: dict[str, View]
+    details: list[DetailView]
+    sections: list[SectionView]
+
+
+@dataclass(frozen=True)
 class _Layout:
     """The views and annotations laid out at one scale, at the origin, and the box round them."""
 
@@ -660,11 +673,12 @@ class _Layout:
     arranged: list[SectionView]
     chosen: _Choices
     extent: Box
+    drawn: _Drawn
+    references: tuple[reference.Reference, ...] = ()
 
 
-def _layout(part: _Part, scale_text: str) -> _Layout:
-    """Every view drawn at ``scale_text``, its annotations placed, its details and sections arranged."""
-    scale = _scale(scale_text)
+def _drawn_at(part: _Part, scale: float) -> _Drawn:
+    """Every view drawn at ``scale``, the orthographic views placed in their row and probed."""
     shape, drawing, features, annotations = part.shape, part.drawing, part.features, part.annotations
     placed = _placed_views(shape, part.plans, scale)
     targets = leader_targets(annotations)
@@ -677,11 +691,53 @@ def _layout(part: _Part, scale_text: str) -> _Layout:
     local = detail_draw.with_plane_edges(
         shape, detail_draw.with_rims(shape, placed, features, targets), features
     )
-    every, details, arranged, chosen, painted = _laid_out(annotations, features, local, drawn, sections)
+    return _Drawn(local, drawn, sections)
+
+
+def _layout_of(
+    part: _Part, scale_text: str, drawn: _Drawn, references: tuple[reference.Reference, ...] = ()
+) -> _Layout:
+    every, details, arranged, chosen, painted = _laid_out(part.annotations, part.features, drawn, references)
     extent = _extent(every.values(), painted)
     around = section_extent(arranged, ()) if arranged else None
     extent = extent.union(around) if around is not None else extent
-    return _Layout(scale_text, every, details, arranged, chosen, extent)
+    return _Layout(scale_text, every, details, arranged, chosen, extent, drawn, references)
+
+
+def _layout(part: _Part, scale_text: str) -> _Layout:
+    """Every view drawn at ``scale_text``, its annotations placed, its details and sections arranged."""
+    return _layout_of(part, scale_text, _drawn_at(part, _scale(scale_text)))
+
+
+def _relieved(part: _Part, layout: _Layout) -> _Layout | None:
+    """``layout`` with its rear view packed below the other views and lettered with a reference arrow
+    (``reference.relieve``), its views moved but not drawn again; None when it has no rear view or no base for the
+    arrow, or when an annotation then finds no room."""
+    found = reference.relieve(layout.drawn.local, part.drawing, VIEW_GAP_MM)
+    if found is None:
+        return None
+    local, ref = found
+    drawn = replace(layout.drawn, local=local)
+    try:
+        return _layout_of(part, layout.scale, drawn, (ref,))
+    except DrawingRefused as refusal:
+        if any(each.code != LAYOUT_UNPLACED for each in refusal.findings):
+            raise
+        return None
+
+
+def _on_sheet_relieved(
+    part: _Part, layout: _Layout, size: str, relief: dict[str, _Layout | None]
+) -> Sheet | None:
+    """The sheet of ``size`` with ``layout``'s views in their row, or else with its rear view relieved
+    (``_relieved``, kept in ``relief`` by scale), or None when neither fits."""
+    sheet = _on_sheet(part, layout, size)
+    if sheet is not None:
+        return sheet
+    if layout.scale not in relief:
+        relief[layout.scale] = _relieved(part, layout)
+    relieved = relief[layout.scale]
+    return _on_sheet(part, relieved, size) if relieved is not None else None
 
 
 def _on_sheet(part: _Part, layout: _Layout, size: str) -> Sheet | None:
@@ -704,13 +760,13 @@ def _on_sheet(part: _Part, layout: _Layout, size: str) -> Sheet | None:
     laid = lay_out(choices.ordinary, detail.ordinary(views), features, choices.chosen)
     laid.extend(layout.details.lay_out(views, choices.ordinary, features))
     laid.extend(choices.in_sections.lay_out(sections, features))
-    marks = section_marks(sections, views)
+    marks = section_marks(sections, views) + reference.reference_marks(layout.references, views)
     left = MAX_ITEMS - len(laid.primitives) - len(marks) - len(extra) - len(furniture)
     return _sheet_budget(Sheet(
         title.pn, size, width, height, layout.scale, projection, frame, area, block, views,
         laid.primitives + marks + section_fills(sections, left) + extra, furniture, laid.dimensions,
         laid.frames, fields, cells, title.date, features, part.drawing, annotations, sections,
-        surfaces=part.surfaces,
+        surfaces=part.surfaces, references=layout.references,
     ))  # fmt: skip
 
 
@@ -739,9 +795,10 @@ def _auto(part: _Part, sizes: list[str]) -> Sheet:
     next size's; ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
     (``drawing.layout_unplaced``) is one the layout doesn't fit at, and the refusal names the first such."""
     layouts: dict[str, _Layout | None] = {}
+    relief: dict[str, _Layout | None] = {}
     unplaced: list[tuple[str, list[Finding]]] = []
     for size in sizes:
-        sheet = _auto_on(part, size, layouts, unplaced)
+        sheet = _auto_on(part, size, (layouts, relief), unplaced)
         if sheet is not None:
             return sheet
     _refuse_unstood(part.annotations, layouts, unplaced)
@@ -773,10 +830,15 @@ def _refuse_unstood(
 
 
 def _auto_on(
-    part: _Part, size: str, layouts: dict[str, _Layout | None], unplaced: list[tuple[str, list[Finding]]]
+    part: _Part,
+    size: str,
+    tried: tuple[dict[str, _Layout | None], dict[str, _Layout | None]],
+    unplaced: list[tuple[str, list[Finding]]],
 ) -> Sheet | None:
-    """The sheet of ``size`` at the largest scale it holds, or None; each layout drawn is kept in ``layouts``, and
-    each scale at which an annotation can't be placed is added to ``unplaced``, with the placer's findings."""
+    """The sheet of ``size`` at the largest scale it holds, its views in their row or else its rear view relieved
+    (``_on_sheet_relieved``), or None; each layout drawn is kept in ``tried``, in a row and relieved, and each scale at
+    which an annotation can't be placed is added to ``unplaced``, with the placer's findings."""
+    layouts, relief = tried
     for text in AUTO_SCALES:
         if not _may_fit(part, size, _scale(text)):
             continue
@@ -784,7 +846,7 @@ def _auto_on(
             layouts[text], why = _placed_layout(part, text)
             unplaced.extend([why] if why is not None else [])
         layout = layouts[text]
-        sheet = _on_sheet(part, layout, size) if layout is not None else None
+        sheet = _on_sheet_relieved(part, layout, size, relief) if layout is not None else None
         if sheet is not None:
             return sheet
     return None
@@ -869,8 +931,9 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         if not unstood:
             raise
         raise DrawingRefused(unstood) from refusal
+    relief: dict[str, _Layout | None] = {}
     for size in sizes:
-        sheet = _on_sheet(part, layout, size)
+        sheet = _on_sheet_relieved(part, layout, size, relief)
         if sheet is not None:
             return sheet
     extent = layout.extent
