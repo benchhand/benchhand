@@ -170,6 +170,11 @@ def test_the_variables_that_redirect_git_or_configure_it_are_removed_and_the_oth
 ) -> None:
     environ = _stub_git(tmp_path / "bin", "env | grep -E '^(GIT_|GNUPGHOME=|SSH_AUTH_SOCK=)' | sort")
     environ |= {name: "elsewhere" for name in _git_local_environment()}
+    # benchhand's own policy, beyond git's list: these change which repository git finds or what it reads there,
+    # and this git doesn't name them as repository-local.
+    environ |= {
+        name: "elsewhere" for name in ("GIT_NAMESPACE", "GIT_CEILING_DIRECTORIES", "GIT_QUARANTINE_PATH")
+    }
     configuring = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_PARAMETERS")
     environ |= {
         name: "x" for name in (*configuring, "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")

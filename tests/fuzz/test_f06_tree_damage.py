@@ -332,16 +332,11 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_family_and_each_cel
     retired = {cell for cell in uncovered() if cell.startswith("F6/")}
     assert set(MATRIX_CASES).isdisjoint(retired)
     assert set(MATRIX_CASES) | retired == set(CROSSING)
-    assert MATRIX_CASES == [
-        "F6/directory/record",
-        "F6/directory/version",
-        "F6/empty/record",
-        "F6/empty/version",
-        "F6/truncate/record",
-        "F6/truncate/version",
-        "F6/unreadable/record",
-        "F6/unreadable/version",
-    ]
+    for case in MATRIX_CASES:
+        family = case.split("/")[2]
+        reaching = F6_REACHING[case]
+        assert reaching, f"{case} runs no tool"
+        assert all(tool.split(".")[0] == family for tool in reaching), case
 
 
 def test_every_tool_an_f06_cell_runs_is_offered_on_the_v8_seed_and_has_a_named_result(

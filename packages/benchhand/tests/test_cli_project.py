@@ -219,6 +219,24 @@ def _lines(text: str) -> list[str]:
 HELP_ENV = {"COLUMNS": "80", "NO_COLOR": "1", "TERM": "dumb"}
 
 
+def _command_section(out: str) -> list[str]:
+    """The rows of the Commands panel of a printed help, inside the box; a wrapped description's next line starts
+    with a space."""
+    lines = out.splitlines()
+    start = next(index for index, line in enumerate(lines) if "─ Commands ─" in line)
+    end = next(index for index in range(start, len(lines)) if lines[index].startswith("╰"))
+    return [line.strip().removeprefix("│ ").removesuffix("│").rstrip() for line in lines[start + 1 : end]]
+
+
+def _root_help(capsys: pytest.CaptureFixture[str]) -> tuple[str, str]:
+    """Root help's stdout and stderr, after it exits 0."""
+    with pytest.raises(SystemExit) as exited:
+        main(["--help"])
+    assert exited.value.code == 0
+    printed = capsys.readouterr()
+    return printed.out, printed.err
+
+
 @pytest.mark.usefixtures("user_config_dir")
 def test_root_help_lists_the_visible_commands_with_no_project_and_a_malformed_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -230,21 +248,45 @@ def test_root_help_lists_the_visible_commands_with_no_project_and_a_malformed_co
         monkeypatch.setenv(key, value)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "user-config" / "benchhand.toml").write_text("[nope\n")
-    with pytest.raises(SystemExit) as exited:
-        main(["--help"])
-    assert exited.value.code == 0
-    printed = capsys.readouterr()
+    out, err = _root_help(capsys)
     edge = build_edge(None, Host.current())
     try:
         mounted = with_read_only(cli_module.cli_app, edge_rows(edge))
     finally:
         edge.close()
     commands = typer.main.get_group(mounted).commands
-    listed = {match.group(1) for match in re.finditer(r"^│ (\S+)  ", printed.out, re.MULTILINE)}
-    assert {name for name, command in commands.items() if not command.hidden} <= listed
-    assert {name for name, command in commands.items() if command.hidden}.isdisjoint(listed)
-    assert "--project" not in printed.out
-    assert printed.err == ""
+    listed = [row.split()[0] for row in _command_section(out) if row and not row.startswith(" ")]
+    assert sorted(listed) == sorted(name for name, command in commands.items() if not command.hidden)
+    assert "--project" not in out
+    assert err == ""
+
+
+@pytest.mark.usefixtures("user_config_dir")
+def test_root_help_lists_a_public_command_of_the_root_app_and_not_a_hidden_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The expected section is written here, not read from the app: with a root app of one public and one hidden
+    command and no read-only rows, root help's Commands panel is exactly the public command, so a change to the
+    selection that mounts the read-only rows can't drop a root command or show a hidden one unnoticed."""
+    for key, value in HELP_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.chdir(tmp_path)
+    root = typer.Typer()
+
+    @root.command("fixture-public")
+    def public() -> None:
+        """Shown in help."""
+
+    @root.command("fixture-hidden", hidden=True)
+    def hidden() -> None:
+        """Never shown."""
+
+    monkeypatch.setattr(cli_module, "cli_app", root)
+    monkeypatch.setattr(cli_module, "edge_rows", lambda edge: {})
+    out, err = _root_help(capsys)
+    assert _command_section(out) == ["fixture-public  Shown in help."]
+    assert "fixture-hidden" not in out
+    assert err == ""
 
 
 @pytest.mark.parametrize("argv", [[], ["config"]], ids=["root", "config"])
