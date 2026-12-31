@@ -103,7 +103,7 @@ A migrated decision has no approval scope, and the owner decided how it is confi
 
 The fixture holds the prototype's rules only. benchhand's `policy.mode == "auto"` and ADR-0019's `reapproval_scope` came after the prototype, so the schema's example shows them instead. The veto on an item that is `changed_since_approval` came after it too. No scope declares the `approvals` it reads yet, so the example leaves it out until spec 16 adds that scope (`bhn-efb0`).
 
-`tests/test_flow_contract.py` validates each file, and `tests/test_policy_contract.py` runs the merge on the fixture's lists. The fixture tests the schemas.
+`tests/test_flow_contract.py` validates each file. `tests/test_policy_contract.py` tests the policy file only: no shipped test runs a rule-list merge on the fixture's lists. The fixture tests the schemas.
 
 ## The shipped profiles
 

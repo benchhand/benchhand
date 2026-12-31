@@ -80,6 +80,8 @@ All additions are optional, so the prototype fixture and any 0.2.0 flow stay val
 
 ### `contracts/flow/view.tsp`: new, 0.1.0, provisional
 
+Amended 2026-12-31 (M5.7h, bead `bhn-dvcjf.7`): `flow/view` and `record/manufacturing-check-result` are removed. No tool returned a `PhaseView`, so no code read either one ([archived history](versions/flow/view.md)). `policy/contribution` is removed in the same change.
+
 - `PhaseView` is the read-only payload of one phase's view. It holds:
   - `phase`, `view`, `blockers`, `commitments`;
   - `decisions_on_version`, the owner's decisions on the current version (memo, "Accepted findings");

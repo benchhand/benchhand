@@ -17,7 +17,6 @@ capabilities:
       - providers/checks-process
     contracts:
       - provider/protocol.schema.json#/$defs/ProcessCheckCheckParams
-      - record/manufacturing-check-result.schema.json
       - record/manufacturing-findings.schema.json
     prototype:
       - skills/cad-design/scripts/form_check.py
@@ -53,7 +52,6 @@ capabilities:
     owner:
       - packages/benchhand-core
     contracts:
-      - record/manufacturing-check-result.schema.json
       - envelope/envelope.schema.json
     prototype:
       - skills/cad-record/scripts/evidence.py

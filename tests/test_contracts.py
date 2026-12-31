@@ -421,11 +421,7 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
 
 
 PARTS = "https://benchhand.dev/contracts/version/parts.schema.json"
-SEAL = "https://benchhand.dev/contracts/version/seal.schema.json"
 PARTS_PAYLOAD = f"{PARTS}#/$defs/VersionPartsPayload"
-SEAL_PAYLOAD = f"{SEAL}#/$defs/VersionSealPayload"
-NOT_CARRIED_REASONS = {"other_build", "changed_input", "manifest_unverified", "writer_unverified"}
-RECOVERY_STEPS = {"claim", "carried_checks", "managed_files", "staging_cleanup"}
 
 
 def _payload_example(contract: str, definition: str, index: int = 0) -> dict[str, Any]:
@@ -452,85 +448,6 @@ def test_a_parts_payload_with_per_part_and_assembly_wide_outputs_validates() -> 
         output["present"] for output in payload["assembly_outputs"]
     } == {True, False}
     assert list(violations(PARTS_PAYLOAD, payload)) == []
-
-
-def test_a_seal_payload_with_every_not_carried_reason_validates() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    assert sorted(entry["reason"] for entry in payload["not_carried"]) == sorted(NOT_CARRIED_REASONS)
-    assert list(violations(SEAL_PAYLOAD, payload)) == []
-
-
-def test_an_unknown_not_carried_reason_is_refused() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["not_carried"][0]["reason"] = "stale_build"
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        ("/not_carried/0/reason", f"{SEAL}#/$defs/not_carried_reason/enum")
-    ]
-
-
-def test_a_changed_input_reason_without_its_changed_inputs_is_refused() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    (entry,) = (entry for entry in payload["not_carried"] if entry["reason"] == "changed_input")
-    del entry["changed_inputs"]
-    index = payload["not_carried"].index(entry)
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        (f"/not_carried/{index}", f"{SEAL}#/$defs/not_carried_entry/then/required")
-    ]
-
-
-def test_the_not_carried_reasons_are_exactly_the_four_the_spec_names() -> None:
-    doc = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
-    assert set(doc["$defs"]["not_carried_reason"]["enum"]) == NOT_CARRIED_REASONS
-
-
-def test_a_recovered_seal_lists_the_recovery_steps_it_completed() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    assert payload["recovered"]["completed"] == [
-        "claim",
-        "carried_checks",
-        "managed_files",
-        "staging_cleanup",
-    ]
-    payload["recovered"]["completed"] = ["claim", "staging_cleanup"]
-    assert list(violations(SEAL_PAYLOAD, payload)) == []
-
-
-def test_a_recovery_that_completed_no_step_reports_an_empty_list() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["recovered"]["completed"] = []
-    assert list(violations(SEAL_PAYLOAD, payload)) == []
-
-
-def test_a_recovered_seal_without_its_completed_list_is_refused() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["recovered"].pop("completed", None)
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        ("/recovered", f"{SEAL}#/$defs/recovered_seal/required")
-    ]
-
-
-def test_a_recovery_step_outside_the_closed_set_is_refused() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["recovered"]["completed"] = ["claim", "gc"]
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        ("/recovered/completed/1", f"{SEAL}#/$defs/recovery_step/enum")
-    ]
-
-
-def test_a_recovery_step_is_never_listed_twice() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["recovered"]["completed"] = ["claim", "claim"]
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        ("/recovered/completed", f"{SEAL}#/$defs/recovered_seal/properties/completed/uniqueItems")
-    ]
-
-
-def test_the_recovery_steps_are_exactly_the_four_the_data_model_names() -> None:
-    doc = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
-    assert set(doc["$defs"]["recovery_step"]["enum"]) == RECOVERY_STEPS
-    data_model = (Path(__file__).resolve().parents[1] / "specs/003-project-storage/data-model.md").read_text()
-    for step in RECOVERY_STEPS:
-        assert f"| `{step}` |" in data_model
 
 
 def test_a_prototype_version_read_where_it_lies_gives_its_parts_with_no_outputs() -> None:
@@ -582,71 +499,11 @@ def test_version_parts_is_registered_with_the_data_model_descriptor_and_its_payl
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 
-def test_version_seal_0_6_0_is_in_no_registry_and_carries_no_descriptor() -> None:
-    """version/seal 0.6.0 drops the version.seal descriptor with the tool (design-v8.7 §14, M5.7b); the shapes stay
-    until M5.7h."""
-    registry = json.loads((CONTRACTS.parent / "tools" / "registry.json").read_text())
-    published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
-
-    assert [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"] == []
-    assert not (CONTRACTS.parent / "tools" / "version.seal.input.schema.json").is_file()
-    assert not {"x-tool", "x-tool-payload"} & set(published)
-
-
-def test_the_seal_key_field_is_spec_004_s_idempotency_key_by_reference_alone() -> None:
-    """Spec 004 FR-026: the key field takes the jobs contract's IdempotencyKey by $ref, with no copied rule."""
-    published = json.loads((CONTRACTS / "version" / "seal.schema.json").read_text())
-    key = published["properties"]["idempotency_key"]
-    assert {name: value for name, value in key.items() if name != "description"} == {
-        "$ref": "../jobs/job.schema.json#/$defs/IdempotencyKey"
-    }
-    assert "idempotency_key" not in published.get("required", [])
-
-
-@pytest.mark.parametrize(
-    ("key", "accepted"), [("seal:2026-03-02:01", True), (".seal", False), ("k" * 129, False)]
-)
-def test_a_seal_key_is_checked_by_the_idempotency_key_rules(key: str, accepted: bool) -> None:
-    assert (list(violations(SEAL, {"idempotency_key": key})) == []) is accepted
-
-
-def test_a_seal_never_writes_a_prototype_version_folder() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload["path"] = "hw/versions/v4"
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        ("/path", f"{PARTS}#/$defs/version_folder/pattern")
-    ]
-
-
 def test_an_output_path_with_a_nul_is_refused() -> None:
     payload = _payload_example("parts", "VersionPartsPayload")
     payload["parts"][0]["outputs"][0]["path"] = "build/parts/LMP-0001\u0000.step"
     assert [(found.pointer, found.schema_path) for found in violations(PARTS_PAYLOAD, payload)] == [
         ("/parts/0/outputs/0/path", f"{PARTS}#/$defs/version_output_path/pattern")
-    ]
-
-
-def test_a_changed_input_path_with_a_nul_is_refused() -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    (index,) = (i for i, entry in enumerate(payload["not_carried"]) if entry["reason"] == "changed_input")
-    payload["not_carried"][index]["changed_inputs"] = ["design/parts/LMP-0002/part\u0000.yaml"]
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        (
-            f"/not_carried/{index}/changed_inputs",
-            f"{SEAL}#/$defs/not_carried_entry/properties/changed_inputs/not",
-        )
-    ]
-
-
-@pytest.mark.parametrize(
-    ("field", "rule"),
-    [("carried", "carried_entry/then"), ("not_carried", "not_carried_entry/allOf/0/then")],
-)
-def test_a_version_is_never_a_staged_check_the_seal_carries_or_leaves(field: str, rule: str) -> None:
-    payload = _payload_example("seal", "VersionSealPayload")
-    payload[field][0]["kind"] = "versions"
-    assert [(found.pointer, found.schema_path) for found in violations(SEAL_PAYLOAD, payload)] == [
-        (f"/{field}/0/kind", f"{SEAL}#/$defs/{rule}/properties/kind/not")
     ]
 
 

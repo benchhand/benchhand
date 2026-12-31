@@ -15,11 +15,18 @@ the version went down. The change is classified by :mod:`contracts_gen.breaking`
   (semver §4; ADR-0026, cut 13).
 
 A contract that is not on the base is new, and needs a history entry only. A contract that is on the base
-and gone from the working tree is a removal: it fails when its version is released, so renaming a released
-contract fails too (a removal plus an addition). An unreleased removal takes its generated history page with it,
-so it fails unless the contract's page is archived under ``docs/contract/versions/`` with a ``## <version>``
-heading for each version the page had at the base (``versions.REMOVED_DIR``). A contract edited in place at
-a version that no release tag contains is allowed: that version is still unreleased (``ReleasedVersions``).
+and gone from the working tree is a removal. A release tag is one that ``release_gate.tags.parse_tag`` accepts:
+``rc/vX.Y.Z-rc.N`` or ``vX.Y.Z``; any other name is no evidence. While every reachable release tag is a candidate,
+a removal passes, released or not (lead decision D23: pre-release, no stable consumers, ADR-0026 cut 13). Once a
+stable tag is reachable, a removal fails when its version is in a release tag, so renaming a released contract
+fails too (a removal plus an addition). A removal takes its generated
+history page with it, so it fails unless the contract's page is archived under ``docs/contract/versions/`` with a
+``## <version>`` heading for each version the page had at the base (``versions.REMOVED_DIR``). When a release
+tag held the contract, the archive also needs a ``## Removed`` entry that names the bead and the last such tag.
+A heading and an entry count when a reader sees them: the pages are parsed as Markdown (``archive_md``), so text in a
+code fence or an HTML comment is neither.
+A contract edited in place at a version that no release tag contains is allowed: that version is still
+unreleased (``ReleasedVersions``).
 """
 
 from __future__ import annotations
@@ -30,8 +37,9 @@ import re
 from collections.abc import Mapping, Sequence
 from enum import IntEnum
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from .archive_md import Section, level_two_sections
 from .breaking import (
     ContractReport,
     GitError,
@@ -43,12 +51,18 @@ from .breaking import (
 from .sources import DOCS_OUT, SCHEMA_SUFFIX, SCHEMAS_OUT, ContractSourceError, load_contracts
 from .versions import PAGES_DIR, REMOVED_DIR
 
+if TYPE_CHECKING:
+    from release_gate.tags import Tag
+
 RELEASE_TAG_GLOBS = ("v*", "rc/v*")
-"""The tags whose contracts count as released: releases and release candidates."""
+"""The names git lists as candidates for release tags; ``release_gate.tags.parse_tag`` decides which of them are."""
 DEFAULT_BASE_BRANCH = "main"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
-_HEADING = re.compile(r"^## (\S+)$", re.MULTILINE)
-"""A version's heading on a history page (``versions.render_history_page``)."""
+_VERSION_TITLE = re.compile(r"\S+")
+"""A version's heading on a history page (``versions.render_history_page``): one word."""
+REMOVED_HEADING = "## Removed"
+"""The heading of an archived page's removal entry, which names the bead and the last tag that held it."""
+_BEAD = re.compile(r"\bbhn-[0-9a-z]+(?:\.[0-9a-z]+)*\b")
 
 
 class BumpGateError(Exception):
@@ -98,19 +112,28 @@ class ReleasedVersions:
 
     def __init__(self, repo_root: Path) -> None:
         self._repo_root = repo_root
-        self._tags: list[str] | None = None
+        self._tags: list[Tag] | None = None
 
     def contains(self, rel_path: str, version: str) -> bool:
-        return any(self._version_at(tag, rel_path) == version for tag in self._reachable_tags())
+        return any(self._version_at(tag.name, rel_path) == version for tag in self._reachable_tags())
 
-    def _reachable_tags(self) -> list[str]:
+    def has_stable(self) -> bool:
+        """Whether a reachable release tag is a stable ``vX.Y.Z``, not a candidate."""
+        return any(not tag.prerelease for tag in self._reachable_tags())
+
+    def last_holding(self, rel_path: str) -> str | None:
+        """The newest reachable release tag whose contracts include ``rel_path``, by its version."""
+        holding = [tag for tag in self._reachable_tags() if self._version_at(tag.name, rel_path) is not None]
+        return max(holding, key=tag_order).name if holding else None
+
+    def _reachable_tags(self) -> list[Tag]:
         if self._tags is None:
             listing = git_output(self._repo_root, "tag", "--merged", "HEAD", "--list", *RELEASE_TAG_GLOBS)
-            self._tags = listing.split()
+            self._tags = _canonical_tags(listing.split())
         if not self._tags:
             raise BumpGateError(
-                "no release tag (v* or rc/v*) is reachable from HEAD, so the gate can't tell whether an "
-                "edited version is released; run `git fetch --tags`"
+                "no release tag (vX.Y.Z or rc/vX.Y.Z-rc.N) is reachable from HEAD, so the gate can't tell "
+                "whether an edited version is released; run `git fetch --tags`"
             )
         return self._tags
 
@@ -121,6 +144,29 @@ class ReleasedVersions:
 
 History = Mapping[str, Sequence[str]]
 """The versions of each contract's ``x-history``, keyed by its path (``normalise.Source.history``)."""
+
+
+def _canonical_tags(names: Sequence[str]) -> list[Tag]:
+    """The names that ``release_gate.tags.parse_tag`` accepts. Any other name, such as ``rc/v0.3.0``, is no
+    release evidence."""
+    # The release tools are on the path of the `bump` command only (``PYTHONPATH=tools/gen:tools/release``): the
+    # other commands of ``python -m contracts_gen`` run without them.
+    from release_gate.tags import parse_tag
+
+    tags = []
+    for name in names:
+        try:
+            tags.append(parse_tag(name))
+        except ValueError:
+            continue
+    return tags
+
+
+def tag_order(tag: Tag) -> tuple[int, ...]:
+    """A sort key that puts ``rc/v0.3.0-rc.9`` before ``rc/v0.3.0-rc.10``, and both before ``v0.3.0``."""
+    major, minor, patch = (int(part) for part in tag.base.split("."))
+    final = (0, tag.candidate) if tag.candidate is not None else (1, 0)
+    return (major, minor, patch, *final)
 
 
 def has_history(history: History, rel_path: str, version: str) -> bool:
@@ -170,12 +216,33 @@ def _removal_problems(
 ) -> list[str]:
     repo_root, point, base = where
     version = str(old.get("x-version"))
-    if released.contains(rel_path, version):
+    if released.has_stable() and released.contains(rel_path, version):
         return [
-            f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag; a released "
-            "contract can't be removed or renamed"
+            f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag, and a stable "
+            "release tag is reachable; a released contract can't be removed or renamed"
         ]
-    return _archive_problems(repo_root, point, rel_path, base)
+    problems = _archive_problems(repo_root, point, rel_path, base)
+    return problems or _removal_entry_problems(repo_root, rel_path, released.last_holding(rel_path))
+
+
+def _removal_entry_problems(repo_root: Path, rel_path: str, last_tag: str | None) -> list[str]:
+    """A contract that a release tag held needs a ``## Removed`` entry on its archived page that names the bead
+    and ``last_tag``, the newest tag that held it (lead decision D23)."""
+    if last_tag is None:
+        return []
+    archive = f"{REMOVED_DIR}/{rel_path.removesuffix(SCHEMA_SUFFIX)}.md"
+    path = repo_root / archive
+    sections = level_two_sections(path.read_text(encoding="utf-8")) if path.is_file() else []
+    if any(_names_bead_and_tag(section, last_tag) for section in sections if section.title == "Removed"):
+        return []
+    return [
+        f"{rel_path}: removed, and release tag {last_tag} held it; {archive} needs a `{REMOVED_HEADING}` entry "
+        f"that names the bead (bhn-...) and the last tag that held it, `{last_tag}`"
+    ]
+
+
+def _names_bead_and_tag(section: Section, last_tag: str) -> bool:
+    return last_tag in section.code_spans and _BEAD.search(section.visible) is not None
 
 
 def _archive_problems(repo_root: Path, point: str, rel_path: str, base: str) -> list[str]:
@@ -186,11 +253,11 @@ def _archive_problems(repo_root: Path, point: str, rel_path: str, base: str) -> 
     archive = f"{REMOVED_DIR}/{name}.md"
     pages = (f"{DOCS_OUT}/{PAGES_DIR}/{name}.md", archive)
     texts = [git_output(repo_root, "show", f"{point}:{page}", check=False) for page in pages]
-    versions = set(_HEADING.findall("".join(texts)))
+    versions = _version_titles("\n\n".join(texts))
     if not any(texts):
         return []
     path = repo_root / archive
-    kept = set(_HEADING.findall(path.read_text(encoding="utf-8"))) if path.is_file() else set()
+    kept = _version_titles(path.read_text(encoding="utf-8")) if path.is_file() else set()
     missing = sorted(versions - kept)
     if path.is_file() and not missing:
         return []
@@ -199,6 +266,12 @@ def _archive_problems(repo_root: Path, point: str, rel_path: str, base: str) -> 
         f"{rel_path}: removed since {base}, which drops its history page; keep the page's notes in {archive}, "
         f"one `## <version>` heading each ({detail})"
     ]
+
+
+def _version_titles(markdown: str) -> set[str]:
+    return {
+        section.title for section in level_two_sections(markdown) if _VERSION_TITLE.fullmatch(section.title)
+    }
 
 
 def _bump_problems(

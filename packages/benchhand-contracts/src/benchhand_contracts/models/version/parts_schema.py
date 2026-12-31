@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, RootModel
 from typing import Annotated
 
 
@@ -25,6 +25,13 @@ class VersionPartsInput(ContractModel):
     pn: Annotated[str | None, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")] = None
     """
     The one part to read; absent reads every part and the assembly-wide outputs
+    """
+
+
+class VersionFolder(RootModel[str]):
+    root: Annotated[str, Field(pattern="^\\.benchhand/sealed/versions/v[1-9][0-9]*$")]
+    """
+    A sealed version folder: .benchhand/sealed/versions/<V>. The folder a seal writes
     """
 
 

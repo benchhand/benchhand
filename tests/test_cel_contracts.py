@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The cel/scope, cel/profile, cel/bundle and cel/settings contracts (spec 002, plan Contracts 1 to 4; FR-011 to
+"""The cel/scope, cel/profile and cel/bundle contracts (spec 002, plan Contracts 1 to 3; FR-011 to
 FR-013, FR-043, FR-052), and the digest and rule-list path they share with provider/protocol and flow/rules. Each case
 runs through the published schema in Python and the generated Ajv validator."""
 
@@ -27,7 +27,6 @@ from benchhand_contracts.models.cel.bundle_schema import (
 )
 from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
 from benchhand_contracts.models.cel.scope_schema import RuleScopeFile
-from benchhand_contracts.models.cel.settings_schema import CelSettings
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
@@ -41,7 +40,6 @@ ROOT_MODELS: dict[str, type[BaseModel]] = {
     f"{CEL}profile.schema.json": EnvironmentProfile,
     f"{CEL}bundle.schema.json": RulesBundle,
     f"{CEL}bundle.schema.json#/$defs/RuleListCompile": RuleListCompile,
-    f"{CEL}settings.schema.json": CelSettings,
 }
 COMPILE_REASONS = [
     "missing",
@@ -130,7 +128,6 @@ def _variable_type(value: str) -> dict[str, Any]:
 
 
 ACCEPTED = {
-    "settings-empty": Case("settings", "", {}, True),
     "bundle-checker-celcheck": Case("bundle", "BundleChecker", CELCHECK, True),
     **{
         f"variable-type-{value}": Case("profile", "VariableDeclaration", _variable_type(value), True)
@@ -253,10 +250,6 @@ REFUSED = {
         False,
         "/bundle",
     ),
-    "settings-relative-celcheck-path": Case(
-        "settings", "", {"celcheck_path": "tools/celcheck/benchhand-celcheck"}, False, "/celcheck_path"
-    ),
-    "settings-unknown-key": Case("settings", "", {"max_bundle_bytes": 1024}, False, ""),
     "bundle-checker-cel-expr-python": Case(
         "bundle",
         "",
@@ -341,22 +334,6 @@ def test_the_schema_accepts(case: Case) -> None:
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
 def test_the_schema_refuses(case: Case) -> None:
     assert {violation.pointer for violation in violations(case.schema_id, case.instance)} == {case.pointer}
-
-
-def test_an_empty_cel_settings_object_holds_no_compile_tool() -> None:
-    settings = CelSettings.model_validate({})
-    assert settings.model_dump(exclude_none=True) == {}
-    assert settings.celcheck_path is None
-
-
-@pytest.mark.parametrize(
-    "instance",
-    [{"celcheck_path": "relative/celcheck"}, {"max_source_bytes": 1024}],
-    ids=["relative-celcheck-path", "retired-limit-key"],
-)
-def test_the_settings_model_refuses(instance: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError, match=next(iter(instance))):
-        CelSettings.model_validate(instance)
 
 
 def test_the_profile_model_refuses_a_manifest_without_its_descriptor_set() -> None:

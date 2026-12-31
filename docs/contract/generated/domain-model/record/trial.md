@@ -23,6 +23,12 @@ Relationships in diagram 1:
 
 ### `trial`
 
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `trials` | `trial[1..*]` | yes |  |
+
+### `trial`
+
 One trial. Validation checks that each id appears once in the file, which the schema can't
 
 | Field | Type | Required | Description |
@@ -61,12 +67,6 @@ The item tested, bound to the sealed bundle it was made from
 |---|---|---|---|
 | `bundle` | `sealed_bundle_path or project_path` | yes | The sealed bundle directory the specimen was made from, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path. Validation refuses a bundle that doesn't verify, or that is bound to another version |
 | `manifest_sha256` | `sha256` | yes | The sha256 of the raw bytes of the bundle's manifest.json |
-
-### `trial`
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `trials` | `trial[1..*]` | yes |  |
 
 ## Enums
 

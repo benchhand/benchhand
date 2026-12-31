@@ -90,12 +90,12 @@ Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| commitment | composition via `basis` | basis_item | 1..* |
-| commitment | composition via `invalidations` | invalidation | 0..* |
 | product.flow | composition via `frozen` | frozen | 0..1 |
 | product.flow | composition via `change` | change | 0..1 |
 | product.flow | composition via `profile` | profile | 0..1 |
 | product.flow | composition via `definition` | flow_definition | 0..1 |
+| commitment | composition via `basis` | basis_item | 1..* |
+| commitment | composition via `invalidations` | invalidation | 0..* |
 | product.flow | composition via `commitments` | commitment | 0..* |
 | product.flow | composition via `release_purpose` | release_purpose | 0..1 |
 
@@ -372,43 +372,6 @@ The frozen configuration: the built version the design_freeze gate approved, its
 | `decision` | `decision` | yes |  |
 | `evidence_sha256` | `sha256` | no |  |
 
-### `commitment`
-
-In diagram 3.
-
-One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
-| `version` | `version` | yes |  |
-| `decision` | `decision` | yes |  |
-| `basis` | `basis_item[1..*]` | yes |  |
-| `migrated_from` | `decision` | no | The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it |
-| `invalidations` | `invalidation[1..*]` | no | Append-only. A later restore of the bytes adds nothing and removes nothing |
-
-### `basis_item`
-
-In diagram 3.
-
-One named item of a commitment's basis, with its sha256 when the commitment was made
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `item` | `basis_item_name` | yes |  |
-| `sha256` | `sha256` | yes |  |
-
-### `invalidation`
-
-In diagram 3.
-
-The items of a freeze or issue the engine saw change, and the version it observed the change on
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `observed_on` | `version` | yes |  |
-| `changed` | `basis_item_name[1..*]` | yes |  |
-
 ### `product.flow`
 
 In diagram 3.
@@ -447,6 +410,43 @@ A flow profile: its id, such as hybrid, and its revision
 |---|---|---|---|
 | `id` | `flow_profile_id` | yes |  |
 | `revision` | `integer` | yes |  |
+
+### `commitment`
+
+In diagram 3.
+
+One owner commitment (spec 001, FR-068 and FR-069): its kind, the version it was made on, the decision that records it, and the sha256 of each named item of its basis, each item once. A brief or approach binds named items and is judged on every version since it was made, so a change on any of its items makes it stale; a new item is no change. A freeze or issue binds the sealed files of its version and of the evidence it judged, and the engine appends an invalidation when it sees one change. The record holds no stale flag: the engine derives the state on every read. Once stale, a commitment stays stale until the owner re-confirms it in chat, which records a new commitment, also when the bytes are restored. A commitment counts only under its decision's commits scope, which names the same kind, version and the sha256 of this basis
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `commitment_kind = brief\|approach\|freeze\|issue` | yes |  |
+| `version` | `version` | yes |  |
+| `decision` | `decision` | yes |  |
+| `basis` | `basis_item[1..*]` | yes |  |
+| `migrated_from` | `decision` | no | The legacy approval a migration took the commitment from. A migrated commitment is unconfirmed, and blocks freeze and issue until the owner confirms it |
+| `invalidations` | `invalidation[1..*]` | no | Append-only. A later restore of the bytes adds nothing and removes nothing |
+
+### `basis_item`
+
+In diagram 3.
+
+One named item of a commitment's basis, with its sha256 when the commitment was made
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `item` | `basis_item_name` | yes |  |
+| `sha256` | `sha256` | yes |  |
+
+### `invalidation`
+
+In diagram 3.
+
+The items of a freeze or issue the engine saw change, and the version it observed the change on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `observed_on` | `version` | yes |  |
+| `changed` | `basis_item_name[1..*]` | yes |  |
 
 ### `release_purpose`
 

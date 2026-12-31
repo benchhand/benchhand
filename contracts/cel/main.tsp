@@ -8,4 +8,3 @@
 import "./bundle.tsp";
 import "./profile.tsp";
 import "./scope.tsp";
-import "./settings.tsp";

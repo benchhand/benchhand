@@ -11,5 +11,4 @@ import "./list.tsp";
 import "./parts.tsp";
 import "./restore.tsp";
 import "./save.tsp";
-import "./seal.tsp";
 import "./verify.tsp";

@@ -12,6 +12,4 @@ import "./gate-state.tsp";
 import "./guide.tsp";
 import "./impact.tsp";
 import "./loop-back.tsp";
-import "./migration.tsp";
 import "./rules.tsp";
-import "./view.tsp";

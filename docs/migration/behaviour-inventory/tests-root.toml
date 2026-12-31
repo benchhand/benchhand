@@ -390,17 +390,6 @@ bead = "bhn-yxm1r.8"
 reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
 
 [[module]]
-path = "tests/test_flow_migration_contract.py"
-disposition = "retire"
-slice = "M5.7h"
-reason = "the flow/migration contract; flow.migrate went in M5.7b, and the contract goes in M5.7h"
-
-[[module]]
-path = "tests/test_flow_view_contract.py"
-disposition = "retire"
-reason = "the PhaseView contract (flow/view) is deleted in M5.7h; the phase stays a field of the stage graph and is ported from flow/test_phase.py"
-
-[[module]]
 path = "tests/test_freecad_contracts.py"
 disposition = "keep"
 reason = "FreeCAD runtime contracts; parked, kept (§13)"
@@ -507,11 +496,6 @@ reason = "kernel contracts; kept, M3.3b and M3.4 extend them"
 path = "tests/test_kernel_package.py"
 disposition = "keep"
 reason = "kernel provider package; kept"
-
-[[module]]
-path = "tests/test_label_claim_contract.py"
-disposition = "retire"
-reason = "label claims are dropped (§13)"
 
 [[module]]
 path = "tests/test_lamp_fixtures.py"
@@ -642,16 +626,6 @@ disposition = "keep"
 reason = "new v8 test module: two changes in different areas merge cleanly in the tool wiring, the capability catalogue and the behaviour inventory"
 
 [[module]]
-path = "tests/test_recheck_stamp_contract.py"
-disposition = "retire"
-reason = "recheck stamp; recheck/ dropped after M5"
-
-[[module]]
-path = "tests/test_record_contracts.py"
-disposition = "retire"
-reason = "service-scope contract; service class has no v8 entity"
-
-[[module]]
 path = "tests/test_record_model_compatibility.py"
 disposition = "retire"
 reason = "pre-change spec 005 fixtures against current schemas; the old record schemas are replaced"
@@ -775,11 +749,6 @@ reason = "new v8 test module: the core's gmsh and CalculiX tools, versions and F
 path = "tests/test_spec013_tool_contracts.py"
 disposition = "retire"
 reason = "selection/assess, flow/impact and recheck tools; all dropped"
-
-[[module]]
-path = "tests/test_staged_build_contract.py"
-disposition = "retire"
-reason = "staged-build.json; the job directory replaces it (M3.1)"
 
 [[module]]
 path = "tests/test_stock_coating_contract.py"

@@ -74,6 +74,11 @@ OTHER_SPEC_BREAKS = {"record/assembly": "/$defs/assembly_operation/"}
 kinds and roles (`f21bc16d` B1, `9f08e0ec` B4: the new `allOf` conditionals of `assembly_operation`). Spec 005's
 commit on the file (`185dd550`) adds `x-dimension` annotations and the version only."""
 
+REMOVED = ("record/manufacturing-check-result",)
+"""The pre-change record contracts that a later change removed, each with its history archived under
+docs/contract/versions/ (M5.7h, bead bhn-dvcjf.7). Nothing validates against them any more, so their examples and
+fixtures are left out: one example and one fixture."""
+
 LAMP_ARM_MIGRATED = {
     "product": {"/record_version", "/flow/profile"},
     "interfaces": {f"/interfaces/{n}/limits/heat_set/0" for n in (0, 2, 4)},
@@ -113,8 +118,19 @@ def _base_is_reachable() -> None:
     _git("cat-file", "-e", f"{BASE}^{{commit}}")
 
 
+def _removed(path: str, suffix: str) -> bool:
+    """Whether the base file at ``path`` belongs to a contract in ``REMOVED``, which must be archived."""
+    rel = path.split(f"{PACKAGE}/", 1)[1].split("/", 1)[1].removesuffix(suffix)
+    if rel not in REMOVED:
+        return False
+    assert (REPO_ROOT / "docs/contract/versions" / f"{rel}.md").is_file(), rel
+    return True
+
+
 def _fixture_cases() -> Iterator[tuple[str, dict[str, Any]]]:
     for path in _base_files(f"{PACKAGE}/examples/record"):
+        if _removed(path, ".examples.json"):
+            continue
         for case in _at_base(path)["cases"]:
             yield path, case
 
@@ -123,6 +139,8 @@ def _schema_examples() -> Iterator[tuple[str, int, Any]]:
     """The `examples` of each pre-change record schema, at its root and in each `$defs` entry: the schema id
     that holds them, the example's index and the example."""
     for path in _base_files(f"{PACKAGE}/schemas/record"):
+        if _removed(path, ".schema.json"):
+            continue
         schema = _at_base(path)
         rel = path.removeprefix(f"{PACKAGE}/schemas/").removesuffix(".schema.json")
         holders = {"": schema, **{f"#/$defs/{name}": body for name, body in schema.get("$defs", {}).items()}}
@@ -140,7 +158,7 @@ def test_every_pre_change_conformance_fixture_still_validates() -> None:
             found = violations(schema_id, instance)
             assert found == [], f"{path} {schema_id} valid[{index}]: {found[0]}"
             checked += 1
-    assert checked == 35
+    assert checked == 34
 
 
 def test_every_pre_change_schema_example_still_validates() -> None:
@@ -149,7 +167,7 @@ def test_every_pre_change_schema_example_still_validates() -> None:
         found = violations(schema_id, example)
         assert found == [], f"{schema_id} examples[{index}]: {found[0]}"
         checked += 1
-    assert checked == 35
+    assert checked == 34
 
 
 def _lamp_arm_documents() -> Iterator[tuple[str, str, Any]]:
