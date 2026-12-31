@@ -758,7 +758,9 @@ jobs:
   # request runs the corpus replay alone (`task test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
   # 4.5 minutes on one serial runner, and they test the release eval's harness and some product behaviour (a damaged
   # record is refused); a merge group runs them before anything lands, and so does the nightly. A merge group runs
-  # every fuzz test except those marked `fuzz_generation` (`task test-fuzz-matrix`). A heavy-tier run runs them all.
+  # every fuzz test except those marked `fuzz_generation` (`task test-fuzz-matrix`). A heavy-tier run runs them all, at
+  # the `heavy` profile: the example count of each cell is fixed (`HEAVY_BUDGETS` in release_eval/budget.py: about
+  # 32 minutes on a hosted runner, 26 of them fixed cost), and no time cap stops a cell early.
   # Go builds the compile tool, which F5's valid seed (a fixed case) needs to reach `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
@@ -783,6 +785,10 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$HEAVY" = true ]; then
+            # The heavy profile: a fixed example count per cell and no wall-clock cap (bead bhn-caxbf). The seed is
+            # pinned, so a night's examples are the last night's: a seed that finds something is a finding to triage
+            # (BENCHHAND_FUZZ_SEED=<n> task test-fuzz with HYPOTHESIS_PROFILE=heavy reruns one), not a red nightly.
+            export HYPOTHESIS_PROFILE=heavy BENCHHAND_FUZZ_SEED=0
             task test-fuzz
           elif [ "$EVENT" = pull_request ]; then
             task test-fuzz-replay

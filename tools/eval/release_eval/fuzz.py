@@ -38,11 +38,12 @@ from typing import Any, cast
 
 from hypothesis import Phase, given, seed, settings
 from hypothesis import strategies as st
+from hypothesis.errors import Unsatisfiable
 from hypothesis.statistics import collector
 from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
-from release_eval.budget import Cap, CellBudget, ExampleSource, TargetCap, observed_all
+from release_eval.budget import BudgetCounter, Cap, CellBudget, ExampleSource, TargetCap, observed_all
 from release_eval.coverage import RETIRED_TARGETS
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
@@ -385,6 +386,41 @@ class Halt:
 
 class BudgetCounted(Exception):
     """Raised in the generation loop of a skipping cell once the examples it kept reached its budget."""
+
+
+def distinct_inputs(strategy: st.SearchStrategy[Any], limit: int) -> int:
+    """How many distinct inputs ``strategy`` supplies, up to ``limit``: a no-op pass, derandomized, that runs no
+    check. A cell of the heavy tier owes its whole count, so this is the count it can owe: a strategy of three
+    values supplies 3, one that supplies more than ``limit`` gives ``limit``."""
+    seen = 0
+
+    @settings(max_examples=limit, phases=[Phase.generate], database=None, derandomize=True)
+    @given(strategy)
+    def examples(_value: Any) -> None:
+        nonlocal seen
+        seen += 1
+
+    try:
+        examples()
+    except Unsatisfiable:
+        return 0
+    return seen
+
+
+def counted_budget(
+    counter: BudgetCounter, case: str, share: int, strategy: st.SearchStrategy[Any]
+) -> CellBudget:
+    """The budget of cell ``case``: its ``share`` of the count, and in a ``fixed`` run, which owes the whole count,
+    no more than ``strategy`` can supply, reported as ``supplied``. A strategy that supplies nothing fails the
+    cell, and a cell that then draws fewer than it supplied is unspent."""
+    if not counter.fixed:
+        return counter.cell(case, share)
+    supplied = distinct_inputs(strategy, share)
+    if supplied == 0:
+        raise AssertionError(f"{case}: its strategy supplies no input")
+    budget = counter.cell(case, min(share, supplied))
+    budget.supplied = supplied
+    return budget
 
 
 SKIP_ALLOWANCE = 2

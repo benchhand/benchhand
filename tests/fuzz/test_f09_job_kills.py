@@ -21,13 +21,13 @@ import subprocess
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from hypothesis import strategies as st
 from release_eval import job_fuzz
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, target_budget
+from release_eval.budget import BudgetCounter, Deadline, active_profile, cap_seconds, target_budget
 from release_eval.fuzz import CaseSite, FuzzCell, FuzzRun, Judged, first_failure
 from release_eval.job_fuzz import (
     EXPECTED_STATE,
@@ -375,7 +375,7 @@ def build_f09_run(
     seed: int,
 ) -> FuzzRun:
     """Both F9 cells, each made on first use on its own project copies, under the target's one cap."""
-    deadline = Deadline.after(CAP_SECONDS["F9"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F9"))
     profile = os.environ.get("HYPOTHESIS_PROFILE", "ci")
 
     def make(case: str) -> FuzzCell:
@@ -393,6 +393,10 @@ def build_f09_run(
         )
 
     return FuzzRun("F9", frozenset(f"F9/{kind}" for kind in CELL_KINDS.values()), make)
+
+
+def checkpoint_strategy(target: KillTarget) -> st.SearchStrategy[str]:
+    return st.sampled_from([str(checkpoint) for checkpoint in CELL_CHECKPOINTS[target]])
 
 
 @pytest.fixture(scope="session")
@@ -417,10 +421,42 @@ def f09_run(
 def test_f09_kill_cell(target: KillTarget, f09_run: FuzzRun, round_dir: Path) -> None:
     cell = f09_run.cell(f"F9/{CELL_KINDS[target]}")
 
-    cell.generate(st.sampled_from([str(checkpoint) for checkpoint in CELL_CHECKPOINTS[target]]))
+    cell.generate(checkpoint_strategy(target))
     written = cell.finish(round_dir)
     record_flag(round_dir, f"F9-{CELL_KINDS[target]}", all(FLAGS_SEEN.get(cell.cell, [False])))
 
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert cell.budget.spent, cell.budget.report()
+
+
+def test_the_heavy_profile_runs_each_cell_s_checkpoints_once_and_every_one(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """The heavy count is what each cell can draw: it runs exactly that many checks, one per checkpoint, and none
+    is left uncovered (bhn-caxbf). Each check here is a recording stand-in with complete oracle results."""
+    seen: dict[str, list[str]] = {}
+
+    def recording(self: KillCell, value: Any, index: int) -> Judged:
+        seen.setdefault(self.case_id, []).append(value)
+        passed = {
+            oracle: OracleResult(oracle, Outcome.passed)
+            for oracle in applicable_oracles(CaseKind.fuzz, "F9", index)
+        }
+        return Judged(passed)
+
+    monkeypatch.setenv("HYPOTHESIS_PROFILE", "heavy")
+    monkeypatch.setattr(KillCell, "check", recording)
+    seed_project = tmp_path / "seed"
+    seed_project.mkdir()
+    counter = BudgetCounter(fixed=True)
+    run = build_f09_run(cast(HostPlace, None), seed_project, tmp_path_factory, counter, 0)
+
+    for target, kind in CELL_KINDS.items():
+        run.cell(f"F9/{kind}").generate(checkpoint_strategy(target))
+
+    for target, kind in CELL_KINDS.items():
+        case = f"F9/{kind}"
+        assert sorted(seen[case]) == [str(checkpoint) for checkpoint in CELL_CHECKPOINTS[target]], case
+        assert (counter.cells[case].budget, counter.cells[case].counted) == (len(seen[case]),) * 2
+    assert counter.complete()

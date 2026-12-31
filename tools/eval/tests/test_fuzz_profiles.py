@@ -8,14 +8,23 @@ with an unobserved oracle is incomplete, and each cell keeps its own count."""
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from hypothesis import settings
+from release_eval import budget
 from release_eval.budget import (
+    CAP_SECONDS,
+    HEAVY_BUDGETS,
+    ROUND_BUDGETS,
     BudgetCounter,
     ExampleSource,
     ExampleStatus,
+    active_profile,
+    cap_seconds,
     load_profile,
     register_profiles,
+    run_seed,
     target_budget,
 )
 from release_eval.oracles import CaseKind, OracleId, OracleResult, Outcome, applicable_oracles
@@ -110,3 +119,33 @@ def test_a_failing_cell_counts_its_failure_and_leaves_the_other_cells_alone() ->
     assert (failing.counted, failing.failed) == (2, 1)
     assert (other.counted, other.failed) == (1, 0)
     assert (counter.complete(), counter.clean()) == (True, False)
+
+
+def test_the_heavy_profile_runs_a_fixed_count_per_cell_whatever_the_seed() -> None:
+    register_profiles(settings)
+    heavy = settings.get_profile("heavy")
+
+    assert (heavy.derandomize, heavy.database, heavy.deadline) == (False, None, None)
+    assert heavy.max_examples == max(HEAVY_BUDGETS.values())
+    assert set(HEAVY_BUDGETS) == set(ROUND_BUDGETS)
+    assert all(count > 0 for key, count in HEAVY_BUDGETS.items() if key != ("F7", "matrix"))
+    with pytest.raises(KeyError, match="F4 has no bundle cells"):
+        target_budget("heavy", "F4", "bundle")
+
+
+def test_the_ci_tier_has_no_wall_clock_cap_and_the_nightly_and_the_round_keep_theirs() -> None:
+    assert cap_seconds("heavy", "F2") == math.inf
+    assert cap_seconds("ci", "F1") == math.inf
+    assert cap_seconds("nightly", "F2") == CAP_SECONDS["F2"]
+    assert cap_seconds("round", "F9") == CAP_SECONDS["F9"]
+    assert active_profile({}) == "ci"
+    assert active_profile({"HYPOTHESIS_PROFILE": "heavy"}) == "heavy"
+
+
+def test_the_seed_is_fixed_under_ci_named_by_the_variable_and_random_otherwise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert run_seed("ci", {"BENCHHAND_FUZZ_SEED": "7"}) == 0
+    assert run_seed("heavy", {"BENCHHAND_FUZZ_SEED": "7"}) == 7
+    monkeypatch.setattr(budget.secrets, "randbits", lambda bits: 1234)
+    assert (run_seed("heavy", {}), run_seed("nightly", {})) == (1234, 1234)

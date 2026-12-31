@@ -53,7 +53,15 @@ from release_eval.boundary import (
     refused_with,
     schema_refusal,
 )
-from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSource, target_budget
+from release_eval.budget import (
+    BudgetCounter,
+    CellBudget,
+    Deadline,
+    ExampleSource,
+    active_profile,
+    cap_seconds,
+    target_budget,
+)
 from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
@@ -66,6 +74,7 @@ from release_eval.fuzz import (
     FuzzRun,
     StdioCaller,
     argument_strategies,
+    counted_budget,
     draft_name,
     gap_report,
     invalid_variants,
@@ -528,6 +537,12 @@ class CellContext:
     debug_view: list[str]
     """The tools the v8 edge offers, which decides what a cell can run (``unavailable_reason``)."""
 
+    def budget_of(self, case: str, tool: str, kind: str) -> CellBudget:
+        """The cell's budget, no more at the heavy tier than its strategy can supply (``counted_budget``)."""
+        if not self.counter.fixed:
+            return self.counter.cell(case, share_of(case))
+        return counted_budget(self.counter, case, share_of(case), strategy_of(STRATEGIES[tool], kind))
+
     def cell(self, case: str, caller: Caller, copies: ProjectCopies, deadline: Deadline | None) -> FuzzCell:
         """The cell ``case`` through ``caller`` on ``copies``, under the tool's cap ``deadline``."""
         tool, kind = case.split("/")[1:3]
@@ -545,7 +560,7 @@ class CellContext:
         return FuzzCell(
             target="F1",
             cell=case,
-            budget=self.counter.cell(case, share_of(case)),
+            budget=self.budget_of(case, tool, kind),
             check=check.check,
             applicable=lambda index: applicable_oracles(CaseKind.fuzz, "F1", index),
             seed=self.seed,
@@ -624,7 +639,7 @@ def build_f01_run(
 
     def make(case: str) -> FuzzCell:
         tool = case.split("/")[1]
-        deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
+        deadline = deadlines.setdefault(tool, Deadline.after(cap_seconds(active_profile(), "F1")))
         over_stdio = case.endswith("/stdio")
         caller: Caller = stdio.caller if over_stdio else v8_worker
         copies = ProjectCopies.plant(
