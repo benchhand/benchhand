@@ -17,10 +17,12 @@ CI's `--commands-only` gate leave it out.
 The record is copied outside this checkout, as the M4 gate copies it, and the source folder is never written: the
 test checks every file's digest after.
 
-The waivers are the M4 gate's (tests/test_gate_m4.py), the same ones for the push tube GHA-0120 that M6.R added as the
-tool's envelope, and those for what the additions bring and the record doesn't state: the retainers of the two steps,
-the fit limit source the flow doesn't list, and the load case's unconverged solve. Nothing that step 2 credits is
-waived: a sheet or a tool reach the build doesn't give stays unwaived, so it blocks step 3's approval too."""
+The waivers are proposals for the owner's approval: the M4 gate's (tests/test_gate_m4.py), the same ones for the push
+tube GHA-0120 that M6.R added as the tool's envelope, and those for what the additions bring and the record doesn't
+state: the retainers of the two steps, the fit limit source the flow doesn't list, and the load case's unconverged
+solve. One is applied only when `release.approve` accepts it; a release refused at `release.prepare` applies none.
+Nothing that step 2 credits has a proposed waiver: a sheet or a tool reach the build doesn't give stays unwaived, so
+it blocks step 3's approval too."""
 
 from __future__ import annotations
 
@@ -88,7 +90,9 @@ RECORD_WAIVERS: list[Waiver] = [
         for check in ("fea.stiffness", "fea.strength")
     ),
 ]
-"""What the extended gate-test record lacks for a release check, which the owner waives rather than change it."""
+"""What the extended gate-test record lacks for a release check: the waivers the gate proposes to the owner, each
+applied only once `release.approve` accepts it. A release that stops at `release.prepare` applies none, and the
+owner's decision on them is pending."""
 
 
 def host_waivers() -> list[Waiver]:

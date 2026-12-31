@@ -677,11 +677,24 @@ def test_the_committed_m4_candidate_names_its_summary_acceptance_and_owner_scena
     assert result.status == PASS, result.evidence
 
 
+def _committed() -> dict:
+    return tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+
+
+def _rc12_ready() -> dict:
+    """The committed configuration with every candidate before rc.12 that isn't set yet, such as rc.11 while M5.R is
+    open, set to rc.1's summary and acceptance, so rc.12's own entries decide what its tag runs."""
+    committed = _committed()
+    for candidate in committed["candidate"]:
+        if candidate["n"] < 12 and not (candidate["summary"] and candidate["acceptance"]):
+            candidate |= {"summary": SUMMARY, "acceptance": "acceptance-rc1"}
+    return committed
+
+
 def test_the_committed_m6_candidate_names_its_summary_acceptance_and_owner_scenario_on_gate_test() -> None:
     """rc.12 names M6.R's phase summary, serve from MCP from installed wheels and the M6 gate, each pinned like every
-    other. Its acceptance installs every wheel, so only a gate whose tag covers rc.12 runs it. The candidate still
-    fails while rc.11, M5's, isn't set: a tag covers every earlier candidate."""
-    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    other, and its candidate item passes once every earlier candidate is set."""
+    committed = _rc12_ready()
     rc12 = next(c for c in gate.candidates(committed) if c.n == 12)
     assert (rc12.summary, rc12.acceptance, rc12.owner_scenario) == (
         "docs/phases/phase-6.md",
@@ -693,14 +706,59 @@ def test_the_committed_m6_candidate_names_its_summary_acceptance_and_owner_scena
     scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m6")
     assert tuple(scenario["run"]) == gate.TRUSTED_SCENARIOS["gate-m6"]
     assert gate.CANDIDATE_COMMANDS["acceptance-rc12"] == 12
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.12")
+    assert result.status == PASS, result.evidence
+
+
+def test_rc12_s_tag_fails_while_an_earlier_candidate_isnt_set() -> None:
+    committed = _rc12_ready()
+    rc11 = next(c for c in committed["candidate"] if c["n"] == 11)
+    rc11 |= {"summary": "", "acceptance": ""}
+
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.12")
+
+    assert result.status == FAIL and "rc.11: no acceptance command is set yet" in result.evidence, (
+        result.evidence
+    )
+
+
+def test_rc12_s_acceptance_runs_only_in_a_gate_that_covers_rc12() -> None:
+    """rc.12's acceptance installs every wheel, so a pull request's run without a tag and rc.10's gate leave it out,
+    and rc.12's gate and the stable one run it, once."""
+    committed = _rc12_ready()
+    rc12 = gate.TRUSTED_COMMANDS["acceptance-rc12"]
     for tag in (None, "rc/v0.3.0-rc.10"):
         runner = Runner()
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
-        assert (
-            gate.TRUSTED_COMMANDS["acceptance-rc12"] not in runner.ran and "acceptance-rc12" not in results
-        ), tag
-    result = gate.check_candidate(committed, "rc/v0.3.0-rc.12")
-    assert result.status == FAIL and "rc.11" in result.evidence, result.evidence
+        assert rc12 not in runner.ran and "acceptance-rc12" not in results, tag
+    for tag in ("rc/v0.3.0-rc.12", "v0.3.0"):
+        runner = Runner({rc12: (1, "1 failed in 1.00s")})
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert runner.ran.count(rc12) == 1, tag
+        assert results["acceptance-rc12"].status == FAIL, tag
+
+
+def test_only_rc12_s_full_gate_runs_gate_m6_and_its_failure_fails_the_gate() -> None:
+    committed = _rc12_ready()
+    m6 = gate.TRUSTED_SCENARIOS["gate-m6"]
+    tag = "rc/v0.3.0-rc.12"
+    ci = Runner()
+    results = by_id(run_gate(committed, ci, commands_only=True, tag=tag))
+    assert m6 not in ci.ran and "gate-m6" not in results
+    earlier = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, earlier, Path("/nonexistent"), tag="rc/v0.3.0-rc.10")
+    assert m6 not in earlier.ran
+
+    failing = Runner(
+        bd([]) | gh(PROTECTED) | {m6: (1, "step 2: the record declares no held joint\n1 failed")}
+    )
+    failed = run_gate(committed, failing, Path("/nonexistent"), tag=tag)
+    passing = Runner(bd([]) | gh(PROTECTED))
+    passed = run_gate(committed, passing, Path("/nonexistent"), tag=tag)
+
+    assert failing.ran.count(m6) == 1 and passing.ran.count(m6) == 1
+    assert by_id(failed)["gate-m6"].status == FAIL and exit_code(failed) == 1
+    assert by_id(passed)["gate-m6"].status == PASS, by_id(passed)["gate-m6"]
 
 
 def test_rc10_s_acceptance_runs_only_in_a_gate_that_covers_rc10_and_fails_it_there() -> None:

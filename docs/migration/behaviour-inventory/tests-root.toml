@@ -851,6 +851,12 @@ bead = "bhn-hdcaj.24"
 reason = "new v8 test module: what the M4 gate refuses before it credits a release, on records and zips made in the test: a waiver held to its pair, status, codes and evidence, the host's FreeCAD passed to the flow, and a recipient step that fails on a missing STL, a header-only PDF and a blank viewer"
 
 [[module]]
+path = "tests/test_rc_m6.py"
+disposition = "keep"
+bead = "bhn-bn3w.9.26"
+reason = "new v8 test module: what the M6 gate refuses before it credits a step, on synthetic replies: read API bodies of another save or build, a sheet or field picture the receipt lists and the job directory lacks, a held joint without a finite drift of its unit, and a release refused at release.prepare that applies a waiver"
+
+[[module]]
 path = "tests/test_rc_mcp.py"
 disposition = "keep"
 bead = "bhn-bn3w.9.4"

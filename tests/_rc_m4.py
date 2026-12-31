@@ -238,7 +238,11 @@ class M4Run(M3Run):
     record: Record | None = None
     exports_unapproved: list[str] = field(default_factory=list)
     exports_end: list[str] = field(default_factory=list)
+    proposed: list[dict[str, str]] = field(default_factory=list)
+    """The waivers of the stated ones (`Waiver`) that matched a waivable pair and its evidence: proposed for the
+    approval, never applied until `release.approve` accepts them."""
     waivers: list[dict[str, str]] = field(default_factory=list)
+    """The waivers applied: `proposed` once `release.approve` accepted them, else none."""
     unused: list[str] = field(default_factory=list)
     owner: tuple[int, dict[str, Any]] | None = None
     recipient: dict[str, Any] = field(default_factory=dict)
@@ -343,9 +347,11 @@ def whole_prepare(served: Caller, reply: Mapping[str, Any]) -> dict[str, Any]:
     return whole
 
 
-def _released(served: Served, run: M4Run, stated: Waivers) -> None:
+def _released(served: Caller, run: M4Run, stated: Waivers) -> None:
     """Steps 3 to 6 on the server: compose unapproved, prepare, with every part of a cut view (`whole_prepare`), the
-    two refused approvals, the approval, compose, compose again, and verify plain and with `recompose`."""
+    two refused approvals, the approval, compose, compose again, and verify plain and with `recompose`. A failed pair,
+    a refused waiver or an unused one stops it before any `release.approve`: the matched waivers stay `proposed`, and
+    none is applied."""
     version = run.builds["A"].version
     run.replies["compose.unapproved"] = served.call("release.compose", {"version": version})
     run.exports_unapproved = _exports(run.project)
@@ -353,11 +359,13 @@ def _released(served: Served, run: M4Run, stated: Waivers) -> None:
     prepared = run.payload("prepare")
     failed = [f"{pair['check']} {pair['subject']}: {pair['message']}" for pair in prepared["view"]["failed"]]
     evidence = Evidence(run.project, run.builds["A"].checks)
-    run.waivers, refused = waivers_for(prepared["view"], stated, evidence)
+    run.proposed, refused = waivers_for(prepared["view"], stated, evidence)
     run.unused = unused(prepared["view"], stated)
+    matched = sorted(f"{w['check']} {w['subject']}" for w in run.proposed)
     assert (failed, refused, run.unused) == ([], [], []), (
         f"release pairs that fail, which no waiver can clear: {failed}; waivable pairs no waiver clears: {refused}; "
-        f"waivers that name no waivable pair: {run.unused}"
+        f"waivers that name no waivable pair: {run.unused}; proposed waivers that matched their pair, none applied "
+        f"as no release.approve was called: {matched}"
     )
     approval = {
         "version": version,
@@ -369,9 +377,11 @@ def _released(served: Served, run: M4Run, stated: Waivers) -> None:
     run.replies["approve.unwaived"] = served.call("release.approve", {**approval, "waivers": []})
     stale = ("0" if prepared["view_sha256"][0] != "0" else "1") + prepared["view_sha256"][1:]
     run.replies["approve.stale"] = served.call(
-        "release.approve", {**approval, "view_sha256": stale, "waivers": run.waivers}
+        "release.approve", {**approval, "view_sha256": stale, "waivers": run.proposed}
     )
-    run.replies["approve"] = served.call("release.approve", {**approval, "waivers": run.waivers})
+    run.replies["approve"] = served.call("release.approve", {**approval, "waivers": run.proposed})
+    if run.replies["approve"]["status"] == "ok":
+        run.waivers = run.proposed
     run.replies["compose"] = served.call("release.compose", {"version": version})
     run.replies["compose.again"] = served.call("release.compose", {"version": version})
     run.exports_end = _exports(run.project)
@@ -444,7 +454,7 @@ def _check_approval(run: M4Run, stated: Waivers) -> None:
     assert run.exports_unapproved == [], run.exports_unapproved
     view = run.payload("prepare")["view"]
     assert view["failed"] == [], view["failed"]
-    assert len(run.waivers) == len(view["waivable"])
+    assert len(run.proposed) == len(view["waivable"])
     assert run.unused == unused(view, stated) == [], "a waiver that names no waivable pair"
     if view["waivable"]:
         assert run.replies["approve.unwaived"]["status"] != "ok", run.replies["approve.unwaived"]
