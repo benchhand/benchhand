@@ -12,11 +12,24 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from built_once_support import built_once
+from built_once_support import built_once, inputs_digest
 
 CELCHECK_SOURCE = Path(__file__).resolve().parents[1] / "tools" / "celcheck"
 BINARY = "benchhand-celcheck"
 BUILD_TIMEOUT_SECONDS = 600
+EMBEDDED = CELCHECK_SOURCE / "internal" / "contracts" / "schemas"
+"""The folder the Go source embeds (``//go:embed schemas``): its files are in the binary."""
+
+
+def build_inputs() -> list[Path]:
+    """The files the build reads: the module's ``go.mod`` and ``go.sum``, every ``*.go`` file below it, and the files
+    it embeds."""
+    return [
+        CELCHECK_SOURCE / "go.mod",
+        CELCHECK_SOURCE / "go.sum",
+        *CELCHECK_SOURCE.rglob("*.go"),
+        *(each for each in EMBEDDED.rglob("*") if each.is_file()),
+    ]
 
 
 def _build(folder: Path) -> None:
@@ -34,6 +47,8 @@ def _build(folder: Path) -> None:
 
 
 def shared_celcheck(factory: pytest.TempPathFactory) -> Path:
-    """The path of the compile tool, plain ``go build`` of its folder with the local toolchain, built once per run.
-    Read-only: a test only runs it."""
-    return built_once(factory, "celcheck-bin", _build) / BINARY
+    """The path of the compile tool, plain ``go build`` of its folder with the local toolchain, built once per run for
+    each state of its inputs: a source edited between two askers makes the second a new build. Read-only: a test only
+    runs it."""
+    digest = inputs_digest(CELCHECK_SOURCE, build_inputs())
+    return built_once(factory, f"celcheck-bin-{digest}", _build) / BINARY
