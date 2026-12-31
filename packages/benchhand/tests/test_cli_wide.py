@@ -81,7 +81,7 @@ from benchhand_core.preview import host as preview_host
 from benchhand_core.project.open import Opened, open_project
 from pydantic import BaseModel
 from repo_support import CHECKOUT
-from task_support import tool_caches
+from task_support import tool_caches, uv_python_dir
 from typer._click.core import Command
 from typer._click.exceptions import UsageError
 
@@ -290,8 +290,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # M5.7 slice (f2): a command binds a v8 project, and its registry keeps provider.cli, so each built-in provider's
     # `read` entry is mounted there. A probe's coverage is unknown, so it exits 1 (exit_codes.py).
     ("freecad", "probe"): (Row(tool="provider.cli", code=1, audit="project"),),
-    # The solver probe builds its environment in the user's cache (`cache/benchhand/`); uv's own cache is the host's,
-    # not the world's (``Row.uv_cache``).
+    # The solver probe builds its environment in the user's cache (`cache/benchhand/`); uv's own cache and its CPython
+    # installs are the host's, not the world's (``Row.uv_cache``).
     ("solver-calculix", "probe"): (
         Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",), uv_cache=True),
     ),
@@ -655,8 +655,11 @@ def _matches(name: str, patterns: Iterable[str]) -> bool:
 def host_tool_caches() -> dict[str, str]:
     """Where the host's tools keep their caches, asked (bounded) before any test moves ``HOME`` or ``PATH``. CI's uv
     setup exports ``UV_CACHE_DIR``, so there the cache lies outside the test's home; on a host without it uv would
-    fill ``<home>/cache/uv`` instead."""
-    return tool_caches()
+    fill ``<home>/cache/uv`` instead. The same goes for the CPython uv installs: ``UV_PYTHON_INSTALL_DIR`` is where
+    ``uv python dir`` points, which on a host without it lies under the data folder the test moves."""
+    caches = tool_caches()
+    python_dir = uv_python_dir()
+    return caches if python_dir is None else {**caches, "UV_PYTHON_INSTALL_DIR": python_dir}
 
 
 class TestWriteAllowlist:
@@ -692,6 +695,8 @@ class TestWriteAllowlist:
         _controlled_path(tmp_path, monkeypatch)
         if row.uv_cache and (uv_cache := host_tool_caches.get("UV_CACHE_DIR")) is not None:
             monkeypatch.setenv("UV_CACHE_DIR", uv_cache)
+            if (python_dir := host_tool_caches.get("UV_PYTHON_INSTALL_DIR")) is not None:
+                monkeypatch.setenv("UV_PYTHON_INSTALL_DIR", python_dir)
         for needed, fixture in (
             (row.one_step, "one_step_setup"),
             (row.stdin, "served_empty"),

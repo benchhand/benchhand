@@ -50,6 +50,13 @@ def tool_caches() -> dict[str, str]:
     return {name: path for name, path in found.items() if path is not None}
 
 
+@functools.cache
+def uv_python_dir() -> str | None:
+    """Where `uv` keeps the CPython it installs, in the environment the tests started in (None without uv). It lies
+    under ``XDG_DATA_HOME``, which a test with a private ``HOME`` moves. Read once, like `tool_caches`."""
+    return _lookup(("uv", "python", "dir"))
+
+
 def isolated_task_env(cache_home: Path, base: Mapping[str, str] | None = None) -> dict[str, str]:
     """`base` (the environment of this process when None) with Task's remote-include cache under `cache_home`, and
     git reading no user or system config. A value `base` sets for a tool cache stays."""
