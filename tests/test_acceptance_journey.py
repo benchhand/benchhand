@@ -400,7 +400,7 @@ def test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what
     that a Benchhand record doesn't hold."""
     okh = tomllib.loads((Path(lamp.recipient["folder"]) / "okh.toml").read_text(encoding="utf-8"))
 
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", okh.pop("release_date"))
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", okh.pop("release_date", "none"))
     assert okh == {
         "okhv": "2.4",
         "name": "Lamp arm",

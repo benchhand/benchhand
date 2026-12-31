@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -740,8 +741,8 @@ def test_an_installed_candidate_lays_the_lamp_s_printed_parts_on_one_plate_of_th
 ) -> None:
     """M6.6a (bhn-bn3w.9.18), from the installed candidate: the build of lamp-fdm lists ``print/plates/h2d-1.3mf`` and
     ``.step`` and no other plate, kernel-build123d produced both, and each file in the job folder is the bytes its
-    row's sha256 and size name. The 3MF holds one build item for each of the lamp's two printed parts, and the STEP
-    is a STEP file."""
+    row's sha256 and size name. The 3MF holds one object named for each of the lamp's two printed parts, LMP-0001
+    and LMP-0004, and one build item each, and the STEP is a STEP file."""
     _, job = lamp_built
 
     rows = _receipt_rows(job, "print/plates/")
@@ -753,7 +754,8 @@ def test_an_installed_candidate_lays_the_lamp_s_printed_parts_on_one_plate_of_th
     assert (job / PLATES[1]).read_bytes().startswith(b"ISO-10303-21;")
     with zipfile.ZipFile(job / PLATES[0]) as archive:
         model = archive.read("3D/3dmodel.model").decode("utf-8")
-    assert model.count("<item ") == len(LAMP_MADE), model[:2000]
+    assert re.findall(r'<object id="\d+" name="([^"]+)"', model) == LAMP_MADE
+    assert len(re.findall(r"<item ", model)) == len(LAMP_MADE)
 
 
 def test_an_installed_candidate_names_the_plate_and_its_files_in_each_printed_part_s_print_readback(
@@ -769,7 +771,7 @@ def test_an_installed_candidate_names_the_plate_and_its_files_in_each_printed_pa
         fmt: hashlib.sha256((job / f"print/plates/h2d-1.{fmt}").read_bytes()).hexdigest()
         for fmt in ("3mf", "step")
     }
-    assert {pn: each["report"]["plate"] for pn, each in readback.items()} == dict.fromkeys(
+    assert {pn: each["report"].get("plate") for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, {"name": "h2d-1", "files": files}
     )
 
@@ -953,13 +955,13 @@ def test_an_installed_candidate_publishes_the_picture_of_lamp_fdm_fea_s_load_cas
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
     """M6.8b (bhn-bn3w.9.23), from the installed candidate, on the real gmsh, ccx and the solver provider's own
-    rendering: each build lists ``analysis/LMP-0001/head.png`` and no other picture, the file is the bytes its row's
+    rendering: each build lists ``analysis/LMP-0001/head.png``, made by the core, and no other picture, the file is the bytes its row's
     sha256 and size name, and a PNG the build takes (``read_png``). Its caption says the study's finest mesh level, and
     ``converged`` or ``not converged`` as the study's own report does, then the displacement's scale, then the model's
     label. It says nothing of strength. A host that can't draw offscreen leaves no picture, so this fails there."""
     for _, job in lamp_fea:
         rows = _receipt_rows(job, "analysis/")
-        assert sorted(rows) == [FEA_PICTURE]
+        assert {role: row["producer"] for role, row in rows.items()} == {FEA_PICTURE: "benchhand"}
         held = (job / FEA_PICTURE).read_bytes()
         assert (hashlib.sha256(held).hexdigest(), len(held)) == (
             rows[FEA_PICTURE]["sha256"],
@@ -989,7 +991,7 @@ def test_an_installed_candidate_lists_the_picture_of_lamp_fdm_fea_s_load_case_in
         held = (job / FEA_PICTURE).read_bytes()
         picture = read_png(held)
         assert picture is not None
-        assert report["analyses"][0]["image"] == {
+        assert report["analyses"][0].get("image") == {
             "path": FEA_PICTURE,
             "sha256": hashlib.sha256(held).hexdigest(),
             "caption": list(picture.caption),
