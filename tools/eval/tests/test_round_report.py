@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from release_eval.budget import BudgetCounter, UncoveredCellError
@@ -610,14 +611,13 @@ def test_a_retired_cell_with_a_budget_line_shows_as_not_covered_and_never_as_a_c
 
 
 @pytest.mark.parametrize("planned", [True, False], ids=["planned", "outside the plan"])
-@pytest.mark.parametrize("target", ["F2", "F3"])
 def test_a_cell_of_a_retired_target_is_not_covered_whatever_its_budget_line_says(
-    tmp_path: Path, target: str, planned: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, planned: bool
 ) -> None:
-    """M5.7 slice (f2): F2's record cells and F3 went with record.validate. A spent line of an old harness for any
-    cell of theirs is named not covered, in the plan or outside it, and fails the budgets; the target needs no cell
-    of its own any more."""
-    retired = f"{target}/product"
+    """A spent line of an old harness for any cell of a retired target is named not covered, in the plan or outside
+    it, and fails the budgets. No target is retired now, so the test retires one."""
+    monkeypatch.setitem(RETIRED_TARGETS, "F11", "its cells went with a tool")
+    retired = "F11/old"
     cells = {**CELLS, retired: spent_cell(1)}
     fixture = Round(tmp_path, budget=cells)
     if planned:
@@ -625,25 +625,39 @@ def test_a_cell_of_a_retired_target_is_not_covered_whatever_its_budget_line_says
 
     report = build_report(fixture.write().folder)
 
-    assert target not in REQUIRED_FUZZ_TARGETS
     assert f"{retired}: not covered: {not_covered(retired)}" in report.evidence.budget_problems()
     assert report.verdict.conditions["fuzz_budgets"] is False
     body = dict(report.sections)["Fuzz budgets spent"]
-    assert f"- Retired target, not covered: {target}: {RETIRED_TARGETS[target]}" in body
+    assert "- Retired target, not covered: F11: its cells went with a tool" in body
     assert f"- {retired}: " not in body
 
 
-def test_a_retired_target_s_cell_gets_no_budget() -> None:
-    for name in ("F2/product", "F3/decision"):
-        with pytest.raises(UncoveredCellError, match="is retired"):
-            BudgetCounter().cell(name, 25)
+def test_a_retired_target_s_cell_gets_no_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(RETIRED_TARGETS, "F11", "its cells went with a tool")
+
+    with pytest.raises(UncoveredCellError, match="is retired"):
+        BudgetCounter().cell("F11/old", 25)
 
 
-def test_a_round_without_a_retired_target_s_cell_is_clean_on_its_budgets(tmp_path: Path) -> None:
-    report = build_report(Round(tmp_path).write().folder)
+@pytest.mark.parametrize("target", ["F2", "F3"])
+def test_f2_and_f3_are_required_targets_whose_cells_get_a_budget(tmp_path: Path, target: str) -> None:
+    """The release round's budget report names the examples each of their cells ran: a round that spent them is
+    clean, and a frozen plan without a cell of either target fails the budgets."""
+    assert target in REQUIRED_FUZZ_TARGETS
+    assert RETIRED_TARGETS == {}
+    assert BudgetCounter().cell(f"{target}/part", 25).budget == 25
+    assert report_problems(tmp_path / "clean", CELLS) == []
 
-    assert not any(name.startswith(("F2/", "F3/")) for name in CELLS)
-    assert report.evidence.budget_problems() == []
+    cells = {name: cell for name, cell in CELLS.items() if not name.startswith(f"{target}/")}
+
+    assert f"{target}: no cell in the frozen plan" in report_problems(tmp_path / "missing", cells)
+
+
+def report_problems(folder: Path, cells: dict[str, Any]) -> list[str]:
+    folder.mkdir()
+    fixture = Round(folder, budget=cells)
+    fixture.frozen["cells"] = {name: cell["budget"] for name, cell in cells.items()}  # type: ignore[index]
+    return build_report(fixture.write().folder).evidence.budget_problems()
 
 
 def test_a_manifest_without_a_frozen_plan_is_never_clean(tmp_path: Path) -> None:

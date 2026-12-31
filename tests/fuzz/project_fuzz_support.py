@@ -180,17 +180,41 @@ def write(root: Path, kind: Kind, content: str | bytes) -> None:
     target.write_bytes(content.encode("utf-8") if isinstance(content, str) else content)
 
 
+def finding_problems(loaded: Loaded[Any]) -> list[str]:
+    """What is wrong with the findings of a load: each is a contract finding with a registered code, at the file's
+    path (the assembly's findings may name one of its split files)."""
+    problems = []
+    for finding in loaded.findings:
+        if not isinstance(finding, Finding):
+            problems.append(f"{finding!r} isn't a Finding")
+            continue
+        problems += [
+            str(each) for each in violations(FINDING, finding.model_dump(mode="json", exclude_none=True))
+        ]
+        if finding.code not in CODES:
+            problems.append(f"{finding.code} isn't a registered code")
+        if finding.path != loaded.path and loaded.path != "assembly.toml":
+            problems.append(f"{finding.code} is at {finding.path}, not at {loaded.path}")
+    return problems
+
+
+def closure_problems(loaded: Loaded[Any]) -> list[str]:
+    """Why a load doesn't fail closed: it has a model exactly when it has no finding, and a model has its document,
+    so the file loaded or is named."""
+    problems = []
+    if (loaded.model is not None) != (not loaded.findings):
+        problems.append(f"model {loaded.model is not None} with {len(loaded.findings)} findings")
+    if loaded.model is not None and loaded.document is None:
+        problems.append("a model without its document")
+    return problems
+
+
 def check_loaded(loaded: Loaded[Any]) -> None:
     """The oracle of every load, whatever the file held: it is a ``Loaded``, its findings are contract findings with
-    registered codes, and it has a model exactly when it has no finding, so the file loaded or is named."""
+    registered codes, and it fails closed."""
     assert isinstance(loaded, Loaded)
-    for finding in loaded.findings:
-        assert isinstance(finding, Finding)
-        assert violations(FINDING, finding.model_dump(mode="json", exclude_none=True)) == [], finding
-        assert finding.code in CODES, f"{finding.code} isn't a registered code"
-        assert finding.path == loaded.path or loaded.path == "assembly.toml", finding
-    assert (loaded.model is not None) == (not loaded.findings), loaded.findings
-    assert loaded.model is None or loaded.document is not None
+    assert finding_problems(loaded) == []
+    assert closure_problems(loaded) == []
 
 
 Snapshot = dict[str, tuple[str, bytes | str | None]]
