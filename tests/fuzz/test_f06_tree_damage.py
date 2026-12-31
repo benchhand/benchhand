@@ -337,6 +337,11 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_family_and_each_cel
         reaching = F6_REACHING[case]
         assert reaching, f"{case} runs no tool"
         assert all(tool.split(".")[0] == family for tool in reaching), case
+    # The content damages all go to the one part file, so a kind that runs reaches every family that runs: a cell
+    # dropped from the matrix would be retired without a reason of its own.
+    kinds = {case.split("/")[1] for case in MATRIX_CASES}
+    families = {case.split("/")[2] for case in MATRIX_CASES}
+    assert set(MATRIX_CASES) == {f"F6/{kind}/{family}" for kind in kinds for family in families}
 
 
 def test_every_tool_an_f06_cell_runs_is_offered_on_the_v8_seed_and_has_a_named_result(
