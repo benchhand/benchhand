@@ -1050,9 +1050,9 @@ PLANTED: dict[str, Planted] = {
 }
 
 
-@pytest.mark.parametrize("case", PLANTED.values(), ids=list(PLANTED))
-def test_the_static_check_refuses_a_planted_fault(case: Planted) -> None:
-    assert _planted_faults(case) == list(case.faults)
+def test_the_static_check_refuses_each_planted_fault() -> None:
+    found = {label: _planted_faults(case) for label, case in PLANTED.items()}
+    assert found == {label: list(case.faults) for label, case in PLANTED.items()}
 
 
 @pytest.mark.parametrize("missing", ["emitter", "other source", "catalogue code"])
