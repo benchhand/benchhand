@@ -17,7 +17,9 @@ The kernel provider measures the part, such as its bounds, its walls or its flat
 
 `flow.toml`'s `[build]` list names the process checks as `fdm.*` and `sheet.*`.
 Each pattern expands, per part of that process, into every check its plugin expects of the part.
-The expected set doesn't depend on the list: a check the list leaves out is still expected, isn't run, and reads `unknown` with `check.excluded`.
+The expected set doesn't depend on the list: a check the list leaves out is still expected and is never credited.
+Its pair usually reads `unknown` with `check.excluded`, but a pair that the registry declares inapplicable still reads `not_applicable` with its reason, and a `fail` stays a `fail`.
+Read the status and reason that the build returns for each pair rather than inferring them from the list.
 
 ### FDM
 
@@ -27,10 +29,10 @@ The expected set doesn't depend on the list: a check the list leaves out is stil
 | `fdm.material_supported` | The material against the machine's `materials`. A machine without that field gets `warn`, and only the material's temperatures are checked. |
 | `fdm.temperatures` | The material's nozzle and bed ranges against the hotend's and the bed's highest temperatures. |
 | `fdm.enclosure` | The enclosure the material needs against the machine's `enclosed`, `vented` and heated chamber. |
-| `fdm.min_feature` | The sampled wall thickness against the thinnest feature the machine prints, and the top and bottom skins against the fewest layers they need. |
+| `fdm.min_feature` | The sampled wall thickness against the thinnest feature the machine prints, and the top and bottom skins against the fewest layers they need. A sampled wall under one nozzle width, or under the calibrated `min_feature_mm` when the machine states one, is `fail`; one under two nozzle widths is `warn`. |
 | `fdm.nozzle_layer` | The hinted nozzle against the machine's nozzles, and the hinted layer height against its layer range, or 0.25 to 0.75 of the nozzle with the basis `generic` when the machine states none. |
 | `fdm.protect_supports` | Whether the hinted orientation keeps supports off the faces that `[hints.fdm] protect` names. |
-| `fdm.print_readback` | Whether `print/<PN>.3mf` and `print/<PN>.stl`, written in the hinted orientation, read back as what was asked for. |
+| `fdm.print_readback` | Whether `print/<PN>.3mf` and `print/<PN>.stl`, written in the hinted orientation, read back as what was asked for, and whether the print plate that holds the part reads back too. A pass needs a passing readback of the part's own files and of its plate. |
 
 `[hints.fdm]` in `part.toml` sets the orientation, nozzle, layer height, walls, infill, supports and protected faces.
 The [FDM contract](/reference/contracts/process/fdm/) lists them.
@@ -64,20 +66,21 @@ A known failure stays a failure beside an unknown, and an unknown is never hidde
 With a machine, the FDM plugin also lays the parts out on print plates, `print/plates/<machine>-<n>.3mf`.
 
 The build writes every result to `checks.json` in the build, one result for each (check, subject) pair it expected.
-A pair with no result reads `unknown` with `check.not_run`.
-A failed check is a fact about the design: the build is still attached, and the failure blocks the release.
-The agent reads the finished job with `jobs.result`, and a build is attached only when its `attach.outcome` is `attached`.
+A pair with no result reads `unknown` with `check.not_run`, and an expected check that this benchhand doesn't build yet reads `unknown` with `check.not_built`.
+A failed check is a fact about the design, and it blocks the release.
+A design-check failure doesn't by itself stop the build from being attached, but other faults can: a planned output that is missing, or an `outputs_present` that the `[release]` list leaves out, records the build as failed.
+The agent reads the finished job with `jobs.result`. Only an `attach.outcome` of `attached` means that this job attached a new build.
 
 ## Unknown is not a pass
 
 A check that needs something the version doesn't hold records `unknown` with the code that says what:
 
-- **No machine.** When the version holds no machine snapshot for `fdm`, `fdm.fits_build_volume`, `fdm.material_supported`, `fdm.temperatures` and `fdm.nozzle_layer` are `unknown` with `machine.missing`. `fdm.min_feature` is `unknown` with `limit.missing`, since no nozzle or calibration gives a wall limit, and `fdm.print_readback` is `unknown` with `readback.missing`, since the part is on no print plate. Add the machine and save again: a version whose only change is its machine is a patch version.
+- **No machine.** When the version holds no machine snapshot for `fdm`, `fdm.fits_build_volume`, `fdm.material_supported`, `fdm.temperatures` and `fdm.nozzle_layer` are `unknown` with `machine.missing`. `fdm.print_readback` is `unknown` with `readback.missing`, since the part is on no print plate. `fdm.min_feature` reaches `unknown` with `limit.missing` only when it has a usable sampled wall, since no nozzle or calibration gives a wall limit, and a skin with too few hinted layers still fails. Add the machine and save again: a version whose only change is its machine is a patch version.
 - **No material.** A material the project doesn't define and the plugin has no built-in for gives `material.missing`.
 - **No hint.** `fdm.nozzle_layer` is `unknown` with `hint.missing` for a part whose hints give no nozzle and no layer height.
-- **No measurement.** A figure the kernel didn't return gives `measurement.missing`.
+- **No measurement.** A figure the kernel didn't return gives `measurement.missing`, such as `fdm.min_feature` with no wall measurement.
 - **No source for a limit.** A limit that neither the calibration, the machine nor a stated rule gives is unknown.
-- **A sampled method.** `fdm.min_feature` samples the walls, and a sample bounds nothing. A wall check that finds no thin wall is `unknown` with `wall.sampled`. One that finds a sampled wall under the limit is `warn`, such as "a sampled wall of 0.792934 mm is under the 0.8 mm limit" with the basis `machine`. A release of a printed part waives it until an exact method exists.
+- **A sampled method.** `fdm.min_feature` samples the walls, and a sample bounds nothing. An indeterminate wall measurement is `unknown` with `wall.indeterminate` before any limit is judged. A sampled wall check that finds no thin wall is `unknown` with `wall.sampled`. One that finds a sampled wall under two nozzle widths is `warn`, such as "a sampled wall of 0.42 mm is under the 0.8 mm limit" with the basis `machine`, and a release can waive it. One under one nozzle width, or under the calibrated `min_feature_mm`, is `fail`, and no waiver clears it.
 
 A check that doesn't apply is `not_applicable` with its reason, which is a status of its own and needs no waiver:
 
@@ -88,4 +91,5 @@ A check that doesn't apply is `not_applicable` with its reason, which is a statu
 
 `release.prepare` lists each (check, subject) pair that is `warn`, `unknown` or missing in `waivable`, and each `fail` in `failed`.
 A waiver names one pair and gives a reason, and no waiver clears a failure.
+Waive only a pair that `waivable` lists, with the reason it gives.
 [Versions and the freeze](/concepts/record/versions-and-freeze/) describes the release, and [Evidence](/concepts/record/evidence/) how a requirement is credited from a check.

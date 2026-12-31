@@ -37,7 +37,7 @@ The agent writes the library with the machine tools, never by hand:
 - `machine.show` shows a machine as the project resolves it, with the source of each field.
 
 `machine.edit` keeps the file's comments and layout.
-A library write takes the library's lock, and the bytes it replaces go to `~/.config/benchhand/recovered/`.
+A library write takes the library's lock, and the bytes it replaces go to `recovered/` in the library's folder: `$XDG_CONFIG_HOME/benchhand/recovered/` when that variable names an absolute folder, else `~/.config/benchhand/recovered/`.
 
 ## The machine a project uses
 
@@ -69,9 +69,10 @@ The save still succeeds.
 A build reads the machine from that snapshot, never from the live library.
 A library edit therefore changes no saved version: it shows as a change at the next save, and a save whose only change is the machine is a patch version, with the reason `machine.changed`.
 
-The release check `machine_resolved` passes for each process of a made part when the version holds that process's snapshot.
-Without one it is `unknown` with `machine.missing`, and the release needs a waiver for it.
-A version with no made part that needs a machine gets `not_applicable` with `machine.not_needed`.
+The release check `machine_resolved` judges only the processes that have a machine kind, such as `fdm`, and that a made part uses.
+It passes for such a process when the version holds that process's snapshot and the snapshot matches the SHA-256 the manifest records.
+Without one, or with one that doesn't match, it is `unknown` with `machine.missing`, and the release needs a waiver for it.
+A version with no made part of such a process gets `not_applicable` with `machine.not_needed`.
 
 ## Measured, not stated
 
@@ -84,7 +85,8 @@ What the machine achieves goes under `calibrated`, and only when you measured it
 - `xy_accuracy_mm` and `z_accuracy_mm`.
 
 A check that uses a calibrated value says so with the basis `calibrated`.
-A check that uses a field of the machine has the basis `machine`, and one that falls back to a stated rule of thumb has the basis `generic`.
+A check that uses a field of the machine can have the basis `machine`, and one that falls back to a stated rule of thumb has the basis `generic`.
+`basis` is optional, and a result can leave it out even when its check reads a machine field, such as `fdm.fits_build_volume` against the build volume.
 A check that needs a value nobody has measured or stated records `unknown`, never a pass.
 [Process checks](/concepts/manufacturing/process-checks/) lists which check reads what.
 

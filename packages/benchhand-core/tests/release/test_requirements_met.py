@@ -17,6 +17,7 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseView, RequirementCredit
 from benchhand_core.project.load import REQUIREMENTS, judge
@@ -194,3 +195,26 @@ verified_by = [{ check = "fea.stiffness", subject = "LMP-0001" }]
 
     assert (found.status, found.reason) == (CheckResultStatus.fail, "requirement.not_met")
     assert found.measured is not None and found.measured.value == 0
+
+
+def _head(infill_pct: int) -> PartFile:
+    hints = {"fdm": {"infill_pct": infill_pct}}
+    return PartFile.model_validate(
+        {"title": "Head", "supply": "make", "material": "petg", "process": "fdm", "hints": hints}
+    )
+
+
+_BOUNDED = 'limit = { min = 40, max = 50, unit = "g" }'
+
+
+def test_an_in_range_nominal_mass_of_an_infilled_part_can_t_establish_a_minimum() -> None:
+    """The nominal solid mass of a part printed below 100 % infill is only an upper bound: 45 g shows the head is at
+    most 50 g, never that it is at least 40 g (C-16)."""
+    requirements = _requirements(_REQ_101.format(limit=_BOUNDED, pairs=_HEAD))
+    results = by_pair([_mass("LMP-0004", 45)])
+
+    (infilled,) = requirements_met(requirements, results, {"LMP-0004": _head(25)})
+    (solid,) = requirements_met(requirements, results, {"LMP-0004": _head(100)})
+
+    assert (infilled.status, infilled.reason) == (CheckResultStatus.unknown, "requirement.bound_one_sided")
+    assert (solid.status, solid.reason) == (CheckResultStatus.pass_, None)

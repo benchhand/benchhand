@@ -31,7 +31,7 @@ The [assembly](/reference/contracts/project/assembly/) and [interfaces](/referen
 `supply` in `part.toml` says where a part comes from:
 
 - **`make`**: you make it, with its `process` and `material`, such as the printed base and head.
-- **`buy`**: you buy it. A bought part is identified by a `supplier`, a `manufacturer` and `mpn`, or a `designation`, and otherwise states its `sourcing`.
+- **`buy`**: you buy it. A bought part is orderable by a `manufacturer` with its `mpn`, or by a `designation` that names a commodity item, and otherwise states its `sourcing`. A `supplier` is optional and sources nothing on its own: a part with only a supplier fails `references` with `part.sourcing_missing`.
 - **`existing`**: it is there already, such as the upper link. It is checked against, and never bought or shipped.
 
 The first bushing is identified by its maker and part number:

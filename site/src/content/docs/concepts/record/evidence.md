@@ -32,20 +32,21 @@ The [checks contract](/reference/contracts/store/checks/) gives the file's shape
 Before it dispatches anything, a build works out every (check, subject) pair that applies to the version, whatever `flow.toml`'s lists say:
 
 - a pair that ran gets its result;
-- a pair that the `[build]` list leaves out isn't run, and reads `unknown` with `check.excluded`;
-- a pair with no result reads `unknown` with `check.not_run`;
+- a pair that the `[build]` list leaves out is never credited. It usually reads `unknown` with `check.excluded`, but a pair that the registry declares inapplicable still reads `not_applicable` with its reason, and a `fail` stays a `fail`;
+- a pair with no result reads `unknown` with `check.not_run`, or with `check.not_built` for an expected check that this benchhand doesn't build yet;
 - a pair with two results is a `fail`.
 
 Only a pair that the registry declares inapplicable, with its reason, can read `not_applicable`.
 A check that returns `not_applicable` for any other pair reads `unknown`.
 A summary over passes and unknowns is never a pass.
+Read the status and reason that the build returns for each pair rather than inferring them, or a waiver, from `flow.toml`.
 
 ## What counts
 
 | Status | Counts as |
 |---|---|
 | `pass` | evidence that the check's criterion holds for that subject |
-| `fail` | evidence that it doesn't. A failed check is a fact about the design: the build is attached, and the release can't clear it |
+| `fail` | evidence that it doesn't. A failed check is a fact about the design, and no waiver clears it. It doesn't by itself stop the build from being attached: only an `attach.outcome` of `attached` says this job attached a new build |
 | `warn`, `unknown` | no evidence. The release can go ahead only with a waiver for that pair |
 | `not_applicable` | nothing to show, with the reason. It needs no waiver |
 
@@ -73,7 +74,7 @@ Each check declares the quantity it establishes:
 | Check | Quantity | Kind |
 |---|---|---|
 | `mass_target` | `mass` | scalar |
-| `fea.strength` | `safety_factor` | scalar |
+| `fea.strength` | `safety_factor` | scalar, failure only |
 | `fea.stiffness` | `displacement` | scalar |
 | `joint_sweep` | `travel` | scalar |
 | `motion.hold` | `drift` | scalar |
@@ -81,6 +82,7 @@ Each check declares the quantity it establishes:
 | `fdm.fits_build_volume` | `print_volume` | predicate |
 
 A scalar check reports a measured value, which the requirement's `limit` bounds.
+`fea.strength` is never `pass`, because it reads no stress inside its excluded zones. Its `fail` shows that a region fails, and it never credits a requirement.
 A predicate check's own pass is the criterion.
 Checks such as `readback`, `drawing.sheet` and the `sheet.*` checks establish no quantity, so a requirement can't be verified by them.
 
@@ -92,6 +94,7 @@ At release, `requirements_met` judges each `must` requirement on the build's res
   - the requirement has no `quantity`, or one that no check establishes;
   - `verified_by` is empty, or names a check that doesn't establish the quantity;
   - a scalar has no `limit`, or its limit is in a unit of another dimension;
+  - a `min` on a value that its check reports only as an upper bound, `requirement.bound_one_sided`. The nominal solid mass of a part printed below 100 % infill is such a bound;
   - a pair is `unknown` or `warn`, or has no result.
 
 The value and the limit are compared exactly, in the dimension's canonical unit.
@@ -103,9 +106,9 @@ The save check `references` reads the same bindings earlier, when you save: a pa
 
 Some facts aren't measured by any check:
 
-- **Bought parts** are identified by a `supplier`, a `manufacturer` and `mpn`, or a `designation`. A part without them states `sourcing`: `status = "to_drawing"` orders it against its own `[drawing]` table, and `status = "unresolved"` with a `reason` says it can't be ordered yet. The `references` save check reads an unresolved part as `unknown` with `part.sourcing_unresolved`, so the release needs a waiver for it.
+- **Bought parts** are orderable by a `manufacturer` with its `mpn`, or by a `designation` that names a commodity item. `supplier` is optional metadata and sources nothing on its own: a part with only a `supplier` fails `references` with `part.sourcing_missing`, which blocks the release. A part with neither states `sourcing`: `status = "to_drawing"` orders it against its own `[drawing]` table, and `status = "unresolved"` with a `reason` says it can't be ordered yet. The `references` save check reads an unresolved part as `unknown` with `part.sourcing_unresolved`, so the release needs a waiver for it.
 - **Existing parts**, the equipment the product fits to, are never made or bought. They default to the occurrence role `context`, stay out of the product's STEP, GLB and BOM, and are still in the scene that interference and sweeps run on.
 - **A declared mass**, `[mass]` in `part.toml` with its value and source, is what the motion checks use for that part instead of one calculated from the geometry.
 
-A physical test, such as an insert's pull-out, has no check in 0.3.0, so no requirement can be credited by one.
-Record the result in a decision, and waive the pair it would have covered.
+A physical test, such as an insert's pull-out, has no check in 0.3.0, so no requirement can be credited by one, and it has no pair to waive. `release.approve` refuses a waiver for a pair that `release.prepare` doesn't list, with `waiver.not_needed`.
+Record the result in a decision. When `release.prepare`'s `waivable` lists the requirement's own `requirements_met` pair, waive that pair and cite the decision in the reason.

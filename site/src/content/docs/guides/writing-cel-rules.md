@@ -26,10 +26,11 @@ to = "intent"
 [[transitions.when]]
 cel = "record.parts.size() > 0"
 message = "no part is written yet"
-next = "record.edit(parts/<PN>/part.toml)"
+next = "create parts/<PN>/part.toml with your editor"
 ```
 
 On a new project with no part, `flow.guide` returns this condition with `"result": "fail"` and the warning `flow.condition_unmet`, and `flow.advance` to `intent` still returns `ok`.
+A `next` action names something that can meet the condition. Here that is the agent's own editor: `record.edit` changes only a file that exists, so on a new part it returns `record.missing`, and the condition stays unmet.
 
 ## What a condition can read
 

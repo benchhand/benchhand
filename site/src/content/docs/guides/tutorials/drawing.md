@@ -11,7 +11,8 @@ The project is the repository's `tests/fixtures/bracket-sheet`, with a machine a
 
 ## What you get
 
-A build paints one sheet for each made part whose `part.toml` has a `[drawing]` table:
+A part's `[drawing]` table in `part.toml` requests a sheet. The build plans the sheet only when the project's `benchhand.toml` also has its `[drawing]` defaults and the part can be drawn. A request it can't plan reads `drawing.sheet` as `unknown` with its reason, such as `drawing.unsupported`, and no PDF.
+A planned sheet gives these outputs:
 
 | Output | What it holds |
 |---|---|
@@ -125,7 +126,7 @@ For the bracket, the build's `checks.json` held:
 
 - `drawing.sheet` on `BRK-0001`: `pass`, "drawings/BRK-0001.pdf is painted on A3 at 2:1, with sheet.json attached". The first size, A4, can't hold the views at 2:1.
 - `drawing.limit_source` on `project`: `not_applicable` with `drawing.no_stated_limit`, because the sheet draws no limit stated by an interface. A sheet that draws one gets a result per limit, on `<PN>/<IF-nnn>`.
-- `cad.document` on `project`: `pass`, since FreeCAD was installed and read the document back.
+- `cad.document` on `project`: `pass`, since FreeCAD was installed, read the document back, and found the same tree of objects, with the same labels and placements, as the build's planned scene. A document that reads back as another tree fails with `fcstd.tree_mismatch` and isn't published.
 
 The job's `attach.outcome` read `attached`, so the sheets belong to that version's kept build.
 A build that plans a sheet and paints none is a failed build: `outputs_present` fails with `output.missing`, and the build is never attached.

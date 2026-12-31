@@ -50,6 +50,9 @@ Every tool's [result envelope](/reference/mcp-tools/#the-result-envelope) lists 
 A subagent, such as a part designer or a reviewer, calls `flow.guide` with its own role and gets that role's steps.
 The [`flow.guide` result](/reference/contracts/flow/guide/) lists every field.
 
+**A known gap in 0.3.0.** Some served stage guides and tool notes still describe the older flow. The `specify` guide asks for a gate-policy entry, the `release` guide asks for a frozen version and a revision letter, and the tool notes recommend `checks.run` and `release.package`.
+Where a guide's text disagrees with what a tool returns, follow the tool's result, its findings and its `next_actions`.
+
 ## Moving between stages
 
 `flow.advance` moves the project along a transition out of the current stage.

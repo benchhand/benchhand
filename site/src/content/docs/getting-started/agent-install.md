@@ -44,7 +44,7 @@ You are installing benchhand {{version}}, an MCP server that guides an AI coding
 
 1. Check uv: run `uv --version`. If uv is missing, ASK me before you install it (https://docs.astral.sh/uv/).
 
-2. Work out which host you are, and use this value as HOST: `claude-code` (Claude Code CLI), `claude-desktop` (Claude Desktop) or `pi` (Pi). For any other host, stop and tell me that `benchhand install` doesn't write a registration for it yet, and that {{docs}}concepts/clients/hosts/ has the notes for adding one by hand.
+2. Work out which host you are, and use this value as HOST: `claude-code` (Claude Code CLI), `claude-desktop` (Claude Desktop), `pi` (Pi), `codex` (Codex), `opencode` (OpenCode) or `kiro` (Kiro). For any other host, stop and tell me that `benchhand install` doesn't write a registration for it yet, and that {{docs}}concepts/clients/hosts/ has the notes for adding one by hand.
 
 3. Install benchhand: run `uv tool install benchhand@{{version}}`.
    - If it fails with "no version of benchhand", PyPI doesn't carry this version yet. Use the FALLBACK block below: set its two variables in your shell, in your shell's own syntax, keep them set for every later benchhand command, and run the install again.
@@ -67,7 +67,7 @@ You are installing benchhand {{version}}, an MCP server that guides an AI coding
 
 9. Run `benchhand doctor --project FOLDER` and tell me the result.
 
-10. Call the `flow.guide` tool and follow its `next_actions`. It tells you how each stage goes. Wherever a next action says it needs me, ASK me and wait. Never approve a decision or a release without my words. Edit the project's files with the benchhand tools, such as `record.edit`, rather than by hand.
+10. Call the `flow.guide` tool and follow its `next_actions`. It tells you how each stage goes. Some of its 0.3.0 stage guides and tool notes still describe an older flow, such as a gate-policy entry, a frozen version with a revision letter, `checks.run` or `release.package`: where a guide's text disagrees with what a tool returns, follow the tool's result and its `next_actions`, and tell me. Wherever a next action says it needs me, ASK me and wait. Never approve a decision or a release without my words. Change a project file that exists with the benchhand tools, such as `record.edit`, rather than by hand. Create a new file, such as a new part's `part.toml`, with your own editor, since `record.edit` changes only a file that exists.
 
 When step 10 is reached, tell me that benchhand is installed and which stage the project is at, and ask what I want to design.
 ````

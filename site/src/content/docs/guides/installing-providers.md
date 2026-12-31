@@ -58,7 +58,22 @@ Install a provider only from a source you trust.
 
 ## Install one
 
-Add the provider to the project's `benchhand.toml`, or install the package that registers it.
+Add the provider's manifest to `[providers] manifests` in your own `benchhand.toml`, in your user configuration folder, such as `~/.config/benchhand/benchhand.toml` on Linux, or install the package that registers it.
+A path is relative to the file that names it:
+
+```toml
+[providers]
+manifests = ["providers/solver-example/benchhand-provider.toml"]
+```
+
+A project's `benchhand.toml` can then narrow which authorized providers it uses, by manifest name.
+A selection authorizes nothing, and leaving `select` out uses every authorized provider:
+
+```toml
+[providers]
+select = ["kernel-build123d", "solver-example"]
+```
+
 Then check it:
 
 ```sh
@@ -87,18 +102,18 @@ A project can override a hook's deadline in `benchhand.toml`.
 
 ## Provider commands
 
-A manifest can declare commands for the `benchhand` CLI:
+A manifest can declare commands for the `benchhand` CLI. The built-in `freecad` provider declares one:
 
 ```toml
 [[cli]]
 name = "probe"
-summary = "Check the build123d environment."
+summary = "Check the FreeCAD in use: its version, its Python and its modules."
 ```
 
-Each is mounted as `benchhand <provider> <name>` and runs through the provider, so this one runs as:
+Each is mounted as `benchhand <provider> <name>` and runs through the provider, so this one runs, in a project folder, as:
 
 ```sh
-benchhand kernel-build123d probe
+benchhand freecad probe
 ```
 
 ## When a provider fails
