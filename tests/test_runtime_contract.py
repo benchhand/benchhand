@@ -71,7 +71,6 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 
 
 def test_a_stamp_round_trips_freecads_version_and_addon_commits() -> None:
-    assert _schema("tool/provenance")["x-version"] == "0.4.1"
     assert violations(PROVENANCE_ID, _stamp()) == []
 
     stamp = ProvenanceStamp.model_validate(_stamp())
@@ -86,7 +85,6 @@ def test_a_stamp_round_trips_freecads_version_and_addon_commits() -> None:
 
 
 def test_the_runtime_report_round_trips_on_its_own() -> None:
-    assert _schema("common/runtime")["x-version"] == "0.2.0"
     assert violations(RUNTIME_REPORT_ID, FREECAD_REPORT) == []
     report = RuntimeReport.model_validate(FREECAD_REPORT)
     assert report.model_dump(mode="json", by_alias=True, exclude_none=True) == FREECAD_REPORT

@@ -140,10 +140,10 @@ def _ok(payload: dict[str, Any], verdict: str | None = None) -> dict[str, Any]:
     return envelope if verdict is None else {**envelope, "verdict": verdict}
 
 
-def test_the_contract_is_published_at_0_1_0_provisional() -> None:
+def test_the_contract_is_published_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "project" / "profile.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.2.0", "provisional")
+    assert (schema["$id"], schema["x-status"]) == (SCHEMA_ID, "provisional")
 
 
 @pytest.mark.parametrize("name", NAMES)

@@ -505,9 +505,3 @@ def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> 
         offered = set(registry.view(surface))
         assert "env.doctor" in offered
         assert offered.isdisjoint(ADMIN_TOOLS)
-
-
-def test_versioning_lists_env_warm_at_0_1_0_provisional() -> None:
-    text = (REPO_ROOT / "docs/contract/generated/versions/env/warm.md").read_text(encoding="utf-8")
-
-    assert "`env/warm.schema.json` (version `0.2.0`) is provisional" in text

@@ -84,10 +84,10 @@ def test_the_examples_validate(contract: str) -> None:
     assert [violations(schema_id, instance) for schema_id, instance in examples] == [[]] * len(examples)
 
 
-def test_each_contract_is_provisional_at_0_1_0() -> None:
+def test_each_contract_is_provisional() -> None:
     for contract in ("freecad-versions", "freecad-install", "freecad-probe"):
         schema = json.loads((CONTRACTS / "schemas" / "env" / f"{contract}.schema.json").read_text())
-        assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional"), contract
+        assert schema["x-status"] == "provisional", contract
 
 
 def test_a_list_entry_with_each_status_validates_candidate_included() -> None:

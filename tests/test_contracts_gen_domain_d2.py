@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import posixpath
 import re
@@ -110,6 +111,31 @@ def _model(*contracts: Contract) -> DomainModel:
 
 def _published() -> list[Contract]:
     return load_contracts(REPO_ROOT / SCHEMAS_OUT)
+
+
+def _record_arrows() -> set[tuple[str, str]]:
+    """The pairs of record contracts of which the first holds a ``$ref`` into the second, read straight from the
+    published schema files: the arrows the overview draws, which join only record documents and libraries."""
+    folder = REPO_ROOT / SCHEMAS_OUT
+    suffix = ".schema.json"
+
+    def refs(node: Any) -> list[str]:
+        if isinstance(node, dict):
+            own = [node["$ref"]] if isinstance(node.get("$ref"), str) else []
+            return own + [ref for key, value in node.items() if key != "$ref" for ref in refs(value)]
+        return [ref for value in node for ref in refs(value)] if isinstance(node, list) else []
+
+    pairs: set[tuple[str, str]] = set()
+    for path in folder.glob(f"record/*{suffix}"):
+        stem = path.relative_to(folder).as_posix().removesuffix(suffix)
+        for ref in refs(json.loads(path.read_text(encoding="utf-8"))):
+            file_part = ref.partition("#")[0]
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(stem), file_part)).removesuffix(
+                suffix
+            )
+            if file_part and target != stem and target.startswith("record/"):
+                pairs.add((stem, target))
+    return pairs
 
 
 def _aggregate_of(plan_diagrams_: Any, class_: str) -> tuple[str, ...]:
@@ -350,7 +376,7 @@ def test_the_overview_lists_every_arrow_it_draws() -> None:
     refs = ref_counts(contracts)
     rows = overview_rows(model, refs)
     source = render_overview(model, plan, refs)
-    assert len(rows) == len(re.findall(r"^\S.* -> ", source, re.MULTILINE)) == 52
+    assert len(rows) == len(re.findall(r"^\S.* -> ", source, re.MULTILINE)) == len(_record_arrows())
     assert any(row.target.endswith("(library)") for row in rows)
     assert all(re.fullmatch(r"\d+ refs?", row.cardinality) for row in rows)
     assert len(re.findall(r'"1 ref"', source)) == sum(1 for row in rows if row.cardinality == "1 ref")

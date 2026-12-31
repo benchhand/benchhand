@@ -547,13 +547,17 @@ def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> N
 
 
 def test_the_committed_candidates_fail_closed_past_rc10() -> None:
+    """rc.1 to rc.10 are set and pass their own tag; rc.11, the tag past the last candidate and the stable tag fail.
+    The stable tag fails until the owner declares the release ready by changing this test. The number of candidates
+    is read from the committed file, since candidates are added as the release grows."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    cuts = [c.cut for c in gate.candidates(committed)]
-    assert len(cuts) == 13 and all(cut.startswith("bhn-") for cut in cuts)
+    listed = gate.candidates(committed)
+    cuts = [c.cut for c in listed]
+    assert all(cut.startswith("bhn-") for cut in cuts)
     assert len(set(cuts)) == len(cuts), "two candidates share a cut bead"
     for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 11)]:
         assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.13", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", f"rc/v0.3.0-rc.{len(listed) + 1}", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
@@ -564,7 +568,7 @@ def test_a_retired_acceptance_is_reported_retired_with_its_reason_and_never_runs
     """M5.7 slice (f2), D15: rc.2's and rc.4's acceptances ran on the old layout, which benchhand no longer opens. The
     gate reports each as retired, never as a pass, and runs nothing for it, in a pull request's run and a tag's."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
-    assert set(gate.RETIRED_COMMANDS) == {"acceptance-rc2", "acceptance-rc4"}
+    assert set(gate.RETIRED_COMMANDS) == {entry["id"] for entry in committed["command"] if "retired" in entry}
     for tag in (None, "rc/v0.3.0-rc.4", "rc/v0.3.0-rc.9"):
         runner = Runner()
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
@@ -625,6 +629,15 @@ WITH_SCENARIO = config(
         }
     ]
 )
+
+
+def test_every_committed_owner_scenario_is_named_by_a_candidate_and_every_one_named_is_configured() -> None:
+    """A scenario no candidate names never runs, and the gate fails a candidate whose scenario isn't configured
+    (`check_candidate`); the scenarios' argv is pinned by `check_commands_configured`."""
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    named = {c.owner_scenario for c in gate.candidates(committed)} - {""}
+    configured = {entry["id"] for entry in committed["scenario"]}
+    assert named == configured == set(gate.TRUSTED_SCENARIOS)
 
 
 def test_the_committed_m1_candidate_names_its_owner_scenario_on_gate_test() -> None:

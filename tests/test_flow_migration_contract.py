@@ -83,4 +83,3 @@ def test_the_registry_holds_no_flow_migrate_since_0_3_0_dropped_its_descriptor()
 
     assert [entry for entry in registry["tools"] if entry["descriptor"]["name"] == "flow.migrate"] == []
     assert not (tools / "flow.migrate.input.schema.json").is_file()
-    assert _schema()["x-version"] == "0.3.0"

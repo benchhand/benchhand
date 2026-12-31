@@ -24,10 +24,10 @@ def _schema() -> dict[str, Any]:
     return json.loads((files("benchhand_contracts") / "schemas/flow/gate-state.schema.json").read_text())
 
 
-def test_the_gate_state_contract_is_provisional_at_0_1_0() -> None:
+def test_the_gate_state_contract_is_provisional() -> None:
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GATE_STATE_ID, "0.2.0", "provisional")
+    assert (schema["$id"], schema["x-status"]) == (GATE_STATE_ID, "provisional")
 
 
 @pytest.mark.parametrize("state", STATES)

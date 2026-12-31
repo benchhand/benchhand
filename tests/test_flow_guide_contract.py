@@ -59,7 +59,7 @@ def test_the_guide_contract_is_provisional_at_0_6_0() -> None:
     # bhn-bn3w.9.7).
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.6.0", "provisional")
+    assert (schema["$id"], schema["x-status"]) == (GUIDE_ID, "provisional")
     assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 

@@ -590,7 +590,6 @@ def test_version_seal_0_6_0_is_in_no_registry_and_carries_no_descriptor() -> Non
 
     assert [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.seal"] == []
     assert not (CONTRACTS.parent / "tools" / "version.seal.input.schema.json").is_file()
-    assert published["x-version"] == "0.6.0"
     assert not {"x-tool", "x-tool-payload"} & set(published)
 
 

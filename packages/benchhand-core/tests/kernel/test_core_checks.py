@@ -8,7 +8,9 @@ record a result is judged from, the flow's tolerance, the verdict over several f
 from __future__ import annotations
 
 import hashlib
+import json
 from fractions import Fraction
+from importlib.resources import files
 
 import pytest
 from benchhand_contracts.models.project.assembly_schema import ProjectRole
@@ -181,7 +183,17 @@ def test_a_scene_lists_each_pair_once_in_scene_order() -> None:
     assert interference.scene_pairs(_scene(3)) == [("p0", "p1"), ("p0", "p2"), ("p1", "p2")]
 
 
+def _published_pairs_cap() -> int:
+    """The most ``pairs`` the published provider protocol lets an ``interference`` request hold."""
+    schema = json.loads((files("benchhand_contracts") / "schemas/provider/protocol.schema.json").read_text())
+    return schema["$defs"]["KernelInterferenceInput"]["properties"]["pairs"]["maxItems"]
+
+
 def test_a_scene_with_more_pairs_than_one_request_holds_lists_none() -> None:
-    assert interference.MAX_PAIRS == 10000
-    assert len(interference.scene_pairs(_scene(141))) == 9870
-    assert interference.scene_pairs(_scene(142)) == []
+    cap = _published_pairs_cap()
+    assert interference.MAX_PAIRS == cap
+    largest = 2
+    while (largest + 1) * largest // 2 <= cap:
+        largest += 1
+    assert len(interference.scene_pairs(_scene(largest))) == largest * (largest - 1) // 2
+    assert interference.scene_pairs(_scene(largest + 1)) == []

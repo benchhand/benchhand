@@ -158,13 +158,14 @@ def test_a_caller_changes_nothing_the_registry_holds(folder: Path) -> None:
     registry.view(Surface.mcp)["policy.get"].title = "changed"
     registry.view(Surface.mcp).clear()
     schemas = registry.schemas("policy.get")
+    version = schemas.input.version
     schemas.input_schema["properties"]["value"] = "changed"
     schemas.input.version = "9.9.9"
 
     assert registry.view(Surface.mcp)["policy.get"] == tool_descriptor("policy.get")
     again = registry.schemas("policy.get")
     assert again.input_schema["properties"] == {"value": {}}
-    assert again.input.version == "0.1.0"
+    assert again.input.version == version
 
 
 def test_the_bodies_mapping_given_at_load_can_change_after(folder: Path) -> None:
