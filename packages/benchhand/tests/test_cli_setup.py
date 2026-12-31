@@ -17,6 +17,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -227,10 +229,43 @@ def test_no_terminal_without_yes_refuses_and_changes_nothing(
         "refused",
         ["setup.consent_missing"],
     )
-    assert RETRY in envelope["findings"][0]["action"]
+    assert f"{RETRY} --project" in envelope["findings"][0]["action"]
     [action] = envelope["next_actions"]
     assert (action["tool"], action["needs_user"], RETRY in action["reason"]) == ("env.setup", True, True)
     assert (source.ran, source.downloaded_bytes, snapshot(tmp_path)) == ([], 0, before)
+
+
+def test_the_retry_of_a_refused_consent_keeps_the_project_it_was_given(
+    project: Path, make_edge: MakeEdge, source: Source, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-1m7qy: ``setup --project DIR`` run from another folder is refused for consent, and the retry its fix
+    and its next action name carries that ``--project``. Run as printed, from the same other folder, it applies the
+    plan; without ``--project`` it would be ``cli.project_required``."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    refused = run(make_edge, ["setup", "--project", str(project), "--json"])
+
+    assert refused.exit_code == 1
+    envelope = json.loads(refused.stdout)
+    assert [finding["code"] for finding in envelope["findings"]] == ["setup.consent_missing"]
+    [action] = envelope["next_actions"]
+    fix = envelope["findings"][0]["action"]
+    for text in (fix, action["reason"]):
+        command = shlex.split(re.search(r"benchhand setup [^,`]+", text).group(0))  # type: ignore[union-attr]
+        assert command[:3] == ["benchhand", "setup", "--yes"]
+        shown = command[command.index("--project") + 1]
+        assert Path(shown.replace("~", str(tmp_path), 1)) == project
+    assert source.ran == []
+
+    retry = shlex.split(re.search(r"benchhand setup [^,]+", fix).group(0))  # type: ignore[union-attr]
+    retry[retry.index("--project") + 1] = str(project)
+    applied = run(make_edge, retry[1:] + ["--json"])
+
+    assert applied.exit_code == 0, applied.output
+    assert json.loads(applied.stdout)["status"] == "ok"
+    assert source.ran == ["double.restore", "freecad.download", "double.addons"]
 
 
 def test_setup_without_consent_downloads_0_bytes_with_the_real_download_step(
@@ -272,7 +307,7 @@ def test_no_terminal_without_yes_prints_the_plan_and_the_retry(
     assert result.exit_code == 1
     assert "1. Set up double.restore (setup runs this step)" in result.stdout
     assert "error setup.consent_missing setup.consent_missing" not in result.stdout
-    assert f"  fix: Run {RETRY}, or answer yes at its prompt." in result.stdout
+    assert f"  fix: Run {RETRY} --project ~/project, or answer yes at its prompt." in result.stdout
     assert result.stdout.endswith("refused: Setup changes nothing without consent to the plan.\n")
 
 
@@ -699,6 +734,42 @@ def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_a
         inputs[("user-config", f"beta/{PROVIDER_LOCK}")] == hashlib.sha256(uv_provider.encode()).hexdigest()
     )
     assert ("user-config", "beta/benchhand-provider.toml") in inputs
+
+
+def test_after_setup_a_plain_doctor_reads_the_environment_unknown_and_names_the_warm_up_that_finds_it_ready(
+    project: Path, make_edge: MakeEdge, uv_provider: str
+) -> None:
+    """Bead bhn-z49g3: ``setup`` built the environment and said ok, and a plain ``doctor`` run after it read it
+    ``unknown`` with a fix that sent the user back to ``setup``. A plain doctor reads the warm-ups of its own process
+    only, so unknown is the truth, and it exits 1. Its reason and fix now say so and name ``doctor --warm``, which
+    reuses the finished environment and reads it ``ready`` without building it again; setup ends with that hint."""
+    assert UV_PROGRAM is not None
+    envs = cache_root({}) / "envs"
+
+    def command(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    applied = command(["setup", "--yes"])
+    assert applied.exit_code == 0, applied.output
+    assert "benchhand doctor --warm --project" in applied.stdout
+    [marker] = envs.glob("*/benchhand-environment.json")
+    built = marker.read_bytes(), marker.stat().st_mtime_ns
+
+    plain = command(["doctor", "--json"])
+
+    envelope = json.loads(plain.stdout)
+    [check] = [each for each in envelope["payload"]["checks"] if each["id"] == "provider.environment.beta"]
+    assert (plain.exit_code, check["status"], check["required"]) == (1, "unknown", True)
+    assert "another process" in check["reason"]
+    assert "benchhand doctor --warm" in check["fix"]
+    assert "reports it ready" in check["fix"]
+
+    warmed = command(["doctor", "--warm"])
+
+    assert "  beta: finished, ready\n" in warmed.stdout
+    assert [
+        (each.read_bytes(), each.stat().st_mtime_ns) for each in envs.glob("*/benchhand-environment.json")
+    ] == [built]  # reused, not built again
 
 
 @pytest.mark.parametrize("edge_environ", [{"BENCHHAND_CACHE_DIR": "relative"}])

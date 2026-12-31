@@ -211,7 +211,11 @@ def env_doctor_body(
         watched = None if host is None else _Watched(host)
         provider_sources, names = _providers(watched, reserved, places)
         # a project bound after start: its binding's own load, the findings and the files its limits came from
-        config = ConfigCheck(in_force.findings(inputs.config_findings), in_force.resolved(inputs.limits))
+        config = ConfigCheck(
+            in_force.findings(inputs.config_findings),
+            in_force.resolved(inputs.limits),
+            files_read=len(inputs.config_files),
+        )
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),
             allow_unsupported=arguments.allow_unsupported,

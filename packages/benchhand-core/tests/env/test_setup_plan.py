@@ -651,7 +651,7 @@ def test_digest_made_with_the_file_system_identity_is_refused(machine: Machine, 
 
     assert outcome.refusal == PLAN_CHANGED
     assert [finding.action for finding in outcome.findings] == [
-        "Review the new plan, then run benchhand setup again."
+        "Review the new plan, then run benchhand setup --project ~/projects/lamp again."
     ]
     assert outcome.result.plan_sha256 != old.plan_sha256
     assert source.runs == []

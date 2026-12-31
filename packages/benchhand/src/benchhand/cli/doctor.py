@@ -5,8 +5,9 @@
 """``benchhand doctor`` (spec 009, FR-019 to FR-031, FR-054; research R4, R7).
 
 The command runs the ``env.doctor`` tool through the chain, on surface ``cli``, and prints its envelope through
-``print_envelope``: with ``--json`` the one envelope, otherwise the check table, then the findings the envelope carries.
-Each check that isn't ``pass`` or ``skip`` is also a finding of the envelope (``doctor.<id>.<status>``). The exit code is the mapping's (FR-006): a failed required check exits 1, and so does a required check
+``print_envelope``: with ``--json`` the one envelope, otherwise the check table, then the findings the envelope carries
+that the table doesn't already say. Each check that isn't ``pass`` or ``skip`` is also a finding of the envelope
+(``doctor.<id>.<status>``), which the table prints with the check, so the text prints it once (bead bhn-prt1e). The exit code is the mapping's (FR-006): a failed required check exits 1, and so does a required check
 that is ``unknown``, since nothing was checked and it never passes. ``--allow-unsupported`` is the tool's
 ``allow_unsupported`` argument. The service holds the work; the command only parses its arguments and prints.
 
@@ -25,12 +26,15 @@ from __future__ import annotations
 
 import json
 import time
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Annotated
 
 import typer
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.env.doctor_schema import DoctorCheck, DoctorReport
+from benchhand_contracts.models.common.finding_schema import Finding
+from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorReport
 from benchhand_contracts.models.env.warm_schema import WarmReport
 from benchhand_core.env.providers import WAIT_SECONDS
 
@@ -83,7 +87,14 @@ def doctor(  # noqa: PLR0913 - one parameter for each command-line option
         edge.require_project(project, tool=TOOL, as_json=json_output)
     arguments = json.dumps({"allow_unsupported": allow_unsupported}).encode()
     envelope = edge.call(TOOL, arguments)
-    code = print_envelope(envelope, command="doctor", as_json=json_output, home=edge.home, show=_show_report)
+    code = print_envelope(
+        envelope,
+        command="doctor",
+        as_json=json_output,
+        home=edge.home,
+        show=_show_report,
+        covered=_in_the_table,
+    )
     if warm:
         code = max(code, _warm(edge, json_output))
     raise typer.Exit(code)
@@ -139,14 +150,42 @@ def _show_warm(envelope: Envelope) -> str:
     return "".join(lines) or "no provider environment to warm\n"
 
 
+_QUIET = (CheckStatus.pass_, CheckStatus.skip)
+"""The statuses of a check that has no finding."""
+
+
+def _in_the_table(envelope: Envelope, finding: Finding) -> bool:
+    """Whether ``finding`` is the one of a check the table already prints, with the check's reason, facts and fix: a
+    ``doctor.<id>.<status>`` finding whose subject is that check. The text prints it once, in the table (bead
+    bhn-prt1e); ``--json`` and the exit code still hold it."""
+    if envelope.payload is None or not finding.code.startswith("doctor."):
+        return False
+    report = DoctorReport.model_validate(envelope.payload)
+    return any(check.id == finding.subject and check.status not in _QUIET for check in report.checks)
+
+
+def _counts(checks: Iterable[DoctorCheck]) -> str:
+    """How many checks ended in each status, such as ``2 pass, 1 warn``, or ``none``."""
+    counted = Counter(check.status.value for check in checks)
+    return ", ".join(f"{number} {status}" for status, number in counted.items()) or "none"
+
+
+def _summary(report: DoctorReport) -> str:
+    """The report's line: its status, which the required checks alone give, then how every check ended, required
+    and optional apart, so the line says which checks it counted and that the optional ones ran."""
+    required = [check for check in report.checks if check.required]
+    optional = [check for check in report.checks if not check.required]
+    return (
+        f"{report.status.value}: required checks ({_counts(required)}); optional checks ({_counts(optional)}), "
+        f"which don't change it; in {report.elapsed_ms} ms, benchhand {report.benchhand_version}"
+    )
+
+
 def _show_report(envelope: Envelope) -> str:
     """The check table of an ``ok`` envelope's report, one block for each check, then the report's own line."""
     report = DoctorReport.model_validate(envelope.payload)
     lines = [line for check in report.checks for line in _check_lines(check)]
-    lines.append(
-        f"{report.status.value}: the required checks only, in {report.elapsed_ms} ms, "
-        f"benchhand {report.benchhand_version}"
-    )
+    lines.append(_summary(report))
     if report.results_unknown:
         lines.append(
             "UNKNOWN: a FreeCAD that isn't on the supported list was accepted, so its results are unknown"

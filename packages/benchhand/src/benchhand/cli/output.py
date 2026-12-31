@@ -77,6 +77,11 @@ PayloadText = Callable[[Envelope], str]
 with a newline, after the findings."""
 
 
+FindingCovered = Callable[[Envelope, FindingModel], bool]
+"""Whether a command's payload text already says a finding of the envelope, so the text prints it once. The exit code
+and ``--json`` still see every finding."""
+
+
 def show_payload(envelope: Envelope) -> str:
     """The payload of an ``ok`` envelope as indented JSON, so the text output shows what the tool returned."""
     if envelope.payload is None:
@@ -84,14 +89,21 @@ def show_payload(envelope: Envelope) -> str:
     return json.dumps(envelope.payload, indent=2) + "\n"
 
 
-def render_text(envelope: Envelope, home: Path | None = None, show: PayloadText | None = None) -> str:
+def render_text(
+    envelope: Envelope,
+    home: Path | None = None,
+    show: PayloadText | None = None,
+    covered: FindingCovered | None = None,
+) -> str:
     """The text output of ``envelope`` (FR-009): one line per finding, its fix on the next line, in the
     envelope's order, which spec 008's builder sets with the first actionable finding first (research R5). A
     refusal with a reason ends with ``refused: <reason>``; an ``ok`` envelope ends with ``show``'s lines for its
-    payload. Ends with a newline, and is empty when there is nothing to print. A path under ``home`` is shown as
-    ``~``."""
+    payload. A finding that ``covered`` accepts is left out: ``show``'s lines already say it. Ends with a newline,
+    and is empty when there is nothing to print. A path under ``home`` is shown as ``~``."""
     lines: list[str] = []
     for finding in envelope.findings:
+        if covered is not None and covered(envelope, finding):
+            continue
         lines.append(f"{finding.severity.value} {finding.code}{_location(finding)}: {finding.message}")
         if finding.action is not None:
             lines.append(f"{_FIX_PREFIX}{finding.action}")
@@ -139,6 +151,7 @@ def print_envelope(  # noqa: PLR0913 - the envelope, then each keyword of how it
     home: Path | None,
     show: PayloadText | None = None,
     secondary: bool = False,
+    covered: FindingCovered | None = None,
 ) -> int:
     """Print ``envelope`` as the table says and return its exit code (FR-006). Stdout gets the envelope, as JSON or
     as text with ``show``'s lines for an ``ok`` payload, and is flushed whole before stderr gets the status line of
@@ -146,9 +159,10 @@ def print_envelope(  # noqa: PLR0913 - the envelope, then each keyword of how it
     home, ``Edge.home``, which the text shows as ``~``; it is required so that no caller leaves it out, and the
     JSON is never changed by it. With ``secondary`` the envelope is a command's second result, such as the warm-up
     of ``doctor --warm``: in JSON mode stdout already holds the command's one envelope (FR-008), so it goes to stderr
-    instead; the text goes on to stdout as ever."""
+    instead; the text goes on to stdout as ever. ``covered`` leaves a finding out of the text when the command's
+    ``show`` lines already say it; the exit code and the JSON still hold every finding."""
     typer.echo(
-        render_json(envelope) if as_json else render_text(envelope, home, show),
+        render_json(envelope) if as_json else render_text(envelope, home, show, covered),
         nl=as_json,
         err=secondary and as_json,
     )

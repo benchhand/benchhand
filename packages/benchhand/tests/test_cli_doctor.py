@@ -151,8 +151,80 @@ def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
         in out
     )
     assert "Upgrade benchhand" not in out
-    assert out.splitlines()[-1].startswith("pass: the required checks only, in ")
     assert err == "doctor: pass\n"
+
+
+def _how_they_ended(checks: Sequence[dict[str, Any]]) -> str:
+    counted = Counter(check["status"] for check in checks)
+    return ", ".join(f"{number} {status}" for status, number in counted.items()) or "none"
+
+
+def test_the_summary_line_counts_the_required_and_the_optional_checks_of_the_report(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-prt1e: the last line gave the status with "the required checks only", as if no optional check had
+    run. It now counts how every check of the report ended, required and optional apart, so it is the report's own."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    checks = json.loads(out)["payload"]["checks"]
+    assert any(
+        not check["required"] and check["status"] == "warn" for check in checks
+    )  # an optional warn ran
+
+    _code, text, _err = _run(["doctor"], capsys)
+
+    required = _how_they_ended([check for check in checks if check["required"]])
+    optional = _how_they_ended([check for check in checks if not check["required"]])
+    last = text.splitlines()[-1]
+    assert re.fullmatch(
+        rf"pass: required checks \({re.escape(required)}\); optional checks \({re.escape(optional)}\), "
+        r"which don't change it; in \d+ ms, benchhand \S+",
+        last,
+    ), last
+
+
+def test_a_check_that_is_not_pass_or_skip_is_printed_once_in_the_text_and_is_a_finding_in_the_json(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-prt1e: the FreeCAD warning printed twice, as a finding line and as the check's block. The text keeps
+    the block; the envelope keeps the one finding, so ``--json`` and the exit code are as before."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    envelope = json.loads(out)
+    warned = [finding for finding in envelope["findings"] if finding["code"] == "doctor.freecad.warn"]
+    [check] = [check for check in envelope["payload"]["checks"] if check["id"] == "freecad"]
+    assert (len(warned), check["status"]) == (1, "warn")
+
+    _code, text, _err = _run(["doctor"], capsys)
+
+    assert text.count(check["reason"]) == 1
+    assert not any(line.startswith(("warning ", "error ")) for line in text.splitlines())
+
+
+def test_a_failed_required_check_is_printed_once_in_the_text_and_still_exits_1(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The table holds the failed check's reason and fix, so its finding isn't printed apart; the exit stays 1."""
+    code, text, _err = _run(["doctor"], capsys)  # no uv on the machine's PATH
+    assert code == 1
+    assert text.count(UV_FIX) == 1
+
+
+def test_the_config_check_says_so_when_no_benchhand_toml_was_read(
+    machine: Path, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Bead bhn-prt1e: outside a project, with no user file, the check passed as if it had read a benchhand.toml.
+    Having none is valid there, so it passes and gives that as its reason. With a project's file it has no reason."""
+    _install_uv(machine)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    [bare] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert bare["status"] == "pass"
+    assert "No benchhand.toml was found, which is valid" in bare["reason"]
+
+    project = _project(tmp_path / "project")
+    _code, out, _err = _run(["doctor", "--json", "--project", str(project)], capsys)
+    [read] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert (read["status"], read.get("reason")) == ("pass", None)
 
 
 def test_allow_unsupported_is_the_tools_argument(

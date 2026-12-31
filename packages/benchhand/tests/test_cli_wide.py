@@ -880,8 +880,28 @@ def _fixes_in(node: Any, owner: str = "") -> Iterator[Pair]:
             yield from _fixes_in(item, owner)
 
 
-RUNS = re.compile(r"\brun `?(benchhand(?: [a-z][a-z-]*| --[a-z-]+)*)")
-"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then words and options."""
+RUNS = re.compile(r"\brun `?(benchhand(?: [a-z][a-z-]*| --[a-z-]+| [/~][^\s`,]*)*)")
+"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then words, options and the path an option
+names, such as the folder of ``--project``."""
+
+
+def _options_with_values(leaf: Command, words: list[str]) -> list[str]:
+    """The options among ``words``, each with the one word after it when the leaf's option takes a value, such as
+    ``--project DIR``; every other word is prose."""
+    takes_value = {
+        name
+        for param in leaf.params
+        if param.param_type_name == "option" and not getattr(param, "is_flag", False)
+        for name in getattr(param, "opts", ())
+    }
+    options: list[str] = []
+    for index, word in enumerate(words):
+        if not word.startswith("--"):
+            continue
+        options.append(word)
+        if word in takes_value and index + 1 < len(words):
+            options.append(words[index + 1])
+    return options
 
 
 def _unrunnable(fix: str) -> list[str]:
@@ -896,9 +916,10 @@ def _unrunnable(fix: str) -> list[str]:
         if command is None:
             refused.append(line)
             continue
-        options = [word for word in words[len(command) :] if word.startswith("--")]
+        leaf = LEAVES[tuple(command)]
+        options = _options_with_values(leaf, words[len(command) :])
         try:
-            LEAVES[tuple(command)].make_context(" ".join(command), options)
+            leaf.make_context(" ".join(command), options)
         except UsageError:
             refused.append(line)
     return refused

@@ -225,6 +225,37 @@ def test_a_folder_with_no_project_is_refused_with_the_init_call_and_the_session_
     assert snapshot(tmp_path) == before
 
 
+def test_the_guidance_of_the_init_refusal_names_only_arguments_project_open_takes(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    """Bead bhn-l0t6a: the refusal told the agent to call ``project.open`` with the user's reply, their words quoted and
+    the channel ``chat``, which the tool doesn't take: ``init`` alone is accepted. The guidance asks for what the
+    next action's call takes, so it names no argument outside the input contract."""
+    folder = lamp(tmp_path / "lamp")
+    refused = _sent(_call(chain_for(ServerSession()), "project.open", {"folder": str(folder)}))
+    [action] = refused["next_actions"]
+    assert (action["tool"], action["needs_user"]) == ("project.open", True)
+    schema = json.loads(
+        (
+            CHECKOUT
+            / "packages/benchhand-contracts/src/benchhand_contracts/tools/project.open.input.schema.json"
+        ).read_text(encoding="utf-8")
+    )
+    taken = set(schema["properties"])
+    assert set(action["arguments"]) <= taken
+    answer_arguments = {"reply", "quote", "channel"} - taken
+    assert (
+        answer_arguments
+    )  # the arguments the old guidance asked for, which no tool input of project.open has
+    guidance = refused["guidance"]
+    assert "project.open needs the user" in guidance
+    assert not [name for name in answer_arguments if name in guidance]
+
+    confirmed = _sent(_call(chain_for(ServerSession()), "project.open", action["arguments"]))
+
+    assert confirmed["status"] == "ok"  # the call the guidance names, with those arguments alone, opens it
+
+
 def test_a_copy_is_an_error_with_project_moved_and_the_session_stays_unbound(
     chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
 ) -> None:

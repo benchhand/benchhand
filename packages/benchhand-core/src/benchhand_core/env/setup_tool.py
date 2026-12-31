@@ -44,6 +44,7 @@ from benchhand_core.env.setup import (
     SetupPlanner,
     StepSource,
     installed_sources,
+    setup_command,
 )
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, ToolReport
@@ -55,8 +56,6 @@ from benchhand_core.record.finding import Severity
 __all__ = ["env_setup_body"]
 
 _TOOL = "env.setup"
-RETRY = "benchhand setup --yes"
-"""The CLI command a refusal for missing consent names: the edge's retry that agrees to the plan (FR-033)."""
 _NO_PROJECT = (
     "Setup needs a project folder, one with a benchhand.toml, so there is no plan to make or to run."
 )
@@ -205,7 +204,8 @@ def _next_action(outcome: SetupOutcome) -> EnvelopeNextAction:
     """What follows a refusal. A refusal for consent keeps the user in the loop and names the CLI command that
     agrees to this plan; the others name how to see the plan again."""
     if outcome.refusal == CONSENT_MISSING:
-        reason = f"Ask the user to review the plan, then run `{RETRY}` to agree to it and apply it."
+        retry = setup_command(outcome.result.project_root, "--yes")
+        reason = f"Ask the user to review the plan, then run `{retry}` to agree to it and apply it."
         arguments = {"apply": True, "consent": True, "plan_sha256": outcome.result.plan_sha256}
         return EnvelopeNextAction(tool=_TOOL, arguments=arguments, reason=reason, needs_user=True)
     if outcome.refusal == PLAN_CHANGED:

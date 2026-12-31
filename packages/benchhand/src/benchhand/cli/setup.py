@@ -29,13 +29,14 @@ from typing import Annotated, Any
 
 import typer
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.env.setup_schema import SetupResult
+from benchhand_contracts.models.env.setup_schema import SetupResult, StepState
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.env.setup import (
     FREECAD_DOWNLOAD_STEP,
     PLAN_CHANGED,
     SOURCE_FAILED,
     SetupOutcome,
+    project_command,
     render_plan,
 )
 
@@ -44,6 +45,12 @@ from benchhand.cli.output import print_envelope
 
 TOOL = "env.setup"
 COMMAND = "setup"
+ENVIRONMENT_STEP_PREFIX = "provider.environment."
+"""The start of the id of a step that built a provider's environment."""
+WARM_HINT = (
+    "A plain `benchhand doctor` can't see the environments this run built, so it reads them unknown. "
+    "Run `{command}`, which finds them ready."
+)
 PLAN_QUESTION = "Apply this plan?"
 FREECAD_QUESTION = "Download FreeCAD?"
 
@@ -81,6 +88,10 @@ def _show_run(envelope: Envelope) -> str:
         lines.append(f"{step.state.value} {step.id}" + (f": {detail}" if detail else ""))
     if plan.unavailable:
         lines.append(f"unavailable until FreeCAD is present: {', '.join(plan.unavailable)}")
+    if any(
+        step.id.startswith(ENVIRONMENT_STEP_PREFIX) and step.state is StepState.done for step in plan.steps
+    ):
+        lines.append(WARM_HINT.format(command=project_command(("doctor", "--warm"), plan.project_root)))
     return "".join(f"{line}\n" for line in lines)
 
 

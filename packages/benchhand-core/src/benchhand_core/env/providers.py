@@ -155,6 +155,10 @@ _LOCK_SETUP_FIX = (
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
+_UNSEEN_REASON = (
+    "No warm-up has run in this process, and a plain doctor can't see an environment that another process built, "
+    "so it can't tell whether the environment is built."
+)
 _SETTINGS_LABEL = "providers.manifests "
 """How discovery labels a manifest a settings file lists: this, then the location as the file gives it."""
 _ABSOLUTE = re.compile(r"(?<![\w.~/])/[^\s,;:'\"`()\[\]{}<>]+")
@@ -521,9 +525,7 @@ class ProviderEnvironmentCheck(_Provider):
         if state.warm_up == "missing":
             return self._check(
                 CheckStatus.unknown,
-                reason=_GAP_REASON
-                if entry.warm_gap is not None
-                else "No warm-up has run in this session, so the host can't tell whether the environment is built.",
+                reason=_GAP_REASON if entry.warm_gap is not None else _UNSEEN_REASON,
                 fix=_build_fix(self._name, gap=entry.warm_gap is not None),
                 facts=facts,
                 warm=warm,
@@ -558,12 +560,13 @@ def _build_fix(name: str, *, gap: bool = False) -> str:
     """The doctor's fix of an environment that isn't built: ``benchhand doctor --warm`` builds it and reports it
     again, and ``benchhand setup`` plans a step that builds it once the user agrees (``ProviderEnvironmentSource``,
     bhn-vlrmb). A ``gap`` provider, a FreeCAD one the warm-up builds nothing for, is built when it starts, so neither
-    can build it: the fix is a call that starts it."""
+    can build it: the fix is a call that starts it. A plain doctor reads only the warm-ups of its own process
+    (bead bhn-z49g3), so the fix is the warm-up that reuses what an earlier one built."""
     if gap:
         return _GAP_FIX.format(name=name)
     return (
-        f"Run benchhand doctor --warm, which builds the environment of {name} and reports its state, or benchhand "
-        "setup, which plans that build for your review."
+        f"Run benchhand doctor --warm, which reuses a finished environment of {name} and reports it ready, or builds "
+        "a missing one and reports its state; or benchhand setup, which plans that build for your review."
     )
 
 
