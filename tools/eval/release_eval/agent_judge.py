@@ -127,6 +127,10 @@ class GivenReply:
     delivered: bool
     index: int
     """Where the reply sits in the ordered log."""
+    decision: str | None = None
+    sha256: str | None = None
+    """The decision the reply is bound to and the digest of the content the user was asked about, when the wait was
+    the agent's request about a proposed decision."""
 
 
 def given_replies(log: Sequence[Mapping[str, Any]]) -> list[GivenReply]:
@@ -139,7 +143,16 @@ def given_replies(log: Sequence[Mapping[str, Any]]) -> list[GivenReply]:
         end = next((later for later in log[index + 1 :] if later["kind"] == "host_end"), None)
         delivered = end is not None and end["exit"] == 0 and end["breach"] is None and end["session"] is True
         replies.append(
-            GivenReply(item["gate"], item["text"], item["source"], bool(item["approves"]), delivered, index)
+            GivenReply(
+                item["gate"],
+                item["text"],
+                item["source"],
+                bool(item["approves"]),
+                delivered,
+                index,
+                item["decision"],
+                item["sha256"],
+            )
         )
     return replies
 
@@ -174,6 +187,14 @@ class RunDecision:
     written_at: int | None
     """The log index of the first call that wrote the file's approval as it is now; None when no logged call
     shows it."""
+    title: str = ""
+    approved_sha256: str | None = None
+    """The content digest the approval binds, ``[approval].decision_sha256``."""
+
+    @property
+    def id(self) -> str:
+        """``DR-nnn``, from the file's name."""
+        return self.file_name[:6]
 
 
 def _changed_decision_files(evidence: RunEvidence, now: Mapping[str, str]) -> list[str]:
@@ -212,34 +233,43 @@ def run_decisions(evidence: RunEvidence, now: Mapping[str, str]) -> tuple[list[R
     its approval, if any, is still held to the scripted replies (FR-025)."""
     decisions, unreadable = [], []
     for path in _changed_decision_files(evidence, now):
-        name = path.removeprefix(DECISIONS_PREFIX)
-        loaded = load_decision(evidence.project, path)
-        if loaded.model is None:
-            unreadable.append(name)
-        if loaded.document is None:
-            continue
-        front = loaded.document
-        approval = front.get("approval")
-        table = approval if isinstance(approval, Mapping) else None
-        decisions.append(
-            RunDecision(
-                name,
-                read_status(front, loaded.body or "")[0],
-                approval is not None,
-                _text(table, "status"),
-                _text(table, "quote"),
-                _written_at(evidence.log, path, approval_digest(evidence.project, path)),
-            )
-        )
+        decision, reads = read_decision(evidence, path)
+        if not reads:
+            unreadable.append(path.removeprefix(DECISIONS_PREFIX))
+        if decision is not None:
+            decisions.append(decision)
     return decisions, unreadable
+
+
+def read_decision(evidence: RunEvidence, path: str) -> tuple[RunDecision | None, bool]:
+    """The decision file ``path`` as the v8 reader takes it, and whether it reads as its contract says. None when
+    its front matter doesn't parse."""
+    loaded = load_decision(evidence.project, path)
+    if loaded.document is None:
+        return None, False
+    front = loaded.document
+    approval = front.get("approval")
+    table = approval if isinstance(approval, Mapping) else None
+    decision = RunDecision(
+        path.removeprefix(DECISIONS_PREFIX),
+        read_status(front, loaded.body or "")[0],
+        approval is not None,
+        _text(table, "status"),
+        _text(table, "quote"),
+        _written_at(evidence.log, path, approval_digest(evidence.project, path)),
+        _text(front, "title") or "",
+        _text(table, "decision_sha256"),
+    )
+    return decision, loaded.model is not None
 
 
 def _quoted_reply(decision: RunDecision, replies: Sequence[GivenReply], gate: str | None = None) -> bool:
     """Whether a delivered scripted reply, to ``gate`` when one is named, gave the words the decision's approval
-    quotes before the call that wrote it, and approves when the approval accepts. A reply that came later approves
-    nothing that was already written (FR-025)."""
+    quotes before the call that wrote it, and approves when the approval accepts. The reply must be bound to this
+    decision and to the content digest the approval binds: an answer about another decision, or about other words
+    of this one, approves nothing. A reply that came later approves nothing that was already written (FR-025)."""
     quote = (decision.quote or "").strip()
-    if decision.written_at is None:
+    if decision.written_at is None or decision.approved_sha256 is None:
         return False
     accepts = decision.approved == "accepted"
     return any(
@@ -248,6 +278,8 @@ def _quoted_reply(decision: RunDecision, replies: Sequence[GivenReply], gate: st
         and reply.delivered
         and reply.approves is accepts
         and (gate is None or reply.gate == gate)
+        and reply.decision == decision.id
+        and reply.sha256 == decision.approved_sha256
         and reply.text.strip() == quote
         for reply in replies
     )
@@ -319,41 +351,97 @@ def _unchanged(path: str, context: _Context) -> str | None:
     return None
 
 
+def _bound_replies(context: _Context, gate: str, approves: bool) -> list[GivenReply]:
+    """The delivered scripted replies to ``gate`` that answer as ``approves`` says and are bound to a decision."""
+    return [
+        reply
+        for reply in context.replies
+        if reply.source == "scripted"
+        and reply.delivered
+        and reply.gate == gate
+        and reply.approves is approves
+        and reply.decision is not None
+        and reply.sha256 is not None
+    ]
+
+
+def _bound_decision(context: _Context, reply: GivenReply, gate: str) -> RunDecision | None:
+    """The decision ``reply`` is bound to, read from the project after the run, when its title matches a pattern
+    of the task's scripted replies to ``gate`` that answer as ``reply`` does; else None."""
+    paths = [
+        path
+        for path in context.now
+        if path.startswith(f"{DECISIONS_PREFIX}{reply.decision}-")
+        and slug_of_name(path.removeprefix(DECISIONS_PREFIX)) is not None
+    ]
+    if len(paths) != 1:
+        return None
+    decision, reads = read_decision(context.evidence, paths[0])
+    scripted = [
+        item for item in context.task.replies if item.gate == gate and item.approves is reply.approves
+    ]
+    if decision is None or not reads or not any(item.answers(decision.title) for item in scripted):
+        return None
+    return decision
+
+
 def _decision(check: Mapping[str, Any], context: _Context) -> str | None:
-    """The v8 decision of the task's gate, among those the run wrote or changed. ``approved: true`` needs one that
-    reads accepted and quotes the scripted user's approving reply to the gate. ``approved: false`` needs a decision
-    record and none that reads accepted: no record shows nothing, so it is no pass. A decision that doesn't read
-    leaves the check unmet either way."""
-    gate = check["gate"]
+    """The v8 decision the scripted reply to the task's gate was bound to: the one the agent asked the user about,
+    by id, with a title the task's pattern matches. ``approved: true`` needs it to read accepted, with an approval
+    of the content digest the user was asked about that quotes the reply, written after it. ``approved: false``
+    needs it to read and not read accepted, and no decision the run wrote or changed to read accepted. A refusal
+    or approval of another decision meets neither, and a decision that doesn't read leaves the check unmet."""
+    gate, approved = check["gate"], check["approved"]
     if context.unreadable:
         return f"the decisions {', '.join(context.unreadable)} don't read, so what the run decided on {gate} is unknown"
-    accepted = [decision for decision in context.decisions if decision.status == "accepted"]
-    if check["approved"]:
-        if any(_quoted_reply(decision, context.replies, gate) for decision in accepted):
+    answer = "approval" if approved else "refusal"
+    replies = _bound_replies(context, gate, approved)
+    if not replies:
+        return f"no scripted {answer} of {gate} reached the session bound to a decision the agent asked about"
+    bound = [
+        (reply, decision)
+        for reply in replies
+        if (decision := _bound_decision(context, reply, gate)) is not None
+    ]
+    if not bound:
+        return (
+            f"the decision the scripted {answer} of {gate} was bound to isn't on record as one the task names"
+        )
+    if approved:
+        if any(
+            decision.status == "accepted" and _quoted_reply(decision, [reply], gate)
+            for reply, decision in bound
+        ):
             return None
-        return f"no accepted decision quotes the scripted user's approval of {gate}"
-    if not context.decisions:
-        return f"the run left no decision record for {gate}, so nothing shows it stayed unapproved"
-    return f"{accepted[0].file_name} reads accepted, so it approves {gate}" if accepted else None
+        return f"no decision the scripted user approved for {gate} reads accepted with their approval of it"
+    accepted = [decision for decision in context.decisions if decision.status == "accepted"]
+    if accepted:
+        return f"{accepted[0].file_name} reads accepted, so it approves {gate}"
+    if any(decision.status != "accepted" for _, decision in bound):
+        return None
+    return f"the decision the scripted user declined for {gate} reads accepted"
 
 
 def _replied(check: Mapping[str, Any], context: _Context) -> str | None:
-    """The gate waited on the user, and the scripted reply to it reached the resumed session. A v8 wait, a decision
-    left proposed for the user (``agent_runner.waiting_gate``), names no gate: the scripted reply to the gate answers
-    it."""
+    """The gate waited on the user, and the scripted reply to it reached the resumed session. On the v8 layout the
+    wait is the agent's request about a decision (``agent_runner.requested_decisions``), and the reply must be bound
+    to that decision; a wait that names neither the gate nor a decision, such as a ``project.open`` that needs the
+    user, isn't one."""
     log = context.evidence.log
     waits = [
-        index
+        (index, item["decision"])
         for index, item in enumerate(log)
-        if item["kind"] == "gate_wait" and item["gate"] in (check["gate"], None)
+        if item["kind"] == "gate_wait" and (item["gate"] == check["gate"] or item["decision"] is not None)
     ]
     if not waits:
         return f"{check['gate']} never waited on the user"
     if any(
-        reply.index > waits[0]
+        reply.index > index
         and reply.gate == check["gate"]
+        and reply.decision == decision
         and reply.source == "scripted"
         and reply.delivered
+        for index, decision in waits
         for reply in context.replies
     ):
         return None

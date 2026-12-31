@@ -23,14 +23,19 @@ DECISION_PATH = "decisions/DR-001-variant.md"
 
 
 def decision_bytes(
-    quote: str | None, status: str = "accepted", approved: str | None = None, body: str = "Approved.\n"
+    quote: str | None,
+    status: str = "accepted",
+    approved: str | None = None,
+    body: str = "Approved.\n",
+    title: str = "Go with the concept",
 ) -> bytes:
     """A v8 decision file, rendered and digested by the v8 writer's own helpers: ``status`` as its front matter
     says it, and with ``quote`` an ``[approval]`` of ``approved`` (default ``status``) bound to its digest. Pass
-    ``body`` to edit it after the approval, so the approval no longer binds it."""
+    ``body`` to edit it after the approval, so the approval no longer binds it, and ``title`` for another decision than
+    the concept."""
     document: dict[str, Any] = {
         "id": "DR-001",
-        "title": "Go with the concept",
+        "title": title,
         "status": status,
         "date": "2026-12-12",
     }

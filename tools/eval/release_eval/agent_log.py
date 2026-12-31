@@ -28,8 +28,10 @@ The kinds:
 - ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
-- ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one.
-- ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``.
+- ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one, or the
+  agent's last message asked the user about the proposed ``decision``, whose content digest was then ``sha256``.
+- ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``, and the
+  ``decision`` and ``sha256`` it is bound to, when the wait was a request about one.
 - ``sentinel``: O7's result on the sentinel project.
 - ``blocked``: why the run can't be judged as run (FR-021, FR-022, FR-047).
 - ``end``: why the run ended: ``done``, ``timeout``, ``turns``, ``breach`` (a memory or scratch cap) or ``blocked``.
@@ -62,8 +64,8 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "crash": ("source",),
     "trace": ("runtime", "step"),
     "host_tool": ("tool",),
-    "gate_wait": ("gate",),
-    "reply": ("gate", "text", "source", "approves"),
+    "gate_wait": ("gate", "decision", "sha256"),
+    "reply": ("gate", "text", "source", "approves", "decision", "sha256"),
     "sentinel": ("outcome", "detail"),
     "blocked": ("reason",),
     "end": ("reason",),

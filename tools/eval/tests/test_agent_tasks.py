@@ -4,8 +4,8 @@
 
 """The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13, of which A02,
 A04, A05, A08, A10 and A12 are retired since the tools their oracles named went or have no body: flow.transition
-with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd; A01 and A03
-since a new v8 file is made only with the agent's own editor, bhn-avjc0)."""
+with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd; A01, A03, A09
+and A11 are required and wait on their v8 port, bhn-nti2s, D20)."""
 
 from __future__ import annotations
 
@@ -14,7 +14,10 @@ from importlib.resources import files
 from pathlib import Path
 
 import pytest
+import yaml
 from release_eval.agent_tasks import (
+    PORTING_BEAD,
+    PORTING_TASKS,
     RETIRED_TASKS,
     STARTING_SECONDS,
     STARTING_TURNS,
@@ -24,16 +27,34 @@ from release_eval.agent_tasks import (
     load_tasks,
     named_tools,
     registered_tool_ids,
+    task_from_data,
 )
 
-KEPT = [f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS]
+KEPT = [
+    f"A{number:02d}"
+    for number in range(1, 14)
+    if f"A{number:02d}" not in RETIRED_TASKS and f"A{number:02d}" not in PORTING_TASKS
+]
 
 
-def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_task_schema() -> None:
+def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_and_the_unported_each_valid_against_the_schema() -> (
+    None
+):
     tasks = load_tasks()
 
-    assert sorted(RETIRED_TASKS) == ["A01", "A02", "A03", "A04", "A05", "A08", "A10", "A12"]
-    assert [task.id for task in tasks] == KEPT == ["A06", "A07", "A09", "A11", "A13"]
+    assert sorted(RETIRED_TASKS) == ["A02", "A04", "A05", "A08", "A10", "A12"]
+    assert sorted(PORTING_TASKS) == ["A01", "A03", "A09", "A11"]
+    assert PORTING_BEAD == "bhn-nti2s"
+    assert not set(RETIRED_TASKS) & set(PORTING_TASKS)
+    assert [task.id for task in tasks] == KEPT == ["A06", "A07", "A13"]
+
+
+def test_a_reply_s_title_pattern_that_doesn_t_compile_is_refused() -> None:
+    data = yaml.safe_load((TASKS_FOLDER / "A06.yaml").read_text(encoding="utf-8"))
+    data["replies"][0]["decision"] = {"title": "(concept"}
+
+    with pytest.raises(TaskError, match="title pattern that doesn't compile"):
+        task_from_data(data, "A06.yaml")
 
 
 def oracle_tools(oracle: object) -> list[str]:

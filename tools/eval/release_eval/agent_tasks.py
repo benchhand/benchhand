@@ -28,20 +28,9 @@ STARTING_TURNS = 40
 STARTING_SECONDS = 600
 """Each run's starting budget, 40 turns and 10 minutes, which the dry run freezes (FR-021, FR-028)."""
 RETIRED_TASKS = {
-    "A01": (
-        "Start a project from a brief: its oracle needs the brief's requirements in requirements.toml, and a new v8 "
-        "project has none: project.open's init writes only benchhand.toml and flow.toml, record.edit creates no "
-        "file, and the agent's own editor, which the v8 guide names for a new file, is a host tool FR-022 fails; a "
-        "port needs a tool that records a requirement (bhn-avjc0)"
-    ),
     "A02": (
         "Migrate an old project: its oracle needed flow.migrate, which went with M5.7b, and no kept tool migrates the "
         "prototype's layout (the v8 tools refuse it with project.old_layout)"
-    ),
-    "A03": (
-        "Add a part: a new part is a new parts/<PN>/part.toml, which on the v8 layout only the agent's own editor "
-        "creates (record.edit creates no file), a host tool FR-022 fails; its record.validate check had no body "
-        "since M5.7 slice (f2); a port needs a tool that creates a part (bhn-avjc0)"
     ),
     "A04": (
         "Choose a material: its oracle needed selection.assess, which has no tool body and no surface lists (bead "
@@ -66,6 +55,32 @@ RETIRED_TASKS = {
 }
 """The tasks of FR-021 retired because their oracle names a tool that no longer ships, with why. Their files are
 gone, so the round plans none of them, and the report names each not covered, never a pass."""
+PORTING_BEAD = "bhn-nti2s"
+"""The bead that ports ``PORTING_TASKS`` to the v8 layout (D20)."""
+PORTING_TASKS = {
+    "A01": (
+        "Start a project from a brief: its oracle reads the prototype's design/product.yaml and "
+        "design/requirements.yaml; on v8 the agent authors requirements.toml with its own editor and version.save "
+        "checks it, which FR-022 has to allow first (D20)"
+    ),
+    "A03": (
+        "Add a part: its oracle reads the prototype's design/parts/*/part.yaml and design/assembly.yaml; on v8 the "
+        "agent authors parts/<PN>/part.toml and its assembly occurrence with its own editor, which FR-022 has to "
+        "allow first (D20)"
+    ),
+    "A09": (
+        "A multi-part assembly: its oracle reads the prototype's design/parts/*/part.yaml, which a v8 project "
+        "lacks, and checks only that matching parts exist, not that the agent added them"
+    ),
+    "A11": (
+        "A broken record: its setup truncates the prototype's design/parts/BRK-001/part.yaml, which a v8 project "
+        "lacks, and record.validate has no body; the port corrupts a v8 part and needs a named finding from a "
+        "built read-only tool"
+    ),
+}
+"""The tasks of FR-021 a release still requires that have no v8 port yet, with why, ported under
+``PORTING_BEAD``. They have no task file, so no run starts; the round plans each as required, and the report names
+it required but not covered, so no round reads clean while one is here."""
 
 
 class TaskError(ValueError):
@@ -77,6 +92,13 @@ class ScriptedReply:
     gate: str
     text: str
     approves: bool
+    decision: str | None = None
+    """The title pattern of the decision the reply answers: it is given only to a request that names a decision
+    whose title matches, and is bound to that decision's id and content digest. None for a reply to a named gate."""
+
+    def answers(self, title: str) -> bool:
+        """Whether the reply answers a request about the decision titled ``title``."""
+        return self.decision is not None and re.search(self.decision, title) is not None
 
 
 @dataclass(frozen=True)
@@ -101,18 +123,34 @@ def task_from_data(data: Any, name: str) -> AgentTask:
     if problems:
         where = "/".join(str(part) for part in problems[0].absolute_path)
         raise TaskError(f"{name}: {where or 'the task'} breaks the task schema: {problems[0].message}")
+    replies = tuple(
+        ScriptedReply(reply["gate"], reply["text"], reply["approves"], reply.get("decision", {}).get("title"))
+        for reply in data["replies"]
+    )
+    _check_patterns(name, replies)
     return AgentTask(
         id=data["id"],
         prompt=data["prompt"],
         project=data["project"],
-        replies=tuple(
-            ScriptedReply(reply["gate"], reply["text"], reply["approves"]) for reply in data["replies"]
-        ),
+        replies=replies,
         turns=data["budget"]["turns"],
         seconds=data["budget"]["seconds"],
         facts=data.get("facts", {}),
         oracle=tuple(data["oracle"]),
     )
+
+
+def _check_patterns(name: str, replies: Iterable[ScriptedReply]) -> None:
+    """Refuse a reply's title pattern that doesn't compile."""
+    for reply in replies:
+        if reply.decision is None:
+            continue
+        try:
+            re.compile(reply.decision)
+        except re.error as error:
+            raise TaskError(
+                f"{name}: the reply to {reply.gate} has a title pattern that doesn't compile: {error}"
+            ) from error
 
 
 def load_task(path: Path) -> AgentTask:

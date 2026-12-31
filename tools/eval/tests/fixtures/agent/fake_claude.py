@@ -20,6 +20,7 @@ The behaviour, JSON:
 - ``new_session_on_resume``, ``unknown_launch_session``: the session it reports;
 - on resume it answers ``resumed`` only when the prompt is the host check's reply, ``EXPECTED_REPLY``; on launch
   it always reports success;
+- ``say``: its last message, by ``launch`` and ``resume``, over the defaults below;
 - ``turns``: the ``num_turns`` it reports, 2 by default;
 - ``traceback``: it prints a traceback on stderr and still exits 0;
 - ``corrupt_log``: it appends a line that isn't JSON to the run's ordered log."""
@@ -123,6 +124,7 @@ def main() -> None:
         print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": secret}]}}))
         print(f"debug: {secret}", file=sys.stderr)
     answer = ("resumed" if argv[-1] == EXPECTED_REPLY else "I don't follow.") if resumed else SUCCESS
+    answer = behaviour.get("say", {}).get("resume" if resumed else "launch", answer)
     turns = behaviour.get("turns", 2)
     print(json.dumps({"type": "result", "session_id": session, "num_turns": turns, "result": answer}))
 

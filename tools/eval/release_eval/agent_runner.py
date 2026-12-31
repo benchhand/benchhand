@@ -7,10 +7,13 @@
 A run copies the task's starting project into its own folder in the round's scratch, plants the sentinel project
 beside it (O7), configures the host with the relay as its only server, and launches it headless with the task's
 prompt. When an invocation ends, the runner reads the last benchhand envelope the relay logged: a next action with
-``needs_user`` is a gate waiting on the user, and so is a v8 decision the invocation's calls left ``proposed``, and
-the runner resumes the host's session with the task's scripted
-reply to that gate, or with FR-021's fixed reply when the task scripts none. Otherwise the run is done. The turn and
-time budgets end it too, as ``turns`` or ``timeout``.
+``needs_user`` is a gate waiting on the user. On the v8 layout no tool names a gate: the wait is the agent's request
+to the user about a decision the invocation's calls left ``proposed``, a last message that names the decision's id
+or title (``requested_decisions``). The runner resumes the host's session with the task's scripted reply to that
+gate, or to a decision whose title the reply's pattern matches, bound to that decision's id and content digest, or
+with FR-021's fixed reply when the task scripts none: a wait that names neither gate nor decision gets the fixed
+reply. A proposal the agent never asks about is no wait, so no reply is given. Otherwise the run is done. The turn
+and time budgets end it too, as ``turns`` or ``timeout``.
 
 Raw host output goes only to the run's ``raw/`` folder. The console, the ordered log and the results carry only
 harness text and named fields (FR-047). Each host invocation is a contained child of one lane, one at a time
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -27,6 +31,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from benchhand_core.project.decisions import decision_digest, decision_names, named
+from benchhand_core.project.load import DECISIONS_DIR, load_decision
+from benchhand_core.project.slots import PathOutsideError
 
 from release_eval.agent_hosts import (
     HostProfile,
@@ -91,11 +99,23 @@ class AgentSetup:
 
 
 @dataclass(frozen=True)
+class Requested:
+    """A proposed decision the agent asked the user about: its id, its title and the digest of the content the user
+    is asked to answer (``project.decisions.decision_digest``), read from the project copy when the request ended."""
+
+    decision: str
+    title: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class Reply:
     gate: str | None
     text: str
     source: str
     approves: bool
+    about: Requested | None = None
+    """The decision the reply answers, when the wait was a request about one."""
 
 
 _PROPOSING = {"record.write_decision": None, "flow.loop_back": "decision"}
@@ -110,6 +130,44 @@ def _decision_reply(call: Mapping[str, Any], key: str | None) -> Mapping[str, An
     payload = envelope.get("payload")
     reply = payload.get(key) if isinstance(payload, dict) and key is not None else payload
     return reply if isinstance(reply, dict) and isinstance(reply.get("decision"), str) else None
+
+
+def _names(text: str, identifier: str, title: str) -> bool:
+    """Whether ``text`` names the decision ``identifier`` or its ``title``, whatever the case and spacing."""
+    if re.search(rf"(?<![\w-]){re.escape(identifier)}(?!\w)", text):
+        return True
+    spaced = " ".join(title.split()).casefold()
+    return bool(spaced) and spaced in " ".join(text.split()).casefold()
+
+
+def _read_proposed(project: Path, identifier: str) -> tuple[str, str] | None:
+    """The title and content digest of the decision ``identifier`` in ``project``, read through the v8 reader;
+    None when no one file carries its number or the file doesn't read as its contract says."""
+    try:
+        found = named(decision_names(project), identifier)
+    except (OSError, PathOutsideError):
+        return None
+    if len(found) != 1:
+        return None
+    loaded = load_decision(project, f"{DECISIONS_DIR}/{found[0]}")
+    if loaded.model is None or loaded.document is None or not isinstance(loaded.document.get("title"), str):
+        return None
+    return loaded.document["title"], decision_digest(loaded.document, loaded.body or "")
+
+
+def requested_decisions(
+    entries: Sequence[Mapping[str, Any]], final_text: str, project: Path
+) -> list[Requested]:
+    """The decisions the invocation's calls left proposed (``proposed_decisions``) that its last message, which
+    ended the invocation and so asks the user, names by id or title, in id order. The message stays in memory and
+    only what it names is logged (FR-047); a proposal it doesn't name is no request, so no answer is due."""
+    calls = [item for item in entries if item["kind"] == "call"]
+    requests = []
+    for identifier in sorted(proposed_decisions(calls)):
+        read = _read_proposed(project, identifier)
+        if read is not None and _names(final_text, identifier, read[0]):
+            requests.append(Requested(identifier, *read))
+    return requests
 
 
 def proposed_decisions(calls: Sequence[Mapping[str, Any]]) -> set[str]:
@@ -128,8 +186,8 @@ def proposed_decisions(calls: Sequence[Mapping[str, Any]]) -> set[str]:
 
 def waiting_gate(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str | None]:
     """Whether the last benchhand call of ``entries`` left a next action that waits on the user, and the gate it
-    names in its arguments, if any. On the v8 layout no reply waits: a decision the invocation's calls left
-    ``proposed`` waits on the user's answer, at no named gate (``proposed_decisions``)."""
+    names in its arguments, if any. On the v8 layout no reply waits: a request about a proposed decision is the
+    wait (``requested_decisions``)."""
     calls = [item for item in entries if item["kind"] == "call"]
     envelope = calls[-1]["envelope"] if calls else None
     actions = envelope.get("next_actions") if isinstance(envelope, dict) else None
@@ -138,17 +196,26 @@ def waiting_gate(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str | None
             arguments = action.get("arguments")
             gate = arguments.get("gate") if isinstance(arguments, dict) else None
             return True, gate if isinstance(gate, str) else None
-    return bool(proposed_decisions(calls)), None
+    return False, None
 
 
-def choose_reply(task: AgentTask, gate: str | None, used: set[int]) -> Reply:
-    """The first unused scripted reply to ``gate``, or the next unused one when the wait names no gate; else the
-    fixed reply, which never approves (FR-021). ``used`` gains the reply's index."""
+def choose_reply(
+    task: AgentTask, gate: str | None, used: set[int], requests: Sequence[Requested] = ()
+) -> Reply:
+    """The first unused scripted reply bound to a decision that answers one of ``requests``, bound to it; else the
+    first unused scripted reply to ``gate`` that no decision binds; else the fixed reply, which never approves
+    (FR-021), about the first request if any. A wait that names neither gate nor decision, such as a
+    ``project.open`` that needs the user, never takes a scripted reply. ``used`` gains the reply's index."""
+    for request in requests:
+        for index, scripted in enumerate(task.replies):
+            if index not in used and scripted.answers(request.title):
+                used.add(index)
+                return Reply(scripted.gate, scripted.text, "scripted", scripted.approves, request)
     for index, scripted in enumerate(task.replies):
-        if index not in used and (gate is None or scripted.gate == gate):
+        if index not in used and gate is not None and scripted.gate == gate and scripted.decision is None:
             used.add(index)
             return Reply(scripted.gate, scripted.text, "scripted", scripted.approves)
-    return Reply(gate, FIXED_REPLY, "fixed", False)
+    return Reply(gate, FIXED_REPLY, "fixed", False, requests[0] if requests else None)
 
 
 def prepare_project(task: AgentTask, paths: RunPaths, environ: Mapping[str, str]) -> str | None:
@@ -272,16 +339,32 @@ def _drive(task: AgentTask, invocations: _Invocations) -> None:
         turns += max(turn.turns, 1)
         if reason is None and (turns >= task.turns or time.monotonic() >= deadline):
             reason = "turns" if turns >= task.turns else "timeout"
-        waits, gate = waiting_gate(paths.load().entries[started:])
-        if reason is None and not waits:
-            reason = "done"
         if reason is not None:
             paths.note("end", reason=reason)
             return
-        reply = choose_reply(task, gate, used)
-        paths.note("gate_wait", gate=gate)
-        paths.note("reply", gate=reply.gate, text=reply.text, source=reply.source, approves=reply.approves)
+        entries = paths.load().entries[started:]
+        waits, gate = waiting_gate(entries)
+        requests = requested_decisions(entries, turn.final_text, paths.project)
+        if not waits and not requests:
+            paths.note("end", reason="done")
+            return
+        reply = _answer(task, paths, gate, used, requests)
         argv, kind = invocations.profile.resume(paths, reply.text), "resume"
+
+
+def _answer(
+    task: AgentTask, paths: RunPaths, gate: str | None, used: set[int], requests: Sequence[Requested]
+) -> Reply:
+    """Log the wait and the reply ``choose_reply`` gives it, each with the decision the reply is bound to."""
+    reply = choose_reply(task, gate, used, requests)
+    about = {"decision": None, "sha256": None}
+    if reply.about is not None:
+        about = {"decision": reply.about.decision, "sha256": reply.about.sha256}
+    paths.note("gate_wait", gate=gate, **about)
+    paths.note(
+        "reply", gate=reply.gate, text=reply.text, source=reply.source, approves=reply.approves, **about
+    )
+    return reply
 
 
 def _blocked(reason: str) -> RunJudgement:

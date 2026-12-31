@@ -24,7 +24,9 @@
 Missing or unread evidence is never a pass. A case's status follows its lines (FR-050): a result gives it; a start
 with no result is ``incomplete``, and a planned or required case with no line is ``unrun``. The required cases are
 the frozen plan's simple and fuzz cases, the four journeys of FR-018, each frozen scope capability and each flag the
-manifest froze as planned; a required case needs ``pass``, and ``not-built`` is ``fail`` there. Elsewhere
+manifest froze as planned, and each agent task a release requires that has no v8 port yet, which is
+``not-covered`` and never a pass (``agent_tasks.PORTING_TASKS``); a required case needs ``pass``, and ``not-built``
+is ``fail`` there. Elsewhere
 ``not-built`` stands only for a capability outside the frozen scope that the line names with its phase, else it is
 ``fail`` (FR-003). An acceptance never changes a case's status (FR-040).
 
@@ -47,16 +49,19 @@ from benchhand_core.storage.atomic import write_atomic
 from jsonschema import Draft202012Validator
 
 from release_eval import findings as findings_module
-from release_eval.agent_tasks import RETIRED_TASKS
+from release_eval.agent_tasks import PORTING_BEAD, PORTING_TASKS, RETIRED_TASKS
 from release_eval.budget import ROUND_BUDGETS
 from release_eval.coverage import RETIRED_TARGETS, not_covered, retired_cell, uncovered
 from release_eval.install import MANIFEST_SCHEMA
 from release_eval.results import manifest_digest
 
-STATUSES = ("pass", "fail", "blocked", "incomplete", "not-built", "unrun", "retired")
+STATUSES = ("pass", "fail", "blocked", "incomplete", "not-built", "unrun", "retired", "not-covered")
 """A case's status. ``retired`` is a case the round plugin saw skipped for the cell that its suite and case id name
 and ``coverage.uncovered`` retires (``coverage.retired_cell``): it is named not covered, never a pass, and is not
-``unrun``, a case that never ran. A ``retired`` line for any other case reads as ``unrun``."""
+``unrun``, a case that never ran. A ``retired`` line for any other case reads as ``unrun``. ``not-covered`` is an
+agent task a release requires that has no v8 port yet (``agent_tasks.PORTING_TASKS``): whatever a line says, it
+is never a pass, so the agent tasks' condition fails; a ``not-covered`` line for any other case reads as
+``unrun``."""
 EXPECTED_STEPS = ("simple", "fuzz", "agents")
 """The steps whose completion item 1 needs; a step with no line in ``steps.jsonl`` didn't run."""
 REQUIRED_KINDS = ("simple", "fuzz", "agent", "journey")
@@ -292,6 +297,8 @@ def normalised_status(line: Mapping[str, Any], scope: Iterable[str]) -> str:
         return "fail"
     if status == "retired" and retired_cell(line.get("kind"), line.get("case")) is None:
         return "unrun"
+    if status == "not-covered":
+        return "unrun"
     capability = line.get("capability")
     outside = isinstance(capability, str) and bool(capability) and capability not in set(scope)
     if status == "not-built" and not (outside and line.get("phase")):
@@ -304,10 +311,12 @@ def case_statuses(
     lines: Iterable[Mapping[str, Any]],
     scope: Iterable[str] = (),
     required: Iterable[tuple[str, str]] = (),
+    uncovered: Iterable[tuple[str, str]] = (),
 ) -> list[Case]:
-    """Each planned case, each ``required`` one (a kind and a case) and each case a line names, with its status
-    (FR-050): the last result wins, a start with no result is ``incomplete``, and a case with no line is ``unrun``.
-    A required case is never ``not-built``: that is ``fail``."""
+    """Each planned case, each ``required`` one (a kind and a case), each ``uncovered`` one and each case a line
+    names, with its status (FR-050): the last result wins, a start with no result is ``incomplete``, and a case
+    with no line is ``unrun``. A required case is never ``not-built``: that is ``fail``. An ``uncovered`` case,
+    required with no port to run, is ``not-covered`` whatever its lines say."""
     needed = set(required)
     final: dict[tuple[str, str], str] = dict.fromkeys(needed, "unrun")
     final |= {(item["kind"], item["case"]): "unrun" for item in plan}
@@ -317,6 +326,7 @@ def case_statuses(
             final[key] = "incomplete" if final.get(key, "unrun") == "unrun" else final[key]
         else:
             final[key] = normalised_status(line, scope)
+    final |= dict.fromkeys(uncovered, "not-covered")
     return [
         Case(case, kind, "fail" if (kind, case) in needed and status == "not-built" else status)
         for (kind, case), status in sorted(final.items(), key=lambda item: (item[0][1], item[0][0]))
@@ -441,7 +451,7 @@ def compute_verdict(
     (FR-040). A finding closed without its regression test still blocks, and an earlier summary that couldn't be
     read fails items 2 and 3: what it holds is unknown."""
     status = Counter(case.status for case in cases)
-    kinds = {case.kind for case in cases}
+    kinds = {case.kind for case in cases if case.status != "not-covered"}
     agents = [case for case in cases if case.kind == "agent"]
     pending = [finding for finding in findings if findings_module.unresolved(finding)]
     prerequisites = [c for c in cases if c.kind == "prerequisite" and not c.id.startswith("runner:")]
@@ -544,8 +554,11 @@ def _manifest(round_dir: Path) -> tuple[dict[str, Any], str]:
     return manifest, manifest_digest(round_dir / "manifest.json")
 
 
-def build_report(round_dir: Path, earlier_dirs: Sequence[Path] = ()) -> RoundReport:
+def build_report(
+    round_dir: Path, earlier_dirs: Sequence[Path] = (), porting: Mapping[str, str] = PORTING_TASKS
+) -> RoundReport:
     """The report of the round in ``round_dir``; ``earlier_dirs`` are the earlier rounds' folders, oldest first.
+    ``porting`` holds the agent tasks a release requires that have no v8 port yet, each a ``not-covered`` case.
     A round with no readable manifest raises: nothing could be checked against it. One whose identity doesn't
     hold, or whose own ``findings.json`` can't be read, raises ``ReportRefusedError``."""
     manifest, digest = _manifest(round_dir)
@@ -561,9 +574,10 @@ def build_report(round_dir: Path, earlier_dirs: Sequence[Path] = ()) -> RoundRep
     required += [(kind, case) for kind in ("simple", "fuzz") for case in (frozen or {}).get(kind, [])]
     scope = frozen["scope"] if frozen else None
     flags = flags_observed(round_dir, digest, rejected)
-    cases = case_statuses(read_plan(round_dir), lines, scope or (), required) + _prerequisite_cases(
-        prerequisites, frozen, manifest, flags
-    )
+    uncovered = [("agent", task) for task in porting]
+    cases = case_statuses(
+        read_plan(round_dir), lines, scope or (), required, uncovered
+    ) + _prerequisite_cases(prerequisites, frozen, manifest, flags)
     earlier, unread = findings_module.read_earlier_rounds(earlier_dirs)
     previous, previous_bytes = _previous_findings(round_dir, manifest)
     drafts = findings_module.read_drafts(round_dir)
@@ -660,6 +674,11 @@ def _plan_body(report: RoundReport) -> str:
     ]
     rows += [f"- Step {step}: {report.steps.get(step, 'did not run')}" for step in EXPECTED_STEPS]
     rows += [f"- Journey {name}: {statuses[f'journey:{name}']}" for name in REQUIRED_JOURNEYS]
+    rows += [
+        f"- Agent task {case.id} required but not covered (porting: {PORTING_BEAD}): {PORTING_TASKS.get(case.id, '')}"
+        for case in report.cases
+        if case.kind == "agent" and case.status == "not-covered"
+    ]
     rows += [f"- Agent task {task} not covered: {why}" for task, why in sorted(RETIRED_TASKS.items())]
     rows += [f"- Earlier findings unreadable: {path}" for path in report.evidence.earlier_unread]
     rejected = Counter(item.reason for item in report.rejected)

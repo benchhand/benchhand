@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
-from release_eval.agent_tasks import RETIRED_TASKS
+from release_eval.agent_tasks import PORTING_BEAD, PORTING_TASKS, RETIRED_TASKS
 from release_eval.cli import main
 from release_eval.install import CHECKOUT, CommandFailedError, Installation
 from release_eval.report import build_report
@@ -321,8 +321,15 @@ def test_every_agent_task_is_planned_so_one_the_suite_never_starts_is_unrun(tmp_
 
     planned = [json.loads(line) for line in (tmp_path / "agent-plan" / "plan.jsonl").read_text().splitlines()]
 
-    assert [item["case"] for item in planned] == [
-        f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in RETIRED_TASKS
+    runnable = [item["case"] for item in planned if "porting" not in item]
+    assert runnable == [
+        f"A{number:02d}"
+        for number in range(1, 14)
+        if f"A{number:02d}" not in RETIRED_TASKS and f"A{number:02d}" not in PORTING_TASKS
+    ]
+    assert [item for item in planned if "porting" in item] == [
+        {"case": task, "kind": "agent", "required": True, "porting": PORTING_BEAD}
+        for task in ("A01", "A03", "A09", "A11")
     ]
     assert {item["kind"] for item in planned} == {"agent"}
 
@@ -429,7 +436,7 @@ def test_the_agent_plan_lists_the_tasks_of_the_selected_harness_alone(tmp_path: 
     write_plan(tmp_path / "round", harness)
 
     planned = (tmp_path / "round" / "agent-plan" / "plan.jsonl").read_text().splitlines()
-    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91"]
+    assert [json.loads(line)["case"] for line in planned] == ["A90", "A91", *sorted(PORTING_TASKS)]
 
 
 def test_the_simple_step_runs_the_simple_suite_from_the_worktree_on_the_candidates_interpreter(

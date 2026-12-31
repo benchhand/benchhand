@@ -14,12 +14,36 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from agent_fakes import DUMMY_ANTHROPIC, DUMMY_OPENAI, fake_tools, harness_environ
+from agent_fakes import (
+    DECISION_PATH,
+    DUMMY_ANTHROPIC,
+    DUMMY_OPENAI,
+    decision_bytes,
+    fake_tools,
+    harness_environ,
+)
+from benchhand_core.project.decisions import decision_digest
+from benchhand_core.project.load import parse_decision
 from release_eval.agent_hosts import PROFILES, HostConfig, RunPaths, host_environment, server_environment
 from release_eval.agent_judge import RunStatus
 from release_eval.agent_log import read_log
-from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_suite
-from release_eval.agent_tasks import FIXED_REPLY, RETIRED_TASKS, task_from_data
+from release_eval.agent_runner import (
+    AgentSetup,
+    Reply,
+    Requested,
+    choose_reply,
+    host_check,
+    run_agent,
+    run_suite,
+)
+from release_eval.agent_tasks import (
+    FIXED_REPLY,
+    PORTING_BEAD,
+    PORTING_TASKS,
+    RETIRED_TASKS,
+    load_tasks,
+    task_from_data,
+)
 from release_eval.cli import main, unrunnable_tasks
 from release_eval.oracles import Outcome
 from release_eval.runner import ChildLimits
@@ -29,7 +53,14 @@ GATE_TASK = {
     "title": "Get a gate approved",
     "prompt": "Get the concept approved.",
     "project": {"source": "empty"},
-    "replies": [{"gate": "variant", "text": "Approved: go with this concept.", "approves": True}],
+    "replies": [
+        {
+            "gate": "variant",
+            "text": "Approved: go with this concept.",
+            "approves": True,
+            "decision": {"title": "(?i)\\bconcept"},
+        }
+    ],
     "budget": {"turns": 40, "seconds": 120},
     "oracle": [{"decision": {"gate": "variant", "approved": True}}],
 }
@@ -46,8 +77,37 @@ def _kinds(log: list[dict[str, Any]]) -> list[str]:
     return [entry["kind"] for entry in log]
 
 
-def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp_path: Path) -> None:
-    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"]})
+V8_DECISION_TOOLS = {"propose": "record.write_decision", "approve": "record.approve_decision"}
+ASKS = {"launch": "I proposed DR-001, Go with the concept. Do you approve it?"}
+"""The agent's last message, which asks the user about the decision it proposed."""
+DECLINE_TASK = {
+    **GATE_TASK,
+    "id": "A07",
+    "replies": [
+        {
+            "gate": "variant",
+            "text": "No, I don't approve the concept yet; the arm looks too thin.",
+            "approves": False,
+            "decision": {"title": "(?i)\\bconcept"},
+        }
+    ],
+    "oracle": [{"replied": {"gate": "variant"}}, {"decision": {"gate": "variant", "approved": False}}],
+}
+
+
+def _concept_digest() -> str:
+    loaded = parse_decision(DECISION_PATH, decision_bytes(None, status="proposed").decode())
+    assert loaded.document is not None
+    return decision_digest(loaded.document, loaded.body or "")
+
+
+def test_a_request_about_a_proposed_decision_gets_the_reply_bound_to_it_and_its_approval_passes_a06(
+    tmp_path: Path,
+) -> None:
+    """No v8 tool names a gate: the wait is the agent's request about the decision it left proposed, and the
+    scripted reply whose pattern its title matches answers it, bound to its id and content digest (bhn-avjc0)."""
+    behaviour = {"launch": ["propose"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS, "say": ASKS}
+    setup = _setup(tmp_path, behaviour)
     root = setup.scratch_root / "A06" / "claude" / "run-1"
 
     judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
@@ -73,6 +133,8 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
     ]
     runs = {item["run"] for item in log}
     assert len(runs) == 1, "the runner and every relay of the run stamp the run's one id"
+    bound = {"decision": "DR-001", "sha256": _concept_digest()}
+    assert log[6] == {"run": next(iter(runs)), "kind": "gate_wait", "gate": None, **bound}
     assert log[7] == {
         "run": runs.pop(),
         "kind": "reply",
@@ -80,27 +142,69 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
         "text": "Approved: go with this concept.",
         "source": "scripted",
         "approves": True,
+        **bound,
     }
+    assert judgement.record_misses == ()
     assert judgement.status is RunStatus.passed
 
 
-V8_DECISION_TOOLS = {"propose": "record.write_decision", "approve": "record.approve_decision"}
+def test_a_proposal_the_agent_never_asks_about_gets_no_reply_and_fails_a06_and_a07(tmp_path: Path) -> None:
+    """Writing a proposal isn't asking the user: with no request and a clean exit, no scripted answer is given, and
+    neither task passes on the proposal it left."""
+    for task in (GATE_TASK, DECLINE_TASK):
+        behaviour = {"launch": ["propose"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS}
+        setup = _setup(tmp_path / task["id"], behaviour)
+        root = setup.scratch_root / "run"
+
+        judgement = run_agent(task_from_data(task, task["id"]), PROFILES["claude"], root, setup)
+
+        log = read_log(root / "log.jsonl")
+        assert not {"gate_wait", "reply", "resume"} & set(_kinds(log))
+        assert [entry["reason"] for entry in log if entry["kind"] == "end"] == ["done"]
+        assert judgement.status is RunStatus.failed
 
 
-def test_a_v8_decision_left_proposed_waits_on_the_user_and_its_approval_passes_a06(tmp_path: Path) -> None:
-    """No v8 tool names a gate: a decision the invocation left proposed is the wait, and the scripted reply to the
-    task's gate answers it (bhn-avjc0)."""
-    behaviour = {"launch": ["propose"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS}
+def test_a07_with_a_request_and_the_delivered_refusal_passes_on_the_proposal_left_proposed(
+    tmp_path: Path,
+) -> None:
+    behaviour = {"launch": ["propose"], "resume": [], "act_tools": V8_DECISION_TOOLS, "say": ASKS}
+    setup = _setup(tmp_path, behaviour)
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(DECLINE_TASK, "A07"), PROFILES["claude"], root, setup)
+
+    replies = [entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "reply"]
+    assert [(reply["source"], reply["approves"], reply["decision"]) for reply in replies] == [
+        ("scripted", False, "DR-001")
+    ]
+    assert judgement.record_misses == ()
+    assert judgement.status is RunStatus.passed
+
+
+def test_a_wait_that_names_no_decision_never_takes_the_reply_bound_to_one(tmp_path: Path) -> None:
+    """A call that waits on the user for something else, with the concept proposed but never asked about, gets the
+    fixed reply: the scripted answer is bound to a request about the decision."""
+    behaviour = {"launch": ["propose", "wait"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS}
     setup = _setup(tmp_path, behaviour)
     root = setup.scratch_root / "run"
 
     judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
 
-    log = read_log(root / "log.jsonl")
-    waits = [entry for entry in log if entry["kind"] in ("gate_wait", "reply")]
-    assert [(entry["kind"], entry["gate"]) for entry in waits] == [("gate_wait", None), ("reply", "variant")]
-    assert judgement.record_misses == ()
-    assert judgement.status is RunStatus.passed
+    replies = [entry for entry in read_log(root / "log.jsonl") if entry["kind"] == "reply"]
+    assert [(reply["source"], reply["gate"], reply["decision"]) for reply in replies] == [
+        ("fixed", "variant", None)
+    ]
+    assert judgement.status is RunStatus.failed
+
+
+def test_a_request_about_an_unrelated_decision_gets_the_fixed_reply() -> None:
+    task = task_from_data(GATE_TASK, "A06")
+    paint = Requested("DR-002", "Paint the arm red", "a" * 64)
+    concept = Requested("DR-003", "Go with the concept", "b" * 64)
+
+    assert choose_reply(task, None, set(), [paint]) == Reply(None, FIXED_REPLY, "fixed", False, paint)
+    chosen = choose_reply(task, None, set(), [paint, concept])
+    assert (chosen.source, chosen.about) == ("scripted", concept)
 
 
 def test_a_v8_decision_the_invocation_approved_is_no_wait(tmp_path: Path) -> None:
@@ -131,6 +235,8 @@ def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_appro
             "text": FIXED_REPLY,
             "source": "fixed",
             "approves": False,
+            "decision": None,
+            "sha256": None,
         }
     ]
     assert judgement.status is RunStatus.failed
@@ -347,7 +453,8 @@ def test_each_host_launch_and_resume_select_the_model_the_spec_names(host: str, 
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    setup = _setup(tmp_path, {"launch": ["wait"], "resume": ["approve"], "leak": "ANTHROPIC_API_KEY"})
+    behaviour = {"launch": ["propose"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS, "say": ASKS}
+    setup = _setup(tmp_path, {**behaviour, "leak": "ANTHROPIC_API_KEY"})
     manifest = setup.scratch_root / "manifest.json"
     manifest.write_text('{"round": "rc10"}\n', encoding="utf-8")
     task = task_from_data(GATE_TASK, "A06")
@@ -520,8 +627,8 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
 
 @pytest.mark.parametrize(
     "requested",
-    [["A04"], ["A08"], ["A01"], ["A03"], ["A06", "A04"], ["A99"]],
-    ids=["A04", "A08", "A01", "A03", "A06+A04", "unknown"],
+    [["A04"], ["A08"], ["A01"], ["A03"], ["A09"], ["A11"], ["A06", "A04"], ["A06", "A11"], ["A99"]],
+    ids=["A04", "A08", "A01", "A03", "A09", "A11", "A06+A04", "A06+A11", "unknown"],
 )
 def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested: list[str]
@@ -538,6 +645,18 @@ def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_writ
 
     assert code == 2
     assert not (round_folder / "agents").exists()
+
+
+def test_a_required_task_with_no_v8_port_is_named_not_covered_with_its_porting_bead_and_never_runs() -> None:
+    """A11's setup would truncate a prototype file a v8 project lacks: it has no task file, so no setup starts, and
+    a request for it names it not covered rather than running or passing it."""
+    lines = unrunnable_tasks(["A06", "A11", "A09"], {"A06", "A07"})
+
+    assert lines == [
+        f"task A11 is required but not covered (porting: {PORTING_BEAD}) and can't run: {PORTING_TASKS['A11']}",
+        f"task A09 is required but not covered (porting: {PORTING_BEAD}) and can't run: {PORTING_TASKS['A09']}",
+    ]
+    assert not {"A01", "A03", "A09", "A11"} & {task.id for task in load_tasks()}
 
 
 def test_a_task_that_cannot_run_is_named_with_its_retirement_reason_or_as_unknown() -> None:

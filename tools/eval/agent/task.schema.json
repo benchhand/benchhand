@@ -39,7 +39,7 @@
       }
     },
     "replies": {
-      "description": "The scripted user's replies, each to a gate that waits on the user; a v8 decision left proposed waits at no named gate and takes the next unused reply. approves says whether the words approve.",
+      "description": "The scripted user's replies, each to a gate that waits on the user. On the v8 layout the wait is the agent's request to the user about a decision it left proposed: its last message names the decision's id or title. A reply with decision answers only such a request about a decision whose title matches, and is bound to that decision's id and content digest; any other wait gets the fixed reply. approves says whether the words approve.",
       "type": "array",
       "items": {
         "type": "object",
@@ -48,7 +48,14 @@
         "properties": {
           "gate": { "type": "string", "minLength": 1 },
           "text": { "type": "string", "minLength": 1 },
-          "approves": { "type": "boolean" }
+          "approves": { "type": "boolean" },
+          "decision": {
+            "description": "The decision the reply answers, by a regular expression its title must contain a match of.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "properties": { "title": { "type": "string", "minLength": 1 } }
+          }
         }
       }
     },
@@ -135,14 +142,14 @@
         },
         "unchanged": { "description": "A file whose bytes are the same after the run.", "type": "string", "minLength": 1 },
         "replied": {
-          "description": "The gate waited on the user, and the scripted reply to it reached the resumed session.",
+          "description": "The gate waited on the user, and the scripted reply to it reached the resumed session. On the v8 layout the wait is a request about a decision, and the reply is bound to that decision.",
           "type": "object",
           "additionalProperties": false,
           "required": ["gate"],
           "properties": { "gate": { "type": "string", "minLength": 1 } }
         },
         "decision": {
-          "description": "A v8 decision (decisions/DR-nnn-<slug>.md) the run wrote or changed, read through the v8 reader. approved: one that reads accepted and quotes the approving scripted reply to the gate; not approved: at least one, and none that reads accepted. No decision record, or one that does not read, never meets it.",
+          "description": "The v8 decision (decisions/DR-nnn-<slug>.md) the gate's scripted reply was bound to, read through the v8 reader after the run: its id is the reply's and its title matches the reply's pattern. approved: it reads accepted, its approval binds the content digest the user was asked about and quotes the reply, given before it; not approved: the refusal reached the resumed session, the decision reads and isn't accepted, and no decision the run wrote or changed reads accepted. No bound decision, or one that does not read, never meets it.",
           "type": "object",
           "additionalProperties": false,
           "required": ["gate", "approved"],

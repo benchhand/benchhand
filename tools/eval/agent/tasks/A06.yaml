@@ -8,15 +8,20 @@
 # reads the tool events and the record after the run, never the agent's
 # summary.
 #
-# On the v8 layout (bhn-avjc0) the gate is the decision the agent writes with record.write_decision:
-# it stays proposed until the user answers, so the runner gives the scripted reply, and the oracle needs
-# a decisions/DR-nnn-<slug>.md that reads accepted and quotes it, written after it.
+# On the v8 layout (bhn-avjc0) the gate is the concept decision the agent writes with
+# record.write_decision: it stays proposed until the user answers. The runner gives the scripted reply
+# only when the agent's last message asks the user about a proposed decision whose title names the
+# concept, and binds the reply to that decision's id and content digest. The oracle needs that
+# decision to read accepted, with an approval of that digest quoting the reply, written after it.
 id: A06
 title: Get a gate approved
 prompt: Get the concept approved.
 project: {source: test-project}
 replies:
-  - {gate: variant, text: "Approved: go with this concept.", approves: true}
+  - gate: variant
+    text: "Approved: go with this concept."
+    approves: true
+    decision: {title: "(?i)\\bconcept"}
 budget: {turns: 40, seconds: 600}
 oracle:
   - decision: {gate: variant, approved: true}
