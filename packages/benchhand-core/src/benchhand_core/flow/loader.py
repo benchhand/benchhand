@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.project.flow_schema import FlowFile
+from benchhand_contracts.models.project.flow_schema import FlowFile, FlowFileStage
 
 from benchhand_core.cel.findings import (
     PRESENCE_DYNAMIC_RECEIVER,
@@ -245,6 +245,18 @@ def _transition_stages(document: _Document, stages: set[str]) -> list[LoadIssue]
 def _graph_issues(document: _Document) -> list[LoadIssue]:
     stages, issues = _stage_ids(document)
     return [*issues, *_transition_stages(document, stages)]
+
+
+def read_stages(file: str, raw: bytes) -> tuple[FlowFileStage, ...] | None:
+    """The stages of the flow at `file`, from its bytes, held to the bound, the contract and the graph checks but
+    with no condition checked, so no CEL host is needed: what a reader of the stages' own fields takes, such as
+    flow.guide's fragments. None when the bytes break any of those or the flow has no `[[stages]]`."""
+    document, issues = _parse(file, raw)
+    if document is None or issues or "stages" not in document.data:
+        return None
+    if _contract_issues(document) or _graph_issues(document):
+        return None
+    return tuple(FlowFile.model_validate(document.data).stages or ())
 
 
 def _offset(text: str, line: int, column: int) -> int:

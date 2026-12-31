@@ -25315,7 +25315,7 @@
    "area": "cad-record",
    "map_entry": "skills/cad-record/scripts/stages.py",
    "home": [
-    "flow/flow.yaml"
+    "flow/flow.toml"
    ],
    "phase": 2,
    "status": "planned",
@@ -25900,7 +25900,7 @@
    "home": [],
    "phase": null,
    "status": "dropped",
-   "reason": "replaced by the strict reader in record/formats.py (`parse_yaml`), which refuses a duplicate or non-text key and keeps dates as text; the prototype's libyaml fast path isn't carried over",
+   "reason": "M5.7 slice (g), design-v8.7 §1 and §13: v8 project files are TOML and JSON, and no shipped package imports yaml or depends on PyYAML. Its port, the strict reader `parse_yaml` (a duplicate or non-text key refused, dates kept as text), left record/formats.py for the dev tooling's tools/strict_yaml; the prototype's libyaml fast path isn't carried over",
    "note": "",
    "inferred": true,
    "summary": "`yaml.safe_load` on libyaml's C parser: the one YAML reader of the CAD skills' scripts.",

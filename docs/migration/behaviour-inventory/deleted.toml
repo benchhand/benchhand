@@ -43,13 +43,6 @@ modules = [
 ]
 
 [[deleted]]
-slice = "M5.7g"
-source = "YAML and PyYAML after flags.json (section 13: flag_provider.py and flags.yaml read flags.json; middleware/descriptors.py drops yaml); `rg -n \"import yaml\" packages/` finds nothing afterwards, while reference/, GitHub Actions and tool configs keep their YAML"
-modules = ["yaml"]
-import_roots = ["packages", "providers"]
-assets = ["flags.yaml"]
-
-[[deleted]]
 slice = "M5.7h"
 source = "the seal, evidence, provenance and flow contracts (section 13 packages/benchhand-contracts); the cel, rules and flow/flow, flow/rules and flow/activation contracts stay under O3 (c)"
 modules = [

@@ -61,12 +61,11 @@ KERNEL_TOOLS = (
 
 
 def _kernel_tools_on(folder: Path) -> Path:
-    """A flags.yaml in ``folder``: the shipped one with kernel-tools turned on."""
-    text = flags.FLAGS_FILE.read_text(encoding="utf-8")
-    head, _, tail = text.partition("  kernel-tools:\n")
-    on = tail.replace('defaultVariant: "off"', 'defaultVariant: "on"', 1)
-    path = folder / "flags.yaml"
-    path.write_text(f"{head}  kernel-tools:\n{on}", encoding="utf-8")
+    """A flags.json in ``folder``: the shipped one with kernel-tools turned on."""
+    document = json.loads(flags.FLAGS_FILE.read_text(encoding="utf-8"))
+    document["flags"]["kernel-tools"]["defaultVariant"] = "on"
+    path = folder / "flags.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
     return path
 
 

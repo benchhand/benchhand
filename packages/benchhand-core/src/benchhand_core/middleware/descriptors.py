@@ -9,17 +9,17 @@ the tool in its message and its ``subject``.
 An MCP tool is a descriptor whose access is ``read`` or ``write``; an admin descriptor is never one (FR-007), so
 an admin name that equals an MCP tool's is refused apart from a plain duplicate. The set of defined flags comes
 from the caller, because benchhand-core never evaluates or locates a flag (research R15); ``defined_flags`` reads
-the keys of a flags.yaml for a caller that has the file."""
+the keys of a flags.json for a caller that has the file."""
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-import yaml
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
     StageGateClass,
@@ -44,7 +44,7 @@ class DeclaredTool:
 
 def defined_flags(path: Path) -> frozenset[str]:
     """The keys of the ``flags`` mapping in the flagd flag-definition file at ``path``."""
-    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    document = json.loads(path.read_text(encoding="utf-8"))
     return frozenset(document["flags"])
 
 
@@ -92,7 +92,7 @@ def _tool_findings(tool: DeclaredTool, flags: Collection[str]) -> Iterator[Findi
     yield from _key_findings(tool)
     descriptor = tool.descriptor
     if descriptor.flag is not None and descriptor.flag not in flags:
-        yield _refusal(tool, "tool.flag_unknown", f"flag {descriptor.flag} is not defined in flags.yaml")
+        yield _refusal(tool, "tool.flag_unknown", f"flag {descriptor.flag} is not defined in flags.json")
     if descriptor.name.startswith("model.") and descriptor.flag != KERNEL_TOOLS_FLAG:
         yield _refusal(
             tool, "tool.kernel_flag_missing", f"a model.* tool carries the flag {KERNEL_TOOLS_FLAG}"

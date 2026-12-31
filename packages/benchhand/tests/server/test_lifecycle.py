@@ -316,7 +316,7 @@ class Inputs:
         return None
 
 
-SHIPPED_FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
+SHIPPED_FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.json")
 JOB_ID = "job-0123456789abcdef"
 
 

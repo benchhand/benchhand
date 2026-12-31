@@ -28,7 +28,6 @@ from typing import Any
 import benchhand
 import benchhand_contracts
 import pytest
-import yaml
 from benchhand_contracts import violations
 from benchhand_core.kernel.jobs import BUILD_TOOL, PARENT_KIND
 from benchhand_core.tools.wiring import BODIES
@@ -55,7 +54,7 @@ beside the registry and an agent never lists them. The 0.3.0 server starts no ch
 
 
 def _flags_on() -> set[str]:
-    shipped = yaml.safe_load((Path(benchhand.__file__).parent / "flags.yaml").read_text(encoding="utf-8"))
+    shipped = json.loads((Path(benchhand.__file__).parent / "flags.json").read_text(encoding="utf-8"))
     return {key for key, flag in shipped["flags"].items() if flag["variants"][flag["defaultVariant"]] is True}
 
 

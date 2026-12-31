@@ -81,7 +81,7 @@ def tree(tmp_path: Path) -> Tree:
     package = tmp_path / "package"
     guides = package / "flow" / "data" / "guides"
     guides.mkdir(parents=True)
-    (package / "flow" / "data" / "flow.yaml").write_text("stages: {}\n", encoding="utf-8")
+    (package / "flow" / "data" / "flow.toml").write_text("stages = []\n", encoding="utf-8")
     (guides / "parts.md").write_text(PARTS, encoding="utf-8")
     (guides / "tools.md").write_text(TOOLS, encoding="utf-8")
     outside = tmp_path / "outside"
@@ -240,7 +240,7 @@ def test_a_guide_name_that_is_a_link_to_a_regular_file_is_read(tree: Tree) -> No
 def test_package_reads_reported(tree: Tree) -> None:
     reads: list[ReportedInput] = []
     guide = reader(tree, reads.append)
-    assert guide.flow() == b"stages: {}\n"
+    assert guide.flow() == b"stages = []\n"
     guide.fragment("guides/parts.md#light-review")
     guide.fragment("guides/parts.md#inner")
     guide.tool_note("flow.guide")
@@ -251,7 +251,7 @@ def test_package_reads_reported(tree: Tree) -> None:
 
     assert reads == [
         ReportedInput(
-            NamedRoot.package, "flow/data/flow.yaml", digest(tree.package / "flow" / "data" / "flow.yaml")
+            NamedRoot.package, "flow/data/flow.toml", digest(tree.package / "flow" / "data" / "flow.toml")
         ),
         ReportedInput(NamedRoot.package, "flow/data/guides/parts.md", digest(tree.guides / "parts.md")),
         ReportedInput(NamedRoot.package, "flow/data/guides/tools.md", digest(tree.guides / "tools.md")),
@@ -264,5 +264,5 @@ def test_the_shipped_flow_is_read_and_reported() -> None:
     shipped = GuidePackage.shipped()
     assert shipped.flow == SHIPPED_FLOW
     data = GuideReader(shipped, reads.append).flow()
-    assert data == (files("benchhand_core.flow") / "data" / "flow.yaml").read_bytes()
+    assert data == (files("benchhand_core.flow") / "data" / "flow.toml").read_bytes()
     assert reads == [ReportedInput(NamedRoot.package, SHIPPED_FLOW, hashlib.sha256(data).hexdigest())]

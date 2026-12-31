@@ -10,7 +10,7 @@ T013 ruling). The check judges each scope capability on the installed candidate 
 - every tool the catalogue names for it, except a dropped one, is in the candidate's tool registry;
 - every evidence file the catalogue names for it exists: a file of a workspace package in the candidate's
   ``site-packages``, any other file in the tag's tree;
-- a tool that carries a flag needs that flag defined and enabled in the candidate's ``flags.yaml``. A flag that is
+- a tool that carries a flag needs that flag defined and enabled in the candidate's ``flags.json``. A flag that is
   off by default is no failure: it is planned, for the round to turn on (R11), and the report counts it as on only
   once a target observed it on. A flag the file lacks or disables can't be turned on, so the capability ships
   disabled.
@@ -33,9 +33,9 @@ from release_eval.install import Command, CommandFailedError
 _BACKTICKED = re.compile(r"`([a-z][a-z0-9-]*)`")
 _WORKSPACE_SOURCE = re.compile(r"^packages/[^/]+/src/(?P<module>.+)$")
 PROBE = """
-import importlib.resources as resources, json, sys, yaml
+import importlib.resources as resources, json, sys
 tools = json.loads(resources.files("benchhand_contracts").joinpath("tools/registry.json").read_text("utf-8"))
-flags = yaml.safe_load(resources.files("benchhand").joinpath("flags.yaml").read_text("utf-8"))
+flags = json.loads(resources.files("benchhand").joinpath("flags.json").read_text("utf-8"))
 print(json.dumps({
     "tools": {entry["descriptor"]["name"]: entry["descriptor"].get("flag") for entry in tools["tools"]},
     "flags": {key: {"state": value.get("state"), "on": value.get("defaultVariant") == "on"}
@@ -72,7 +72,7 @@ class CapabilityFacts:
 @dataclass(frozen=True)
 class FlagFact:
     enabled: bool
-    """The candidate's ``flags.yaml`` defines the flag and doesn't disable it, so the round can turn it on."""
+    """The candidate's ``flags.json`` defines the flag and doesn't disable it, so the round can turn it on."""
     on: bool
     """The flag is on as shipped."""
 

@@ -22,7 +22,7 @@ entries:
   # cad-analysis
   - path: skills/cad-analysis/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -90,7 +90,7 @@ entries:
     status: planned
   - path: skills/cad-analysis/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -98,7 +98,7 @@ entries:
   # cad-bom
   - path: skills/cad-bom/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -116,7 +116,7 @@ entries:
   # cad-concept
   - path: skills/cad-concept/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -137,7 +137,7 @@ entries:
     status: planned
   - path: skills/cad-concept/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -145,7 +145,7 @@ entries:
   # cad-design
   - path: skills/cad-design/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -212,7 +212,7 @@ entries:
     status: planned
   - path: skills/cad-design/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -220,7 +220,7 @@ entries:
   # cad-drawings
   - path: skills/cad-drawings/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -326,7 +326,7 @@ entries:
     status: planned
   - path: skills/cad-drawings/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -334,7 +334,7 @@ entries:
   # cad-fits
   - path: skills/cad-fits/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -353,7 +353,7 @@ entries:
     note: "iso286.json is a candidate to keep"
   - path: skills/cad-fits/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -361,7 +361,7 @@ entries:
   # cad-flow
   - path: skills/cad-flow/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -427,7 +427,7 @@ entries:
     status: planned
   - path: skills/cad-flow/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -435,7 +435,7 @@ entries:
   # cad-model
   - path: skills/cad-model/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -588,7 +588,7 @@ entries:
     basis: inferred
   - path: skills/cad-model/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -596,7 +596,7 @@ entries:
   # cad-motion
   - path: skills/cad-motion/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -680,7 +680,7 @@ entries:
     status: planned
   - path: skills/cad-motion/references/
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -688,7 +688,7 @@ entries:
   # cad-recheck
   - path: skills/cad-recheck/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -703,7 +703,7 @@ entries:
   # cad-record
   - path: skills/cad-record/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -855,7 +855,7 @@ entries:
     status: planned
     basis: inferred
   - path: skills/cad-record/scripts/stages.py
-    home: flow/flow.yaml
+    home: flow/flow.toml
     phase: 2
     status: planned
     basis: inferred
@@ -875,9 +875,11 @@ entries:
   - path: skills/cad-record/scripts/yaml_loader.py
     status: dropped
     reason: >-
-      replaced by the strict reader in record/formats.py (`parse_yaml`), which
-      refuses a duplicate or non-text key and keeps dates as text; the
-      prototype's libyaml fast path isn't carried over
+      M5.7 slice (g), design-v8.7 §1 and §13: v8 project files are TOML and
+      JSON, and no shipped package imports yaml or depends on PyYAML. Its port,
+      the strict reader `parse_yaml` (a duplicate or non-text key refused,
+      dates kept as text), left record/formats.py for the dev tooling's
+      tools/strict_yaml; the prototype's libyaml fast path isn't carried over
     basis: inferred
   - path: skills/cad-record/assets/docs-templates/
     home: packages/benchhand-core/src/benchhand_core/record/docs/
@@ -934,7 +936,7 @@ entries:
   # cad-render
   - path: skills/cad-render/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -966,7 +968,7 @@ entries:
   # cad-review-dfm
   - path: skills/cad-review-dfm/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -975,7 +977,7 @@ entries:
   # cad-review-mech
   - path: skills/cad-review-mech/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned
@@ -984,7 +986,7 @@ entries:
   # cad-viewer
   - path: skills/cad-viewer/SKILL.md
     home:
-      - flow/flow.yaml
+      - flow/flow.toml
       - flow/guides/
     phase: 2
     status: planned

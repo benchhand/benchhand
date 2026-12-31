@@ -44,7 +44,7 @@ The input model must be a contract's root or one of its definitions.
 | `execution_mode` | `sync`, `sync-or-job` or `job`. See [the 30 s rule](#sync-or-job-and-the-30-s-rule). |
 | `idempotency_key` | Optional. The input field that carries the key. |
 | `phase` | The design-plan phase that delivers the tool, 0 to 7. |
-| `flag` | Optional. A feature flag key from `packages/benchhand/src/benchhand/flags.yaml`. The check refuses a flag that file doesn't define. The planned server leaves out a tool whose flag is off. |
+| `flag` | Optional. A feature flag key from `packages/benchhand/src/benchhand/flags.json`. The check refuses a flag that file doesn't define. The planned server leaves out a tool whose flag is off. |
 | `cli_command` | Optional. The command line of an admin tool whose form isn't `benchhand` followed by the words of its name, such as `benchhand <provider> <admin-cmd>` for `provider.cli_admin`. The admin refusal names it. |
 | `annotations` | The MCP hints `read_only`, `destructive`, `idempotent` and `open_world`. They guide the host and are not a security control. |
 
@@ -243,7 +243,7 @@ The generator refuses to write anything when a tool fails one of these checks. T
 | `tool.read_class_not_none`: a read tool has a stage-gate class other than `none` | The descriptor checks |
 | `tool.write_read_only`: a write tool is read-only | The descriptor checks |
 | `tool.key_field_missing`: the idempotency key isn't a property of the input model | The descriptor checks |
-| `tool.flag_unknown`: the flag isn't a key in `flags.yaml` | The descriptor checks |
+| `tool.flag_unknown`: the flag isn't a key in `flags.json` | The descriptor checks |
 | `tool.kernel_flag_missing`: a `model.*` tool doesn't carry the flag `kernel-tools`, which gates spec 016's kernel tools until their end-to-end build passes; the check goes with the flag | The descriptor checks |
 | `tool.payload_missing`: the tool names no payload contract | The descriptor checks |
 | A registry that doesn't validate against `tool/registry` | The generator |

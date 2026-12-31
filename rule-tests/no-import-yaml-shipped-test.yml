@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-import-yaml-shipped
+valid:
+  - import json
+  - import tomllib
+  - from benchhand_core.project.toml import parse_toml
+  - import strict_yaml
+  - import yamlish
+  - from yamlish import load
+  - import benchhand_core.yaml_notes
+  - from benchhand_core import yaml
+  - importlib.import_module("tomllib")
+  - importlib.import_module("yamlish")
+  - '"yaml"'
+  - yaml = 1
+invalid:
+  - import yaml
+  - import yaml as y
+  - import yaml.constructor
+  - import json, yaml
+  - from yaml import safe_load
+  - from yaml.constructor import SafeConstructor
+  - |
+    def late():
+        import yaml
+  - importlib.import_module("yaml")
+  - import_module('yaml.loader')
+  - __import__("yaml")

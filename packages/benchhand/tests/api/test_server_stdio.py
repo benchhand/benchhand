@@ -78,7 +78,7 @@ def host(cwd: Path, tmp_path: Path) -> Host:
 
 def v8_view() -> list[str]:
     """The ``mcp`` view of ``benchhand mcp``, generated from the bundled registry: each tool that isn't admin, sets
-    ``v8_layout`` and has no flag or one that the shipped flags.yaml turns on (FR-011, FR-062; design-v8.7 §14,
+    ``v8_layout`` and has no flag or one that the shipped flags.json turns on (FR-011, FR-062; design-v8.7 §14,
     M1.7)."""
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
     shipped = file_provider(FLAGS_FILE)
@@ -222,7 +222,7 @@ def test_each_negotiated_protocol_version_gets_the_bootstrap_instructions_byte_f
 
 
 def test_the_server_with_the_shipped_flags_lists_the_eight_model_tools(unbound: Client) -> None:
-    """bhn-ir1q2: the shipped flags.yaml turns kernel-tools on, so an installed ``benchhand mcp`` lets an agent build a
+    """bhn-ir1q2: the shipped flags.json turns kernel-tools on, so an installed ``benchhand mcp`` lets an agent build a
     saved version."""
     tools = unbound.request("tools/list", {})["result"]["tools"]
 

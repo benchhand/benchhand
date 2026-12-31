@@ -46,7 +46,6 @@ from typing import Any, Literal, Protocol
 import pydantic
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.flow.flow_schema import FlowGuides, FlowStages
 from benchhand_contracts.models.flow.gate_state_schema import GateState, State
 from benchhand_contracts.models.flow.guide_schema import (
     Fidelity,
@@ -61,10 +60,10 @@ from benchhand_contracts.models.project.flow_schema import FlowStagePhase
 from benchhand_contracts.models.record.common_schema import Stage
 
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
-from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
+from benchhand_core.flow.loader import read_stages
+from benchhand_core.guide.fragments import SHIPPED_FLOW, FragmentInvalid, GuidePackage, GuideReader
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.formats import FormatError, parse_yaml
 
 __all__ = [
     "FLOW_GUIDE",
@@ -115,7 +114,7 @@ _REUSE_HEADER = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
 _HEADING = re.compile(r"#{1,6}\s")
 _FLOW_SUBJECT = "shipped flow"
 _FLOW_UNREADABLE = "The shipped flow could not be read ({errno})."
-_FLOW_INVALID = "The shipped flow is not valid YAML of the flow contract's stages."
+_FLOW_INVALID = "The shipped flow is not valid TOML of the flow contract's stages."
 _NO_GOAL = "A lead guide fragment holds no paragraph after its opening heading to give the stage's goal."
 _ROLE_MESSAGE = "The flow names no such role."
 _ROLE_REASON = "The flow names no such role; call the guide as the lead."
@@ -259,7 +258,7 @@ def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) 
 
 
 def _without_project(
-    request: GuideRequest, reader: GuideReader, stages: FlowStages, role: str, state: NoProject
+    request: GuideRequest, reader: GuideReader, stages: _Stages, role: str, state: NoProject
 ) -> Envelope:
     if request.unit is not None:
         return _refused(request, _unit_refusal(request.unit, ()), request.unit)
@@ -269,7 +268,7 @@ def _without_project(
 
 
 def _with_project(
-    request: GuideRequest, reader: GuideReader, stages: FlowStages, role: str, state: FlowState
+    request: GuideRequest, reader: GuideReader, stages: _Stages, role: str, state: FlowState
 ) -> Envelope:
     unit = request.unit
     item = None
@@ -286,7 +285,7 @@ def _with_project(
 
 
 def _reference_guide(
-    reader: GuideReader, stages: FlowStages, role: str, stage: Stage, unit: str | None
+    reader: GuideReader, stages: _Stages, role: str, stage: Stage, unit: str | None
 ) -> Envelope:
     """The guidance of a stage that isn't the project's current one, or of any stage with no project open: the
     stage's goal, the role's steps and the tools its fragment lists, marked ``reference``. It holds no open gate,
@@ -311,7 +310,7 @@ def _reference_guide(
     return _ok(payload, (), ())
 
 
-def _project(reader: GuideReader, stages: FlowStages, role: str, state: FlowState, view: _View) -> Envelope:
+def _project(reader: GuideReader, stages: _Stages, role: str, state: FlowState, view: _View) -> Envelope:
     fragment = _reference(stages, state.stage, role)
     steps = _render(reader, fragment)
     goal = _goal(_render(reader, _reference(stages, state.stage, LEAD)))
@@ -370,7 +369,7 @@ def _turned_on(actions: Sequence[EnvelopeNextAction], checks_off: frozenset[str]
     return [action for action in actions if action.tool not in checks_off]
 
 
-def _no_project(reader: GuideReader, stages: FlowStages, role: str, state: NoProject) -> Envelope:
+def _no_project(reader: GuideReader, stages: _Stages, role: str, state: NoProject) -> Envelope:
     fragment = _reference(stages, None, role)
     steps = _render(reader, fragment)
     tools = relevant_tools(reader, checks=(), fragment=steps, next_actions=state.next_actions, checks_off=())
@@ -417,8 +416,14 @@ def _quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _stages(reader: GuideReader) -> FlowStages:
-    """The stages of the shipped flow, each with its guide fragments by role. Only the contract's shape is
+type _Stages = dict[str, dict[str, str]]
+"""The guide fragments of each stage of the shipped flow, by stage id and then by role."""
+_STAGE_IDS = frozenset(stage.value for stage in Stage)
+
+
+def _stages(reader: GuideReader) -> _Stages:
+    """The stages of the shipped flow, each with its guide fragments by role: every stage of the record's stage
+    enum, once, each with a lead fragment, read through the flow loader (M2.13). Only the contract's shape is
     checked: the guide needs no more of the flow than its fragments."""
     try:
         data = reader.flow()
@@ -426,30 +431,29 @@ def _stages(reader: GuideReader) -> FlowStages:
         name = errno.errorcode.get(failure.errno or 0, "OSError")
         raise FragmentInvalid(_FLOW_SUBJECT, _FLOW_UNREADABLE.format(errno=name)) from None
     try:
-        return FlowStages.model_validate(parse_yaml(data.decode("utf-8"))["stages"])
-    except (UnicodeDecodeError, FormatError, pydantic.ValidationError, KeyError, TypeError):
-        raise FragmentInvalid(_FLOW_SUBJECT, _FLOW_INVALID) from None
+        read = read_stages(SHIPPED_FLOW, data)
+    except pydantic.ValidationError:
+        read = None
+    stages = {stage.id: dict(stage.guides) for stage in read or ()}
+    if set(stages) != _STAGE_IDS or any(LEAD not in guides for guides in stages.values()):
+        raise FragmentInvalid(_FLOW_SUBJECT, _FLOW_INVALID)
+    return stages
 
 
-def _guides(stages: FlowStages, stage: Stage) -> FlowGuides:
-    return getattr(stages, stage.value).guides
-
-
-def _roles(stages: FlowStages) -> set[str]:
+def _roles(stages: _Stages) -> set[str]:
     """Every role the flow names: the lead and each role with a fragment at some stage."""
     roles = {LEAD}
-    for name in FlowStages.model_fields:
-        roles.update(getattr(stages, name).guides.model_extra or {})
+    for guides in stages.values():
+        roles.update(guides)
     return roles
 
 
-def _reference(stages: FlowStages, stage: Stage | None, role: str) -> str:
+def _reference(stages: _Stages, stage: Stage | None, role: str) -> str:
     """The fragment ``role`` gets at ``stage``: its own, else the lead's; ``OPEN_PROJECT`` for no stage."""
     if stage is None:
         return OPEN_PROJECT
-    guides = _guides(stages, stage)
-    own: str | None = (guides.model_extra or {}).get(role)
-    return own or guides.lead
+    guides = stages[stage.value]
+    return guides.get(role) or guides[LEAD]
 
 
 def _render(reader: GuideReader, fragment: str) -> str:

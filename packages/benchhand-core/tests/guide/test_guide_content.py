@@ -4,8 +4,8 @@
 
 """The stage guides' content (spec 008, B4; FR-021 to FR-027, research R16).
 
-The guides sit beside the shipped flow, in flow/data/guides/, and flow.yaml names each by a path relative to itself.
-Each test reads the stages and roles from flow.yaml as the guide reads it, and reads the guides as files. COVERED
+The guides sit beside the shipped flow, in flow/data/guides/, and flow.toml names each by a path relative to itself.
+Each test reads the stages and roles from flow.toml as the guide reads it, and reads the guides as files. COVERED
 lists the stages whose guides exist, and a stage outside it skips. All 13 stages are covered.
 """
 
@@ -24,13 +24,14 @@ import benchhand_core.flow as flow_package
 import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.record.formats import FormatError, parse_yaml
+from benchhand_core.flow.loader import read_stages
 from capability_catalogue.catalogue import load_catalogue
 from repo_support import CHECKOUT
+from strict_yaml import FormatError, parse_yaml
 
 REPOSITORY = CHECKOUT
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
-SHIPPED_FLOW = SHIPPED / "flow.yaml"
+SHIPPED_FLOW = SHIPPED / "flow.toml"
 
 STAGES = [stage.value for stage in Stage]
 COVERED = (
@@ -216,10 +217,11 @@ def numbered(text: str) -> list[tuple[int, str]]:
 # --- the flow's stages and roles -------------------------------------------------------------------------------------
 
 
-def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
-    """Each stage's guide references by role, from `flow_yaml` as the guide reads it (`guide.fragments`)."""
-    stages = parse_yaml(flow_yaml.read_text(encoding="utf-8"))["stages"]
-    return {name: dict(stage["guides"]) for name, stage in stages.items()}
+def stage_guides(flow_toml: Path) -> dict[str, dict[str, str]]:
+    """Each stage's guide references by role, from `flow_toml` as the guide reads it (`flow.loader.read_stages`)."""
+    stages = read_stages(flow_toml.name, flow_toml.read_bytes())
+    assert stages is not None
+    return {stage.id: dict(stage.guides) for stage in stages}
 
 
 @pytest.fixture(scope="module")

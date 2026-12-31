@@ -9,8 +9,10 @@ with its gate-state reader, its next actions and its checks-by-iteration evaluat
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,7 +21,6 @@ from typing import Any, Literal
 import benchhand_core
 import pydantic
 import pytest
-import yaml
 from benchhand_contracts import Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.gate_state_schema import GateState
@@ -46,9 +47,9 @@ from benchhand_core.guide.service import (
 from benchhand_core.record.finding import Finding, Severity
 
 SHIPPED = Path(benchhand_core.__file__).resolve().parent / "flow" / "data"
-FLOW = yaml.safe_load((SHIPPED / "flow.yaml").read_text(encoding="utf-8"))
+FLOW = tomllib.loads((SHIPPED / "flow.toml").read_text(encoding="utf-8"))
 TOOL_NOTES = (SHIPPED / "guides" / "tools.md").read_text(encoding="utf-8")
-STAGE_GUIDES: dict[str, dict[str, str]] = {name: stage["guides"] for name, stage in FLOW["stages"].items()}
+STAGE_GUIDES: dict[str, dict[str, str]] = {stage["id"]: stage["guides"] for stage in FLOW["stages"]}
 ROLES = sorted({role for guides in STAGE_GUIDES.values() for role in guides})
 """Every role the shipped flow names, the lead among them."""
 
@@ -461,9 +462,11 @@ def copy_of_shipped_data(tmp_path: Path) -> Path:
 
 
 def set_ground_lead(package: Path, reference: str) -> None:
-    flow = yaml.safe_load((package / "flow" / "data" / "flow.yaml").read_text(encoding="utf-8"))
-    flow["stages"]["ground"]["guides"]["lead"] = reference
-    (package / "flow" / "data" / "flow.yaml").write_text(yaml.safe_dump(flow), encoding="utf-8")
+    flow = package / "flow" / "data" / "flow.toml"
+    shipped = 'guides = { lead = "guides/ground.md" }'
+    text = flow.read_text(encoding="utf-8")
+    assert text.count(shipped) == 1
+    flow.write_text(text.replace(shipped, f"guides = {{ lead = {json.dumps(reference)} }}"), encoding="utf-8")
 
 
 def call_in(package: Path, state: FlowState | NoProject, **request: Any) -> Call:
@@ -485,9 +488,9 @@ def test_lead_reference_outside_the_guides_is_a_coded_error(tmp_path: Path) -> N
     assert_fragment_invalid(call_in(package, stage_state(Stage.ground)))
 
 
-def test_malformed_flow_yaml_is_a_coded_error(tmp_path: Path) -> None:
+def test_malformed_flow_toml_is_a_coded_error(tmp_path: Path) -> None:
     package = copy_of_shipped_data(tmp_path)
-    (package / "flow" / "data" / "flow.yaml").write_text("stages: [unclosed\n", encoding="utf-8")
+    (package / "flow" / "data" / "flow.toml").write_text("stages = [unclosed\n", encoding="utf-8")
     assert_fragment_invalid(call_in(package, stage_state(Stage.ground)))
 
 

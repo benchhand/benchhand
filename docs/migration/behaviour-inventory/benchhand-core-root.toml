@@ -3,12 +3,6 @@
 # SPDX-License-Identifier: MPL-2.0
 
 [[module]]
-path = "packages/benchhand-core/tests/test_core_wheel.py"
-disposition = "port"
-bead = "M5.7e"
-reason = "the installed core wheel running a job and loading the shipped tables stays; its evidence-service case and the hybrid profiles went with M5.7 slice (e) (the cel and flow profile cases stay under O3 (c))"
-
-[[module]]
 path = "packages/benchhand-core/tests/test_import_boundary.py"
 disposition = "port"
 bead = "M5.7a"

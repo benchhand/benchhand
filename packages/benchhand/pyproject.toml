@@ -22,7 +22,6 @@ dependencies = [
   "mcp==2.3.0",
   "openfeature-sdk==0.10.0",
   "platformdirs>=4.14",
-  "pyyaml>=6.0",
   "typer>=0.15",
 ]
 

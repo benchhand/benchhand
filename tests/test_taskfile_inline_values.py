@@ -193,7 +193,7 @@ def test_cel_crosscheck_without_arguments_checks_the_three_default_files(
     done, calls = _task_with_stubs(tmp_path, task_env, "cel-crosscheck")
     assert done.returncode == 0, done.stderr
     assert _paths_after_tool(calls["uv"][-1]) == [
-        f"{DATA}/flow.yaml",
+        "tests/fixtures/cel/legacy-flow.yaml",
         f"{DATA}/flow.toml",
         "tests/fixtures/cel/slot-expressions.yaml",
     ]

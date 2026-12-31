@@ -107,8 +107,6 @@ These are not settings (ADR-0026, ADR-0024 decision 6). A change is a code chang
 | Constant | Owner | Value | Unit |
 |---|---|---|---|
 | record.MAX_TEXT_BYTES | 007 | 4,194,304 | bytes |
-| record.MAX_YAML_DEPTH | 007 | 64 | levels |
-| record.MAX_YAML_ALIASES | 007 | 1,000 | aliases |
 | record.MAX_CSV_ROWS | 007 | 100,000 | rows |
 | assembly.MAX_OCCURRENCES | 006 | 5,000 | entries |
 | assembly.MAX_SUBASSEMBLIES | 006 | 1,000 | entries |

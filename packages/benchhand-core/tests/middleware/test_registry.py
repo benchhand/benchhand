@@ -29,7 +29,7 @@ from repo_support import CHECKOUT
 from .conftest import tool_descriptor, write_registry
 
 FLAG = "example-flag"
-SHIPPED_FLAGS = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+SHIPPED_FLAGS = CHECKOUT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 
 
 def body(call: CallState) -> Envelope:

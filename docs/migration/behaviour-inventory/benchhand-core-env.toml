@@ -7,8 +7,3 @@ path = "packages/benchhand-core/tests/env/test_doctor.py"
 disposition = "port"
 bead = "M5.7d"
 reason = "DoctorService fold, source isolation and timing are kept (env/ keep, §13); its record migrate probe and provenance stamp cases go"
-
-[[module]]
-path = "packages/benchhand-core/tests/env/test_warm.py"
-disposition = "keep"
-reason = "new v8 test module: env.warm through the shipped chain over the provider host's warm-up, its inputs, its stamp and its reuse of a running warm-up (spec 009 FR-024, FR-058)"

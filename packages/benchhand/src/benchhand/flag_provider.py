@@ -2,23 +2,23 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""An OpenFeature provider over a flagd-format flags.yaml: boolean flags only, read on every evaluation.
+"""An OpenFeature provider over a flagd JSON flags.json: boolean flags only, read on every evaluation.
 
 The flagd provider (openfeature-provider-flagd) is not used: it imports the generated flagd gRPC stubs at
 load, so it pulls grpcio and protobuf into the install even in file mode. What it offers, its measured
 install cost and when to switch to it: docs/feature-flags.md, section "The flagd provider option".
 
 A flag is served from ``flags.<key>`` as its ``defaultVariant``'s value when ``state`` is ENABLED. Anything
-else serves the caller's default, with an error code: a missing or unreadable file (GENERAL), YAML that
+else serves the caller's default, with an error code: a missing or unreadable file (GENERAL), JSON that
 doesn't parse or a flag that isn't well formed (PARSE_ERROR), a missing flag (FLAG_NOT_FOUND), a DISABLED
 flag (reason DISABLED, FLAG_NOT_FOUND), and a variant that isn't a boolean (TYPE_MISMATCH)."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
-import yaml
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.exception import ErrorCode
 from openfeature.flag_evaluation import FlagResolutionDetails, Reason
@@ -40,7 +40,7 @@ class FlagsFileProvider(AbstractProvider):
         self._path = path
 
     def get_metadata(self) -> Metadata:
-        return Metadata(name="benchhand flags.yaml")
+        return Metadata(name="benchhand flags.json")
 
     def resolve_boolean_details(
         self, flag_key: str, default_value: bool, evaluation_context: EvaluationContext | None = None
@@ -78,11 +78,11 @@ class FlagsFileProvider(AbstractProvider):
 
     def _flag(self, key: str) -> dict[str, Any]:
         try:
-            document = yaml.safe_load(self._path.read_text(encoding="utf-8"))
+            document = json.loads(self._path.read_text(encoding="utf-8"))
         except OSError as error:
             raise _Unserved(ErrorCode.GENERAL, f"cannot read {self._path}: {error.strerror}") from error
-        except yaml.YAMLError as error:
-            raise _Unserved(ErrorCode.PARSE_ERROR, f"{self._path} is not valid YAML") from error
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise _Unserved(ErrorCode.PARSE_ERROR, f"{self._path} is not valid JSON") from error
         flags = document.get("flags") if isinstance(document, dict) else None
         flag = flags.get(key) if isinstance(flags, dict) else None
         if not isinstance(flag, dict):
@@ -113,5 +113,5 @@ def _only_boolean[T](default_value: T) -> FlagResolutionDetails[T]:
         value=default_value,
         reason=Reason.ERROR,
         error_code=ErrorCode.TYPE_MISMATCH,
-        error_message="flags.yaml serves boolean flags only",
+        error_message="flags.json serves boolean flags only",
     )

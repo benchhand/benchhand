@@ -202,7 +202,7 @@ def _registry_with_the_guide_body() -> ToolRegistry:
 
     inputs = _Inputs()
     bodies = {name: factory(inputs) for name, factory in wiring.BODIES.items()} | {"flow.guide": body}
-    flags = defined_flags(CHECKOUT / "packages/benchhand/src/benchhand/flags.yaml")
+    flags = defined_flags(CHECKOUT / "packages/benchhand/src/benchhand/flags.json")
     return ToolRegistry.load(bodies, defined_flags=flags, enabled_flags=flags)
 
 

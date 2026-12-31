@@ -84,7 +84,7 @@ model ToolDescriptor {
   @maxValue(7)
   phase: integer;
 
-  /** The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration */
+  /** The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.json, whose keys are lowercase words joined by hyphens, such as record-migration */
   @pattern("^[a-z][a-z0-9-]*$")
   flag?: string;
 

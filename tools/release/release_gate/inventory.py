@@ -23,7 +23,7 @@ initialiser that imports a deleted submodule does not make every user of the pac
 What a deletion is. A `[[deleted]]` entry names the modules a slice of M5.7 removes. A name outside the project's
 packages (`yaml`) is an external package the slice drops; the entry's `import_roots` limit it to the test modules under
 those folders, because the dev tooling that parses CI workflows keeps PyYAML. An `assets` entry names a file the slice
-changes (`flags.yaml`): a test module whose text, or a helper's, names it depends on the slice. A row may also carry
+changes (`flags.json`): a test module whose text, or a helper's, names it depends on the slice. A row may also carry
 `slice` for a dependency no scan sees, such as a subprocess or a docs page.
 """
 
@@ -559,7 +559,7 @@ def _keep_problems(
 ) -> Iterator[Problem]:
     """A keep row that imports a module M5.7 deletes: it tests code v8 does not leave alone.
 
-    A keep row that only names an asset a slice changes (`flags.yaml`) stays a keep row: the slice edits its path.
+    A keep row that only names an asset a slice changes (`flags.json`) stays a keep row: the slice edits its path.
     """
     path = row["path"]
     if row.get("disposition") != "keep" or not (repo / path).is_file():

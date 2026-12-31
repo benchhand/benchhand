@@ -2,6 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
+# Frozen (M5.7g, bead bhn-vl707): spec 001's flow.yaml as benchhand_core/flow/data/flow.yaml last shipped it,
+# kept only so `task cel-crosscheck` still checks an expression in each standalone slot of the old flow contract.
+# Nothing in the product reads it; the shipped flow is flow/data/flow.toml.
+#
 # The shipped flow, the pinned legacy profile (spec 001, FR-002 and FR-075).
 # A record whose product.yaml names no flow.definition runs under it. It is
 # the prototype's flow at 412b5d9 (skills/cad-flow/references/flow.md,

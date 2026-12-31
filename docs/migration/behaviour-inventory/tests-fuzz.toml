@@ -4,15 +4,13 @@
 
 [[module]]
 path = "tests/fuzz/test_f00_replay.py"
-disposition = "port"
-bead = "M5.7g"
-reason = "the corpus replay stays on the v8 project tree; its harness no longer reaches the old storage (M5.7f), and it reads flags.yaml, which M5.7g turns into flags.json"
+disposition = "keep"
+reason = "the corpus replay stays on the v8 project tree; its harness no longer reaches the old storage (M5.7f), and it reads the shipped flags.json (M5.7g)"
 
 [[module]]
 path = "tests/fuzz/test_f01_tool_arguments.py"
-disposition = "port"
-bead = "M5.7g"
-reason = "tool-argument fuzz stays for the mounted tools on the v8 seed; its seeds for recheck_verify and the old tools retired, its harness no longer reaches the old storage (M5.7f), and it reads flags.yaml, which M5.7g turns into flags.json"
+disposition = "keep"
+reason = "tool-argument fuzz stays for the mounted tools on the v8 seed; its seeds for recheck_verify and the old tools retired, its harness no longer reaches the old storage (M5.7f), and it reads the shipped flags.json (M5.7g)"
 
 [[module]]
 path = "tests/fuzz/test_coverage_guard.py"

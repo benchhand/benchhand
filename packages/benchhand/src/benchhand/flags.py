@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The benchhand feature flags: one typed definition per flag, chosen in flags.yaml (flagd format) and read
+"""The benchhand feature flags: one typed definition per flag, chosen in flags.json (flagd JSON) and read
 through OpenFeature by the provider in flag_provider.py. The CLI decides every flag once per run and passes
-the decisions on; nothing else evaluates a flag, and benchhand-core never sees one."""
+the decisions on; nothing else evaluates a flag, and benchhand-core never sees one. To turn a flag on, set its
+``defaultVariant`` in flags.json to "on"."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from openfeature.provider import FeatureProvider
 
-FLAGS_FILE = Path(__file__).with_name("flags.yaml")
+FLAGS_FILE = Path(__file__).with_name("flags.json")
 DOMAIN = "benchhand"
 """The OpenFeature domain the CLI binds its provider to."""
 
@@ -26,7 +27,7 @@ DOMAIN = "benchhand"
 class BooleanFlag:
     key: str
     default: bool
-    """Served when flags.yaml is missing, unreadable or lacks the flag, or its variant isn't a boolean."""
+    """Served when flags.json is missing, unreadable or lacks the flag, or its variant isn't a boolean."""
     kind: Literal["release"]
     owner: str
     remove_by: date
@@ -43,8 +44,8 @@ the other three jobs.* tools aren't gated."""
 KERNEL_TOOLS = BooleanFlag(
     key="kernel-tools", default=False, kind="release", owner="spec 016", remove_by=date(2027, 6, 30)
 )
-"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. flags.yaml
-ships it on, so an installed ``benchhand mcp`` lists them; the default here is what a flags.yaml that can't be read
+"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. flags.json
+ships it on, so an installed ``benchhand mcp`` lists them; the default here is what a flags.json that can't be read
 serves, so such a server lists none. Removed with the end-to-end build of lamp-arm through MCP (spec 016, plan.md,
 Closing). sdk.describe isn't gated."""
 
@@ -58,12 +59,12 @@ class FlagDecisions:
     itself branches on also has a typed property, read from ``enabled``."""
 
     enabled: frozenset[str]
-    """The key of every flag in ``FLAGS`` that is on. A key flags.yaml defines but ``FLAGS`` doesn't is never
+    """The key of every flag in ``FLAGS`` that is on. A key flags.json defines but ``FLAGS`` doesn't is never
     decided, so it is never here."""
 
 
 def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:
-    """The provider over a flags.yaml; it reads the file on each evaluation."""
+    """The provider over a flags.json; it reads the file on each evaluation."""
     from benchhand.flag_provider import FlagsFileProvider
 
     return FlagsFileProvider(path)

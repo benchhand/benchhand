@@ -92,23 +92,24 @@ load = load_flow(shipped_source(), cel=HostFlowCel(), checks=set(), rule_exists=
 assert load.issues == () and load.flow is not None, load.issues
 assert len(load.flow.flow.stages) == 13 and len(load.flow.flow.transitions) == 12
 data = files("benchhand_core.flow") / "data"
-assert (data / "flow.yaml").is_file()
+assert (data / "flow.toml").is_file()
+assert not (data / "flow.yaml").exists()
 """
 
 
-# Runs in the fresh venv: every guide fragment the packaged flow.yaml names resolves to
+# Runs in the fresh venv: every guide fragment the packaged flow.toml names resolves to
 # a packaged guide file and heading (spec 001 B3, bhn-51k4; spec 008 FR-021).
 GUIDE_SCRIPT = """
+import tomllib
 from importlib.resources import files
 
-import yaml
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 
 reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
 data = files("benchhand_core.flow") / "data"
 named = 0
-flow = yaml.safe_load((data / "flow.yaml").read_bytes())
-for stage, entry in flow["stages"].items():
+flow = tomllib.loads((data / "flow.toml").read_text(encoding="utf-8"))
+for entry in flow["stages"]:
     for role, fragment in entry["guides"].items():
         reader.fragment(fragment)
         named += 1

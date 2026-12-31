@@ -124,7 +124,7 @@ class ToolDescriptor(ContractModel):
     """
     flag: Annotated[str | None, Field(pattern="^[a-z][a-z0-9-]*$")] = None
     """
-    The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.yaml, whose keys are lowercase words joined by hyphens, such as record-migration
+    The feature flag that gates the tool. It must name a flag in packages/benchhand/src/benchhand/flags.json, whose keys are lowercase words joined by hyphens, such as record-migration
     """
     cli_command: Annotated[
         str | None, Field(pattern="^benchhand [^ \\t\\n\\v\\f\\r]+( [^ \\t\\n\\v\\f\\r]+)*$")

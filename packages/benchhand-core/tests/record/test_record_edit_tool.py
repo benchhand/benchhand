@@ -54,7 +54,7 @@ from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
 LAMP_FDM = REPOSITORY / "tests" / "fixtures" / "lamp-fdm"
-FLAGS_FILE = REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = REPOSITORY / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 CONTRACT = "https://benchhand.dev/contracts/record/edit.schema.json"
 PART = "parts/LMP-0004/part.toml"
 OLD, NEW = "knuckle_r = 9.0", "knuckle_r = 9.5"

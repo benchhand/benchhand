@@ -33,7 +33,7 @@ CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 VERDICT_ID = f"{CONTRACTS}recheck/verify.schema.json"
 # Each tool's input and payload, as the catalogue names them: a contract path under contracts/, with a $defs
 # fragment for an input that isn't its contract's root.

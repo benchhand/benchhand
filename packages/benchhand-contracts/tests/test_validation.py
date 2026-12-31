@@ -13,7 +13,6 @@ from importlib.resources import files
 from typing import Any, SupportsIndex
 
 import pytest
-import yaml
 from benchhand_contracts import (
     ContractViolation,
     UnknownSchemaError,
@@ -344,18 +343,49 @@ def test_a_pointer_below_a_scalar_is_an_unknown_schema_not_a_type_error(fragment
         violations(spelling, {})
 
 
-# A recursive YAML alias builds a list or mapping that holds itself. No JSON text can write one, so the walk
-# that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
+# A recursive YAML alias, or Python code, builds a list or mapping that holds itself. No JSON text can write one, so
+# the walk that runs before the schema refuses it with the i-json rule at the container that repeats its ancestor.
 COMMON_ID = f"{CONTRACTS}record/common.schema.json"  # its root accepts any JSON value
 
 
+def _list_loop() -> list[Any]:
+    """``[x]`` where ``x = [x]``: YAML's ``- &loop [*loop]``."""
+    loop: list[Any] = []
+    loop.append(loop)
+    return [loop]
+
+
+def _mapping_loop() -> dict[str, Any]:
+    """``{"a": m}`` where ``m = {"b": m}``: YAML's ``a: &loop {b: *loop}``."""
+    loop: dict[str, Any] = {}
+    loop["b"] = loop
+    return {"a": loop}
+
+
+def _pairs_loop() -> dict[str, Any]:
+    """``{"a": p}`` where ``p = [("k", p)]``: what YAML's ``a: &loop !!omap [k: *loop]`` and its ``!!pairs`` form
+    both build."""
+    pairs: list[Any] = []
+    pairs.append(("k", pairs))
+    return {"a": pairs}
+
+
+def _keyed_loop(key: object) -> dict[Any, Any]:
+    """A list that holds itself under a mapping key JSON can't write: YAML's ``{null: &loop [*loop]}``."""
+    loop: list[Any] = []
+    loop.append(loop)
+    return {key: loop}
+
+
 @pytest.mark.parametrize(
-    ("text", "pointer"),
-    [("- &loop [*loop]", "/0/0"), ("a: &loop {b: *loop}", "/a/b")],
+    ("build", "pointer"),
+    [(_list_loop, "/0/0"), (_mapping_loop, "/a/b")],
     ids=["list", "mapping"],
 )
-def test_a_container_that_holds_itself_is_refused_not_walked_forever(text: str, pointer: str) -> None:
-    instance = yaml.safe_load(text)
+def test_a_container_that_holds_itself_is_refused_not_walked_forever(
+    build: Callable[[], Any], pointer: str
+) -> None:
+    instance = build()
     (found,) = violations(COMMON_ID, instance)
     assert (found.pointer, found.schema_path, found.message, found.quote) == (
         pointer,
@@ -368,7 +398,12 @@ def test_a_container_that_holds_itself_is_refused_not_walked_forever(text: str, 
 
 
 def test_a_container_reached_twice_without_a_cycle_is_accepted() -> None:
-    instance = yaml.safe_load("a: &shared {k: [1]}\nb: *shared\nc: [*shared, *shared]")
+    shared: dict[str, Any] = {"k": [1]}
+    instance = {
+        "a": shared,
+        "b": shared,
+        "c": [shared, shared],
+    }  # YAML's a: &shared {k: [1]}, b: *shared, ...
     assert instance["a"] is instance["b"]
     assert violations(COMMON_ID, instance) == []
     instance["a"]["k"].append(float("nan"))  # every path to the shared node is still walked
@@ -394,25 +429,26 @@ def test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_
     assert (found.pointer, found.message) == ("/0" + "/1" * (DEEP - 1), validation.I_JSON_RULE)
 
 
-# YAML builds containers JSON has no form for: !!omap and !!pairs give a list of tuples, which can alias back to
-# the list, !!set gives a set, !!binary gives bytes, and a mapping key can be null, a number or a boolean. Each is
-# refused with the i-json rule at the container, before a permissive schema could accept it or the walk could miss
-# an edge through it.
+# A reader such as YAML builds containers JSON has no form for: !!omap and !!pairs give a list of tuples, which can
+# alias back to the list, !!set gives a set, !!binary gives bytes, and a mapping key can be null, a number or a
+# boolean. Each is refused with the i-json rule at the container, before a permissive schema could accept it or the
+# walk could miss an edge through it. The cases build in Python what the YAML text gave (M5.7 slice (g)).
 @pytest.mark.parametrize(
-    ("text", "pointer"),
+    ("build", "pointer"),
     [
-        ("a: &loop !!omap [k: *loop]", "/a/0"),
-        ("a: &loop !!pairs [k: *loop]", "/a/0"),
-        ("a: !!set {k}", "/a"),
-        ("a: [1, {null: &loop [*loop]}]", "/a/1"),
-        ("a: {1: &loop [*loop]}", "/a"),
-        ("a: {true: x}", "/a"),
-        ("a: !!binary YQ==", "/a"),
+        (_pairs_loop, "/a/0"),
+        (lambda: {"a": {"k"}}, "/a"),
+        (lambda: {"a": [1, _keyed_loop(None)]}, "/a/1"),
+        (lambda: {"a": _keyed_loop(1)}, "/a"),
+        (lambda: {"a": {True: "x"}}, "/a"),
+        (lambda: {"a": b"a"}, "/a"),
     ],
-    ids=["omap-cycle", "pairs-cycle", "set", "null-key", "integer-key", "boolean-key", "binary"],
+    ids=["pairs-cycle", "set", "null-key", "integer-key", "boolean-key", "binary"],
 )
-def test_a_container_json_cannot_write_is_refused_at_the_container(text: str, pointer: str) -> None:
-    instance = yaml.safe_load(text)
+def test_a_container_json_cannot_write_is_refused_at_the_container(
+    build: Callable[[], Any], pointer: str
+) -> None:
+    instance = build()
     (found,) = violations(COMMON_ID, instance)
     assert (found.pointer, found.schema_path, found.message, found.quote) == (
         pointer,

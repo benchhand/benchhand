@@ -13,13 +13,18 @@ package = false
 members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
+# PyYAML for the dev tooling that still reads YAML (design-v8.7 §13, M5.7 slice (g)): tools/strict_yaml, with the
+# tools that read through it (cel_crosscheck, limit_measure), the generators, CI workflow and fixture readers, and
+# the tests of YAML fixtures. No shipped package under packages/ or providers/ depends on it or imports it
+# (rules/no-import-yaml-shipped.yml).
+yaml-tools = ["pyyaml>=6.0"]
 dev = [
+  { include-group = "yaml-tools" },
   "pytest>=8.3",
   "ruff>=0.15",
   "mypy>=1.18",
   "jsonschema>=4.23",
   "regress>=2026.9",                   # tests/test_contracts.py compiles every pattern as ECMAScript
-  "pyyaml>=6.0",
   "datamodel-code-generator==0.101.0",
   "pyright==1.1.414",
   "vulture==2.16",
@@ -134,6 +139,7 @@ pythonpath = [
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
+  "tools/strict_yaml",
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
@@ -217,7 +223,7 @@ exclude = [
   "tests/fixtures/turned-spindle/parts/*/model.py",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/strict_yaml, tools/cel_spec, tools/eval, tools/pins, tools/kernel_env and tools/ci are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "packages/benchhand/tests/api",
   "tools/gen",
@@ -235,6 +241,7 @@ extraPaths = [
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
+  "tools/strict_yaml",
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",

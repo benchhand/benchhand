@@ -2,6 +2,13 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## The feature flags are flags.json, and PyYAML isn't installed (0.3.0)
+
+The shipped feature flags moved from `flags.yaml` to `flags.json` in the installed `benchhand` package, in flagd's JSON format, with the same flags and defaults: `kernel-tools` on, `jobs-start` off (M5.7 slice (g)). No shipped package depends on PyYAML or imports it any more.
+
+- **Edit `flags.json` to turn a flag on.** A checkout or an installed copy that edited `flags.yaml` loses the edit: set the flag's `defaultVariant` to `"on"` in `flags.json` instead.
+- **PyYAML isn't installed with benchhand.** A script that ran in benchhand's environment and imported `yaml` needs PyYAML installed beside it.
+
 ## The prototype layout's storage is gone (0.3.0)
 
 0.3.0 opens only a v8 project, a folder with `benchhand.toml`, whose git repository is its version store. Every command refuses a folder that holds `design/` or `.benchhand/sealed/` with `project.old_layout`, and writes nothing there. The code that read that layout went in M5.7 slice (f): the record store and its journal, the sealed bundles, the object store, staging and the state database.

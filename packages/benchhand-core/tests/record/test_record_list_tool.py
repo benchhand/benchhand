@@ -49,7 +49,7 @@ from git_support import LAMP_FDM
 from project.save_support import branched, killed_at, pending
 from repo_support import PACKAGES
 
-FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.yaml"
+FLAGS_FILE = PACKAGES / "benchhand" / "src" / "benchhand" / "flags.json"
 PROJECT = '[project]\r\ntitle = "Desk lamp"\n# kept as written\n'
 PART = 'pn = "LMP-0001"\ntitle = "Arm"\n'
 CONTRACT_BASE = "https://benchhand.dev/contracts/record/list.schema.json"
