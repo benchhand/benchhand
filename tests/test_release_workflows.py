@@ -1874,7 +1874,12 @@ def test_the_package_check_is_the_steps_last_command_so_its_failure_fails_the_st
     `|| true`, pipe or `;` after it. Nothing after the step runs past its failure unless it names `always()`,
     `failure()` or `cancelled()`."""
     check = step(PYPI, "package-contents")
-    commands = [shlex.split(line) for line in check["run"].replace("\\\n", "").splitlines() if line.strip()]
+    # A comment line (the pin's version, for renovate) is no command, so it is not one of the step's commands.
+    commands = [
+        shlex.split(line)
+        for line in check["run"].replace("\\\n", "").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
 
     # The tool's version and date pins are renovate's; this holds the shape of the step.
     assert len(commands) == 2
