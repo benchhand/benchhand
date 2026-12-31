@@ -68,6 +68,7 @@ from benchhand_core.middleware import (
     ToolReport,
 )
 from benchhand_core.preview import running
+from benchhand_core.providers import ProviderHost
 from mcp.server.context import ServerRequestContext
 from mcp.server.lowlevel.server import Server
 from mcp.shared.exceptions import MCPError
@@ -215,10 +216,11 @@ class _Handlers:
         it was admitted under (``admitted``): a binding that a root discovery makes meanwhile reaches the next call,
         never this one."""
         with admitted(self._edge) as snapshot:
+            host = snapshot.providers
             context = replace(
                 self._edge.context(Surface.mcp),
                 project_root=snapshot.root,
-                provider_roots=self._edge.provider_roots_of(snapshot.root),
+                provider_roots=() if host is None else host.input_roots.provider,
             )
             with self._client.calling(profile):
                 envelope = snapshot.chain.call(name, raw, context)
@@ -229,9 +231,10 @@ class _Handlers:
 
 @dataclass(frozen=True)
 class CallSnapshot:
-    """What one MCP call runs on, taken once as it is admitted to run (spec 014, FR-040): the session's binding, the
-    settings in force for that binding's project, or their refusal, and the registry and chain. The edge builds the
-    registry and chain once at start and never replaces them, so each call's snapshot shares them."""
+    """What one MCP call runs on, taken once as it is admitted to run (spec 014, FR-040, FR-054, FR-056): the session's
+    binding, the settings in force for that binding's project, or their refusal, the registry and chain, and that
+    project's provider host. The edge builds the registry and chain once at start and never replaces them, so each
+    call's snapshot shares them."""
 
     binding: ProjectBinding | None
     settings: SettingsInForce | LimitsRefused | None
@@ -239,6 +242,11 @@ class CallSnapshot:
     holds no binding snapshots."""
     registry: ToolRegistry
     chain: Chain
+    providers: ProviderHost | None = None
+    """The provider host of the binding's project (``Edge.host_of``): the start's, or the one made from the binding's
+    snapshot for a project bound after start. None with no project bound, so a call admitted before a bind that
+    another request makes runs on no host throughout. A session binds once and its project's host is made once, so every host a body asks for its
+    call's project is this one."""
 
     @property
     def root(self) -> Path | None:
@@ -259,7 +267,7 @@ def admitted(edge: Edge) -> Iterator[CallSnapshot]:
         root = None if binding is None else binding.root
         with contextlib.nullcontext(None) if limits is None else limits.admitted(root) as found:
             settings = found.settings if isinstance(found, Bound) else found
-            yield CallSnapshot(binding, settings, edge.registry, edge.chain)
+            yield CallSnapshot(binding, settings, edge.registry, edge.chain, edge.host_of(root))
 
 
 def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002

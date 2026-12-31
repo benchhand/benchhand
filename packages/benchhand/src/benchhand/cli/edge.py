@@ -432,12 +432,18 @@ class Edge:
                 self.providers.close()
 
     def provider_roots_of(self, root: Path | None) -> tuple[Path, ...]:
-        """The ``provider`` root's folders of a call on the project ``root``: the start's host's, or, for a server
-        whose session ``project.open`` bound after start, those of that project's host."""
-        if self.providers is not None or self.runtime is None or root is None:
-            return self.provider_roots()
-        host = self.runtime.hosts(root)
+        """The ``provider`` root's folders of a call on the project ``root``: those of its host (``host_of``), or none
+        when it has none."""
+        host = self.host_of(root)
         return () if host is None else host.input_roots.provider
+
+    def host_of(self, root: Path | None) -> ProviderHost | None:
+        """The provider host of a call on the project ``root`` (spec 014, FR-054): the start's, or, for a server whose
+        session was bound after start, the one made for that project from its binding's snapshot, made once. None
+        with no project, for a command outside one, and while the project's settings can't be known."""
+        if self.providers is not None or self.runtime is None or root is None:
+            return self.providers
+        return self.runtime.hosts(root)
 
     def start_bound_host(self) -> None:
         """Make the provider host of the project the session is bound to now, for a server whose session was bound
