@@ -19,9 +19,3 @@ path = "packages/benchhand-core/tests/cel/test_presence.py"
 disposition = "port"
 bead = "M5.7g"
 reason = "the presence lint of CelHost.check stays; it reads the shared tests/fixtures/cel/presence/cases.yaml with PyYAML (:106), so M5.7g chooses the reader"
-
-[[module]]
-path = "packages/benchhand-core/tests/cel/test_shipped_rule_lists.py"
-disposition = "port"
-bead = "M5.7g"
-reason = "M2.14 ported it to the one shipped TOML list, fidelity; it reads Taskfile.yml and the CI workflow with PyYAML, so M5.7g chooses the reader"
