@@ -558,13 +558,85 @@ jobs:
   # both kernel providers (`task kernel-conformance`, spec 016 T039). The pull request jobs stay
   # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: an unlabelled pull request and a merge group skip it.
   # It starts beside `lint` and the shards, not after them.
+  # One leg per kernel suite and one for the other providers: run one after another, the suites outgrew any one job's time
+  # limit. `check` needs the job id, so its result is that of every leg. The two build123d legs split the files of
+  # `providers/kernel/tests/kernel` between them; tests/test_ci_runner_routing.py fails for a file in neither or in both, so
+  # put a new test file in the lighter list.
   provider-conformance:
+    name: provider-conformance (${{ matrix.leg }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
     runs-on: ubuntu-latest
-    # The kernel suites alone outgrew 40 min: cadquery 379 -> 494 and build123d 590 -> about 1,150 tests from 12-25 to
-    # 12-31, about 52 min in all (heavy tier only: RC, nightly, dispatch).
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: kernel-cadquery
+            timeout: 30
+            suite: cadquery
+            tests: providers/kernel/tests/kernel
+            conformance: cadquery
+          - leg: kernel-build123d-1
+            timeout: 50
+            suite: build123d
+            tests: >-
+              providers/kernel/tests/kernel/test_drawing_frame.py
+              providers/kernel/tests/kernel/test_drawing_full_diameter.py
+              providers/kernel/tests/kernel/test_drawing_general.py
+              providers/kernel/tests/kernel/test_drawing_incline.py
+              providers/kernel/tests/kernel/test_drawing_linear.py
+          - leg: kernel-build123d-2
+            timeout: 50
+            suite: build123d
+            conformance: build123d
+            tests: >-
+              providers/kernel/tests/kernel/test_agreement.py
+              providers/kernel/tests/kernel/test_assemble.py
+              providers/kernel/tests/kernel/test_build.py
+              providers/kernel/tests/kernel/test_capture.py
+              providers/kernel/tests/kernel/test_collision_kinematics.py
+              providers/kernel/tests/kernel/test_diff.py
+              providers/kernel/tests/kernel/test_drawing.py
+              providers/kernel/tests/kernel/test_drawing_cadquery.py
+              providers/kernel/tests/kernel/test_drawing_detail.py
+              providers/kernel/tests/kernel/test_drawing_fillets.py
+              providers/kernel/tests/kernel/test_drawing_profile.py
+              providers/kernel/tests/kernel/test_drawing_section.py
+              providers/kernel/tests/kernel/test_drawing_section_marks.py
+              providers/kernel/tests/kernel/test_drawing_turned.py
+              providers/kernel/tests/kernel/test_drawing_view_assignment.py
+              providers/kernel/tests/kernel/test_environment.py
+              providers/kernel/tests/kernel/test_export.py
+              providers/kernel/tests/kernel/test_features.py
+              providers/kernel/tests/kernel/test_glb_sliver.py
+              providers/kernel/tests/kernel/test_imported.py
+              providers/kernel/tests/kernel/test_inspect.py
+              providers/kernel/tests/kernel/test_joint_sweep.py
+              providers/kernel/tests/kernel/test_lamp_wall.py
+              providers/kernel/tests/kernel/test_manufacture.py
+              providers/kernel/tests/kernel/test_mount_distance.py
+              providers/kernel/tests/kernel/test_pins.py
+              providers/kernel/tests/kernel/test_plates.py
+              providers/kernel/tests/kernel/test_pool.py
+              providers/kernel/tests/kernel/test_press_fit.py
+              providers/kernel/tests/kernel/test_print_bound.py
+              providers/kernel/tests/kernel/test_print_readback.py
+              providers/kernel/tests/kernel/test_print_readback_cadquery.py
+              providers/kernel/tests/kernel/test_quiet.py
+              providers/kernel/tests/kernel/test_record_features.py
+              providers/kernel/tests/kernel/test_sheet_bracket.py
+              providers/kernel/tests/kernel/test_solid_measures.py
+              providers/kernel/tests/kernel/test_support_map.py
+              providers/kernel/tests/kernel/test_toml_parameters.py
+              providers/kernel/tests/kernel/test_tool_reach.py
+              providers/kernel/tests/kernel/test_wall_skins.py
+          - leg: kernel-standalone
+            timeout: 30
+            suite: standalone
+            tests: providers/kernel/tests/standalone
+          - leg: providers-rest
+            timeout: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -572,11 +644,13 @@ jobs:
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
       - name: The conformance kit against every built-in provider and the reference provider
+        if: matrix.leg == 'providers-rest'
         run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
+        if: matrix.leg == 'providers-rest'
         run: task provider-flatmat
       # M6.8a's render draws offscreen through VTK's EGL, which needs Mesa's EGL and software GL. A host that has them
-      # skips the install.
+      # skips the install. Every leg has it, as the kernel suites did when they ran after it in one job.
       - name: Mesa's EGL for the solver-calculix render tests
         run: |
           if ! grep -q 'libEGL.so.1' <<<"$(ldconfig -p)"; then
@@ -585,24 +659,33 @@ jobs:
               libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
           fi
       - name: The solver-calculix provider's tests, in its own uv project
+        if: matrix.leg == 'providers-rest'
         run: task provider-solver-calculix
       - name: The topopt-scikit provider's tests, in its own uv project, and its start from its lock through the host
+        if: matrix.leg == 'providers-rest'
         run: task provider-topopt-scikit
       - name: The dynamics-mujoco provider's tests, in its own uv project (its host test runs in `provider-dynamics-mujoco-host`)
+        if: matrix.leg == 'providers-rest'
         run: task provider-dynamics-mujoco
       - name: CPython 3.12, which the kernel environments' locks name
         run: uv python install 3.12
       - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
+        if: matrix.leg == 'providers-rest'
         run: task kernel-lock -- --check
-      - name: The kernel suites, each in its environment built from its lock
+      # The second `--` is for `kernel_env test`: without it, its parser rejects pytest's options.
+      - name: The leg's kernel suite, in its environment built from its lock
+        if: matrix.suite
+        env:
+          SUITE: ${{ matrix.suite }}
+          TESTS: ${{ matrix.tests }}
         run: |
-          task kernel-test -- cadquery
-          task kernel-test -- build123d
-          task kernel-test -- standalone
-      - name: The conformance kit's initialize, coverage and call cases against each kernel provider (spec 016, SC-001)
-        run: |
-          task kernel-conformance -- cadquery
-          task kernel-conformance -- build123d
+          read -ra tests <<<"$TESTS"
+          task kernel-test -- "$SUITE" -- --durations=30 "${tests[@]}"
+      - name: The conformance kit's initialize, coverage and call cases against the leg's kernel provider (spec 016, SC-001)
+        if: matrix.conformance
+        env:
+          SUITE: ${{ matrix.conformance }}
+        run: task kernel-conformance -- "$SUITE"
 
   # The dynamics-mujoco provider's host test: the lamp's motion case through the real provider host, which builds the
   # kernel and provider environments from their locks and fetches their packages from the index. It has a job of its own, so
@@ -683,7 +766,8 @@ jobs:
     # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
     # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Stopgap until bhn-caxbf makes the CI fuzz budget a fixed example count; then back to 30.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
