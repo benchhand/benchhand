@@ -18,7 +18,6 @@ Relationships in diagram 1:
 | benchhand | composition via `flow` | FlowSettings | 0..1 |
 | benchhand | association via `jobs` | JobSettings (jobs/job) | 0..1 |
 | benchhand | composition via `assembly` | AssemblySettings | 0..1 |
-| benchhand | composition via `record` | RecordSettings | 0..1 |
 | benchhand | composition via `evidence` | EvidenceSettings | 0..1 |
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
@@ -44,7 +43,6 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `flow` | `FlowSettings` | no | The flow table, the flow engine's bounds (spec 001, FR-063, FR-064, FR-067 and FR-070; research R19). The file-size and YAML-depth bounds of a flow file are fixed (ADR-0026) |
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
-| `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026) |
 | `evidence` | `EvidenceSettings` | no | The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16) |
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
@@ -76,15 +74,6 @@ The assembly table of benchhand.toml. Each field is a limit in spec 009's limit 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `max_depth` | `integer` | no | How many levels of subassemblies one assembly may nest (spec 006, FR-055) |
-
-### `RecordSettings`
-
-The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `quote_max_chars` | `integer` | no | The most characters of a quote a finding shows (spec 007, FR-040) |
-| `yaml_max_bytes` | `integer` | no | The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14) |
 
 ### `EvidenceSettings`
 

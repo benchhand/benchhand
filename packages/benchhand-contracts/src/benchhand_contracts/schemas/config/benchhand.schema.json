@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.26.0",
+  "x-version": "0.27.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -23,10 +23,6 @@
     "assembly": {
       "description": "The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21)",
       "$ref": "#/$defs/AssemblySettings"
-    },
-    "record": {
-      "description": "The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)",
-      "$ref": "#/$defs/RecordSettings"
     },
     "evidence": {
       "description": "The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)",
@@ -105,9 +101,6 @@
       "flow": {
         "max_issues": 50,
         "excerpt_max_chars": 400
-      },
-      "record": {
-        "quote_max_chars": 200
       },
       "audit": {
         "retention_days": 60
@@ -277,25 +270,6 @@
           "type": "integer",
           "minimum": 1,
           "default": 32
-        }
-      }
-    },
-    "RecordSettings": {
-      "description": "The record table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "quote_max_chars": {
-          "description": "The most characters of a quote a finding shows (spec 007, FR-040)",
-          "type": "integer",
-          "minimum": 1,
-          "default": 120
-        },
-        "yaml_max_bytes": {
-          "description": "The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)",
-          "type": "integer",
-          "minimum": 1024,
-          "default": 1048576
         }
       }
     },

@@ -6,8 +6,8 @@
 # record store, record/store/, and the storage modules of the prototype's layout (its zones, sealed bundles, carry and
 # cleanup, the object store, labels, recovery, staging, the state database and verify). The kept storage modules,
 # atomic, inside, lock, observed, served and user_folders, stay importable. import-linter refuses a module that isn't
-# in the graph, so this rule reads the source, over the kept tools and the provider packages too. Its relative form is
-# no-relative-import-old-storage.
+# in the graph, so this rule reads the source, over the kept tools, the provider packages and the root tests too. Its
+# relative forms are no-relative-import-old-storage, no-relative-import-record-store and no-relative-import-deleted.
 id: no-import-old-storage
 language: python
 severity: error
@@ -17,6 +17,7 @@ files:
   - packages/**/*.py
   - providers/**/*.py
   - tools/**/*.py
+  - tests/**/*.py
 rule:
   any:
     # import benchhand_core.<deleted>[.x] [as m]

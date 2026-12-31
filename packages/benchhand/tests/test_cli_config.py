@@ -529,6 +529,27 @@ def test_config_list_json_prints_one_envelope_of_every_registered_limit(
     }
 
 
+@pytest.mark.parametrize("key", ["yaml_max_bytes", "quote_max_chars"])
+def test_a_retired_record_key_warns_and_config_list_never_shows_it_in_force(
+    project: Path, capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    """Bead bhn-isx4j (config/benchhand 0.27.0): nothing reads either ``record`` key once the record store is gone,
+    so a v8 project that still sets one gets ``settings.retired_key``, and ``config list`` lists no limit of that
+    name, rather than confirming a cap that applies to nothing. ``config get`` refuses the name."""
+    (project / CONFIG_FILE).write_text(f"{PROJECT_TEXT}[record]\n{key} = 1024\n", encoding="utf-8")
+
+    status, out, err = _run(["config", "list", "--json"], capsys)
+
+    assert status == 0, err
+    envelope = _envelope(out)
+    payload: dict[str, list[dict[str, object]]] = envelope.payload  # type: ignore[assignment]
+    assert f"record.{key}" not in {item["name"] for item in payload["limits"]}
+    assert f"record.{key} is retired, so its value is ignored" in out + err
+    assert "settings.retired_key" in out + err
+    status, _, err = _run(["config", "get", f"record.{key}"], capsys)
+    assert status != 0, err
+
+
 def test_config_list_shows_each_layer_as_the_source_with_its_file(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -281,8 +281,7 @@ class Host:
 class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
     the host. The configuration files are each file the loader read, user file first, with the digest of the
-    bytes it parsed, including a file it couldn't use (critique C7). ``yaml_max_bytes`` is the value of
-    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body.
+    bytes it parsed, including a file it couldn't use (critique C7).
 
     ``session`` is the run's one-shot session, bound at start to the project the run resolved, or never, and
     ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the run's job port: for ``benchhand mcp``,
@@ -292,7 +291,6 @@ class EdgeInputs:
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
-    yaml_max_bytes: int | None
     limits: ResolvedLimits
     """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
     home: Path | None
@@ -815,7 +813,6 @@ def build_edge(
         flags=decisions,
         config_files=loaded.reads,
         project_root=project,
-        yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
         limits=limits,
         home=paths.home,
         config_findings=tuple(loaded.findings),

@@ -157,8 +157,6 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
             "benchhand_core.record.limits",
             "007",
             {
-                "record.quote_max_chars",
-                "record.yaml_max_bytes",
                 "evidence.job_threshold_packets",
                 "evidence.job_threshold_bytes",
             },

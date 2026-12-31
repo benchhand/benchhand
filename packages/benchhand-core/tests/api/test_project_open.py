@@ -87,7 +87,6 @@ class Inputs:
     session: ProjectSession
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
-    yaml_max_bytes: int | None = None
     jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()

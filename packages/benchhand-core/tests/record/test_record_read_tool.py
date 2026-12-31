@@ -54,7 +54,6 @@ class _RunInputs:
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
-    yaml_max_bytes: int | None = None
     home: Path | None = None
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)
@@ -72,12 +71,10 @@ class _RunInputs:
         return None
 
 
-def call(
-    root: Path | None, arguments: Any, *, yaml_max_bytes: int | None = None, state: Path | None = None
-) -> Envelope:
+def call(root: Path | None, arguments: Any, *, state: Path | None = None) -> Envelope:
     """``record.read`` through the shipped registry, wiring and chain on the ``mcp`` surface."""
     _registry, chain = build_chain(
-        _RunInputs(root, yaml_max_bytes=yaml_max_bytes),
+        _RunInputs(root),
         defined_flags=defined_flags(FLAGS_FILE),
         enabled_flags=(),
     )

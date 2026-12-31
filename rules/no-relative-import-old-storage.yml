@@ -2,27 +2,27 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Nothing directly in storage/ imports a storage module M5.7 slice (f) deleted. Its absolute form is
-# no-import-old-storage; this rule is the relative form, scoped to the one folder where `.` names the deleted module's
-# own folder, since the same name in another folder is another module. no-relative-import-record-store is record/'s.
+# Nothing in storage/, at any depth, imports a storage module M5.7 slice (f) deleted. Its absolute form is
+# no-import-old-storage. This rule is the relative form within storage/, where a relative path that starts at a
+# deleted module's name names that module, at any number of dots: a name the folder doesn't hold is refused even when
+# it would resolve elsewhere, since no kept module of storage/ has one. no-relative-import-deleted holds the relative
+# forms from the rest of benchhand_core, and no-relative-import-record-store record/'s.
 id: no-relative-import-old-storage
 language: python
 severity: error
 message: Don't import a storage module M5.7 slice (f) deleted (the prototype's zones, bundles, objects or state), by a relative import either.
 note: storage keeps atomic, inside, lock, observed, served and user_folders; the v8 project store is benchhand_core.project.
 files:
-  - packages/benchhand-core/src/benchhand_core/storage/*.py
+  - packages/benchhand-core/src/benchhand_core/storage/**/*.py
 rule:
   any:
-    # from .<deleted>[.x] import y
+    # from .<deleted>[.x] import y, at any number of dots
     - kind: relative_import
-      all:
-        - has: {kind: import_prefix, regex: ^\.$}
-        - has: {kind: dotted_name, regex: ^(baseline|bundles|carried_inventory|carry|cleanup|collection|git|hashing|ignores|labels|layout|legacy|objects|parts|record_changes|recovery|seal|staged_results|staging|state|state_folders|state_refusals|state_tables|strict_read|verify|version_verify)(\.\w+)*$}
-    # from . import <deleted> [as m]
+      regex: ^\.+(baseline|bundles|carried_inventory|carry|cleanup|collection|git|hashing|ignores|labels|layout|legacy|objects|parts|record_changes|recovery|seal|staged_results|staging|state|state_folders|state_refusals|state_tables|strict_read|verify|version_verify)(\.\w+)*$
+    # from . import <deleted> [as m], at any number of dots
     - kind: import_from_statement
       all:
-        - has: {field: module_name, kind: relative_import, regex: ^\.$}
+        - has: {field: module_name, kind: relative_import, regex: ^\.+$}
         - has:
             field: name
             stopBy: neighbor

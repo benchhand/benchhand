@@ -530,6 +530,11 @@ disposition = "keep"
 reason = "merge queue ruleset"
 
 [[module]]
+path = "tests/test_manufacturing_findings_contract.py"
+disposition = "keep"
+reason = "record/manufacturing-findings contract, which still ships: an accepted_not_verified disposition missing any part of its scope is refused by both validators; its record-store reader test retired with the store (M5.7 slice f3, PR #1672 review r1)"
+
+[[module]]
 path = "tests/test_mcp_pin.py"
 disposition = "keep"
 reason = "MCP SDK pin; M1.7 mounts the server"

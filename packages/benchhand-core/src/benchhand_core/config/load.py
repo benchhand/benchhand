@@ -94,6 +94,8 @@ RETIRED_KEYS: dict[KeyPath, str] = {
     ("record", "max_part_folders"): "the number of part folders is not bounded",
     ("record", "max_journal_entries"): "a record transaction's journal has a fixed bound",
     ("record", "max_journal_bytes"): "a record transaction's journal has a fixed bound",
+    ("record", "yaml_max_bytes"): "the record store that read a record YAML file is gone",
+    ("record", "quote_max_chars"): "a violation's quote is cut at a fixed 120 characters",
     ("evidence", "yaml_aliases"): "a record YAML file may use a fixed 1000 aliases",
     ("storage", "max_git_file_bytes"): "git reads the repository itself; no file bound applies",
     ("storage", "max_path_bytes"): "a state subfolder's project marker is read up to a fixed 4,097 bytes",

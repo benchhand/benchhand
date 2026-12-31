@@ -56,7 +56,7 @@ from benchhand_core.middleware import (
     logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
-from benchhand_core.record.rules.run_limits import yaml_max_bytes
+from benchhand_core.record.rules.run_limits import max_depth
 from benchhand_core.storage.user_folders import UserFolders
 from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
@@ -492,19 +492,20 @@ def test_the_edge_gives_the_bodies_a_job_port_that_refuses_with_no_job_thread(
         jobs.run(lambda service: service.list_jobs())
 
 
-@pytest.mark.parametrize("value", [2_097_152, 65_536], ids=["raised", "lowered"])
-def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
+@pytest.mark.parametrize("value", [64, 8], ids=["raised", "lowered"])
+def test_a_built_body_runs_with_the_assembly_depth_limit_the_run_resolved(
     value: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
 ) -> None:
-    """The project's ``[record] yaml_max_bytes`` reaches the edge's inputs, and the wiring puts it in force
-    around a built body called through the edge's chain, and only there (bhn-kbhak)."""
+    """The project's ``[assembly] max_depth`` reaches the bound limits, and the wiring puts it in force around a
+    built body called through the edge's chain, and only there (bhn-kbhak; bhn-isx4j moved it off the retired
+    ``record.yaml_max_bytes``)."""
     project = _project(tmp_path / "project")
-    (project / "benchhand.toml").write_text(f"[record]\nyaml_max_bytes = {value}\n")
+    (project / "benchhand.toml").write_text(f"[assembly]\nmax_depth = {value}\n")
     monkeypatch.chdir(tmp_path)
     in_force: list[int] = []
 
     def body(_call: CallState) -> Envelope:
-        in_force.append(yaml_max_bytes(0))
+        in_force.append(max_depth(0))
         return Envelope(
             status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
         )
@@ -519,7 +520,7 @@ def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
 
     assert envelope.status is EnvelopeStatus.ok, envelope.findings
     assert in_force == [value]
-    assert yaml_max_bytes(0) == 0  # none in force outside the call
+    assert max_depth(0) == 0  # none in force outside the call
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(

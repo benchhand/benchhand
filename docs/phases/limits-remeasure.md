@@ -66,8 +66,6 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
 | providers.stderr_tail_bytes | 010 | 4,096 | 1 | 65,536 | bytes |
 | providers.warm_pool_size | 010 | 4 | 1 | 64 | entries |
-| record.quote_max_chars | 007 | 120 | 1 | 1,920 | chars |
-| record.yaml_max_bytes | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
 | server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |
 | server.max_request_bytes | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
 | server.max_waiting_calls | 014 | 64 | 0 | 1,024 | entries |
@@ -92,7 +90,7 @@ The re-measure's section 4 named these. Each is settled here, with what was done
 | `flow.max_issues`, `flow.excerpt_max_chars` | Wired: the flow loader and the policy service read them in force; an excerpt is cut to the bound. |
 | `flow.escalate_after_attempts`, `flow.max_view_packets` | Retired (`settings.retired_key`): no attempts are counted and no issue view exists. |
 | `jobs.writer_hold_ms`, `writer_wait_ms`, `journal_max_rows`, `journal_retention_days` | Wired: the job service of the bound project builds its journal with them. |
-| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` is. |
+| `assembly.max_depth`, `record.quote_max_chars` | Wired: put in force around each built body, as `record.yaml_max_bytes` was. Both `record` keys were retired later, once nothing read them (`config/benchhand` 0.27.0, bead `bhn-isx4j`). |
 | `envelope.store_max_result_bytes`, `store_max_session_bytes`, `store_max_session_results`, `handle_max_rows`, `handle_retention_days` | Wired: the result store and the handle rows read them in force. A session limit under one marker's size (256 bytes) keeps no marker either: the handle is expired, and the session never holds more than the limit. |
 | `providers.hook_timeout_s`, `long_hook_timeout_s`, `initialize_timeout_s` | Already read from the files; the host now also takes the run's `--limit` values. |
 | `providers.shutdown_timeout_s`, `request_queue_length` | Wired: the connection reads them from the host's deadline policy. |
