@@ -23,9 +23,11 @@ holds its depth to the fit's limits; ``joint_sweep`` holds it at each sample to 
   - no face comes from a face of the shaft other than its feature's;
   - every other face faces away from the axis or along it, never toward it: its outward normal ``n`` and the
     radial direction ``r`` at each of its points have ``n · r`` of at least ``-FOOTPRINT_TOLERANCE_MM`` (in mm, over
-    the distance to the axis). Only planes, and cylinders and cones about the bore's axis, are read: over a cone
-    about the axis ``n · r`` has one sign, as over a cylinder, unless the face holds the cone's apex, which is
-    never read (bead bhn-4umo9). A face of any other surface explains nothing;
+    the distance to the axis). Only planes, and cylinders and cones about the bore's axis, are read, and a cylinder's or
+    a cone's facing is proved over its whole face, never read at one point of it: an axis tilted within
+    ``AXIS_COSINE`` can turn the sign of a steep cone's ``n · r`` across a face (r1 review on PR #1694). A face that
+    holds a cone's apex is never read (bead bhn-4umo9). A face of any other surface explains nothing, and nor does a
+    cone of the hole's occurrence other than the bore's lead-ins;
   - a face of the hole's occurrence other than the bore that lies along the axis, a *cap* such as the hole's end
     face where a rib runs out past the bore's edge, lies in the plane of one of the bore's trims, within the
     tolerance: it is proved to end the component at the bore's edge;
@@ -67,6 +69,8 @@ FACING_COSINE: Final = features.NORMAL_COSINE
 """How near a bore witness's normal must be to pointing at the axis, as a cosine."""
 ANGLE_STEP: Final = 2 * math.pi / 128
 """The widest turn between two frames a depth is read in: over ``cos(step / 2)`` it overstates a radius by 0.03 %."""
+REVOLUTION_SAMPLES: Final = 128
+"""The steps along each ``v`` bound of a cylinder's or a cone's face its facing is proved over."""
 LEAD_IN: Final = "lead_in"
 """The region of a bore's patch that names a lead-in, such as its entry chamfer."""
 IDENTITY: Final = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0)
@@ -231,7 +235,9 @@ def _lead_in(face: Any, bore: Bore) -> None:
         raise Unresolved("a lead-in of the bore isn't a cone")
     facing = _facing_of(framed)
     if facing is None:
-        raise Unresolved("a lead-in of the bore isn't a cone about its axis that holds no apex")
+        raise Unresolved(
+            "a lead-in of the bore isn't a cone about its axis that holds no apex, with its facing proved over it"
+        )
     if facing[0] is not Facing.TOWARD:
         raise Unresolved("a lead-in of the bore doesn't face its axis, so it holds no hole")
     low, high = _box(framed)
@@ -332,7 +338,8 @@ def _shaft_face(index: int, face: Any) -> None:
     found = _facing_of(face)
     if found is None:
         raise Unresolved(
-            f"its face {index} isn't a plane, or a cylinder or a cone about its axis that holds no apex"
+            f"its face {index} isn't a plane, or a cylinder or a cone about its axis that holds no apex, with its "
+            "facing proved over it"
         )
     facing, _point, normal = found
     if facing is Facing.TOWARD:
@@ -437,35 +444,114 @@ def _plane_facing(face: Any, normal: Point) -> Facing:
     return Facing.ALONG if least > -FOOTPRINT_TOLERANCE_MM else Facing.TOWARD
 
 
-def _radial_facing(point: Point, normal: Point) -> Facing:
-    """How a surface of revolution about the bore's axis faces it, from its outward ``normal`` at ``point``: ``n · r``
-    has one sign over it."""
-    return Facing.AWAY if normal[0] * point[0] + normal[1] * point[1] > 0.0 else Facing.TOWARD
+def _revolution(surface: Any) -> tuple[Any, float, float] | None:
+    """The axis placement, the reference radius and the semi-angle of ``surface``, a cylinder's 0, when it is a cylinder
+    or a cone; None for another surface."""
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder  # noqa: PLC0415
+
+    kind = surface.GetType()
+    if kind == GeomAbs_Cylinder:
+        cylinder = surface.Cylinder()
+        return cylinder.Position(), float(cylinder.Radius()), 0.0
+    if kind == GeomAbs_Cone:
+        cone = surface.Cone()
+        return cone.Position(), float(cone.RefRadius()), float(cone.SemiAngle())
+    return None
+
+
+def _radial_dot(revolved: tuple[Any, float, float]) -> tuple[Any, Any]:
+    """On a cylinder or a cone, ``revolved`` (:func:`_revolution`), in the bore's frame: ``m(u)``, a unit normal of the
+    surface along its parameter line ``u``, and ``f(u, v) = m(u) · r(u, v)``, ``r`` the radial direction about the
+    bore's axis, z, at the surface's point ``(u, v)``."""
+    position, radius, angle = revolved
+    x, y, z = _triple(position.XDirection()), _triple(position.YDirection()), _triple(position.Direction())
+    origin = _triple(position.Location())
+    cosine, sine = math.cos(angle), math.sin(angle)
+
+    def around(u: float) -> Point:
+        return (
+            math.cos(u) * x[0] + math.sin(u) * y[0],
+            math.cos(u) * x[1] + math.sin(u) * y[1],
+            math.cos(u) * x[2] + math.sin(u) * y[2],
+        )
+
+    def normal(u: float) -> Point:
+        out = around(u)
+        return cosine * out[0] - sine * z[0], cosine * out[1] - sine * z[1], cosine * out[2] - sine * z[2]
+
+    def value(u: float, v: float) -> float:
+        out, reach = around(u), radius + v * sine
+        point = [origin[index] + reach * out[index] + v * cosine * z[index] for index in range(2)]
+        along = normal(u)
+        return along[0] * point[0] + along[1] * point[1]
+
+    return normal, value
+
+
+def _bounds(along: Any, low: float, high: float) -> tuple[float, float]:
+    """Bounds on ``along(u)``, a trigonometric polynomial of degree 2 in ``u``, over ``low`` to ``high``: its values
+    at ``REVOLUTION_SAMPLES`` steps ``h`` apart, widened by ``K h / 2``, ``K`` the bound on its slope its coefficients
+    give, read exactly from eight values over a turn."""
+    turns = [2 * math.pi * index / 8 for index in range(8)]
+    values = [along(each) for each in turns]
+    slope = 0.0
+    for order in (1, 2):
+        cosine = math.fsum(f * math.cos(order * t) for f, t in zip(values, turns, strict=True)) / 4
+        sine = math.fsum(f * math.sin(order * t) for f, t in zip(values, turns, strict=True)) / 4
+        slope += order * math.hypot(cosine, sine)
+    step = (high - low) / REVOLUTION_SAMPLES
+    found = [along(low + index * step) for index in range(REVOLUTION_SAMPLES + 1)]
+    slack = slope * abs(step) / 2
+    return min(found) - slack, max(found) + slack
+
+
+def _radial_facing(face: Any, revolved: tuple[Any, float, float], normal: Point) -> Facing | None:
+    """How ``face``, on a cylinder or a cone about the bore's axis, ``revolved`` (:func:`_revolution`), in the bore's
+    frame, faces it, proved over the whole face; None when ``n · r`` may take both signs on it (r1 review on PR #1694).
+    The surface's normal is ``±m(u)``, its sign that of the face's outward ``normal`` at its UV midpoint, and
+    ``m(u) · r`` is linear in ``v`` and a trigonometric polynomial of degree 2 in ``u``. So over the face's UV bounds,
+    which hold it as trimmed, its extremes lie on their two ``v`` bounds, and :func:`_bounds` holds them there. An axis
+    tilted within ``AXIS_COSINE`` can turn the sign of a steep cone's ``n · r`` across a face: no point of it tells."""
+    from OCP.BRepTools import BRepTools  # noqa: PLC0415
+
+    u_low, u_high, v_low, v_high = BRepTools.UVBounds_s(face)
+    _position, radius, angle = revolved
+    if (radius + v_low * math.sin(angle)) * (radius + v_high * math.sin(angle)) <= 0.0:
+        return None
+    along, value = _radial_dot(revolved)
+    sign = _dot(normal, along((u_low + u_high) / 2))
+    if abs(sign) < 0.5:
+        return None
+    edges = [_bounds(lambda u, v=v: value(u, v), u_low, u_high) for v in (v_low, v_high)]
+    least, most = min(each[0] for each in edges), max(each[1] for each in edges)
+    if sign < 0.0:
+        least, most = -most, -least
+    if least > 0.0:
+        return Facing.AWAY
+    return Facing.TOWARD if most < 0.0 else None
 
 
 def _facing_of(face: Any) -> tuple[Facing, Point, Point] | None:
     """How ``face``, in the bore's frame, faces its axis, with a point of it and its normal there; None for a face that
-    isn't a plane, a cylinder about the axis or a cone about the axis that holds no apex."""
+    isn't a plane, a cylinder about the axis or a cone about the axis that holds no apex, or for one of those two whose
+    facing isn't proved over the whole face (:func:`_radial_facing`)."""
     from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
-    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder, GeomAbs_Plane  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Plane  # noqa: PLC0415
 
     found = _normal(face)
     if found is None:
         return None
     point, normal = found
     surface = BRepAdaptor_Surface(face, True)
-    kind = surface.GetType()
-    if kind == GeomAbs_Plane:
+    if surface.GetType() == GeomAbs_Plane:
         return _plane_facing(face, normal), point, normal
-    if kind == GeomAbs_Cylinder and _about_axis(surface.Cylinder().Position()):
-        return _radial_facing(point, normal), point, normal
-    if (
-        kind == GeomAbs_Cone
-        and _about_axis(surface.Cone().Position())
-        and not _holds_apex(face, surface.Cone())
-    ):
-        return _radial_facing(point, normal), point, normal
-    return None
+    revolved = _revolution(surface)
+    if revolved is None or not _about_axis(revolved[0]):
+        return None
+    if surface.GetType() == GeomAbs_Cone and _holds_apex(face, surface.Cone()):
+        return None
+    facing = _radial_facing(face, revolved, normal)
+    return None if facing is None else (facing, point, normal)
 
 
 def _at_trim(bore: Bore, point: Point, normal: Point) -> bool:
@@ -488,8 +574,16 @@ def _as_face(shape: Any) -> Any:
 
 def _explained(face: Any, bore: Bore, placement: Sequence[float], hole_side: bool) -> bool:
     """Whether a face of a component, other than the bore's, bounds it as an explained one: it faces away from the
-    axis or along it, and as a cap of the hole's, lies in the plane of a trim."""
-    found = _facing_of(_as_face(_framed(face, bore, placement, 0.0)))
+    axis or along it, and as a cap of the hole's, lies in the plane of a trim. A cone of the hole's other than the
+    bore's lead-ins, which the Boolean's history gives as the bore's, explains nothing (r1 review on PR #1694): such as
+    the taper outside a ring a rib breaks through, it is no face the fit names."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.GeomAbs import GeomAbs_Cone  # noqa: PLC0415
+
+    framed = _as_face(_framed(face, bore, placement, 0.0))
+    if hole_side and BRepAdaptor_Surface(framed, True).GetType() == GeomAbs_Cone:
+        return False
+    found = _facing_of(framed)
     if found is None or found[0] is Facing.TOWARD:
         return False
     facing, point, normal = found

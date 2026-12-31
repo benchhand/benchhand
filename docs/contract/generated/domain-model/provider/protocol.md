@@ -1640,7 +1640,7 @@ Whether the kernel resolved a press fit of a pair to its bore and its shaft's fa
 
 In diagram 10.
 
-How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, or a cylinder or a cone about the bore's axis that holds no apex (protocol 2.32.0), that never faces the axis; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
+How one overlap component reads against a resolved press fit. `located` is true only when the component has a face from the bore, its lead-ins among them, and one from the shaft's named feature, as trimmed; no face from another face of the shaft's occurrence; every other face a plane, a cylinder about the bore's axis, or a cone of the shaft's occurrence about that axis that holds no apex (protocol 2.32.0), that never faces the axis over the whole face; each such face of the hole's occurrence that lies along the axis in the plane of one of the bore's edges; and all of it outside the bore's radius. Each point of it then lies out from the bore along its radius with nothing between. `depth_mm`, given when it is located, is an upper bound on its radial penetration: the most it reaches beyond the bore's radius
 
 | Field | Type | Required | Description |
 |---|---|---|---|

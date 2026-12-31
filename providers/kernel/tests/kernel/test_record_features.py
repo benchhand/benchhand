@@ -148,7 +148,8 @@ def test_a_features_table_that_doesn_t_hold_fails_the_part_with_kernel_features_
 
 def test_a_step_file_replaced_after_its_table_was_written_fails_the_part(tmp_path: Path) -> None:
     """The table names the top face of a tube 10 mm tall; the STEP file is now 11 mm tall. Its witness lies on no face,
-    so the old table is never read against the new file."""
+    so the part fails. The table is held to the STEP as it reads back now, not to the one it was written against: a
+    replacement fails when a witness or its kind no longer validates on it."""
     out, built = _build(
         tmp_path, lambda project, out: _request(project, out, _tube(11.0), recordFeatures=TABLE)
     )

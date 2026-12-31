@@ -180,6 +180,11 @@ def _interfaces(limits: bool = True, stated: dict[str, Any] = LIMITS) -> dict[st
 
 def _judged(world: World, scene: dict[str, Any], interfaces: dict[str, Any]) -> Any:
     """The core's ``no_interference`` result of the pair, from the provider's reply to the request a build sends."""
+    return _inspected(world, scene, interfaces)[0]
+
+
+def _inspected(world: World, scene: dict[str, Any], interfaces: dict[str, Any]) -> tuple[Any, Any]:
+    """:func:`_judged`'s result, with the provider's reply it was judged from."""
     from benchhand_contracts.models.provider.protocol_schema import KernelInterferenceOutput
     from benchhand_core.checks.interference import interference_input, interference_results, surface_fits
 
@@ -188,7 +193,7 @@ def _judged(world: World, scene: dict[str, Any], interfaces: dict[str, Any]) -> 
     request = interference_input(scene["instances"], scene["geometry"], pairs, fits, scene["features"])
     output = KernelInterferenceOutput.model_validate(world.inspect(request).result["output"])
     (result,) = interference_results(pairs, output.values.pairs, scene["instances"], interfaces)
-    return result
+    return result, output
 
 
 def _verdicts(result: Any) -> list[tuple[str, str | None]]:
@@ -395,14 +400,18 @@ def test_a_copy_of_if_012_credits_all_12_collar_ribs_with_their_flats_and_lead_i
     """The design note's P2 (bead bhn-4umo9): the 12 ribs of the collar's journal sink 0.25 mm into the bearing's
     bore, each with its two flats and the lead-in cone above it. The cone faces away from the axis, as a cylinder of
     the journal does, so all 12 are intended at 0.25 mm against IF-012's 0.506. On main a cone explained nothing, so
-    none was."""
+    none was. Each rib's measured depth, not just the limit, is read: the tips' 0.25 mm, within the bound's rounding."""
     world = World(tmp_path)
 
     scene = _scene(world, _flatted_collar(), ring=_bearing(), bore=BEARING_BORE)
-    result = _judged(world, scene, _interfaces(stated=IF_012))
+    result, output = _inspected(world, scene, _interfaces(stated=IF_012))
 
     assert (result.status.value, result.reason) == ("pass", None), result.message
     assert _verdicts(result) == [("intended", "IF-012")] * 12
+    (pair,) = output.values.pairs
+    depths = [reading.depth_mm for each in pair.components for reading in each.surfaces or []]
+    assert len(depths) == 12
+    assert all(0.25 <= each <= 0.26 for each in depths), depths
     assert result.report["press_fits"] == [
         {"interface": "IF-012", "max_depth_mm": pytest.approx(0.506), "resolved": True}
     ]
@@ -556,6 +565,127 @@ def test_in_a_sweep_a_collision_beyond_a_pocket_fails_at_nominal(tmp_path: Any) 
 
     assert (low["status"], low["reason"]) == ("fail", "sweep.collision")
     assert low["collision"]["pose"] == 0.0
+
+
+def _frustum_ring() -> Any:
+    """The r1 review's ring on PR #1694: the R5 bore cut through a frustum whose outside runs from radius 5.10 at z 0
+    to 5.40 at z 10, so a rib reaching 5.3 mm breaks through its outer taper below z 6.67."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    frustum = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 5.10, 5.40, 10.0).Shape()
+    return BRepAlgoAPI_Cut(frustum, _cylinder(5.0, -1.0, 12.0)).Shape()
+
+
+def test_a_rib_that_breaks_through_the_hole_s_outer_taper_is_a_collision_at_nominal(tmp_path: Any) -> None:
+    """r1 review on PR #1694, P0 1: the rib breaks out through the ring's outer taper at its lower end, and its upper
+    end still gives a named face of the shaft within the 0.325 mm the fit explains. The taper faces away from the axis,
+    but it is a cone of the hole's that no lead-in of the bore names, so it explains nothing: the component is a
+    collision, in the pair and at the sweep's first pose."""
+    world = World(tmp_path)
+    scene = _scene(world, _collar([(0.0, SHALLOW, 9.0)], flange=False), ring=_frustum_ring())
+
+    result = _judged(world, scene, _interfaces())
+    low = _sweep(world, scene, _interfaces())["j-001/low"]
+
+    assert (result.status.value, _verdicts(result)) == ("fail", [("unintended", None)])
+    assert (low["status"], low["reason"], low["collision"]["pose"]) == ("fail", "sweep.collision", 0.0)
+
+
+TILT = 40e-6
+"""The r1 review's tilt of the shaft's axis about y, in radians: within ``fit_surface.AXIS_COSINE``'s 44.7 µrad."""
+
+
+def _tilted_shaft() -> tuple[Any, dict[str, Any]]:
+    """r1 review on PR #1694, P0 2: a shaft whose axis is tilted ``TILT`` about y through the bore's axis at z 2, a
+    cone widening from radius 4.80 to 5.25 over 0.0000045 mm, then a cylinder of radius 5.25 up to z 12. The cone's seam
+    lies on +x, so its UV midpoint is on -x. Its feature names the cylinder and the cone."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Fuse
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+
+    axis = gp_Dir(math.sin(TILT), 0.0, math.cos(TILT))
+    seam = gp_Dir(math.cos(TILT), 0.0, -math.sin(TILT))
+    height = 4.5e-6
+    cone = BRepPrimAPI_MakeCone(gp_Ax2(gp_Pnt(0, 0, 2.0), axis, seam), 4.80, 5.25, height).Shape()
+    top = gp_Pnt(height * axis.X(), 0.0, 2.0 + height * axis.Z())
+    cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(top, axis, seam), 5.25, 10.0).Shape()
+    shape = BRepAlgoAPI_Fuse(cone, cylinder).Shape()
+    patches = [_witness(shape, kind, 5.1) for kind in ("cylinder", "cone")]
+    return shape, {"kind": "shaft", "source": "drawing_features", "locator": {"patches": patches}}
+
+
+def _faces(shape: Any, kind: str) -> list[Any]:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cone, GeomAbs_Cylinder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    wanted = {"cone": GeomAbs_Cone, "cylinder": GeomAbs_Cylinder}[kind]
+    found, faces = [], TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        face = (getattr(TopoDS, "Face_s", None) or TopoDS.Face)(faces.Current())
+        if BRepAdaptor_Surface(face, True).GetType() == wanted:
+            found.append(face)
+        faces.Next()
+    return found
+
+
+def _at(face: Any, u: float, v: float) -> tuple[list[float], list[float]]:
+    """The point of ``face`` at ``(u, v)`` and its outward unit normal there."""
+    from OCP.BRepGProp import BRepGProp_Face
+    from OCP.gp import gp_Pnt, gp_Vec
+
+    point, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(u, v, point, normal)
+    normal.Normalize()
+    return [point.X(), point.Y(), point.Z()], [normal.X(), normal.Y(), normal.Z()]
+
+
+def _witness(shape: Any, kind: str, radius: float) -> dict[str, Any]:
+    """A witness on the one face of ``kind`` of ``shape`` at a quarter turn, at ``radius`` on the cone or halfway up
+    the cylinder."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepTools import BRepTools
+
+    (face,) = _faces(shape, kind)
+    _u_low, _u_high, v_low, v_high = BRepTools.UVBounds_s(face)
+    v = (v_low + v_high) / 2
+    if kind == "cone":
+        cone = BRepAdaptor_Surface(face, True).Cone()
+        v = (radius - cone.RefRadius()) / math.sin(cone.SemiAngle())
+    point, normal = _at(face, math.pi / 2, v)
+    return {"support_type": kind, "point_mm": point, "normal": normal}
+
+
+def test_a_cone_tilted_within_the_axis_tolerance_whose_facing_turns_across_it_explains_nothing(
+    tmp_path: Any,
+) -> None:
+    """r1 review on PR #1694, P0 2: the shaft's steep cone is tilted within the tolerance that admits it as coaxial,
+    and the tilt turns the sign of its ``n · r`` across the overlap's face of it: it faces away from the axis on -x,
+    where its UV midpoint lies, and toward it on +x. Its facing isn't proved over the face, so the component is a
+    collision in the pair and at the sweep's first pose, though its reach, 0.25 mm, is within the fit's 0.325."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
+    from OCP.BRepTools import BRepTools
+
+    world = World(tmp_path)
+    shaft = _tilted_shaft()
+    (face,) = _faces(BRepAlgoAPI_Common(shaft[0], _ring()).Shape(), "cone")
+    u_low, u_high, v_low, v_high = BRepTools.UVBounds_s(face)
+    signs = set()
+    for u in (u_low, u_high, (u_low + u_high) / 2):
+        point, normal = _at(face, u, (v_low + v_high) / 2)
+        signs.add((point[0] > 0.0, normal[0] * point[0] + normal[1] * point[1] > 0.0))
+    assert signs == {(True, False), (False, True)}
+
+    scene = _scene(world, shaft)
+    result = _judged(world, scene, _interfaces())
+    low = _sweep(world, scene, _interfaces())["j-001/low"]
+
+    assert (result.status.value, _verdicts(result)) == ("fail", [("unintended", None)])
+    assert (low["status"], low["reason"], low["collision"]["pose"]) == ("fail", "sweep.collision", 0.0)
 
 
 class _RealHost:
