@@ -37,7 +37,9 @@ name: freecad-qualification
 #   that bundle's gmsh and ccx, and checks that each FEA result is evidence of its outcome, `fea.not_converged` after
 #   five levels or converged with each measured value the report's, and that two clean builds give the same numbers
 #   (tests/test_release_providers.py with BENCHHAND_TEST_LAMP_FEA=1, which no other workflow sets, with its own JUnit
-#   report; M3.18);
+#   report; M3.18), where the picture of its load case (M6.8b) is asserted only on a leg whose offscreen render a
+#   probe has verified (Linux first installs Mesa's EGL, as ci.yml's render jobs do): a leg that can't draw leaves the
+#   two picture cases out, says so as a warning and in its job summary, and is not credited with them;
 # - writes its evidence record (tools/ci/freecad_evidence.py) and uploads it as the artifact
 #   `freecad-evidence-<version>-<platform>`: the result, and the key of FR-049, the archive's sha256, the runtime digest, the
 #   lock's sha256 and the suite revision. The leg fails unless every step succeeded and no test failed or skipped.
@@ -110,6 +112,27 @@ jobs:
           tests/test_acceptance_document.py
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
+      # M6.8a's render draws offscreen through VTK's EGL on Linux, which needs Mesa's EGL and software GL, as in
+      # ci.yml's render jobs. A host that has them skips the install.
+      - name: Mesa's EGL for the solver-calculix render
+        if: runner.os == 'Linux'
+        run: |
+          if ! grep -q 'libEGL.so.1' <<<"$(ldconfig -p)"; then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+              libegl1 libegl-mesa0 libgl1-mesa-dri libopengl0
+          fi
+      # Whether this leg can draw offscreen, by the provider's own VTK: one frame of a sphere. The lamp-fdm-fea
+      # picture cases below are selected only when it succeeds, so a leg that can't draw is named and not credited with
+      # them, and a leg that can draw fails them if its build leaves no picture.
+      - name: Offscreen render probe
+        id: render
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          uv run --project providers/solver-calculix --locked python -c
+          "import pyvista; p = pyvista.Plotter(off_screen=True); p.add_mesh(pyvista.Sphere());
+          p.screenshot('render-probe.png'); p.close()" && test -s render-probe.png
       # The solver provider's own uv project, outside the root workspace: solver/mesh on the fea-beam with the gmsh the
       # managed install ships (M3.15), and solver/solve with its ccx against the analytic cases (M3.16).
       # BENCHHAND_TEST_GMSH_FROM_FREECAD=1 makes the cases take only the install's gmsh and ccx, never one on PATH, and
@@ -131,11 +154,19 @@ jobs:
           # solver provider the host builds from its stamped lock, with the same bundle tools first on PATH (M3.18).
           # The two builds' static analyses take about 13 minutes, so only this workflow opts in to them: ci.yml's
           # wheels job, which has no gmsh or ccx and a shorter limit, skips them.
+          selection="lamp_fdm_fea"
+          if [ "$RENDER_OUTCOME" != success ]; then
+            selection="lamp_fdm_fea and not picture"
+            echo "::warning title=No offscreen render::$MATRIX_PLATFORM can't draw offscreen: the lamp-fdm-fea picture cases did not run"
+            echo "$MATRIX_PLATFORM can't draw offscreen: the lamp-fdm-fea picture cases did not run, so this leg has no picture evidence." >> "$GITHUB_STEP_SUMMARY"
+          fi
           PATH="$(dirname "$FREECADCMD"):$PATH" BENCHHAND_TEST_LAMP_FEA=1 \
             uv run pytest -m wheel -p no:cacheprovider -rs --timeout=0 --junitxml=freecad-lamp-fea-tests.xml \
-            tests/test_release_providers.py -k lamp_fdm_fea
+            tests/test_release_providers.py -k "$selection"
         env:
           BENCHHAND_TEST_GMSH_FROM_FREECAD: "1"
+          MATRIX_PLATFORM: ${{ matrix.platform }}
+          RENDER_OUTCOME: ${{ steps.render.outcome }}
       # The topology run end to end (M3.21): the core meshes a built part's STEP with the bundle's gmsh through
       # solver-calculix and runs topopt-scikit on the mesh, each in the environment its shipped lock builds. The cases fail
       # without the bundle's gmsh; the evidence step requires the step's outcome and each case passed in its report.
