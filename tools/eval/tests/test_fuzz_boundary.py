@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,10 +26,18 @@ from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 from release_eval.boundary import CallCell, ProjectCopies, call_bounded, refused_with, schema_refusal
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
-from release_eval.fuzz import FuzzCell, FuzzRun, argument_strategies, gap_report, schema_examples
+from release_eval.fuzz import (
+    Closed,
+    DebugWorker,
+    FuzzCell,
+    FuzzRun,
+    argument_strategies,
+    gap_report,
+    schema_examples,
+)
 from release_eval.mutate import contract_examples, csv_problems, document_text
 from release_eval.oracles import CaseKind, OracleId, Outcome, applicable_oracles, declared_limit
-from release_eval.runner import Breach, ContainedRun
+from release_eval.runner import Breach, ChildLimits, ContainedRun, Placement
 
 TOOL = "record.validate"
 VERIFICATION_COLUMNS = tuple(field.alias or name for name, field in VerificationRow.model_fields.items())
@@ -50,8 +59,15 @@ def clean_run(stderr: bytes = b"") -> ContainedRun:
     return ContainedRun(None, 0.1, 0, b"", stderr, 0)
 
 
+class NothingHeld:
+    """A caller that keeps nothing for a project folder, so ``close_project`` has nothing to drop."""
+
+    def close_project(self, project: Path, deadline_seconds: float = 0.0) -> Closed:
+        return Closed()
+
+
 @dataclass
-class ScriptedCaller:
+class ScriptedCaller(NothingHeld):
     """Gives each scripted ``(run, envelope)`` in turn, the last one again once the script runs out."""
 
     replies: list[tuple[ContainedRun, Any]]
@@ -126,7 +142,7 @@ def test_the_o6_twin_is_judged_for_a_crash_and_counts_toward_no_budget(copies: P
 
 
 @dataclass
-class FolderEcho:
+class FolderEcho(NothingHeld):
     """Names the folder it was called on in its envelope, and gives ``extra`` as well when it is not None."""
 
     extra: str | None = None
@@ -147,6 +163,147 @@ def test_o6_ignores_the_folder_the_twin_ran_on(copies: ProjectCopies) -> None:
     assert judged.failure is None or judged.failure.oracle != "O6"
 
 
+STALE = "stale-twin-marker"
+
+
+@dataclass
+class Recording:
+    """Notes each call and each ``close_project``, in order, by the folder's name, and whether the twin still held
+    the stale copy the previous example left in it."""
+
+    events: list[str] = field(default_factory=list)
+
+    def close_project(self, project: Path, deadline_seconds: float = 0.0) -> Closed:
+        self.events.append(f"close {project.name}: {'stale' if (project / STALE).exists() else 'fresh'}")
+        return Closed()
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[ContainedRun, Any]:
+        self.events.append(f"call {project.name}: {'stale' if (project / STALE).exists() else 'fresh'}")
+        return clean_run(), ERROR_ENVELOPE
+
+
+def test_the_caller_closes_the_twin_it_served_before_the_twin_is_planted_again_and_called(
+    copies: ProjectCopies,
+) -> None:
+    copies.twin_from_work()
+    (copies.twin / STALE).write_text("left by the previous example")
+    caller = Recording()
+
+    call_cell(caller, copies).run({}, ExampleSource.generated)
+
+    assert caller.events == ["close twin: stale", "call work: fresh", "call twin: fresh"]
+
+
+FORGET_CLEAN = {"forgotten": 1, "close_failed": []}
+
+
+def reply_run(message: dict[str, Any] | None, **fields: Any) -> ContainedRun:
+    stdout = b"" if message is None else json.dumps(message).encode() + b"\n"
+    defaults: dict[str, Any] = {"breach": None, "elapsed_seconds": 0.1, "peak_rss_bytes": 0}
+    return ContainedRun(stdout=stdout, stderr=b"", dropped_bytes=0, **{**defaults, **fields})
+
+
+class FakeChild:
+    """A worker child that answers each request from the lane's script: ``forget`` with ``forget_run`` and anything
+    else with a healthy envelope."""
+
+    def __init__(self, lane: FakeLane) -> None:
+        self.lane = lane
+        self.process = SimpleNamespace(poll=lambda: None)
+
+    def request(self, payload: bytes, deadline_seconds: float) -> ContainedRun:
+        if json.loads(payload)["op"] == "forget":
+            return self.lane.forget_run
+        return reply_run({"envelope": ERROR_ENVELOPE})
+
+    def reap(self) -> None:
+        self.lane.reaped += 1
+
+
+@dataclass
+class FakeLane:
+    forget_run: ContainedRun
+    started: int = 0
+    reaped: int = 0
+
+    def start(self, argv: Any, placement: Any, limits: Any, *, session: bool) -> FakeChild:
+        self.started += 1
+        return FakeChild(self)
+
+
+def sampled_example_on_a_worker(forget_run: ContainedRun, copies: ProjectCopies) -> tuple[Any, FakeLane]:
+    """One example sampled for O6, on a worker that already serves the twin and answers its ``forget`` with
+    ``forget_run``, and whose replacement, once a breach reaps it, answers every call well."""
+    lane = FakeLane(forget_run)
+    placement = Placement(copies.work.parent, copies.work.parent)
+    worker = DebugWorker(lane, placement, ChildLimits(1 << 30), copies.work.parent / "user-config")  # type: ignore[arg-type]
+    worker.call_envelope(copies.twin, TOOL, "{}", 5.0)
+    judged = call_cell(worker, copies).run({}, ExampleSource.generated)
+    return judged, lane
+
+
+def test_a_memory_breach_while_the_twin_is_closed_fails_o2_though_the_replacement_worker_answers_well(
+    copies: ProjectCopies,
+) -> None:
+    breach = reply_run(
+        None, breach=Breach.memory, peak_rss_bytes=3 << 30, returncode=-9, deadline_seconds=30.0
+    )
+
+    judged, lane = sampled_example_on_a_worker(breach, copies)
+
+    assert lane.started == 2, "the breach reaped the worker, and the example's calls ran on a new one"
+    assert judged.results[OracleId.O2].outcome is Outcome.failed
+    assert (judged.failure.oracle if judged.failure else None) == "O2"
+
+
+@pytest.mark.parametrize(
+    ("acknowledgement", "detail"),
+    [
+        ({"forgotten": 1, "close_failed": ["TimeoutError"]}, "TimeoutError"),
+        ({"forgotten": 1}, "wasn't an acknowledgement"),
+        ({"forgotten": True, "close_failed": []}, "wasn't an acknowledgement"),
+        ({"forgotten": 1, "close_failed": [3]}, "wasn't an acknowledgement"),
+        (None, "wasn't an acknowledgement"),
+    ],
+    ids=["close-failed", "no-failure-list", "boolean-count", "non-text-failure", "no-reply"],
+)
+def test_a_close_the_worker_reports_failed_or_doesn_t_acknowledge_fails_o2(
+    acknowledgement: dict[str, Any] | None, detail: str, copies: ProjectCopies
+) -> None:
+    judged, _ = sampled_example_on_a_worker(reply_run(acknowledgement), copies)
+
+    assert judged.results[OracleId.O2].outcome is Outcome.failed
+    assert detail in (judged.results[OracleId.O2].detail or "")
+
+
+def test_a_close_the_worker_acknowledges_leaves_o2_passed(copies: ProjectCopies) -> None:
+    judged, lane = sampled_example_on_a_worker(reply_run(FORGET_CLEAN), copies)
+
+    assert lane.started == 1
+    assert judged.results[OracleId.O2].outcome is Outcome.passed
+    assert judged.failure is None
+
+
+def test_a_close_cut_by_the_cap_is_unobserved_not_credited(copies: ProjectCopies) -> None:
+    cut = reply_run(None, breach=Breach.deadline, returncode=-9, deadline_seconds=1.0)
+
+    judged, _ = sampled_example_on_a_worker(cut, copies)
+
+    assert judged.results[OracleId.O2].outcome is Outcome.incomplete
+
+
+def test_an_example_that_is_not_sampled_for_o6_leaves_the_twin_alone(copies: ProjectCopies) -> None:
+    caller = Recording()
+    cell = call_cell(caller, copies)
+    cell.generated = 1
+
+    cell.run({}, ExampleSource.generated)
+
+    assert caller.events == ["call work: fresh"]
+
+
 def test_o6_still_fails_a_twin_that_differs_beyond_its_folder(copies: ProjectCopies) -> None:
     judged = call_cell(FolderEcho(extra=" and more"), copies).run({}, ExampleSource.generated)
 
@@ -162,11 +319,67 @@ def test_an_object_the_schema_refuses_needs_argument_invalid_and_a_non_object_ar
 
     assert refusal({"x": 1}, envelope("chain.validation.argument_invalid")) is None
     assert refusal(None, envelope("chain.validation.argument_not_json")) is None
-    assert refusal({"x": 1}, envelope("chain.validation.argument_not_json")) == (
-        "status error with ['chain.validation.argument_not_json'], not the refusal chain.validation.argument_invalid"
+    assert refusal({"x": 1}, envelope("chain.validation.argument_not_json")) is not None
+    assert refusal([], envelope("chain.validation.argument_invalid")) is not None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"select": {"to": {"face": 12825670031698526}}},
+        {"face": -(2**53)},
+        {"faces": [1, [2, {"n": 2**64}]]},
+        {"name": "a\U0010ffffb"},
+        {"name": "a\ufdd0"},
+        {"a\ufffe": 1},
+        {"name": "lone \ud800 surrogate"},
+    ],
+    ids=[
+        "nested-integer",
+        "negative-integer",
+        "deep-integer",
+        "plane-noncharacter",
+        "fdd0",
+        "key",
+        "lone-surrogate",
+    ],
+)
+def test_an_object_with_a_value_outside_the_i_json_domain_needs_argument_not_json(
+    value: dict[str, Any],
+) -> None:
+    refusal = schema_refusal("chain.validation.argument_invalid", "chain.validation.argument_not_json")
+
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]})
+        is None
     )
-    assert refusal([], envelope("chain.validation.argument_invalid")) == (
-        "status error with ['chain.validation.argument_invalid'], not the refusal chain.validation.argument_not_json"
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]})
+        is not None
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"face": 2**53 - 1},
+        {"face": -(2**53 - 1)},
+        {"face": True},
+        {"face": 1.5},
+        {"name": "plain \u00e9 text\ufffd"},
+    ],
+    ids=["largest", "smallest", "boolean", "float", "ordinary-text"],
+)
+def test_an_object_inside_the_i_json_domain_still_needs_argument_invalid(value: dict[str, Any]) -> None:
+    refusal = schema_refusal("chain.validation.argument_invalid", "chain.validation.argument_not_json")
+
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_invalid"}]})
+        is None
+    )
+    assert (
+        refusal(value, {"status": "error", "findings": [{"code": "chain.validation.argument_not_json"}]})
+        is not None
     )
 
 
@@ -248,7 +461,7 @@ def test_both_fallback_draws_of_an_unresolvable_schema_run_and_leave_the_cell_in
 
 
 @dataclass
-class TwinCrash:
+class TwinCrash(NothingHeld):
     """Replies with the error envelope, except that the call on the O6 twin copy crashes."""
 
     def call_envelope(
@@ -298,7 +511,7 @@ def test_a_cap_kill_that_the_poll_overshoots_past_the_call_limit_is_still_the_ca
 
 
 @dataclass
-class CutByCap:
+class CutByCap(NothingHeld):
     """A call that outlasts what is left of the cap and is killed there, at its bound."""
 
     deadline: Deadline
@@ -327,7 +540,7 @@ def test_an_example_the_cap_cut_short_is_left_unspent_with_no_draft(
 
 
 @dataclass
-class CrashThenCutTwin:
+class CrashThenCutTwin(NothingHeld):
     """The primary call crashes; the O6 twin call outlasts what is left of the cap and is killed there."""
 
     deadline: Deadline

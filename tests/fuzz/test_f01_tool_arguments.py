@@ -33,6 +33,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -44,11 +45,12 @@ from benchhand.flags import FLAGS, decide, file_provider
 from benchhand_core.middleware import findings as codes
 from conftest import fallback_strategy, write_exploration_arguments
 from jsonschema import Draft202012Validator
+from release_eval import debug_worker
 from release_eval.boundary import (
     CallCell,
-    Caller,
     Intended,
     ProjectCopies,
+    TwinCaller,
     intended_or_named_refusal,
     refused_with,
     schema_refusal,
@@ -57,10 +59,12 @@ from release_eval.budget import CAP_SECONDS, BudgetCounter, Deadline, ExampleSou
 from release_eval.crash_class import CrashClasses, Failure, traceback_frames
 from release_eval.fuzz import (
     CORPUS,
+    FORGET_SECONDS,
     MEMORY_CAP_BYTES,
     OPEN_REPRODUCERS_VARIABLE,
     STDIO_SHARE,
     ArgumentStrategies,
+    Closed,
     DebugWorker,
     FuzzCell,
     FuzzRun,
@@ -80,6 +84,8 @@ from release_eval.runner import ChildLimits, ContainedRun, Lane, Placement, chil
 
 pytestmark = pytest.mark.fuzz
 
+JOB_THREAD_NAME = "benchhand-jobs"
+"""The name of the thread a job service runs on (``benchhand.server.job_thread``)."""
 TOOLS_FOLDER = files("benchhand_contracts") / "tools"
 ENTRIES = {
     entry["descriptor"]["name"]: entry
@@ -285,6 +291,98 @@ def test_arguments_that_are_no_json_object_get_argument_not_json(
 
     assert envelope is not None
     assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
+
+
+def test_an_integer_past_the_i_json_range_in_an_invalid_argument_set_gets_argument_not_json(
+    v8_worker: DebugWorker, copies: ProjectCopies
+) -> None:
+    """bhn-mzwfr: spec 011 FR-067 checks the I-JSON domain before the schema, so an object that also breaks the
+    schema is refused with the one finding ``argument_not_json``, and the invalid cell's oracle expects it."""
+    value = {"select": {"to": {"face": 12825670031698526}}}
+
+    envelope = envelope_of(v8_worker, copies, "model.inspect", value)
+
+    assert (envelope["status"], finding_codes(envelope)) == ("error", [codes.VALIDATION_ARGUMENT_NOT_JSON])
+    assert intended("model.inspect", "invalid")(value, envelope) is None
+
+
+@dataclass
+class Spying:
+    """A worker that notes the status and finding codes it answered each folder with, by the folder's name."""
+
+    worker: DebugWorker
+    answers: list[tuple[str, str, list[str]]] = field(default_factory=list)
+
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
+        return self.worker.close_project(project, deadline_seconds)
+
+    def call_envelope(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+    ) -> tuple[Any, dict[str, Any] | None]:
+        run, envelope = self.worker.call_envelope(project, tool, arguments, deadline_seconds)
+        assert envelope is not None
+        self.answers.append((project.name, envelope["status"], finding_codes(envelope)))
+        return run, envelope
+
+
+def test_a_key_the_work_copy_already_holds_is_held_in_the_twin_too(
+    v8_worker: DebugWorker, copies: ProjectCopies, o6_volatile_fields: dict[str, frozenset[str]]
+) -> None:
+    """bhn-5143w: the twin is the work copy planted again for each sampled example, and the worker kept the
+    journal of the twin it served before, so a key an earlier example had claimed in the work copy was missing in
+    the twin: the work copy refused with ``jobs.key_conflict`` and the twin started a job, which O6 reported."""
+    spy = Spying(v8_worker)
+    check = CallCell(
+        "F1/model.build/valid",
+        "model.build",
+        spy,
+        copies,
+        declared_limit("model.build", None),
+        intended("model.build", "valid"),
+        o6_volatile_fields["model.build"],
+    )
+    sampled_first, claims_the_key, sampled_again = 0, 1, 10
+    check.check({"version": "1.0.0"}, sampled_first)
+    check.check({"version": "1.0.0", "idempotency_key": "0"}, claims_the_key)
+    spy.answers.clear()
+
+    judged = check.check({"version": "2.0.0", "idempotency_key": "0"}, sampled_again)
+
+    assert spy.answers == [
+        ("work", "refused", ["jobs.key_conflict"]),
+        ("twin", "refused", ["jobs.key_conflict"]),
+    ]
+    assert judged.failure is None
+
+
+def job_threads() -> int:
+    return sum(thread.name == JOB_THREAD_NAME and thread.is_alive() for thread in threading.enumerate())
+
+
+def test_forgetting_a_project_ends_its_job_service_and_thread_before_the_folder_is_planted_again(
+    copies: ProjectCopies, tmp_path: Path
+) -> None:
+    """bhn-5143w r1: ``forget`` dropped the twin's edge and acknowledged, which left the job service's thread, and
+    the SQLite journal it held, open for each sampled example. The worker's own ``_reply`` runs on the real v8 edge
+    here: a job call starts the service, and ``forget`` ends it before it answers."""
+    copies.twin_from_work()
+    edges: dict = {}
+    host = debug_worker._cel_host()
+
+    def ask(request: dict[str, Any]) -> dict[str, Any]:
+        return debug_worker._reply(
+            {**request, "project": str(copies.twin), "v8": True}, edges, tmp_path / "uc", host
+        )
+
+    before = job_threads()
+    answered = ask({"op": "call", "tool": "model.build", "arguments": json.dumps({"version": "1.0.0"})})
+    assert answered["envelope"]["status"] != "error", answered
+    assert job_threads() == before + 1, "the job call opened the twin's job service"
+
+    forgotten = ask({"op": "forget"})
+
+    assert job_threads() == before, "the acknowledgement came with the job service still running"
+    assert forgotten == {"forgotten": 1, "close_failed": []}
 
 
 # Seeds over stdio: the same schemas, the v8 project, and results of their own
@@ -528,7 +626,9 @@ class CellContext:
     debug_view: list[str]
     """The tools the v8 edge offers, which decides what a cell can run (``unavailable_reason``)."""
 
-    def cell(self, case: str, caller: Caller, copies: ProjectCopies, deadline: Deadline | None) -> FuzzCell:
+    def cell(
+        self, case: str, caller: TwinCaller, copies: ProjectCopies, deadline: Deadline | None
+    ) -> FuzzCell:
         """The cell ``case`` through ``caller`` on ``copies``, under the tool's cap ``deadline``."""
         tool, kind = case.split("/")[1:3]
         check = CallCell(
@@ -626,7 +726,7 @@ def build_f01_run(
         tool = case.split("/")[1]
         deadline = deadlines.setdefault(tool, Deadline.after(CAP_SECONDS["F1"]))
         over_stdio = case.endswith("/stdio")
-        caller: Caller = stdio.caller if over_stdio else v8_worker
+        caller: TwinCaller = stdio.caller if over_stdio else v8_worker
         copies = ProjectCopies.plant(
             tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else v8_seed
         )
@@ -918,6 +1018,9 @@ class PlantedCrash:
 
     worker: DebugWorker
     calls: list[Any] = field(default_factory=list)
+
+    def close_project(self, project: Path, deadline_seconds: float = FORGET_SECONDS) -> Closed:
+        return self.worker.close_project(project, deadline_seconds)
 
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float

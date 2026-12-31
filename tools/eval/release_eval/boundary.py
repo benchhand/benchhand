@@ -16,6 +16,7 @@ v8 project's file kinds in process (``tests/fuzz/test_f02_project_files.py``), s
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from release_eval.budget import Cap
-from release_eval.fuzz import CaseSite, Judged, first_failure
+from release_eval.fuzz import FORGET_SECONDS, CaseSite, Closed, Judged, first_failure
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
     STATE_FOLDER,
@@ -54,6 +55,19 @@ class Caller(Protocol):
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, dict[str, Any] | None]: ...
+
+
+class TwinCaller(Caller, Protocol):
+    """A ``Caller`` that can drop what it holds for a project folder, which O6 deletes and plants again for each
+    sampled example."""
+
+    def close_project(self, project: Path, deadline_seconds: float) -> Closed:
+        """Close and drop what the caller keeps for ``project``, such as the setup the debug worker built on it or
+        the stdio server serving it, which hold the job service, its threads and the journal of the folder they were
+        started on open: a call made after the folder is planted again must meet the new folder, not that one, and
+        each one left open is a thread and a journal more. It answers only once closed, within ``deadline_seconds``,
+        and says what it ran and what went wrong: the caller's check judges both."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -147,12 +161,45 @@ def refused_with(*codes: str) -> Intended:
     return lambda _value, envelope: _refusal_problem(envelope, codes)
 
 
-def schema_refusal(object_code: str, not_object_code: str) -> Intended:
-    """An argument set its schema refuses: an object gets ``object_code``, anything else ``not_object_code``, and
-    neither stands in for the other."""
+I_JSON_INTEGER_LIMIT = 2**53 - 1
+"""The largest magnitude of an integer in the I-JSON domain (RFC 7493, 2.2), which spec 011 FR-067 holds a call's
+arguments to."""
+_NONCHARACTER = re.compile(
+    "[\ud800-\udfff\ufdd0-\ufdef"
+    + "".join(chr(plane << 16 | 0xFFFE) + chr(plane << 16 | 0xFFFF) for plane in range(17))
+    + "]"
+)
+"""A lone surrogate or a Unicode noncharacter, which I-JSON excludes from a string (RFC 7493, 2.1)."""
+
+
+def _outside_i_json(value: Any) -> bool:
+    """Whether a value at any depth of ``value`` lies outside the I-JSON domain that spec 011 FR-067 holds a call's
+    arguments to: an integer beyond ±(2^53 - 1), or a string or key with a lone surrogate or a noncharacter.
+    Walked without recursion."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, str):
+            if _NONCHARACTER.search(item):
+                return True
+        elif isinstance(item, int) and not isinstance(item, bool) and abs(item) > I_JSON_INTEGER_LIMIT:
+            return True
+    return False
+
+
+def schema_refusal(object_code: str, not_json_code: str) -> Intended:
+    """An argument set its schema refuses: an object gets ``object_code``, and anything that isn't one, or holds a
+    value outside the I-JSON domain, gets ``not_json_code``, because the chain checks the domain before the
+    schema (spec 011 FR-067), so the one finding it gives is ``not_json_code``. Neither stands in for the other."""
 
     def problem(value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-        return _refusal_problem(envelope, (object_code if isinstance(value, dict) else not_object_code,))
+        is_object = isinstance(value, dict) and not _outside_i_json(value)
+        return _refusal_problem(envelope, (object_code if is_object else not_json_code,))
 
     return problem
 
@@ -193,6 +240,31 @@ def call_results(
     }
 
 
+CLOSE_LIMIT = CallLimit("forget", FORGET_SECONDS, None)
+"""What the close of the twin's setup is judged at; a close cut at a deadline short of it was cut by the cap."""
+
+
+def close_results(closed: Closed) -> dict[OracleId, OracleResult]:
+    """O1 and O2 over the close of the twin's setup, which an example's verdict carries like a call's: the close is
+    bounded, a breach or a crash of the run that closed it counts, and so does a close its caller reports failed,
+    as an O2 failure, since a setup left open is a resource the run doesn't bound. Nothing closed, nothing judged."""
+    if closed.run is None and closed.failure is None:
+        return {}
+    bound = call_bounded(closed.run, CLOSE_LIMIT)
+    if closed.failure is not None:
+        bound = worst(OracleResult(OracleId.O2, Outcome.failed, closed.failure), bound)
+    results = {OracleId.O2: bound}
+    if closed.run is not None:
+        results[OracleId.O1] = no_crash(closed.run, DOCUMENTED_EXIT_CODES)
+    return results
+
+
+def _with_close(results: dict[OracleId, OracleResult], closed: Closed) -> None:
+    """``results`` with the close's O1 and O2 in them: a failure of the close is never covered by a call that passed."""
+    for oracle, result in close_results(closed).items():
+        results[oracle] = worst(results[oracle], result)
+
+
 def _never_refuses(_value: Any) -> bool | None:
     return False
 
@@ -213,7 +285,7 @@ class CallCell:
 
     case_id: str
     tool: str
-    caller: Caller
+    caller: TwinCaller
     copies: ProjectCopies
     limit: CallLimit
     intended: Intended
@@ -223,12 +295,18 @@ class CallCell:
     deadline: Cap | None = None
 
     def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+        return self._seconds_of(self.limit.seconds)
+
+    def _seconds_of(self, seconds: float) -> float:
+        """``seconds``, or what is left of the cell's cap when that is less."""
+        return seconds if self.deadline is None else self.deadline.bound(seconds)
 
     def check(self, value: Any, index: int) -> Judged:
         text = json.dumps(value)
         sampled = index % O6_SAMPLE_EVERY == 0
+        closed = Closed()
         if sampled:
+            closed = self.caller.close_project(self.copies.twin, self._seconds_of(FORGET_SECONDS))
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
         run, envelope = self.caller.call_envelope(self.copies.work, self.tool, text, self._seconds())
@@ -239,6 +317,7 @@ class CallCell:
             runs.append(second_run)
             envelopes.append(second)
         results = call_results(runs, envelopes, self.tool, self.limit)
+        _with_close(results, closed)
         results[OracleId.O4] = _intended_result(value, envelope, self.intended, self.refuses(value))
         results[OracleId.O5] = refusal_leaves_no_trace(envelope, TreeChange(before, after))
         if sampled:
