@@ -114,7 +114,9 @@ def test_a_rerun_stops_at_the_first_reproduction() -> None:
     assert rerun(lambda: next(results)).count == 3
 
 
-def test_a_class_a_second_cell_reaches_adds_its_reproducer_to_the_file_the_first_wrote(tmp_path: Path) -> None:
+def test_a_class_a_second_cell_reaches_adds_its_reproducer_to_the_file_the_first_wrote(
+    tmp_path: Path,
+) -> None:
     first, second = CrashClasses(), CrashClasses()
     first.add(a_failure())
     second.add(a_failure(case_id="F2-requirements-0003", input={"document": "x"}, seed=3, severity="P0"))
@@ -123,5 +125,8 @@ def test_a_class_a_second_cell_reaches_adds_its_reproducer_to_the_file_the_first
     assert second.write(tmp_path) == [path]
 
     document = json.loads(path.read_text())
-    assert [item["case_id"] for item in document["reproducers"]] == ["F2-part-yaml-0007", "F2-requirements-0003"]
+    assert [item["case_id"] for item in document["reproducers"]] == [
+        "F2-part-yaml-0007",
+        "F2-requirements-0003",
+    ]
     assert document["severity"] == "P0"
