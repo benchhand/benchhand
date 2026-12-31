@@ -32,7 +32,6 @@ It builds the candidate and the kernel and flatmat environments: a ``wheel`` tes
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 import time
@@ -398,21 +397,21 @@ def test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what
     release's version and the manifest's readme and bill of materials, holds the approval's date, and its
     ``[benchhand]`` table says it is partial, derived from ``manifest.json``, and lacks the four fields OKH requires
     that a Benchhand record doesn't hold."""
-    okh = tomllib.loads((Path(lamp.recipient["folder"]) / "okh.toml").read_text(encoding="utf-8"))
+    folder = Path(lamp.recipient["folder"])
+    okh = tomllib.loads((folder / "okh.toml").read_text(encoding="utf-8"))
+    manifest = json.loads((folder / "manifest.json").read_bytes())
+    listed = {each["path"] for each in manifest["entries"]}
 
-    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", okh.pop("release_date", "none"))
-    assert okh == {
-        "okhv": "2.4",
-        "name": "Lamp arm",
-        "version": "0.1.0",
-        "readme": "index.html",
-        "bom": "bom.csv",
-        "benchhand": {
-            "partial": True,
-            "source": "manifest.json",
-            "missing": ["repo", "license", "licensor", "function"],
-        },
-    }
+    assert okh["okhv"] == "2.4"
+    assert okh["name"] == "Lamp arm"
+    assert okh["version"] == manifest["version"]
+    assert okh["release_date"] == manifest["approval"]["at"][:10]
+    assert (okh["readme"], okh["bom"]) == ("index.html", "bom.csv")
+    assert {okh["readme"], okh["bom"]} <= listed
+    assert (okh["benchhand"]["partial"], okh["benchhand"]["source"]) == (True, "manifest.json")
+    lacking = okh["benchhand"]["missing"]
+    assert sorted(lacking) == sorted({"repo", "license", "licensor", "function"})
+    assert not set(lacking) & set(okh)
 
 
 @pytest.mark.xfail(raises=AssertionError, strict=True, reason="needs bhn-hdcaj.36: lamp part sheets")
