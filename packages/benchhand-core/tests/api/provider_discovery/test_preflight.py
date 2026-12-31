@@ -186,7 +186,8 @@ def test_preflight_on_a_host_without_the_locks_python_installs_nothing_and_a_bui
         assert (failed.value.code, failed.value.state, failed.value.message) == (
             "infra.provider.environment_failed",
             "finished",
-            "no installed Python satisfies '>=3.12': run `uv python install '>=3.12'`, then start the provider again",
+            "no supported CPython (3.12 to 3.14) satisfies '>=3.12,<3.15': run "
+            "`uv python install '>=3.12,<3.15'`, then start the provider again",
         )
         assert fake_uv.commands() == ["python find"]
         assert not mark.exists()

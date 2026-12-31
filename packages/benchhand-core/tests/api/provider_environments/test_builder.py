@@ -355,7 +355,7 @@ def test_build_without_an_installed_matching_python_installs_it_with_uv_then_fin
     installs = [
         each["arguments"] for each in fake_uv.arguments() if each["arguments"][:2] == ["python", "install"]
     ]
-    assert installs == [["python", "install", "--no-bin", ">=3.12"]]
+    assert installs == [["python", "install", "--no-bin", ">=3.12,<3.15"]]
     assert (environments_folder(builder.cache) / PYTHON_INSTALL_LOCK).is_file()
 
 
@@ -388,7 +388,8 @@ def test_build_whose_uv_may_not_download_python_fails_naming_the_install_command
     )
     message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
     assert message == (
-        "no installed Python satisfies '>=3.12' and uv couldn't install one: run `uv python install '>=3.12'`, "
+        "no supported CPython (3.12 to 3.14) satisfies '>=3.12,<3.15' and uv couldn't install one: "
+        "run `uv python install '>=3.12,<3.15'`, "
         "then start the provider again"
     )
     assert said in output
@@ -547,7 +548,7 @@ def test_build_whose_python_install_passes_the_time_limit_names_the_install_and_
         builder.build(request("synthpkg"))
     message, output = failed.value.message.split(f"\n{OUTPUT_LABEL}", 1)
     assert (failed.value.code, failed.value.state) == ("infra.provider.environment_failed", "stopped")
-    assert message == "the build passed its time limit while `uv python install --no-bin '>=3.12'` ran"
+    assert message == "the build passed its time limit while `uv python install --no-bin '>=3.12,<3.15'` ran"
     assert output.rstrip("\n").endswith("END-MARKER")
     assert "START-MARKER" not in output
     assert len(output.encode()) <= builder.tail_bytes

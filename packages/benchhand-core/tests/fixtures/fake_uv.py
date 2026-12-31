@@ -24,6 +24,10 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
   A ``python find`` that ends with status 2 first creates ``<mark>.missed``, so a test that creates the mark itself
   waits for that file: the command is logged before the mark is checked, so the log alone can't say the find has
   missed.
+- ``FAKE_UV_PYTHONS``: a JSON object of the CPythons this host has, version to interpreter path. ``python find``
+  prints the newest one that satisfies the request it is given, as uv does, or ends with status 2 when none does;
+  ``python install`` ends with status 0 when one does, and with uv's status 1 and message for no download otherwise,
+  installing nothing. It takes the place of ``FAKE_UV_PYTHON_MARK``.
 """
 
 from __future__ import annotations
@@ -93,9 +97,32 @@ def python_mark() -> None:
         sys.exit(0)
 
 
+def host_pythons() -> None:
+    """``FAKE_UV_PYTHONS``: a host that has the CPythons it names, and no others to download."""
+    pythons = os.environ.get("FAKE_UV_PYTHONS")
+    if pythons is None or NAME not in ("python find", "python install"):
+        return
+    from packaging.specifiers import SpecifierSet  # noqa: PLC0415 - only the test interpreter needs it
+    from packaging.version import Version  # noqa: PLC0415
+
+    request = SpecifierSet(ARGUMENTS[-1])
+    fits = sorted((Version(each) for each in json.loads(pythons) if each in request), reverse=True)
+    if NAME == "python find":
+        if fits:
+            print(json.loads(pythons)[str(fits[0])])
+            sys.exit(0)
+        sys.stderr.write(f"error: No interpreter found for Python {ARGUMENTS[-1]} in managed installations\n")
+        sys.exit(2)
+    if fits:
+        sys.exit(0)
+    sys.stderr.write(f"error: No download found for request: {ARGUMENTS[-1]}\n")
+    sys.exit(1)
+
+
 def main() -> None:
     record()
     record_arguments()
+    host_pythons()
     python_mark()
     if chosen("FAKE_UV_NOISE") or chosen("FAKE_UV_FAIL"):
         noise()

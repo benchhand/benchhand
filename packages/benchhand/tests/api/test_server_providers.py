@@ -109,7 +109,7 @@ class World:
         return build_edge(None, host, server=True)
 
     def built(self) -> list[str]:
-        """The ``requires-python`` of each ``uv python find`` the builds ran, in order: one per provider built."""
+        """The request of each ``uv python find`` the builds ran (the ``requires-python``, within the supported range), in order: one per provider built."""
         if not self.log.exists():
             return []
         lines = self.log.read_text(encoding="utf-8").splitlines()
@@ -235,7 +235,7 @@ def test_a_late_binding_warms_only_the_provider_its_projects_settings_select_and
     assert guide["status"] == "ok", guide
     assert host.project_root == world.lamp
     assert held["alpha"] == "running"
-    assert world.built() == [PYTHONS["alpha"]]
+    assert world.built() == [f"{PYTHONS['alpha']},<3.15"]  # alpha's request, within the supported range
     assert [each.location.location for each in inspection.unauthorized] == ["gamma/benchhand-provider.toml"]
     assert "gamma" not in held
     assert held["beta"] == "missing"  # never warmed: no warm-up ran for it
