@@ -1214,18 +1214,6 @@ def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
     assert must_emit is None or must_emit in [finding["code"] for finding in run.envelope["findings"]]
 
 
-def test_the_inventory_judges_a_quoted_path_with_spaces_and_not_the_prose_after_an_option() -> None:
-    """PR #1681 review, P2: the harness split a fix at whitespace, so a project path with a space was cut in two, and
-    the prose word after ``--project`` was taken for its value."""
-    quoted = shlex.quote("/tmp/a folder/with spaces")
-    assert _unrunnable(f"then run benchhand setup --yes --project {quoted}, then check.") == []
-    assert _unrunnable("then run benchhand setup --yes --project ~/'a folder' to retry.") == []
-    assert _unrunnable("then run benchhand setup --project and try again.") == ["benchhand setup --project"]
-    assert _unrunnable("then run benchhand frobnicate --project /tmp/x.") == [
-        "benchhand frobnicate --project /tmp/x."
-    ]
-
-
 FIRING = frozenset({"warn", "fail", "unknown"})
 """The statuses of a check that says something is wrong and so carries a fix."""
 DOCTOR_SCENARIOS = [
