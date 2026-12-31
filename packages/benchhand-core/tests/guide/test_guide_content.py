@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
@@ -311,11 +312,19 @@ def test_goal_paragraph(stage: str, shipped_guides: dict[str, dict[str, str]]) -
 # --- embedded examples (FR-023, SC-009) ------------------------------------------------------------------------------
 
 
+def parse_example(fence: Fence) -> object:
+    """The parsed body of one example, in the language its info string names: TOML, YAML or JSON."""
+    language = fence.info.partition(" ")[0]
+    if language == "toml":
+        return tomllib.loads(fence.body)
+    return parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+
+
 def fence_problems(fence: Fence, name: str) -> list[str]:
     """What is wrong with one fenced block: no contract `$id` after its language, an `$id` no packaged contract has,
     a body that doesn't parse, or an instance its contract refuses."""
     where = f"{name}:{fence.line}"
-    language, _, schema_id = fence.info.partition(" ")
+    schema_id = fence.info.partition(" ")[2]
     schema_id = schema_id.strip()
     if not schema_id:
         return [f"{where}: the block names no contract $id"]
@@ -324,7 +333,7 @@ def fence_problems(fence: Fence, name: str) -> list[str]:
     except UnknownSchemaError:
         return [f"{where}: no packaged contract has the $id {schema_id}"]
     try:
-        instance = parse_yaml(fence.body) if language == "yaml" else json.loads(fence.body)
+        instance = parse_example(fence)
     except (FormatError, ValueError) as error:
         return [f"{where}: the body doesn't parse: {error}"]
     return [
@@ -388,6 +397,19 @@ def test_an_example_the_contract_refuses_fails() -> None:
     problems = example_problems(f"```yaml {REQUIREMENTS}\nrequirements: []\n```\n", "probe")
     assert len(problems) == 1
     assert problems[0].startswith("probe:1: /requirements: ")
+
+
+PART = "https://benchhand.dev/contracts/project/part.schema.json"
+
+
+def test_a_toml_example_is_checked_against_its_contract() -> None:
+    """A part.toml example is TOML, and a field its contract doesn't hold, or a body that isn't TOML, fails."""
+    good = 'title = "Base"\nsupply = "buy"\n'
+    assert example_problems(f"```toml {PART}\n{good}```\n", "probe") == []
+    refused = example_problems(f'```toml {PART}\n{good}make_buy = "buy"\n```\n', "probe")
+    assert len(refused) == 1 and refused[0].startswith("probe:1: /: ")
+    broken = example_problems(f"```toml {PART}\ntitle = \n```\n", "probe")
+    assert len(broken) == 1 and broken[0].startswith("probe:1: the body doesn't parse: ")
 
 
 UNKNOWN_ID = REQUIREMENTS.replace("requirements", "nothing")
@@ -1173,7 +1195,7 @@ def example_values(node: object) -> list[str]:
 
 def foreign_part_numbers(text: str) -> list[str]:
     """The part numbers of the parsed examples of `text` that are not lamp-arm part numbers (LMP-)."""
-    values = [value for fence in fences(text) for value in example_values(parse_yaml(fence.body))]
+    values = [value for fence in fences(text) for value in example_values(parse_example(fence))]
     return sorted(
         {value for value in values if PART_NUMBER.fullmatch(value) and not value.startswith("LMP-")}
     )
@@ -1241,7 +1263,7 @@ def test_the_layout_guide_lays_out_each_clearance_at_its_minimum_plus_the_margin
     assert "inside the margin is a warning, never a failure. Below the minimum it fails" in text
 
 
-def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_before_the_full_check(
+def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_before_the_review(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
     text = lead_prose(shipped_guides, "parts")
@@ -1253,25 +1275,26 @@ def test_the_parts_guide_dispatches_accepts_saves_and_reads_the_conditions_befor
             "Accept a part delivery only when its scratch build passed",
             "Merge only the accepted deliveries",
             "save one integrated version with `version.save`, which runs its save checks",
+            "The version is built only when the payload's `attach.outcome` is `attached` or `kept`",
             "call `flow.guide` to see what each condition of the move out of this stage says",
-            "Run the full check on the same version, and start the light review beside it",
+            "Start the light review on the same version",
             "Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel",
             "prepare the summary for the user",
             "ask whether the parts are right",
             "Otherwise call `flow.advance` to move on",
         ),
     )
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     assert "A report that says background work is still running is partial" in text
 
 
 def test_the_parts_guide_waits_for_both_light_reviews_and_loops_back_for_an_earlier_change(
     shipped_guides: dict[str, dict[str, str]],
 ) -> None:
-    """The full check counts as done once both light reviews returned, and a change of an earlier stage goes back
+    """The version counts as checked once both light reviews returned, and a change of an earlier stage goes back
     with `flow.loop_back`; no gate stays pending, since the conditions only warn (design-v8.7 §5 Flow graph)."""
     text = lead_prose(shipped_guides, "parts")
-    assert "The full check counts as done only after both reviews have returned" in text
+    assert "The version counts as checked only after both reviews have returned" in text
     moving = text[text.index("Show the user the summary before you move on") :]
     assert "When the work of an earlier stage has to change, call `flow.loop_back`" in moving
     assert "stays pending" not in text and "The parts gate runs in three steps" not in text

@@ -11,6 +11,7 @@ against the contract's ``GuidePayload`` schema by ``call``."""
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -80,6 +81,17 @@ def test_stage_argument_honours_a_role() -> None:
 
 def test_non_current_stage_carries_reference_marker() -> None:
     assert call(stage_state(Stage.concept), stage="layout").payload["reference"] is True
+
+
+def test_the_served_parts_guide_shows_a_part_toml_its_contract_accepts() -> None:
+    """The parts steps that flow.guide serves show one part.toml, in TOML, which project/part accepts."""
+    steps = call(stage_state(Stage.concept), stage="parts").payload["steps"]
+    part = "https://benchhand.dev/contracts/project/part.schema.json"
+    opening = f"```toml {part}\n"
+    assert steps.count(opening) == 1
+    body, closing, _ = steps.partition(opening)[2].partition("\n```\n")
+    assert closing, "the example has no closing fence"
+    assert violations(part, tomllib.loads(body)) == []
 
 
 def test_current_stage_is_live_guidance_without_marker() -> None:

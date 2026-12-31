@@ -12,30 +12,33 @@ The lead orchestrates, and only the lead builds versions. One `cad-part-designer
 
 ## Steps
 
-1. Read the record with `record.read`, and list the units from it: the subassemblies from the assembly, the purchased families from the bill of materials rows that are bought, and the made parts.
+1. List the project's files with `record.list`, and read them with `record.read`. List the units from them: the subassemblies from `assembly.toml` and from each `assembly/<sub>.toml`, since a subassembly can live in either, the purchased families from the parts whose `part.toml` has `supply = "buy"`, and the made parts.
 2. Dispatch the units. When a running unit returns, start the next one in the queue. The brief is self-contained. It names the unit id, the task and the part numbers, or the family. It gives the absolute paths of the inputs: the record files, the version label, the interfaces of the layout and the shared node ids. A part unit also gets the kernel, the fidelity level and each attachment that the integrated build passes. It says that the unit asks the user nothing, changes no shared workflow state and decides nothing for the user.
 3. Wait for the final report of each unit. A report that says background work is still running is partial: the unit is not done, so use nothing from it and wait for its final report.
 4. Read each final report before you change shared files. Accept a part delivery only when its scratch build passed. Otherwise dispatch that unit again. Merge only the accepted deliveries. Apply accepted proposals to the record yourself, and record why you declined one. Adopt a sourcing value only with its citation. A value that no source supports stays unknown.
-5. Make each part record complete with `record.edit`: the part number, the revision, the material, the process, the finish, the mass target, make or buy, and the supplier. Record the limits of each interface, such as its axial retainer, in `interfaces.toml` with `record.edit`. From this stage on, every revolute joint declares whether its child carries drive torque. A fixed joint in the drive train that is declared transmitted names its torque path. Check every torque path and every axial retainer.
-6. After you merge the last accepted unit, save one integrated version with `version.save`, which runs its save checks, and build it with `model.build`, which runs its build checks. Stop at the first failing check, fix the cause and save a new version. Never start the full check on a failed version.
-7. When every fast check of the version passed, call `flow.guide` to see what each condition of the move out of this stage says, and tell the user what is still missing. The conditions only warn, and nothing is approved, frozen or released.
-8. Run the full check on the same version, and start the light review beside it. Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel. The full check counts as done only after both reviews have returned. Keep each verdict and its findings as the reviewer reported them. Do not edit or merge them.
-9. While the checks run, prepare the summary for the user: the renders, the fast-check and form results, the review verdicts, the decisions, the open findings, the unproved intervals of the sweep and a short summary.
+5. Complete each `parts/<PN>/part.toml` with `record.edit`: its `title`, `supply`, `material`, `finish` and `mass_target_g`, and a `process` for a made part only. For a bought part, give its `manufacturer` with its `mpn`, or a `designation`, and its `supplier` once one is chosen. A bought part ordered against its own drawing takes `sourcing = { status = "to_drawing" }` and a `[drawing]` table in place of the manufacturer, `mpn` or designation. Do not write a revision or a bill of materials: benchhand derives both. Record each interface's fit and clearance in `interfaces.toml`, and the steps that retain each placed part in the `retained_by` of its `place` operation, both with `record.edit`. A `place` operation lives in `assembly.toml` or in an `assembly/<sub>.toml`, so read the assembly files and edit the one that holds it. Check every torque path and every axial retainer.
+6. After you merge the last accepted unit, save one integrated version with `version.save`, which runs its save checks, and build it with `model.build`, which runs its build checks. Follow the build's job with `jobs.status` until it ends, and read its result with `jobs.result`. The version is built only when the payload's `attach.outcome` is `attached` or `kept`. A part that built, or a job that finished, is not enough: `failed` means a part didn't build or an output the build needs is missing, and the build log names it. Stop at the first failing check or failed attach, fix the cause and save a new version. Never review a version whose build failed.
+7. When the build of the version attached, call `flow.guide` to see what each condition of the move out of this stage says, and tell the user what is still missing. The conditions only warn, and nothing is approved, frozen or released.
+8. Start the light review on the same version. Dispatch a `cad-mech-reviewer` and a `cad-dfm-reviewer`, read-only and in parallel. The version counts as checked only after both reviews have returned. Keep each verdict and its findings as the reviewer reported them. Do not edit or merge them.
+9. While the reviews run, prepare the summary for the user: the renders, the check and form results, the review verdicts, the decisions, the open findings, the unproved intervals of the sweep and a short summary.
 
 A change to a part, a material or an interface makes the earlier checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects.
 
 The light review checks the rules that a check can miss at this stage: every torque path and every axial retainer, the anchorage of covers and mounts, and each made part's walls against its process minimum. It is not the final critique.
 
-```yaml https://benchhand.dev/contracts/record/part.schema.json
-PN: LMP-0002
-rev: X1
-title: Lower link
-material: Aluminum 6061-T6
-process: cnc
-finish: Deburr; no sharp edges
-mass_target: 153
-make_buy: make
-supplier: null
+A shortened `parts/LMP-0004/part.toml` of a made part, to show its fields. The real file lists, in `[parameters]`, every parameter that its `model.py` reads, and a build of a part that leaves one out fails with `parameters.missing`:
+
+```toml https://benchhand.dev/contracts/project/part.schema.json
+title = "Lamp head housing"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "Deburr; no sharp edges"
+mass_target_g = 62
+model = "model.py"
+
+[parameters]
+knuckle_r = 9.0
 ```
 
 ## Moving on
@@ -48,9 +51,12 @@ Report the version, each unit with its result, the review verdicts, the unproved
 
 ## Tools
 
+- `record.list`
 - `record.read`
 - `record.edit`
 - `record.write_decision`
 - `version.save`
+- `jobs.status`
+- `jobs.result`
 - `flow.advance`
 - `flow.loop_back`
