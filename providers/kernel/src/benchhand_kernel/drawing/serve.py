@@ -128,11 +128,10 @@ def _omitted(kept: list[dict[str, str]], dropped: list[dict[str, str]], budget: 
     """The finding that says how many findings the reply omits. It has the first finding's code, unless every kept
     finding is ``drawing.unsupported`` and a dropped one isn't: it has that one's, so the core, which waives a refusal
     whose every finding is unsupported, never reads a failed sheet as one the layer can't draw."""
-    code = kept[0]["code"]
+    source = kept[0]
     if all(each["code"] == UNSUPPORTED for each in kept):
-        code = next((each["code"] for each in dropped if each["code"] != UNSUPPORTED), code)
-    return {
-        "code": code,
+        source = next((each for each in dropped if each["code"] != UNSUPPORTED), source)
+    return {"code": source["code"]} | {
         "message": f"{len(dropped)} further findings are omitted: a reply holds {budget} bytes",
     }
 
