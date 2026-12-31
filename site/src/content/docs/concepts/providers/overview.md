@@ -1,6 +1,6 @@
 ---
 title: What providers are
-description: The provider interface that kernels, FreeCAD, solvers, renderers, checks and storage plug into.
+description: The provider interface that the CAD kernels, FreeCAD, the solvers and the dynamics engine plug into.
 sidebar:
   order: 1
 ---
@@ -9,25 +9,22 @@ The [provider protocol](/reference/contracts/provider-protocol/) is the contract
 
 ## The provider kinds
 
-Every integration in benchhand sits behind a provider: the CAD kernels, FreeCAD, the solvers, the renderer and viewers, the process checks, artifact storage and policy.
+The CAD kernels, FreeCAD, the solvers and the dynamics engine each sit behind a provider.
 A provider can be swapped or added without a change to benchhand itself.
+
+These are the kinds that 0.3.0 calls, with the hooks its built-in providers implement:
 
 | Kind | Hooks | What it does |
 |---|---|---|
-| `kernel` | `build`, `export`, `inspect` | Runs `model.py` part scripts to STEP, exports other formats, and queries geometry. |
-| `cad-app` | `drawing`, `assembly`, `fem` | Runs FreeCAD jobs: TechDraw drawings, assembly solves and FEM preparation. |
-| `solver` | `solve` | Solves an analysis case, such as a CalculiX static FEA. |
-| `collision` | `check`, `sweep` | Checks interference and clearance, and runs motion sweeps. |
-| `renderer` | `render`, `snapshot` | Makes renders and quick snapshots. |
-| `viewer` | `show`, `compare`, `capture` | Shows geometry interactively, and captures views. |
-| `process-check` | `check` | Checks a part and its route against a manufacturing process. |
-| `store` | `put`, `get`, `list` | Stores artifacts. |
-| `policy` | `evaluate` | Adds policy rules. |
+| `kernel` | `build`, `export`, `inspect` | Runs a part's `model.py` to STEP and GLB, exports print files, and measures geometry, interference and sweeps. |
+| `cad-app` | `document-export`, `unfold` | Runs a CAD application's job, such as writing the FreeCAD document or unfolding a sheet-metal part. |
+| `solver` | `solve`, `mesh`, `render`, `density` | Meshes and solves a static analysis case, renders its result, or optimises a density field. |
+| `dynamics` | `hold` | Runs a motion case and reports each held joint's drift. |
+| `cli` | `run` | Adds subcommands to the `benchhand` CLI, which run as `benchhand <provider> <command>`. |
 
-A provider can also declare subcommands of the `benchhand` CLI, which run as `benchhand <provider> <command>`.
-
-The kernel, process-check and policy kinds come with full documentation and a conformance kit.
-The other kinds are documented as experimental.
+The [provider protocol](/reference/contracts/provider-protocol/) also names `collision`, `renderer`, `viewer`, `process-check`, `store` and `policy`.
+0.3.0 ships no provider of those kinds, and its server calls none of them.
+The process checks are part of benchhand itself, as [Process checks](/concepts/manufacturing/process-checks/) describes, and a policy provider's rule lists are compiled but not evaluated.
 
 ## How a provider runs
 
@@ -58,10 +55,10 @@ When it can't assess something, it returns `unknown` with a reason, and a check 
 
 The server is the provider host:
 
-- **It starts providers when they are needed.** A resident provider, such as a renderer that keeps Chromium warm, stays up for the session. Any other provider may run for one job and stop.
+- **It starts providers when they are needed.** A provider whose manifest says it is resident stays up for the session. Any other provider may run for one job and stop.
 - **It owns every timeout.** A hook has a deadline from its manifest, or a default: 300 s for a hook, and 3600 s for a solve, a sweep or a FreeCAD job. On expiry it cancels the request, and kills the provider's process group after a 5 s grace period.
 - **It contains crashes.** A provider that crashes fails its requests in flight. A resident provider is restarted once per session; after a second crash it is unavailable, and its hooks report UNKNOWN coverage.
-- **It is the only writer of `design/`.** A provider writes only into the output directory of its request, and the server moves the accepted artifacts into the record.
+- **It is the only writer of the project and its builds.** A provider writes only into the output directory of its request, and the server checks each artifact before it goes into the build.
 - **It turns long work into jobs.** A tool whose provider work can run past about 30 s returns a job handle to the agent, which follows it with `jobs.status` and `jobs.result`.
 
 No provider outlives the server.

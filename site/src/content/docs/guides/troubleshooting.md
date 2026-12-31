@@ -51,16 +51,16 @@ Its `status` says how the call went:
 | `status` | Meaning | What to do |
 |---|---|---|
 | `ok` | The call did its work. | Read `verdict` for a check: `pass`, `fail` or `unknown`. |
-| `refused` | The call came out of order, such as a transition that skips a gate. | Read `reason`, and follow `next_actions`, which lists what comes first. |
+| `refused` | The call came out of order, such as a move to a stage that no transition from the current one leads to (`flow.no_transition`). | Read `reason`, and follow `next_actions`, which lists what comes first. |
 | `pending` | The work runs as a job. | Follow it with `jobs.status` and `jobs.result`. |
 | `error` | The tool failed. | Read its `findings`. |
 
 `next_actions` lists the calls that make sense next, and marks the ones that wait for you with `needs_user`.
-When the agent is unsure where it is, `flow.guide` gives the stage, the open gates and the next action.
+When the agent is unsure where it is, `flow.guide` gives the stage, the conditions of its transitions and the next action.
 
-A verdict of `unknown` means that no provider or hook covers the check, or a rule failed while it ran.
-A gate that needs the check to pass stays closed.
-[Evidence](/concepts/record/evidence/) explains how `unknown`, `not_assessed` and stale results count.
+A check result of `unknown` means the check couldn't assess its subject, and its `reason` says why, such as `machine.missing` or `check.not_run`.
+It is never a pass: a flow condition that needs a pass stays unmet, and a release needs a waiver for it.
+[Evidence](/concepts/record/evidence/) explains how each status counts.
 
 ## Common problems
 
@@ -71,10 +71,10 @@ A gate that needs the check to pass stays closed.
 | Containers are left running after the host was killed. | The launcher was killed before it could stop its container. | The next start removes them, or run `benchhand doctor --clean`. |
 | FreeCAD is refused. | Its version isn't on the supported list. | The finding names the supported versions. Run `benchhand setup` to download one. |
 | The folder is refused with `project.old_layout`. | It holds a prototype project, with `design/` or `.benchhand/sealed/`. | [Start a new project](/guides/migration/). |
-| The flow doesn't load, and names `benchhand rules compile`. | A rule list changed, or a benchhand upgrade changed its scope, so its compiled entry is stale or missing. | Run `benchhand rules compile --project .` ([Writing CEL rules](/guides/writing-cel-rules/#when-a-list-fails-to-load)). |
-| A gate stays open after you answered. | An empty or declined answer is no answer. | Approve explicitly, or name the change you want. |
+| `flow.advance` is refused with `flow.load.expression_invalid`. | A condition in the project's `flow.toml` doesn't check against its scope. | Fix the condition at the line and column the finding names ([Writing CEL conditions](/guides/writing-cel-rules/#when-a-condition-doesnt-check)). |
+| `release.approve` is refused with `release.stale`. | The view changed since `release.prepare` returned it. | Call `release.prepare` again, and approve the view it returns. |
 | Claude Desktop doesn't find the project. | Claude Desktop starts servers without a project directory. | Set the project in the bundle's settings, or have the agent call `project.open`. |
-| Validation reports a file under `design/` you edited by hand. | benchhand doesn't stop direct edits, and reports what they break. | Fix the file as the finding says, or let the agent change it through its `record.*` tools. |
+| A save check reports a file you edited by hand. | benchhand doesn't stop direct edits, and its save checks report what they break. | Fix the file as the finding says, or let the agent change it with `record.edit`. |
 
 ## Provider errors
 

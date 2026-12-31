@@ -57,8 +57,7 @@ The server answers the host straight away and prepares its provider environments
 The `env.doctor` tool shows the progress to the agent.
 
 The server talks to the host over stdio, so the host owns its lifetime and no authentication is involved.
-`benchhand mcp --http` serves MCP on loopback instead, for a shared server or a remote container.
-That mode needs a bearer token.
+`benchhand mcp` has no network transport.
 
 For pinned or offline use, install the package as a uv tool:
 
@@ -104,9 +103,21 @@ benchhand runs FreeCAD for drawings, assemblies and analysis, and accepts only t
 Each release ships that list in `freecad-versions.toml`, with the platforms, download URLs and SHA-256 of each version.
 The first release supports FreeCAD 1.1.4.
 
+`setup` works on a project, so make one first.
+`benchhand init` turns an existing folder into a project: it writes `benchhand.toml` and `flow.toml`, and creates a Git repository when no repository holds the folder.
+A folder below the root of another Git repository is refused until you confirm that repository with `--allow-enclosing-repo`.
+
 ```sh
-benchhand setup
+mkdir bracket
+benchhand init bracket
+benchhand setup --project bracket
 ```
+
+Run in the project folder, `setup` needs no `--project`.
+Outside a project it is refused with `cli.project_required`.
+
+`setup` shows its plan: the FreeCAD it needs and the provider environments it builds.
+It changes nothing until you agree at its prompt, or you pass `--yes`.
 
 benchhand looks for FreeCAD in:
 
@@ -120,7 +131,7 @@ If it finds no supported version, `setup` offers to download one into `~/.local/
 `setup --yes` agrees for you.
 
 A FreeCAD that isn't on the list is refused, with a fix that names the supported versions and offers the download.
-The `--allow-unsupported` option exists for developing benchhand itself: results from an unsupported FreeCAD are UNKNOWN, never a pass.
+The `doctor` option `--allow-unsupported` exists for developing benchhand itself: results from an unsupported FreeCAD are UNKNOWN, never a pass.
 
 ## Check the installation
 

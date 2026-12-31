@@ -5,7 +5,7 @@ sidebar:
   order: 4
 ---
 
-Every integration in benchhand is a provider: a kernel, FreeCAD, a solver, a renderer, a process check, storage or policy.
+The CAD kernels, FreeCAD, the solvers and the dynamics engine are providers.
 benchhand ships its [built-in providers](/concepts/providers/built-in/), and you can add others beside them.
 [What providers are](/concepts/providers/overview/) explains how a provider runs.
 
@@ -14,12 +14,12 @@ benchhand ships its [built-in providers](/concepts/providers/built-in/), and you
 benchhand finds providers in three places:
 
 - **The package.** The built-in providers ship with benchhand.
-- **`benchhand.toml`.** A project lists the other providers it uses in its `benchhand.toml`.
+- **`benchhand.toml`.** Your own `benchhand.toml` lists the manifests of other providers under `[providers]`. A project's `benchhand.toml` can select among the providers your file authorized, but a manifest that only a project's file names isn't started (`settings.provider_unauthorized`).
 - **Python entry points.** An installed package can register a provider through an entry point.
 
 Each provider ships a manifest, `benchhand-provider.toml`, checked against the [manifest contract](/reference/contracts/provider/manifest/).
-The kernel, process-check and policy kinds have full documentation and a conformance kit.
-Providers of the other kinds are experimental.
+[What providers are](/concepts/providers/overview/#the-provider-kinds) lists the kinds that 0.3.0 calls.
+The `benchhand-provider` package ships a conformance kit, which [Writing a provider](/guides/writing-a-provider/) runs.
 
 ## Read the manifest first
 
@@ -50,7 +50,7 @@ Check these entries:
 - **`kinds` and `hooks`**: what the provider does. benchhand calls only the hooks the manifest declares.
 - **`environment`**: where it runs. With `uv`, benchhand builds a uv environment from `requires-python` and the pinned `dependencies`. With `freecad`, it runs under the Python of a supported FreeCAD. With `system`, it runs as it is.
 - **`needs`**: whether it needs FreeCAD, Chromium or the network.
-- **`resident`**: whether it stays up for the whole session, such as a renderer that keeps Chromium warm.
+- **`resident`**: whether it stays up for the whole session, rather than running for one job and stopping.
 - **`timeouts`**: the deadline of each hook, in seconds, where the defaults don't suit.
 
 benchhand runs a provider without a trust step, because its gates guide the design process and aren't a security control.

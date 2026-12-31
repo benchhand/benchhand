@@ -1,155 +1,106 @@
 ---
-title: Writing CEL rules
-description: Write a rule list, and compile it with benchhand rules compile.
+title: Writing CEL conditions
+description: Write the conditions of a project's own flow in CEL, and compile a rule list with benchhand rules compile.
 sidebar:
   order: 2
 ---
 
-A rule list decides one thing for the flow, such as which checks to run or which handler judges a process check.
-A project can carry its own lists, and so can a policy provider.
-[Rule lists](/concepts/policy/rule-lists/) explains the format, the four kinds and how lists combine.
+Every condition in benchhand's flow is a CEL expression.
+A condition sits on a transition between two stages, and says what should hold before the project moves on.
+An unmet condition warns with its message and the next action, and `flow.advance` follows the transition anyway.
+[The design process](/concepts/process/overview/) explains the stages and transitions.
 
-## Pick the kind
+## Where conditions live
 
-The kind sets the type of every output in the list:
+A project without `[[stages]]` in `flow.toml` takes the shipped flow, with its stages, transitions and conditions.
+To change a condition, the project's `flow.toml` holds the whole flow: every `[[stages]]` table, in order, and every `[[transitions]]` table.
+The [flow contract](/reference/contracts/project/flow/) lists the fields, and the shipped flow is `packages/benchhand-core/src/benchhand_core/flow/data/flow.toml` in the repository.
 
-| Kind | Each output | No-match value |
-|---|---|---|
-| `checks_by_iteration` | a list of check ids, in run order | `[]` |
-| `dispatch` | a handler id, a string | `"unknown"` |
-| `fidelity` | `"F0"` to `"F3"` | `"none"` |
-| `rigor` | a list of messages, one for each requirement the record doesn't meet | none: `[]` means no unmet requirement |
+A transition holds any number of conditions, each with its `cel`, the `message` to show when it doesn't hold, and the `next` action:
 
-Every list ends with a choice that has no condition, and its output has the kind's type too.
-A policy provider's list ends in its kind's no-match value, so it answers only when one of its own conditions holds, and otherwise passes to the next list.
-A rigor list can only add requirements: every rigor list is evaluated, and their messages add up.
+```toml
+[[transitions]]
+from = "ground"
+to = "intent"
 
-## What a rule can read
+[[transitions.when]]
+cel = "record.parts.size() > 0"
+message = "no part is written yet"
+next = "record.edit(parts/<PN>/part.toml)"
+```
 
-Every rule is checked against a scope: the variables it can read.
-Every variable points at a node of a published contract, so its fields and their types are the ones in the [contracts reference](/reference/contracts/).
-A scope may leave fields out, and a rule that reads a field the scope leaves out fails the compile.
+On a new project with no part, `flow.guide` returns this condition with `"result": "fail"` and the warning `flow.condition_unmet`, and `flow.advance` to `intent` still returns `ok`.
 
-The contract's JSON types map to CEL types like this:
+## What a condition can read
 
-| In the contract | In CEL |
+A condition is checked against the `flow.condition` scope:
+
+| Variable | What it holds |
 |---|---|
-| `string`, `integer`, `number`, `boolean` | `string`, `int`, `double`, `bool` |
-| an object with fixed properties | a message, whose fields you select with `.` |
-| an object of named entries | `map(string, V)` |
-| an array | `list(T)` |
-| an enum of strings | `string` |
+| `stage` | the current stage, its `id` and its `index` in the flow's order |
+| `record` | what the project folder holds now: `requirements`, `interfaces` and `parts`, each a list of ids |
+| `version` | the newest version on the line: its `name` and its `save_checks`. Absent before the first save |
+| `build` | that version's build: its `checks`. Absent until a build of it exists |
+| `requirements` | `items`, each requirement's `id`, `priority` and `outcome`: `met`, `not_met` or `unknown`, as the release reads it |
+| `decisions` | `items`, each decision's `id` and the `status` it reads as |
+| `rules` | `outputs`, the output of each rule list by name, as text |
 
-No field is typed `dyn`, so a wrong field name or a wrong operand type fails the compile instead of failing later.
+Each check result in `save_checks` and `checks` has `check`, `subject`, `status` and an optional `reason`.
+The [flow activation contract](/reference/contracts/flow/activation/) gives every field and its type.
 
-## Write the list
-
-A list is a TOML file of its own, `<name>.cel.toml`, in the project's `rules/` folder, and `benchhand rules compile` writes its bundle beside it.
-This one runs the form check and the changed-only static check on a commit in the PARTS and DETAIL stages:
-
-```toml
-name = "project.checks_by_iteration"
-
-[[rule.match]]
-condition = 'stage in ["parts", "detail"] && iteration == "commit"'
-output = '["form_check", "check_changed_only"]'
-
-[[rule.match]]
-output = "[]"
-```
-
-Keep to these rules:
-
-- The file has a `name` and a `rule`, and the `rule` has one `match` block.
-- Every choice has an `output`. Every choice but the last has a `condition`, and the last has none.
-- Conditions are tried in order, and the first that holds gives its output. Put the narrow cases first.
-- Every output has the kind's type, the last one included.
-- The list has no `variables`, `aggregate`, nested `rule` or `imports`. A sub-expression that several conditions share is written out in each.
-
-A check that runs only under its own condition goes into the output as a ternary:
+The shipped flow's own conditions show the common patterns:
 
 ```toml
-[[rule.match]]
-condition = 'iteration == "commit"'
-output = '["validate", "build"] + (stage == "detail" ? ["fits.stackup"] : [])'
+cel = "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")"
 ```
-
-### Explain the choices
-
-A choice may carry an `explanation`, a CEL expression that gives a string, such as the text of a finding:
 
 ```toml
-name = "project.dispatch"
-
-[[rule.match]]
-condition = 'obligation.family in ["route.consistency", "route.operation_plan"]'
-output = "obligation.family"
-explanation = '"handled by " + obligation.family'
-
-[[rule.match]]
-output = '"unknown"'
-explanation = '"no handler for " + obligation.family'
+cel = "build.checks.exists(c, c.check == \"joint_sweep\" && c.status == \"pass\")"
 ```
 
-Give every choice an explanation, or none.
-A list with only some is refused, because the compiled explanation of a choice without one would answer for another choice.
+## Guard what may be absent
 
-### Read optional fields with `has()`
+`version` and `build` are absent before the first save and the first build, and a result's `reason` is optional.
+Test each with `has()` before you read it, as the shipped flow does: `has(c.reason) && c.reason == "fea.strength_regional"`.
+A condition that reads an absent value is `unknown`, which is unmet: it warns, and never counts as holding.
 
-Whether a rule can tell a value from its absence depends on the field:
-
-- **An optional or nullable field, or a message**, can be tested with `has()`. Guard each read: `has(part.supplier) && part.supplier != ""`.
-- **A required field** can't. At its zero value, such as `""`, `0` or `false`, it reads as missing, so `has()` on it tells you nothing. Read it directly: `part.finish == "anodise"`.
-
-Every record is validated against its contract before a rule sees it, so a `null` the contract forbids is refused before it reaches a rule.
-The loader flags a bare read of an optional or nullable field outside a `has()` guard, and a `has()` on a required field.
-
-### Spell values exactly
-
-The compiler checks types, and treats an enum value as any other string.
-`decision.status == "aproved"` compiles, and is always false.
+The checker treats an enum value as any other string, so `c.status == "not-applicable"` checks and is always false: the value is `not_applicable`.
 Copy each value from the contract's reference page.
 
-## Compile it
+## When a condition doesn't check
 
-Rule lists are compiled before the server loads them.
-Compile a project's lists with:
+benchhand checks every condition against the scope when it loads the flow.
+A condition that reads a field the scope doesn't have, or uses a wrong type, fails the load with `flow.load.expression_invalid`, the line and column in `flow.toml`, and a caret under the fault:
+
+```text
+this condition doesn't check against the flow.condition scope
+       record.partz.size() > 0
+             ^
+```
+
+`flow.guide` then returns the finding as a warning, and `flow.advance` refuses until the condition is fixed.
+
+## Rule lists
+
+A condition can read the output of a rule list as `rules.outputs.<name>`.
+[Rule lists](/concepts/policy/rule-lists/) describes the format and the shipped `fidelity` list.
+
+A project's own lists go under `rules/`, each named in `flow.toml`:
+
+```toml
+[rules.fidelity]
+path = "rules/fidelity.cel.toml"
+```
+
+Compile them before the flow uses them:
 
 ```sh
 benchhand rules compile --project .
 ```
 
-The command runs benchhand's pinned CEL checker over each list and writes the rules bundle beside the lists it covers.
-It refuses:
+The command runs benchhand's pinned CEL checker over each list under `rules/` and writes each bundle beside its list, such as `rules/fidelity.celbundle.json`.
+It refuses a list that doesn't keep to the restricted form, such as one whose last choice has a condition, with the line in the TOML.
+A missing compile tool exits 2 and writes nothing.
 
-- a field the scope doesn't declare, an undeclared variable, or a wrong operand type;
-- a last choice with a condition, a condition that is literally `false`, or a literally true choice before the last;
-- a feature outside the restricted format;
-- an output whose type isn't the kind's;
-- an explanation whose result isn't a string.
-
-The same command compiles a policy provider's lists.
-
-## When a list fails to load
-
-The server checks each list against the bundle when it loads the flow.
-It refuses the load when a list has no bundle entry, when the list's source has changed since it was compiled, or when the bundle was compiled for another environment.
-The refusal names the file and the command to run, `benchhand rules compile`.
-
-That happens after you edit a list, since an edit takes effect only once it is compiled.
-It also happens after a benchhand upgrade whose contracts change a scope, which makes every bundle for that scope stale.
-Compile again in both cases.
-
-A rule that fails while it runs, such as arithmetic on a missing value, never passes a check.
-benchhand records a finding and UNKNOWN coverage.
-So does a `dispatch` or `fidelity` result outside the kind's values, such as `"F4"` or a handler id that no handler has.
-
-## Gate requirements
-
-A policy provider can also add requirements to the steps of a gate, `provisional`, `full` and `human`.
-Each is a single CEL expression that gives a `bool`, such as `record.verification.all(v, v.reviewed_by.present)` on the `human` step of the `design_freeze` gate.
-
-These aren't compiled into the bundle.
-The server checks each one when it loads the flow, and reports every problem at once, with the expression's path in its file, the line, the column and a caret under the fault.
-It refuses a requirement for a gate that the flow doesn't declare, or for a step the gate doesn't have.
-The [policy contribution contract](/reference/contracts/policy/contribution/) gives the full shape.
+In 0.3.0 the flow doesn't read a project's own lists yet.
+While `flow.toml` names one, `rules` is unknown to every condition, so a condition that reads `rules.outputs` stays unmet.
