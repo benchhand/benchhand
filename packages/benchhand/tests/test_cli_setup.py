@@ -17,6 +17,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 from collections.abc import Callable, Iterator
@@ -227,10 +229,69 @@ def test_no_terminal_without_yes_refuses_and_changes_nothing(
         "refused",
         ["setup.consent_missing"],
     )
-    assert RETRY in envelope["findings"][0]["action"]
+    assert f"{RETRY} --project" in envelope["findings"][0]["action"]
     [action] = envelope["next_actions"]
     assert (action["tool"], action["needs_user"], RETRY in action["reason"]) == ("env.setup", True, True)
     assert (source.ran, source.downloaded_bytes, snapshot(tmp_path)) == ([], 0, before)
+
+
+def test_the_retry_of_a_refused_consent_keeps_the_project_it_was_given(
+    project: Path, make_edge: MakeEdge, source: Source, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-1m7qy: ``setup --project DIR`` run from another folder is refused for consent, and the retry its fix
+    and its next action name carries that ``--project``. Run as printed, from the same other folder, it applies the
+    plan; without ``--project`` it would be ``cli.project_required``."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    refused = run(make_edge, ["setup", "--project", str(project), "--json"])
+
+    assert refused.exit_code == 1
+    envelope = json.loads(refused.stdout)
+    assert [finding["code"] for finding in envelope["findings"]] == ["setup.consent_missing"]
+    [action] = envelope["next_actions"]
+    fix = envelope["findings"][0]["action"]
+    for text in (fix, action["reason"]):
+        command = shlex.split(re.search(r"benchhand setup [^,`]+", text).group(0))  # type: ignore[union-attr]
+        assert command[:3] == ["benchhand", "setup", "--yes"]
+        shown = command[command.index("--project") + 1]
+        assert Path(shown.replace("~", str(tmp_path), 1)) == project
+    assert source.ran == []
+
+    retry = shlex.split(re.search(r"benchhand setup [^,]+", fix).group(0))  # type: ignore[union-attr]
+    retry[retry.index("--project") + 1] = str(project)
+    applied = run(make_edge, retry[1:] + ["--json"])
+
+    assert applied.exit_code == 0, applied.output
+    assert json.loads(applied.stdout)["status"] == "ok"
+    assert source.ran == ["double.restore", "freecad.download", "double.addons"]
+
+
+def test_the_retry_of_a_refused_consent_runs_as_printed_for_a_project_path_with_spaces(
+    make_edge: MakeEdge, source: Source, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1681 review, P2: the retry the fix prints, split as a shell splits it and with only its tilde expanded,
+    carries the project folder whole when its path holds a space. The replay uses nothing the test knows of the
+    folder."""
+    folder = tmp_path / "my projects" / "lamp project"
+    folder.mkdir(parents=True)
+    (folder / "benchhand.toml").write_text("[audit]\nretention_days = 30\n")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    refused = run(make_edge, ["setup", "--project", str(folder), "--json"])
+    fix = json.loads(refused.stdout)["findings"][0]["action"]
+    printed = re.search(r"benchhand setup [^,]+?(?=, |$)", fix)
+    assert printed is not None
+
+    words = [os.path.expanduser(word) for word in shlex.split(printed.group(0))]  # noqa: PTH111 - the shell's tilde
+
+    assert words[words.index("--project") + 1] == str(folder)
+    applied = run(make_edge, [*words[1:], "--json"])
+    assert applied.exit_code == 0, applied.output
+    assert source.ran == ["double.restore", "freecad.download", "double.addons"]
 
 
 def test_setup_without_consent_downloads_0_bytes_with_the_real_download_step(
@@ -272,7 +333,7 @@ def test_no_terminal_without_yes_prints_the_plan_and_the_retry(
     assert result.exit_code == 1
     assert "1. Set up double.restore (setup runs this step)" in result.stdout
     assert "error setup.consent_missing setup.consent_missing" not in result.stdout
-    assert f"  fix: Run {RETRY}, or answer yes at its prompt." in result.stdout
+    assert f"  fix: Run {RETRY} --project ~/project, or answer yes at its prompt." in result.stdout
     assert result.stdout.endswith("refused: Setup changes nothing without consent to the plan.\n")
 
 
@@ -699,6 +760,119 @@ def test_setup_plans_a_step_for_a_provider_environment_and_its_apply_builds_it_a
         inputs[("user-config", f"beta/{PROVIDER_LOCK}")] == hashlib.sha256(uv_provider.encode()).hexdigest()
     )
     assert ("user-config", "beta/benchhand-provider.toml") in inputs
+
+
+def test_after_setup_a_plain_doctor_reads_the_environment_unknown_and_names_the_warm_up_that_finds_it_ready(
+    project: Path, make_edge: MakeEdge, uv_provider: str
+) -> None:
+    """Bead bhn-z49g3: ``setup`` built the environment and said ok, and a plain ``doctor`` run after it read it
+    ``unknown`` with a fix that sent the user back to ``setup``. A plain doctor reads the warm-ups of its own process
+    only, so unknown is the truth, and it exits 1. Its reason and fix now say so and name ``doctor --warm``, which
+    reuses the finished environment and reads it ``ready`` without building it again; setup ends with that hint."""
+    assert UV_PROGRAM is not None
+    envs = cache_root({}) / "envs"
+
+    def command(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    applied = command(["setup", "--yes"])
+    assert applied.exit_code == 0, applied.output
+    assert "benchhand doctor --warm --project" in applied.stdout
+    [marker] = envs.glob("*/benchhand-environment.json")
+    built = marker.read_bytes(), marker.stat().st_mtime_ns
+
+    plain = command(["doctor", "--json"])
+
+    envelope = json.loads(plain.stdout)
+    [check] = [each for each in envelope["payload"]["checks"] if each["id"] == "provider.environment.beta"]
+    assert (plain.exit_code, check["status"], check["required"]) == (1, "unknown", True)
+    assert "another process" in check["reason"]
+    assert "benchhand doctor --warm" in check["fix"]
+    assert "reports it ready" in check["fix"]
+
+    warmed = command(["doctor", "--warm"])
+
+    assert "  beta: finished, ready\n" in warmed.stdout
+    assert [
+        (each.read_bytes(), each.stat().st_mtime_ns) for each in envs.glob("*/benchhand-environment.json")
+    ] == [built]  # reused, not built again
+
+
+@pytest.fixture
+def unlocked_provider(
+    tmp_path: Path, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Callable[[str], None], dict[str, str]]:
+    """The user lists one ``uv`` provider, ``beta``, with no lock, whose wheel of ``synthpkg`` 1.0 a simple index of
+    the test's own gives ``uv`` offline. It returns a function that adds a newer wheel to that index, and the host
+    environment that makes ``uv`` use it."""
+    if UV_PROGRAM is None:
+        pytest.skip("needs uv")
+    support = _wheel_support()
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    support.make_wheel(wheels, "synthpkg", "1.0")
+    for name in [name for name in os.environ if name.startswith("UV_")]:
+        monkeypatch.delenv(name)
+    environ = {
+        "UV_OFFLINE": "1",
+        "UV_NO_CONFIG": "1",
+        "UV_CACHE_DIR": str(tmp_path / "uv-cache"),
+        "UV_PYTHON_DOWNLOADS": "never",
+        "UV_DEFAULT_INDEX": support.simple_index(wheels, tmp_path / "index"),
+    }
+    folder = user_config_dir / "beta"
+    folder.mkdir(parents=True)
+    requires = f"=={sys.version_info.major}.{sys.version_info.minor}.*"
+    (folder / "benchhand-provider.toml").write_text(
+        'name = "beta"\nversion = "1.0.0"\nkinds = ["solver"]\ncommand = ["python", "provider.py"]\n\n'
+        '[protocol]\nmin = 1\nmax = 1\n\n[[hooks]]\nkind = "solver"\nid = "solve"\n\n'
+        f'[environment]\nkind = "uv"\nrequires-python = "{requires}"\ndependencies = ["synthpkg"]\n\n'
+        "[needs]\nfreecad = false\nchromium = false\nnetwork = false\n"
+    )
+    (user_config_dir / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["beta/benchhand-provider.toml"]\nselect = ["beta"]\n'
+    )
+    monkeypatch.setattr(env_tools, "installed_sources", tuple)  # the provider step alone
+
+    def publish(version: str) -> None:
+        support.make_wheel(wheels, "synthpkg", version)
+        support.simple_index(wheels, tmp_path / "index")
+
+    return publish, environ
+
+
+def test_doctor_warm_builds_a_second_environment_when_an_unlocked_provider_resolves_a_newer_wheel(
+    project: Path, make_edge: MakeEdge, unlocked_provider: tuple[Callable[[str], None], dict[str, str]]
+) -> None:
+    """PR #1681 review, P0: the warm-up resolves the provider's key before it looks at the cache, so it reuses an
+    environment only for the same key. An unlocked provider that now resolves a newer wheel has a new key, and the
+    warm-up builds a second environment beside the first, which the setup hint and the doctor's fix must allow. The
+    doctor report ``--warm --json`` prints on stdout is the one from before the warm-up, still ``unknown``; each
+    environment's final state is a separate line, on stderr."""
+    assert UV_PROGRAM is not None
+    publish, uv_environ = unlocked_provider
+    envs = cache_root({}) / "envs"
+
+    def command(args: list[str]) -> Result:
+        edge = make_edge(args, uv=UV_PROGRAM, provider_dirs=(), environ=uv_environ)
+        return CliRunner().invoke(cli_app, args, obj=edge)
+
+    applied = command(["setup", "--yes"])
+    assert applied.exit_code == 0, applied.output
+    assert "builds a new one when the key changed" in applied.stdout
+    [first] = envs.glob("*/benchhand-environment.json")
+    publish("2.0")
+
+    warmed = command(["doctor", "--warm", "--json"])
+
+    prior = json.loads(warmed.stdout)  # stdout is the one doctor envelope, from before the warm-up
+    [check] = [each for each in prior["payload"]["checks"] if each["id"] == "provider.environment.beta"]
+    assert "builds a new one when none matches" in check["fix"]
+    assert check["status"] == "unknown"
+    assert warmed.exit_code == 1  # the pre-warm verdict's code, whatever the warm-up then built
+    assert "  beta: finished, ready\n" in warmed.stderr
+    assert len(list(envs.glob("*/benchhand-environment.json"))) == 2
+    assert first.exists()
 
 
 @pytest.mark.parametrize("edge_environ", [{"BENCHHAND_CACHE_DIR": "relative"}])

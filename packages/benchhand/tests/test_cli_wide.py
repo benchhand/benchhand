@@ -37,6 +37,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import tempfile
@@ -880,8 +881,32 @@ def _fixes_in(node: Any, owner: str = "") -> Iterator[Pair]:
             yield from _fixes_in(item, owner)
 
 
-RUNS = re.compile(r"\brun `?(benchhand(?: [a-z][a-z-]*| --[a-z-]+)*)")
-"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then words and options."""
+_PATH = r"""(?=[/~'"])(?:'[^']*'|"[^"]*"|[^\s`,'"])+"""
+"""A path a fix gives an option, bare, or quoted for a shell when it holds a space, with a leading ``~/`` bare."""
+
+RUNS = re.compile(rf"\brun `?(benchhand(?: [a-z][a-z-]*)*(?: --[a-z-]+(?: {_PATH})?)*)")
+"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then the command's words, then options, each
+with the path it names, such as the folder of ``--project``, when one follows. A word after an option that isn't a
+path is prose, so it ends the instruction."""
+
+
+def _options_with_values(leaf: Command, words: list[str]) -> list[str]:
+    """The options among ``words``, each with the one word after it when the leaf's option takes a value, such as
+    ``--project DIR``; every other word is prose. ``words`` are a shell's, so a quoted path is one word."""
+    takes_value = {
+        name
+        for param in leaf.params
+        if param.param_type_name == "option" and not getattr(param, "is_flag", False)
+        for name in getattr(param, "opts", ())
+    }
+    options: list[str] = []
+    for index, word in enumerate(words):
+        if not word.startswith("--"):
+            continue
+        options.append(word)
+        if word in takes_value and index + 1 < len(words):
+            options.append(words[index + 1])
+    return options
 
 
 def _unrunnable(fix: str) -> list[str]:
@@ -889,16 +914,17 @@ def _unrunnable(fix: str) -> list[str]:
     command, or Click refuses its options. Words after the command that aren't options are prose."""
     refused: list[str] = []
     for line in (match.group(1) for match in RUNS.finditer(fix)):
-        words = line.split()[1:]
+        words = [os.path.expanduser(word) for word in shlex.split(line)[1:]]  # noqa: PTH111 - the shell's tilde
         command = next(
             (words[:size] for size in range(len(words), 0, -1) if tuple(words[:size]) in LEAVES), None
         )
         if command is None:
             refused.append(line)
             continue
-        options = [word for word in words[len(command) :] if word.startswith("--")]
+        leaf = LEAVES[tuple(command)]
+        options = _options_with_values(leaf, words[len(command) :])
         try:
-            LEAVES[tuple(command)].make_context(" ".join(command), options)
+            leaf.make_context(" ".join(command), options)
         except UsageError:
             refused.append(line)
     return refused
