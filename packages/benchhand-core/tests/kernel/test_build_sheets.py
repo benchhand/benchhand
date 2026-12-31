@@ -1160,7 +1160,7 @@ def test_the_lamp_has_no_drawing_table_and_plans_no_sheet(tmp_path: Path) -> Non
     assert kernel.drawings == []
     assert done.planned == without.planned
     assert not any(role.startswith("drawings/") for role in done.planned)
-    assert _sheets(done) == {"project": ("unknown", "check.not_built")} == _sheets(without)
+    assert _sheets(done) == {"project": ("not_applicable", "drawing.no_sheet")} == _sheets(without)
 
 
 def test_a_drawing_change_is_a_patch_and_the_next_build_draws_the_new_sheet_with_the_part_reused(

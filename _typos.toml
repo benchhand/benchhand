@@ -66,6 +66,8 @@ exlude_dirichlet_from_design = "exlude_dirichlet_from_design"
 WriteableBuffer = "WriteableBuffer"
 
 [default.extend-words]
+# PDF's Flate compression and its FlateDecode filter (tests/_rc_pdf.py).
+Flate = "Flate"
 # three.js's material property (ui/viewer).
 metalness = "metalness"
 # PN is a part number, PN-prefixed ids and `pn` as its short name.
