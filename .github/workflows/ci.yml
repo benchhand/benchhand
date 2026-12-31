@@ -15,8 +15,9 @@ name: ci
 # this workflow on it (`merge_group`), so what lands is the tree that was tested, with the PRs ahead of it in. A push
 # run would repeat that. `merge_group` takes no path filter, so the pull request trigger has none either: a required
 # `check` that a skipped run never reports would block a pull request that only touches `reference/**`. The nightly run tests `main` as it stands, so a
-# break that only two landings together cause (or a dependency that moved) shows within a day, and it saves the uv
-# and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
+# break that only two landings together cause (or a dependency that moved) shows within a day, except in the heavy
+# tier, which an unchanged `main` re-runs only weekly (see `since` under `jobs`). The nightly run also
+# saves the uv and pnpm caches on `main`, the only branch whose caches every pull request can read. `workflow_dispatch` runs it
 # on demand. No workflow calls it (`workflow_call`) since #1458; when the candidate workflow did, a candidate's commit passed
 # the whole of CI, the heavy tier included, before anything is built from it. The call takes no inputs: under `workflow_call` this run's
 # `github.sha` is the caller's, the commit the tag pointed at when it was pushed, so the default checkout of every
@@ -84,10 +85,11 @@ permissions:
 
 jobs:
   # Nightly only: whether `main` has a commit since the last successful scheduled run of this workflow. With no new
-  # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
+  # commit the plan turns the heavy tier off until the run that last tested that head is 168 hours old (the default
+  # `max-age-hours`); a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
     permissions:
       contents: read
       actions: read
@@ -131,7 +133,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+        uses: sjors-agentic/ci-workflows/actions/plan@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -936,7 +938,7 @@ jobs:
   hygiene:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).hygiene }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
     permissions:
       contents: read
     with:
@@ -957,7 +959,7 @@ jobs:
         tools/celcheck/internal/contracts/**
         docs/contract/generated/**
 
-  # The package-contents check of the shared static-checks workflow (ci-workflows v3.8.0, docs/package-contents.md) at
+  # The package-contents check of the shared static-checks workflow (ci-workflows, docs/package-contents.md) at
   # `block`, and no other part of it: `uv build` of each project below into a temporary directory, then a failure on
   # any agent or tooling path (.pi/, .beads/, specs/, AGENTS.md, .github/, Taskfile.yml and the rest of the deny list) in
   # an sdist or a wheel. It lives here, not in security.yml, so that it is a job `check` judges on a pull request and
@@ -968,7 +970,7 @@ jobs:
   package-contents:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['package-contents'] }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
     permissions:
       contents: read
       actions: read # the called workflow declares it for its security part, which is off here
@@ -1032,7 +1034,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@f1a83732a5cf5fa5349ee0bcdf66a12e9eab0215 # v3.8.1
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}

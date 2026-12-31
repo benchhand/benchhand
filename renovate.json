@@ -24,6 +24,21 @@
   "customManagers": [
     {
       "customType": "regex",
+      "description": "The ci-workflows commit that the package-contents scanner installs from, outside any `uses:`: release.yml's `uv tool run` under a `# ci-workflows vX.Y.Z` comment, and wheel_smoke.py's `SCANNER_REF = \"<sha>\"  # vX.Y.Z`. tests/test_security_workflows.py holds both to the commit of the `uses:` pins, and the shared ci-workflows group bumps them together.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/release\\.yml$/",
+        "/^tools/celcheck/wheel_smoke\\.py$/"
+      ],
+      "matchStrings": [
+        "# ci-workflows (?<currentValue>v\\d+\\.\\d+\\.\\d+): [^\\n]*\\n\\s+run: \\|\\n\\s+set -euo pipefail\\n\\s+uv tool run [^\\n]*\\\\\\n\\s+--from \"git\\+https://github\\.com/sjors-agentic/ci-workflows@(?<currentDigest>[0-9a-f]{40})\"",
+        "(?:^|\\n)SCANNER_REF = \"(?<currentDigest>[0-9a-f]{40})\"  # (?<currentValue>v\\d+\\.\\d+\\.\\d+)(?:\\n|$)"
+      ],
+      "depNameTemplate": "sjors-agentic/ci-workflows",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^(?<version>v\\d+\\.\\d+\\.\\d+)$"
+    },
+    {
+      "customType": "regex",
       "description": "A tool version that a CI action takes as an input, marked by a `# renovate: datasource=<source> depName=<name>` comment on the line above it (the uv version in setup-ci).",
       "managerFilePatterns": ["/^\\.github/actions/[^/]+/action\\.ya?ml$/"],
       "matchStrings": [
