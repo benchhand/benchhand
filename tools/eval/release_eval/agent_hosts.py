@@ -150,7 +150,8 @@ def config_problem(config: HostConfig) -> str | None:
 
 @dataclass(frozen=True)
 class HostTurn:
-    """What one invocation's output stream shows. ``final_text`` stays in memory, for the host check only."""
+    """What one invocation's output stream shows. ``final_text`` stays in memory, for the host check and for
+    the decisions a request names (``agent_runner.requested_decisions``); it is never logged."""
 
     readable: bool
     session: str | None = None

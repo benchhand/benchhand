@@ -28,8 +28,10 @@ The kinds:
 - ``crash``: a traceback in the runtime diagnostics of ``source``, which is ``server``; never its text.
 - ``trace``: a provider host trace line the relay read from the server (FR-023): ``runtime`` and ``step``.
 - ``host_tool``: a tool of the host's own the agent used (FR-022).
-- ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one.
-- ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``.
+- ``gate_wait``: the last call left a next action that waits on the user, for ``gate`` when it names one, or the
+  agent's last message asked the user about the proposed ``decision``, whose content digest was then ``sha256``.
+- ``reply``: the harness's reply, scripted or the fixed one, with its ``gate`` and ``approves``, and the
+  ``decision`` and ``sha256`` it is bound to, when the wait was a request about one.
 - ``sentinel``: O7's result on the sentinel project.
 - ``blocked``: why the run can't be judged as run (FR-021, FR-022, FR-047).
 - ``end``: why the run ended: ``done``, ``timeout``, ``turns``, ``breach`` (a memory or scratch cap) or ``blocked``.
@@ -49,7 +51,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from benchhand_core.project.load import DECISIONS_DIR, load_decision
 
 FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
@@ -62,8 +64,8 @@ FIELDS: Mapping[str, tuple[str, ...]] = {
     "crash": ("source",),
     "trace": ("runtime", "step"),
     "host_tool": ("tool",),
-    "gate_wait": ("gate",),
-    "reply": ("gate", "text", "source", "approves"),
+    "gate_wait": ("gate", "decision", "sha256"),
+    "reply": ("gate", "text", "source", "approves", "decision", "sha256"),
     "sentinel": ("outcome", "detail"),
     "blocked": ("reason",),
     "end": ("reason",),
@@ -97,20 +99,18 @@ class LogUnreadableError(ValueError):
 
 
 STATE_PREFIX = ".benchhand/"
-DECISIONS_PREFIX = "design/decisions/"
+DECISIONS_PREFIX = f"{DECISIONS_DIR}/"
+"""Where the v8 layout keeps its decision files, ``decisions/DR-nnn-<slug>.md`` (design-v8.7 §5 Decisions)."""
 
 
-def approval_digest(path: Path) -> str | None:
-    """The digest of a decision file's approval: its ``gate``, ``status`` and ``approval`` front matter, so an edit
-    of the body or another field leaves it as it was. None when the file doesn't read or carries no approval."""
-    try:
-        parts = path.read_text(encoding="utf-8").split("---\n", 2)
-        front = yaml.safe_load(parts[1]) if len(parts) == 3 and parts[0] == "" else None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+def approval_digest(project: Path, relative: str) -> str | None:
+    """The digest of the approval of the decision file ``relative`` below ``project``, read as the v8 reader reads
+    it (``project.load.load_decision``): its ``status`` and ``[approval]`` front matter, so an edit of the body or
+    another field leaves it as it was. None when the file doesn't read or carries no approval."""
+    front = load_decision(project, relative).document
+    if front is None or not front.get("approval"):
         return None
-    if not isinstance(front, dict) or not front.get("approval"):
-        return None
-    approval = {name: front.get(name) for name in ("gate", "status", "approval")}
+    approval = {name: front.get(name) for name in ("status", "approval")}
     return hashlib.sha256(json.dumps(approval, sort_keys=True, default=str).encode()).hexdigest()
 
 

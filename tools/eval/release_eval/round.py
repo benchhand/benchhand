@@ -40,7 +40,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from release_eval import findings as findings_module
-from release_eval.agent_tasks import TASKS_FOLDER, load_tasks
+from release_eval.agent_tasks import PORTING_BEAD, PORTING_TASKS, TASKS_FOLDER, load_tasks
 from release_eval.install import (
     CHECKOUT,
     MANIFEST_SCHEMA,
@@ -250,11 +250,16 @@ def frozen_plan(
 
 def write_plan(round_dir: Path, worktree: Path) -> None:
     """The agent tasks of the harness worktree, one ``plan.jsonl`` line each: a task the suite never starts is
-    ``unrun`` in the report (FR-050)."""
+    ``unrun`` in the report (FR-050). Each task a release requires that has no v8 port yet is planned too, as
+    required with the bead that ports it, and the report names it not covered (``agent_tasks.PORTING_TASKS``)."""
     folder = round_dir / "agent-plan"
     folder.mkdir(parents=True, exist_ok=True)
     tasks = load_tasks(worktree / TASKS_FOLDER.relative_to(CHECKOUT))
     lines = [json.dumps({"case": task.id, "kind": "agent"}) for task in tasks]
+    lines += [
+        json.dumps({"case": task, "kind": "agent", "required": True, "porting": PORTING_BEAD})
+        for task in sorted(PORTING_TASKS)
+    ]
     (folder / "plan.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
