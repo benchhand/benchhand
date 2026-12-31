@@ -1279,16 +1279,16 @@ def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_
     assert fork != ahead
 
 
-def test_a_dispatch_run_scans_its_commits_own_change_for_secrets(tmp_path: Path) -> None:
-    # `main` takes squash commits only, so a commit's change is the range from its first parent.
-    checkout, _, ahead = queue_checkout(tmp_path)
+def test_a_dispatch_run_scans_the_dispatched_commits_whole_ancestry_for_secrets(tmp_path: Path) -> None:
+    checkout, _, _ = queue_checkout(tmp_path)
 
     completed, calls = run_secrets_step(
         tmp_path, checkout, EVENT="workflow_dispatch", BASE_SHA="", MERGE_GROUP_BASE_REF=""
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert calls == [f"secrets-range -- {ahead}"]
+    # HEAD only: a candidate's evidence must not depend on what other branches hold.
+    assert calls == ["secrets-history -- --log-opts=--full-history HEAD"]
 
 
 @pytest.mark.parametrize("base_ref", ["refs/heads/gone", ""])

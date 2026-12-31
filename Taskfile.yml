@@ -459,13 +459,14 @@ tasks:
         vars: {tool: gitleaks}
       - gitleaks git --pre-commit --staged --redact --no-banner
 
-  # Secrets anywhere in the history: CI, and on demand. Offline.
+  # Secrets anywhere in the history: CI, and on demand. Offline. It scans every ref; `task secrets-history --
+  # --log-opts="--full-history HEAD"` scans HEAD's ancestry only, as a dispatch of ci.yml does.
   secrets-history:
     desc: Secrets anywhere in the history.
     cmds:
       - task: _need
         vars: {tool: gitleaks}
-      - gitleaks git --redact --no-banner
+      - gitleaks git --redact --no-banner {{.CLI_ARGS}}
 
   # Secrets in the commits after BASE only: the pull request or merge group range in CI's `lint` job. Offline.
   # `--diff-merges=remerge` scans what a merge's resolution added, and not the other side's changes again; it handles
