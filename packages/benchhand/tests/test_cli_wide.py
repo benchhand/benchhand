@@ -40,7 +40,6 @@ import re
 import shlex
 import shutil
 import stat
-import subprocess
 import tempfile
 import typing
 from collections import Counter
@@ -82,6 +81,7 @@ from benchhand_core.preview import host as preview_host
 from benchhand_core.project.open import Opened, open_project
 from pydantic import BaseModel
 from repo_support import CHECKOUT
+from task_support import tool_caches, uv_python_dir
 from typer._click.core import Command
 from typer._click.exceptions import UsageError
 
@@ -180,6 +180,8 @@ class Row(NamedTuple):
     """Whether the command serves a client that sends nothing."""
     interrupted: bool = False
     """Whether the command serves until Ctrl-C, which the run gives it as soon as it serves."""
+    uv_cache: bool = False
+    """Whether the command builds an environment with uv, whose cache the run keeps on the host's."""
 
 
 USER_FILE = "config/benchhand/benchhand.toml"
@@ -288,10 +290,10 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # M5.7 slice (f2): a command binds a v8 project, and its registry keeps provider.cli, so each built-in provider's
     # `read` entry is mounted there. A probe's coverage is unknown, so it exits 1 (exit_codes.py).
     ("freecad", "probe"): (Row(tool="provider.cli", code=1, audit="project"),),
-    # The solver probe builds its environment in the user's cache (`cache/benchhand/`); uv's own cache is the host's,
-    # not the world's (`host_uv_cache`).
+    # The solver probe builds its environment in the user's cache (`cache/benchhand/`); uv's own cache and its CPython
+    # installs are the host's, not the world's (``Row.uv_cache``).
     ("solver-calculix", "probe"): (
-        Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",)),
+        Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",), uv_cache=True),
     ),
     # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
     ("machine", "show"): (
@@ -650,14 +652,14 @@ def _matches(name: str, patterns: Iterable[str]) -> bool:
 
 
 @pytest.fixture(scope="session")
-def host_uv_cache() -> str | None:
-    """The folder of the host's uv cache, asked of ``uv`` before any test moves ``HOME``, or ``None`` with no ``uv``.
-    CI's uv setup exports ``UV_CACHE_DIR``, so there the cache lies outside the test's home; on a host without it uv
-    would fill ``<home>/cache/uv`` instead."""
-    if (uv := shutil.which("uv")) is None:
-        return None
-    done = subprocess.run([uv, "cache", "dir"], capture_output=True, text=True, check=True)  # noqa: S603
-    return done.stdout.strip()
+def host_tool_caches() -> dict[str, str]:
+    """Where the host's tools keep their caches, asked (bounded) before any test moves ``HOME`` or ``PATH``. CI's uv
+    setup exports ``UV_CACHE_DIR``, so there the cache lies outside the test's home; on a host without it uv would
+    fill ``<home>/cache/uv`` instead. The same goes for the CPython uv installs: ``UV_PYTHON_INSTALL_DIR`` is where
+    ``uv python dir`` points, which on a host without it lies under the data folder the test moves."""
+    caches = tool_caches()
+    python_dir = uv_python_dir()
+    return caches if python_dir is None else {**caches, "UV_PYTHON_INSTALL_DIR": python_dir}
 
 
 class TestWriteAllowlist:
@@ -678,7 +680,7 @@ class TestWriteAllowlist:
         private_user_state: Path,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        host_uv_cache: str | None,
+        host_tool_caches: dict[str, str],
     ) -> None:
         """Each row, run on a snapshot of the scratch world and the home folder, exits with the code of the row and
         changes no file but those FR-002 lets it write: the audit entry at its place, and what the row lists. The
@@ -691,8 +693,10 @@ class TestWriteAllowlist:
             _rows(path)
             return
         _controlled_path(tmp_path, monkeypatch)
-        if host_uv_cache is not None:
-            monkeypatch.setenv("UV_CACHE_DIR", host_uv_cache)
+        if row.uv_cache:
+            for name in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"):
+                if (found := host_tool_caches.get(name)) is not None:
+                    monkeypatch.setenv(name, found)
         for needed, fixture in (
             (row.one_step, "one_step_setup"),
             (row.stdin, "served_empty"),
