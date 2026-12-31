@@ -396,16 +396,15 @@ class StdioSeedSessions:
     """The stdio sessions of the seed tests, each on a copy opened with ``init``: one server on one copy of the v8
     project for every read tool, so a test costs a call, not a server start; and a server and copy of its own for
     each write tool, because a write changes what the next tool finds (a saved version, a written decision, the
-    machine library), and its result must not depend on which tests ran before it."""
+    machine library), and its result must not depend on which tests ran before it. A write tool's server ends with
+    its call, so the seeds never hold more than one server beside the shared one."""
 
     def __init__(self, lane: Lane, scratch_root: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
         self._lane, self._scratch_root, self._folders = lane, scratch_root, tmp_path_factory
-        self._callers: list[StdioCaller] = []
         self._shared = self._start()
 
     def _start(self) -> tuple[StdioCaller, ProjectCopies]:
         caller = stdio_caller(self._lane, self._scratch_root)
-        self._callers.append(caller)
         copies = ProjectCopies.plant(self._folders.mktemp("f01-seed"), V8_PROJECT)
         init_project(self._lane, self._scratch_root, copies)
         return caller, copies
@@ -413,15 +412,17 @@ class StdioSeedSessions:
     def envelope(self, tool: str, arguments: Any, *, refused: bool = False) -> dict[str, Any]:
         """The tool's envelope. A write tool runs on a server of its own unless ``refused``: a call the schema or
         the dispatch refuses writes nothing, so it shares the read tools' server."""
-        own = ENTRIES[tool]["descriptor"]["access"] == "write" and not refused
-        caller, copies = self._start() if own else self._shared
-        _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
+        if ENTRIES[tool]["descriptor"]["access"] == "write" and not refused:
+            caller, copies = self._start()
+            _, envelope = caller.call_envelope_once(copies.work, tool, json.dumps(arguments), 60.0)
+        else:
+            caller, copies = self._shared
+            _, envelope = caller.call_envelope(copies.work, tool, json.dumps(arguments), 60.0)
         assert envelope is not None, f"{tool} gave no envelope over stdio"
         return envelope
 
     def close(self) -> None:
-        for caller in self._callers:
-            caller.close()
+        self._shared[0].close()
 
 
 @pytest.fixture(scope="module")
@@ -467,6 +468,19 @@ def test_each_tool_s_invalid_variant_over_stdio_gets_the_documented_refusal(
         refusal = codes.VALIDATION_ARGUMENT_INVALID
     assert envelope["status"] == "error"
     assert refusal in finding_codes(envelope)
+
+
+def test_a_stdio_server_selects_no_provider_so_its_start_warms_no_environment(
+    stdio_seeds: StdioSeedSessions,
+) -> None:
+    """FR-054: the warm-up builds the environment of each runnable provider, and a server on a cell's copy would
+    start six builds. The doctor of the shared server shows a provider check only as skipped, for each provider it
+    finds, so none is runnable."""
+    envelope = stdio_seeds.envelope("env.doctor", {})
+
+    checks = {c["id"]: c["status"] for c in envelope["payload"]["checks"] if c["id"].startswith("provider.")}
+    assert checks["provider.environment.kernel_cadquery"] == "skip"
+    assert sorted(id_ for id_, status in checks.items() if status != "skip") == ["provider.manifests"]
 
 
 # The fuzz cells
@@ -552,6 +566,11 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
     # The machine library is $XDG_CONFIG_HOME/benchhand: a folder of this session's own, so no result depends on
     # the user's library and no call writes to it.
     config = tempfile.mkdtemp(prefix="xdg-config-", dir=scratch_root)
+    # No provider is selected, so the server's start finds no environment to warm (spec 014, FR-054): a warm-up
+    # builds each runnable provider's environment, and every cell's server would do it again.
+    library = Path(config) / "benchhand"
+    library.mkdir()
+    (library / "benchhand.toml").write_text("[providers]\nselect = []\n", encoding="utf-8")
     environment = {**child_environment(), "XDG_CONFIG_HOME": config}
     placement = Placement(scratch_root, scratch_root, environment)
     return StdioCaller(lane, Path(benchhand), placement, ChildLimits(MEMORY_CAP_BYTES))
@@ -559,18 +578,28 @@ def stdio_caller(lane: Lane, scratch_root: Path) -> StdioCaller:
 
 @dataclass
 class StdioHost:
-    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it."""
+    """The stdio server the F1 cells share, with what opens a copy of the v8 project for it. A cell's server runs
+    until the cell is done, ``release``, so a round holds the servers of the cells that run, not of all it ran."""
 
     lane: Lane
     scratch_root: Path
     caller: StdioCaller
+    projects: dict[str, Path] = field(default_factory=dict)
+    """The copy each cell's server serves, by case."""
 
     @classmethod
     def start(cls, lane: Lane, scratch_root: Path) -> StdioHost:
         return cls(lane, scratch_root, stdio_caller(lane, scratch_root))
 
-    def open(self, copies: ProjectCopies) -> None:
+    def open(self, case: str, copies: ProjectCopies) -> None:
         init_project(self.lane, self.scratch_root, copies)
+        self.projects[case] = copies.work
+
+    def release(self, case: str) -> None:
+        """End the server of the cell ``case``, which is done with it; a later call of the cell starts a new one."""
+        project = self.projects.pop(case, None)
+        if project is not None:
+            self.caller.close_project(project)
 
     def close(self) -> None:
         self.caller.close()
@@ -597,7 +626,7 @@ def build_f01_run(
             tmp_path_factory.mktemp("f01-cell"), V8_PROJECT if over_stdio else v8_seed
         )
         if over_stdio:
-            stdio.open(copies)
+            stdio.open(case, copies)
         return context.cell(case, caller, copies, deadline)
 
     return FuzzRun(
@@ -606,29 +635,38 @@ def build_f01_run(
 
 
 @pytest.fixture(scope="session")
+def stdio_host(lane: Lane, scratch_root: Path) -> Iterator[StdioHost]:
+    host = StdioHost.start(lane, scratch_root)
+    yield host
+    host.close()
+
+
+@pytest.fixture(scope="session")
 def f01_run(
-    request: pytest.FixtureRequest,
     cell_context: CellContext,
     v8_worker: DebugWorker,
     v8_seed_project: Path,
     tmp_path_factory: pytest.TempPathFactory,
-) -> Iterator[FuzzRun]:
+    stdio_host: StdioHost,
+) -> FuzzRun:
     """Every F1 cell of the session's generation. The replay ran before, in ``test_f00_replay.py``."""
-    lane: Lane = request.getfixturevalue("lane")
-    scratch_root: Path = request.getfixturevalue("scratch_root")
-    stdio = StdioHost.start(lane, scratch_root)
-    yield build_f01_run(cell_context, v8_worker, v8_seed_project, tmp_path_factory, stdio)
-    stdio.close()
+    return build_f01_run(cell_context, v8_worker, v8_seed_project, tmp_path_factory, stdio_host)
 
 
-def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: Path) -> None:
+def spend(run: FuzzRun, case: str, context: CellContext, stdio: StdioHost | None = None) -> None:
     """Generate the cell ``case``, write what failed to the round, and fail on any failure, incomplete example, or
     budget left unspent for a reason other than the tool's cap. A cap that ends the cell is no pytest failure, but
-    the round records the case ``incomplete``, and the cell's report carries its count to the round's budget check."""
-    require_available(case, debug_view)
-    cell = run.cell(case)
-    cell.generate(strategy_of(STRATEGIES[tool], case.split("/")[2]))
-    written = cell.finish(round_dir)
+    the round records the case ``incomplete``, and the cell's report carries its count to the round's budget check.
+    A stdio cell's server ends with the cell, ``stdio``'s, whatever the cell gave."""
+    _, tool, kind = case.split("/")[:3]
+    require_available(case, context.debug_view)
+    try:
+        cell = run.cell(case)
+        cell.generate(strategy_of(STRATEGIES[tool], kind))
+        written = cell.finish(context.round_dir)
+    finally:
+        if stdio is not None:
+            stdio.release(case)
     assert cell.budget.incomplete == 0, f"{cell.budget.incomplete} examples left an oracle unobserved"
     assert not cell.failures, f"{len(cell.failures)} failures, written to {[str(path) for path in written]}"
     assert_finished(cell.budget)
@@ -637,19 +675,17 @@ def spend(run: FuzzRun, tool: str, case: str, debug_view: list[str], round_dir: 
 @pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
-def test_f01_in_process_cell(
-    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
-) -> None:
-    spend(f01_run, tool, case_id(tool, kind), debug_view, cell_context.round_dir)
+def test_f01_in_process_cell(tool: str, kind: str, f01_run: FuzzRun, cell_context: CellContext) -> None:
+    spend(f01_run, case_id(tool, kind), cell_context)
 
 
 @pytest.mark.fuzz_generation
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("tool", TOOLS)
 def test_f01_stdio_cell(
-    tool: str, kind: str, debug_view: list[str], f01_run: FuzzRun, cell_context: CellContext
+    tool: str, kind: str, f01_run: FuzzRun, cell_context: CellContext, stdio_host: StdioHost
 ) -> None:
-    spend(f01_run, tool, case_id(tool, kind, "stdio"), debug_view, cell_context.round_dir)
+    spend(f01_run, case_id(tool, kind, "stdio"), cell_context, stdio_host)
 
 
 # A planted crash: shrunk into the round's scratch, replayed by the next run, the committed corpus untouched
