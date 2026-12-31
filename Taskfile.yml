@@ -736,7 +736,7 @@ tasks:
   # bhn-hdcaj.31). veraPDF and its Java runtime are downloaded, held to the sha256 of tools/ci/verapdf-pins.toml, and
   # installed into a temporary folder that is deleted when the task ends. Needs the network. `addopts` leaves the
   # marker out of every other task; ci.yml's veraPDF step in `lint (contracts)` calls this one, on a pull request that changes its inputs
-  # and on every merge group.
+  # and on every merge group and dispatch run.
   verapdf:
     desc: The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (ci.yml's veraPDF step in lint (contracts); downloads veraPDF).
     cmds:

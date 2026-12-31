@@ -186,9 +186,11 @@ jobs:
           mode=full
           # `verapdf` and `kernel-lock` run on a pull request that changes their inputs, and on every merge group: the
           # queue tests the combined tree in full, and a diff against one entry's parent doesn't show what a change
-          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). No other event selects them: a release candidate's
-          # `verapdf` job ran them until #1458 removed it, and the heavy tier's `provider-conformance` still runs the same checks
-          # there (bead bhn-6e8x6).
+          # elsewhere in that tree does to their inputs (bead bhn-s0qhw). A dispatch runs `verapdf` too: under the
+          # HEADGREEN queue a commit that landed ahead of its group's head has no merge_group run, and release.yml takes a
+          # candidate's dispatch run as its evidence instead, so a dispatch must run what a merge group gates on. The heavy
+          # tier's `provider-conformance` runs the kernel-lock check (bead bhn-6e8x6) but not veraPDF. A nightly run
+          # selects neither.
           verapdf=false
           kernel_lock=false
           # `test-ui` (Chromium and the companion page's browser tests, about a minute) runs on a pull request that changes
@@ -214,6 +216,9 @@ jobs:
               verapdf=true
               kernel_lock=true
               echo "verapdf on this merge group: $verapdf; kernel-lock: $kernel_lock"
+            elif [ "$EVENT" = workflow_dispatch ]; then
+              verapdf=true
+              echo "verapdf on this dispatch: $verapdf"
             fi
           fi
           # `provider-unit-tests` runs the unit tests of each provider with its own project: on a pull request, the providers
@@ -827,9 +832,10 @@ jobs:
         run: task cel-bundles-check
       # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
       # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run. The
-      # collections (the full run's and one per shard, about 25 s each) run side by side. Merge groups only.
+      # collections (the full run's and one per shard, about 25 s each) run side by side. Merge groups and dispatch runs,
+      # which release.yml takes as a candidate's evidence in place of a merge_group run.
       - name: The shards collect the same tests as the full run
-        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && github.event_name == 'merge_group' }}
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && (github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch') }}
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
         run: task test-shards-complete -- "$SPLITS"
@@ -847,8 +853,8 @@ jobs:
         run: task kernel-lock -- --check
       # The golden part sheets through veraPDF for PDF/A-3a and PDF/UA-1 (`task verapdf`, bead bhn-hdcaj.31), on a
       # pull request that changes the drawing fixtures, the Typst templates, the drawing painter or the veraPDF pins
-      # (the plan's VERAPDF filter; bead bhn-6e8x6), and on every merge group (bead bhn-s0qhw). No other event selects
-      # it. It downloads veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a
+      # (the plan's VERAPDF filter; bead bhn-6e8x6), on every merge group (bead bhn-s0qhw) and on every dispatch run,
+      # which release.yml takes as a candidate's evidence. The nightly run doesn't select it. It downloads veraPDF and a Java runtime, each held to the sha256 of tools/ci/verapdf-pins.toml, into a
       # folder the task deletes.
       - name: The golden part sheets through veraPDF (PDF/A-3a and PDF/UA-1)
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' && matrix.part == 'contracts' && needs.changes.outputs.verapdf == 'true' }}
@@ -869,9 +875,11 @@ jobs:
         if: matrix.part == 'hooks'
         run: task hooks
       # The full history scan runs nightly, in security.yml. This range scan stays here rather than in the shared
-      # secrets-scan part: `task secrets-range` also scans what a merge's resolution added.
-      - name: Secrets in the commits of this pull request or merge group
-        if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+      # secrets-scan part: `task secrets-range` also scans what a merge's resolution added. A dispatch run scans its
+      # commit's own change, from its first parent: `main` takes squash commits only, and release.yml takes a
+      # candidate's dispatch run as its evidence in place of a merge_group run.
+      - name: Secrets in the commits of this pull request, merge group or dispatched commit
+        if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch')
         env:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -884,6 +892,8 @@ jobs:
           if [ "$EVENT" = merge_group ]; then
             git fetch -q origin "${MERGE_GROUP_BASE_REF:?the merge group names no base ref}"
             BASE_SHA=$(git merge-base FETCH_HEAD HEAD)
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            BASE_SHA=$(git rev-parse HEAD^1)
           fi
           task secrets-range -- "$BASE_SHA"
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
