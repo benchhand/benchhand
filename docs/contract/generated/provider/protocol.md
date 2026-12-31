@@ -3856,7 +3856,7 @@ Constraints: `minimum: 0`
 
 ### `KernelStepFaceList`
 
-Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. A `first` past the last face gives no row
+Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. The faces are those of the shape a build of the file as an imported part checks its table against: the file's one top-level shape as it reads back once written as STEP. A file that build refuses, one of two top-level shapes say, is refused with `kernel.query_invalid` and the build's reason, and lists no face. A `first` past the last face gives no row
 
 Type: object
 
@@ -3880,7 +3880,7 @@ Example:
 
 ### `KernelStepFeatures`
 
-Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks). A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. It writes no file: the table is in the reply, to be placed in the part's part.toml
+Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml
 
 Type: object
 
@@ -3900,9 +3900,8 @@ Example:
     "press_bore": {
       "kind": "bore",
       "faces": [
-        4
-      ],
-      "lead_in": []
+        6
+      ]
     },
     "top_face": {
       "kind": "plane_face",
@@ -3924,6 +3923,25 @@ Constraints: `minProperties: 1`, `maxProperties: 16`
 
 Other properties: [`KernelStepChosenFeature`](#kernelstepchosenfeature)
 
+Example:
+
+```json
+{
+  "press_bore": {
+    "kind": "bore",
+    "faces": [
+      6
+    ]
+  },
+  "top_face": {
+    "kind": "plane_face",
+    "faces": [
+      2
+    ]
+  }
+}
+```
+
 ### `KernelStepChosenFeature`
 
 One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them
@@ -3937,6 +3955,17 @@ Type: object
 | `lead_in` | array of [`KernelStepFaceIndex`](#kernelstepfaceindex) | no | `maxItems: 64`, `uniqueItems: true` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "kind": "bore",
+  "faces": [
+    6
+  ]
+}
+```
 
 ### `KernelDiffInput`
 
@@ -6328,7 +6357,7 @@ Example:
 
 ### `KernelStepFaceListValue`
 
-The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order
+The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order, and fewer when the reply the negotiated `maxMessageBytes` holds takes fewer whole rows, though at least one while any remains. The next page starts at `first` plus the rows given
 
 Type: object
 
@@ -6344,7 +6373,7 @@ Example:
 
 ```json
 {
-  "total_faces": 3,
+  "total_faces": 7,
   "first": 0,
   "face_list": [
     {
@@ -6352,38 +6381,25 @@ Example:
       "type": "plane",
       "witness": {
         "point_mm": [
+          -5,
           0,
-          7.5,
-          10
+          0
         ],
         "normal": [
+          -1,
           0,
-          0,
-          1
+          0
         ]
       }
     },
     {
       "face": 1,
-      "type": "cylinder",
-      "axis": {
-        "point_mm": [
-          0,
-          0,
-          0
-        ],
-        "direction": [
-          0,
-          0,
-          1
-        ]
-      },
-      "radius_mm": 5,
+      "type": "plane",
       "witness": {
         "point_mm": [
           0,
-          5,
-          5
+          -10,
+          0
         ],
         "normal": [
           0,
@@ -6394,7 +6410,96 @@ Example:
     },
     {
       "face": 2,
-      "type": "bspline"
+      "type": "plane",
+      "witness": {
+        "point_mm": [
+          0,
+          4,
+          15
+        ],
+        "normal": [
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "face": 3,
+      "type": "plane",
+      "witness": {
+        "point_mm": [
+          0,
+          10,
+          0
+        ],
+        "normal": [
+          0,
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "face": 4,
+      "type": "plane",
+      "witness": {
+        "point_mm": [
+          0,
+          4,
+          -15
+        ],
+        "normal": [
+          0,
+          0,
+          -1
+        ]
+      }
+    },
+    {
+      "face": 5,
+      "type": "plane",
+      "witness": {
+        "point_mm": [
+          5,
+          0,
+          0
+        ],
+        "normal": [
+          1,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "face": 6,
+      "type": "cylinder",
+      "axis": {
+        "point_mm": [
+          0,
+          0,
+          15
+        ],
+        "direction": [
+          0,
+          0,
+          -1
+        ]
+      },
+      "radius_mm": 3,
+      "witness": {
+        "point_mm": [
+          3,
+          -6.204693213306434e-13,
+          0
+        ],
+        "normal": [
+          -1,
+          2.0637901790036438e-13,
+          0
+        ]
+      }
     }
   ]
 }
@@ -6402,7 +6507,7 @@ Example:
 
 ### `KernelStepFaceRow`
 
-One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel found no point that lies on this face alone within 1e-6 mm with that normal: such a face can't be cited in a table, and is none an author can pick. Every number is in the coordinates of the STEP file, in mm
+One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel's bounded search, a few points of the face, found no point that lies on this face alone within 1e-6 mm with that normal: the kernel offers no witness to cite for such a face, and `features` refuses it. Every number is in the coordinates of the STEP file, in mm
 
 Type: object
 
@@ -6415,6 +6520,40 @@ Type: object
 | `witness` | [`KernelStepWitness`](#kernelstepwitness) | no |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "face": 6,
+  "type": "cylinder",
+  "axis": {
+    "point_mm": [
+      0,
+      0,
+      15
+    ],
+    "direction": [
+      0,
+      0,
+      -1
+    ]
+  },
+  "radius_mm": 3,
+  "witness": {
+    "point_mm": [
+      3,
+      -6.204693213306434e-13,
+      0
+    ],
+    "normal": [
+      -1,
+      2.0637901790036438e-13,
+      0
+    ]
+  }
+}
+```
 
 ### `KernelStepAxis`
 
@@ -6429,6 +6568,23 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "point_mm": [
+    0,
+    0,
+    15
+  ],
+  "direction": [
+    0,
+    0,
+    -1
+  ]
+}
+```
+
 ### `KernelStepWitness`
 
 A point of a face and the face's unit outward normal there, as a `[features]` patch's `point_mm` and `normal`
@@ -6441,6 +6597,23 @@ Type: object
 | `normal` | [`ProjectVec3`](../project/shared.md#projectvec3) | yes |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "point_mm": [
+    3,
+    -6.204693213306434e-13,
+    0
+  ],
+  "normal": [
+    -1,
+    2.0637901790036438e-13,
+    0
+  ]
+}
+```
 
 ### `KernelStepFeaturesValue`
 
@@ -6458,7 +6631,7 @@ Example:
 
 ```json
 {
-  "toml": "[features.press_bore]\nkind = \"bore\"\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [0.0, 5.0, 5.0]\nnormal = [0.0, -1.0, 0.0]"
+  "toml": "[features.press_bore]\nkind = \"bore\"\n\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [3.0, -6.204693213306434e-13, 0.0]\nnormal = [-1.0, 2.0637901790036438e-13, -0.0]\n\n[features.top_face]\nkind = \"plane_face\"\n\n[[features.top_face.patches]]\nsupport_type = \"plane\"\npoint_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n"
 }
 ```
 

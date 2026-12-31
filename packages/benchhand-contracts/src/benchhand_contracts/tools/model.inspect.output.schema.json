@@ -1338,7 +1338,21 @@
         "point_mm",
         "direction"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "point_mm": [
+            0,
+            0,
+            15
+          ],
+          "direction": [
+            0,
+            0,
+            -1
+          ]
+        }
+      ]
     },
     "provider.protocol.KernelStepBoundsValue": {
       "type": "object",
@@ -1411,7 +1425,7 @@
       ]
     },
     "provider.protocol.KernelStepFaceListValue": {
-      "description": "The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order",
+      "description": "The page of faces a `face_list` asked for, with the file's face count so a caller knows whether another page follows: the faces from index `first`, at most `limit` of them, in index order, and fewer when the reply the negotiated `maxMessageBytes` holds takes fewer whole rows, though at least one while any remains. The next page starts at `first` plus the rows given",
       "type": "object",
       "properties": {
         "total_faces": {
@@ -1438,7 +1452,7 @@
       "additionalProperties": false,
       "examples": [
         {
-          "total_faces": 3,
+          "total_faces": 7,
           "first": 0,
           "face_list": [
             {
@@ -1446,38 +1460,25 @@
               "type": "plane",
               "witness": {
                 "point_mm": [
+                  -5,
                   0,
-                  7.5,
-                  10
+                  0
                 ],
                 "normal": [
+                  -1,
                   0,
-                  0,
-                  1
+                  0
                 ]
               }
             },
             {
               "face": 1,
-              "type": "cylinder",
-              "axis": {
-                "point_mm": [
-                  0,
-                  0,
-                  0
-                ],
-                "direction": [
-                  0,
-                  0,
-                  1
-                ]
-              },
-              "radius_mm": 5,
+              "type": "plane",
               "witness": {
                 "point_mm": [
                   0,
-                  5,
-                  5
+                  -10,
+                  0
                 ],
                 "normal": [
                   0,
@@ -1488,14 +1489,103 @@
             },
             {
               "face": 2,
-              "type": "bspline"
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  4,
+                  15
+                ],
+                "normal": [
+                  0,
+                  0,
+                  1
+                ]
+              }
+            },
+            {
+              "face": 3,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  10,
+                  0
+                ],
+                "normal": [
+                  0,
+                  1,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 4,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  0,
+                  4,
+                  -15
+                ],
+                "normal": [
+                  0,
+                  0,
+                  -1
+                ]
+              }
+            },
+            {
+              "face": 5,
+              "type": "plane",
+              "witness": {
+                "point_mm": [
+                  5,
+                  0,
+                  0
+                ],
+                "normal": [
+                  1,
+                  0,
+                  0
+                ]
+              }
+            },
+            {
+              "face": 6,
+              "type": "cylinder",
+              "axis": {
+                "point_mm": [
+                  0,
+                  0,
+                  15
+                ],
+                "direction": [
+                  0,
+                  0,
+                  -1
+                ]
+              },
+              "radius_mm": 3,
+              "witness": {
+                "point_mm": [
+                  3,
+                  -6.204693213306434e-13,
+                  0
+                ],
+                "normal": [
+                  -1,
+                  2.0637901790036438e-13,
+                  0
+                ]
+              }
             }
           ]
         }
       ]
     },
     "provider.protocol.KernelStepFaceRow": {
-      "description": "One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel found no point that lies on this face alone within 1e-6 mm with that normal: such a face can't be cited in a table, and is none an author can pick. Every number is in the coordinates of the STEP file, in mm",
+      "description": "One face of the file. `type` is its surface type as OCCT names it, a `FeatureSupport`. `axis` is given for a cylinder, a cone and a torus: a point on it and its unit direction. `radius_mm` is given for a cylinder, a cone, a sphere and a torus: a cylinder's or a sphere's radius, a cone's where the axis point lies on it, a torus's major radius. `witness` is a point of the face with its unit outward normal there, and is absent when the kernel's bounded search, a few points of the face, found no point that lies on this face alone within 1e-6 mm with that normal: the kernel offers no witness to cite for such a face, and `features` refuses it. Every number is in the coordinates of the STEP file, in mm",
       "type": "object",
       "properties": {
         "face": {
@@ -1520,7 +1610,38 @@
         "face",
         "type"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "face": 6,
+          "type": "cylinder",
+          "axis": {
+            "point_mm": [
+              0,
+              0,
+              15
+            ],
+            "direction": [
+              0,
+              0,
+              -1
+            ]
+          },
+          "radius_mm": 3,
+          "witness": {
+            "point_mm": [
+              3,
+              -6.204693213306434e-13,
+              0
+            ],
+            "normal": [
+              -1,
+              2.0637901790036438e-13,
+              0
+            ]
+          }
+        }
+      ]
     },
     "provider.protocol.KernelStepFacesValue": {
       "type": "object",
@@ -1556,7 +1677,7 @@
       "additionalProperties": false,
       "examples": [
         {
-          "toml": "[features.press_bore]\nkind = \"bore\"\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [0.0, 5.0, 5.0]\nnormal = [0.0, -1.0, 0.0]"
+          "toml": "[features.press_bore]\nkind = \"bore\"\n\n[[features.press_bore.patches]]\nsupport_type = \"cylinder\"\npoint_mm = [3.0, -6.204693213306434e-13, 0.0]\nnormal = [-1.0, 2.0637901790036438e-13, -0.0]\n\n[features.top_face]\nkind = \"plane_face\"\n\n[[features.top_face.patches]]\nsupport_type = \"plane\"\npoint_mm = [0.0, 4.0, 15.0]\nnormal = [0.0, 0.0, 1.0]\n"
         }
       ]
     },
@@ -1595,7 +1716,21 @@
         "point_mm",
         "normal"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "point_mm": [
+            3,
+            -6.204693213306434e-13,
+            0
+          ],
+          "normal": [
+            -1,
+            2.0637901790036438e-13,
+            0
+          ]
+        }
+      ]
     },
     "provider.protocol.KernelStrictBooleanStatus": {
       "description": "OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check",

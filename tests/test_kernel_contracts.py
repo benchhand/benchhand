@@ -239,9 +239,14 @@ def test_the_three_new_contracts_of_spec_016_are_provisional(rel_path: str) -> N
 # ---- every example validates, and every generated invalid fixture is refused ---------------------------
 
 
-@pytest.mark.parametrize("name", KERNEL_DEFINITIONS)
-def test_every_kernel_definition_of_the_protocol_has_examples_and_each_validates(name: str) -> None:
-    examples = _protocol()["$defs"][name]["examples"]
+def _object_definitions() -> list[str]:
+    """Every object shape of the generated protocol schema, so a new one is a case without being listed."""
+    return sorted(name for name, body in _protocol()["$defs"].items() if body.get("type") == "object")
+
+
+@pytest.mark.parametrize("name", _object_definitions())
+def test_every_object_definition_of_the_protocol_has_examples_and_each_validates(name: str) -> None:
+    examples = _protocol()["$defs"][name].get("examples", [])
     assert examples
     assert [_paths(_def(name), each) for each in examples] == [[] for _ in examples]
 

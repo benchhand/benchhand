@@ -33,15 +33,19 @@ from benchhand_kernel.drawing.compose import Asked, draw_sheet
 from benchhand_kernel.drawing.findings import OVER_BUDGET, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
-from benchhand_kernel.inspection import Refusal, Work, read_features, refused, scratch, verified_copy
+from benchhand_kernel.inspection import (
+    REPLY_ENVELOPE_BYTES,
+    Refusal,
+    Work,
+    read_features,
+    refused,
+    scratch,
+    verified_copy,
+)
 
 MAX_FINDINGS = 1000
 """The most findings a refused sheet's reply carries, its omission finding included, in the order the stage found
 them (``bounded``)."""
-REPLY_ENVELOPE_BYTES = 4096
-"""What a reply keeps of the negotiated maxMessageBytes for its JSON-RPC envelope, its coverage, its operation and
-its kernel's name and version, a few hundred bytes; the sheet's values get the rest, so even the protocol's least
-limit, 64 KiB, carries a sheet that fits it."""
 MAX_REPLY_BYTES = 12 * 1024 * 1024
 """The most a drawn sheet's values may hold as JSON: inside the protocol's 16 MiB default frame, with room for the
 reply's envelope, so a sheet past it is refused with ``drawing.over_budget`` rather than failing on the wire."""

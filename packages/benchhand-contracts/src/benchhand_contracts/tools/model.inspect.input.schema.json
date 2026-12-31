@@ -199,7 +199,15 @@
         "kind",
         "faces"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "kind": "bore",
+          "faces": [
+            6
+          ]
+        }
+      ]
     },
     "provider.protocol.KernelStepChosenFeatures": {
       "description": "1 to 16 features by lower_snake_case id",
@@ -212,7 +220,23 @@
         "$ref": "#/$defs/provider.protocol.KernelStepChosenFeature"
       },
       "minProperties": 1,
-      "maxProperties": 16
+      "maxProperties": 16,
+      "examples": [
+        {
+          "press_bore": {
+            "kind": "bore",
+            "faces": [
+              6
+            ]
+          },
+          "top_face": {
+            "kind": "plane_face",
+            "faces": [
+              2
+            ]
+          }
+        }
+      ]
     },
     "provider.protocol.KernelStepDistance": {
       "type": "object",
@@ -280,7 +304,7 @@
       "minimum": 0
     },
     "provider.protocol.KernelStepFaceList": {
-      "description": "Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. A `first` past the last face gives no row",
+      "description": "Lists the faces of the file in B-rep order, `limit` of them from index `first`, so a file of more faces than a reply holds is read in pages. `first` is 0 and `limit` 100 when absent. The authoring aid of a `[features]` table (design note bhn-7m48k section 1): each row gives what an author needs to pick a face, and a witness the kernel has checked lies on that face alone, with its outward normal, so that citing it in a table validates. The faces are those of the shape a build of the file as an imported part checks its table against: the file's one top-level shape as it reads back once written as STEP. A file that build refuses, one of two top-level shapes say, is refused with `kernel.query_invalid` and the build's reason, and lists no face. A `first` past the last face gives no row",
       "type": "object",
       "properties": {
         "kind": {
@@ -327,7 +351,7 @@
       ]
     },
     "provider.protocol.KernelStepFeatures": {
-      "description": "Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks). A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. It writes no file: the table is in the reply, to be placed in the part's part.toml",
+      "description": "Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml",
       "type": "object",
       "properties": {
         "kind": {
@@ -349,9 +373,8 @@
             "press_bore": {
               "kind": "bore",
               "faces": [
-                4
-              ],
-              "lead_in": []
+                6
+              ]
             },
             "top_face": {
               "kind": "plane_face",

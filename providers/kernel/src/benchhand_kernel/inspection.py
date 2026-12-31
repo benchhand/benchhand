@@ -68,10 +68,10 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelPointRef,
     KernelSectionInput,
     KernelStepBounds,
-    KernelStepDistance,
     KernelStepFace,
     KernelStepFaceList,
     KernelStepFaces,
+    KernelStepFeatures,
     KernelStepQueryInput,
     KernelSupportMapInput,
     KernelToolReachInput,
@@ -81,7 +81,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.validation import violations
-from benchhand_provider import Context, HookParamsBase, HookResultBase
+from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
 from benchhand_kernel import (
     collision,
@@ -105,6 +105,10 @@ MAX_PAIRS = 10_000
 """The most pairs the result lists."""
 MAX_COMPONENTS = 256
 """The most components one pair lists."""
+REPLY_ENVELOPE_BYTES = 4096
+"""What a reply keeps of the negotiated maxMessageBytes for its JSON-RPC envelope, its coverage, its operation and
+its kernel's name and version, a few hundred bytes; an operation's values get the rest, so even the protocol's least
+limit, 64 KiB, carries values that fit it."""
 
 
 class Refusal(Exception):
@@ -133,10 +137,17 @@ UNREADABLE = "kernel.input_unreadable"
 
 @dataclass(frozen=True)
 class Work:
-    """A request's scratch ``folder`` and the project ``root`` that every input file and ``outDir`` lie beneath."""
+    """A request's scratch ``folder``, the project ``root`` that every input file and ``outDir`` lie beneath, and the
+    ``max_message_bytes`` initialize negotiated, which a reply must fit."""
 
     folder: Path
     root: Path
+    max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES
+
+    @property
+    def reply_budget(self) -> int:
+        """What an operation's values may take as JSON: the negotiated limit less ``REPLY_ENVELOPE_BYTES``."""
+        return self.max_message_bytes - REPLY_ENVELOPE_BYTES
 
 
 def _beneath(path: Path, root: Path, label: str) -> tuple[str, ...]:
@@ -263,7 +274,9 @@ def check_out_dir(out_dir: Path, root: Path) -> None:
 
 
 @contextmanager
-def scratch(out_dir: Path, root: Path) -> Iterator[Work]:
+def scratch(
+    out_dir: Path, root: Path, max_message_bytes: int = framing.DEFAULT_MAX_MESSAGE_BYTES
+) -> Iterator[Work]:
     """A new folder under ``outDir/scratch``, removed on exit with its parent when that is empty. ``Refusal`` when
     ``out_dir`` doesn't resolve beneath ``root`` or ``outDir/scratch`` is a link, so nothing is made elsewhere."""
     check_out_dir(out_dir, root)
@@ -273,7 +286,7 @@ def scratch(out_dir: Path, root: Path) -> Iterator[Work]:
     parent.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(prefix="inspect-", dir=parent))
     try:
-        yield Work(folder, root)
+        yield Work(folder, root, max_message_bytes)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
         with contextlib.suppress(OSError):
@@ -794,28 +807,31 @@ def _step_end(ref: Any, shape: Any) -> Any:
     return measure.vertex(ref.point)
 
 
-def _step_features(shape: Any, select: Any) -> Outcome:
-    """The ``features`` select: the table of the chosen faces, which the build would hold as the kernel did. A table
-    it would refuse is ``kernel.query_invalid``."""
-    chosen = select.features.model_dump(mode="json", exclude_none=True)
+def _step_authoring(copy: Path, select: KernelStepFaceList | KernelStepFeatures, work: Work) -> Outcome:
+    """The ``face_list`` and ``features`` selects, on the shape a build of the file as an imported part checks its
+    ``[features]`` table against (``step_faces.authored``). A file that build refuses, a table it would refuse and a
+    table larger than the reply are ``kernel.query_invalid``."""
     try:
-        return Outcome({"toml": step_faces.table(shape, chosen)})
+        shape = step_faces.authored(copy, work.folder / "read-back.step")
+        if isinstance(select, KernelStepFaceList):
+            page = select.limit or step_faces.DEFAULT_PAGE
+            return Outcome(step_faces.listing(shape, select.first or 0, page, work.reply_budget))
+        chosen = select.features.model_dump(mode="json", exclude_none=True)
+        return Outcome({"toml": step_faces.table(shape, chosen, work.reply_budget)})
     except step_faces.StepFacesError as error:
         raise Refusal(QUERY_INVALID, str(error)) from None
 
 
 def op_step_query(request: KernelStepQueryInput, work: Work) -> Outcome:
-    shape = measure.compound(load_step(request.step, work, "the STEP file"))
     select = request.select
+    copy = verified_copy(request.step, work, "the STEP file")
+    if isinstance(select, (KernelStepFaceList, KernelStepFeatures)):
+        return _step_authoring(copy, select, work)
+    shape = measure.compound(read_copy(copy, "the STEP file"))
     if isinstance(select, KernelStepFaces):
         return Outcome({"faces": measure.count_faces(shape)})
     if isinstance(select, KernelStepBounds):
         return Outcome({"bounds_mm": _bounds_value(measure.bounds_of(shape))})
-    if isinstance(select, KernelStepFaceList):
-        page = select.limit or step_faces.DEFAULT_PAGE
-        return Outcome(step_faces.listing(shape, select.first or 0, page))
-    if not isinstance(select, KernelStepDistance):
-        return _step_features(shape, select)
     ends = [_step_end(ref, shape) for ref in (select.from_, select.to)]
     return Outcome({"distance_mm": measure.distance(*ends)})
 
@@ -873,7 +889,7 @@ def serve_inspect(
 ) -> HookResultBase:
     """Answer the ``kernel/inspect`` request whose operation is ``request``, one of ``OPERATIONS``' inputs."""
     try:
-        with scratch(Path(params.out_dir), Path(params.project_root)) as work:
+        with scratch(Path(params.out_dir), Path(params.project_root), ctx.max_message_bytes) as work:
             outcome = OPERATIONS[type(request)](request, work)
         coverage, artifacts = _deliver(outcome, ctx)
     except Refusal as refusal:

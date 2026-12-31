@@ -44,6 +44,8 @@ from api.kernel_support import (
     JOB,
     OCCURRENCES,
     SAVED,
+    STEP_TABLE,
+    STEP_WITNESS,
     FakeKernel,
     FixedReader,
     declared,
@@ -473,18 +475,12 @@ def test_a_step_file_query_hashes_the_file_the_call_opened(project: Path) -> Non
             {
                 "total_faces": 18,
                 "first": 2,
-                "face_list": [
-                    {
-                        "face": 0,
-                        "type": "plane",
-                        "witness": {"point_mm": [0.0, 7.5, 10.0], "normal": [0.0, 0.0, 1.0]},
-                    }
-                ],
+                "face_list": [{"face": 2, "type": "plane", "witness": STEP_WITNESS}],
             },
         ),
         (
-            {"kind": "features", "features": {"top": {"kind": "plane_face", "faces": [0]}}},
-            {"toml": '[features.top]\nkind = "plane_face"\n'},
+            {"kind": "features", "features": {"top": {"kind": "plane_face", "faces": [2]}}},
+            {"toml": STEP_TABLE},
         ),
     ],
     ids=["face_list", "features"],

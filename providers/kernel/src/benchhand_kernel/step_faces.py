@@ -4,31 +4,40 @@
 
 """The authoring aid of a part.toml ``[features]`` table for a part imported as STEP (bead bhn-dyj9j; design note
 bhn-7m48k section 1). Nobody types a witness to 1e-6 mm, so ``step_query`` lists a STEP's faces and writes the table
-for the faces its caller chose, on the shape ``step_query`` reads the file as.
+for the faces its caller chose, on the shape a build checks that table against.
+
+- **Geometry.** :func:`authored` is that shape: the file's one top-level shape, written as STEP and read back by
+  ``step.read_back``, the function the build reads a part back with, and valid (``readback.check_valid``). A file the
+  build refuses as an imported part, one of two top-level shapes say, raises :class:`StepFacesError` with the build's
+  reason, so the kernel offers no witness and writes no table for it.
 
 - **Listing.** :func:`listing` gives each face of a page: its B-rep index, which is the index ``measure.faces_of`` and
   ``features.located`` count, its surface type (``record_features.support_type``), its axis and radius where it has
   them, and a witness: a point the kernel found on this face and on no other within ``features.WITNESS_TOLERANCE_MM``,
-  with the face's outward normal there from ``measure.normal_at``, the function that validates a witness's normal. A
-  face with no such point has no witness and can't be cited in a table, and the row says so by omitting it.
+  with the face's outward normal there from ``measure.normal_at``, the function that validates a witness's normal. The
+  search tries a few points of each face; a face where it found none has no witness the kernel can cite, and the row
+  says so by omitting it. A page holds as many whole rows as the reply's ``budget`` takes, at least one.
 - **Table.** :func:`table` takes the witness of each chosen face, builds the table as ``features.from_record`` reads
   one, and holds it to what a build holds it to, ``features.located`` and ``record_features.check``. A table that
   fails either raises :class:`StepFacesError` with the build's own message: the kernel writes no table the build
-  would refuse. It then renders the table as TOML text, which holds only enumerated names and floats.
+  would refuse. It then renders the table as TOML text, which holds only enumerated names and floats, and refuses
+  one larger than the reply's ``budget``.
 
-The functions answer for the shape they are given and say nothing of the part's own STEP: a part builds from the file
+The functions answer for the file they are given and say nothing of the part's own STEP: a part builds from the file
 its record names, and its table is checked again at the build."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.store.features_schema import RecordFeatures
+from benchhand_provider import framing
 from pydantic import ValidationError
 
-from benchhand_kernel import features, measure, record_features
+from benchhand_kernel import features, measure, readback, record_features, step
 
 DEFAULT_PAGE = 100
 """The faces of a page when the request names no ``limit``."""
@@ -41,7 +50,26 @@ Vector = tuple[float, float, float]
 
 
 class StepFacesError(Exception):
-    """A query the shape can't answer: a face it doesn't have, one with no witness, or a table a build would refuse."""
+    """A query the file can't answer: one a build refuses, a face it doesn't have, one with no witness found, a table
+    a build would refuse or one larger than a reply."""
+
+
+def authored(source: Path, scratch: Path) -> Any:
+    """The shape a build of a part imported from the STEP file ``source`` checks its ``[features]`` table against: the
+    file's one top-level shape, as it reads back from ``scratch`` (``step.read_back``), and valid. ``StepFacesError``
+    with the build's reason for a file it refuses."""
+    try:
+        name, shape = step.read_shape(source)
+        read = step.read_back(shape, name, scratch)
+        readback.check_valid(read)
+    except (step.StepError, readback.StepInvalid) as refused:
+        raise StepFacesError(f"a build refuses this STEP file as an imported part: {refused}") from None
+    return read.shape
+
+
+def _size(value: Any) -> int:
+    """The bytes ``value`` takes in a reply, encoded as the provider sends it."""
+    return len(framing.dumps(value))
 
 
 _ANALYTIC = {"cylinder": "Cylinder", "cone": "Cone", "sphere": "Sphere", "torus": "Torus"}
@@ -110,9 +138,22 @@ def witnesses(shape: Any, indexes: Sequence[int]) -> dict[int, tuple[Vector, Vec
     return found
 
 
-def listing(shape: Any, first: int, limit: int) -> dict[str, Any]:
+def _fitted(head: Mapping[str, Any], rows: Sequence[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """The longest prefix of ``rows``, at least one row, that ``head`` with ``face_list`` holding it takes no more than
+    ``budget`` bytes as."""
+    used = _size({**head, "face_list": []})
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        used += _size(row) + (1 if kept else 0)
+        if kept and used > budget:
+            break
+        kept.append(row)
+    return kept
+
+
+def listing(shape: Any, first: int, limit: int, budget: int) -> dict[str, Any]:
     """The ``face_list`` values: the file's face count, ``first`` and the rows of the faces from ``first``, at most
-    ``limit``, in B-rep order."""
+    ``limit``, in B-rep order, and no more than take ``budget`` bytes: the next page starts after the last."""
     faces = measure.faces_of(shape)
     indexes = list(range(first, min(first + limit, len(faces))))
     found = witnesses(shape, indexes)
@@ -123,7 +164,8 @@ def listing(shape: Any, first: int, limit: int) -> dict[str, Any]:
         if index in found:
             row["witness"] = {"point_mm": list(found[index][0]), "normal": list(found[index][1])}
         rows.append(row)
-    return {"total_faces": len(faces), "first": first, "face_list": rows}
+    head = {"total_faces": len(faces), "first": first}
+    return {**head, "face_list": _fitted(head, rows, budget)}
 
 
 def _patches(
@@ -135,7 +177,7 @@ def _patches(
     for index in chosen["faces"]:
         if index not in known:
             raise StepFacesError(
-                f"{name}: face {index} has no point that lies on it alone, so it can't be cited"
+                f"{name}: the kernel found no point that lies on face {index} alone, so it can't cite it"
             )
         point, normal = known[index]
         patch = {
@@ -210,8 +252,13 @@ def _toml(table: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def table(shape: Any, chosen: Mapping[str, Mapping[str, Any]]) -> str:
+def table(shape: Any, chosen: Mapping[str, Mapping[str, Any]], budget: int) -> str:
     """The part.toml ``[features]`` table, as TOML text, for the faces ``chosen`` names by feature id: each
-    ``{"kind": ..., "faces": [...], "lead_in": [...]}``. ``StepFacesError`` when a face doesn't exist or has no witness,
-    or the table fails what a build holds it to."""
-    return _toml(_built(chosen, shape))
+    ``{"kind": ..., "faces": [...], "lead_in": [...]}``. ``StepFacesError`` when a face doesn't exist or has no witness
+    found, the table fails what a build holds it to, or its ``toml`` value takes more than ``budget`` bytes."""
+    text = _toml(_built(chosen, shape))
+    if (size := _size({"toml": text})) > budget:
+        raise StepFacesError(
+            f"the table takes {size} bytes of the reply, which holds {budget}: write fewer features or faces at a time"
+        )
+    return text

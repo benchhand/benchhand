@@ -65,10 +65,15 @@ class Agreement:
     reason: str = ""
 
 
-def check_solids(read: step.ReadBack, expected: int) -> None:
-    """``StepInvalid`` when the read-back shape isn't valid or hasn't ``expected`` solids (FR-025)."""
+def check_valid(read: step.ReadBack) -> None:
+    """``StepInvalid`` when the read-back shape isn't valid (FR-025)."""
     if not read.valid:
         raise StepInvalid("the STEP file reads back as an invalid shape (BRepCheck)")
+
+
+def check_solids(read: step.ReadBack, expected: int) -> None:
+    """``StepInvalid`` when the read-back shape isn't valid or hasn't ``expected`` solids (FR-025)."""
+    check_valid(read)
     if read.solids != expected:
         solids = f"{read.solids} solid" + ("" if read.solids == 1 else "s")
         raise StepInvalid(f"the STEP file reads back with {solids}, not the {expected} the request expects")

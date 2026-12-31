@@ -6,12 +6,14 @@
 chose (bead bhn-dyj9j; protocol 2.33.0; design note bhn-7m48k section 1). Driven over the protocol against the real
 provider and the real kernel, on a tube this suite writes with the provider's own writer;
 `task kernel-test -- cadquery|build123d` runs it. The lead's regression: a face cited from the listing, in a table the
-kernel wrote or in one a caller wrote from a listed witness, passes a build's validation of the part's STEP."""
+kernel wrote or in one a caller wrote from a listed witness, passes a build's validation of the part's STEP; and a STEP
+the build refuses as an imported part gets no witness and no table."""
 
 from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import math
 import os
 import tomllib
@@ -21,6 +23,7 @@ from typing import Any
 
 import pytest
 from benchhand_kernel import adapters, step
+from benchhand_provider import framing
 from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
@@ -29,6 +32,9 @@ if SUITE not in adapters.KERNELS:
 
 PN = "IMP-0003"
 TUBE_FACES = 4
+LEAST_MESSAGE_BYTES = 65536
+"""The least ``maxMessageBytes`` a host may negotiate (``Limits`` in ``contracts/provider/protocol/core.tsp``)."""
+MOST_PAGE = 500
 
 
 def _tube(chamfer: bool = False) -> Any:
@@ -53,13 +59,16 @@ def _tube(chamfer: bool = False) -> Any:
 class Study:
     """A tube written as a STEP file below a project, which a test queries and builds."""
 
-    def __init__(self, base: Path, shape: Any) -> None:
+    def __init__(self, base: Path, shape: Any, write: Callable[[Any, Path], None] | None = None) -> None:
         self.base = base
         self.project, self.scratch = base / "project", base / "tmp"
         for folder in (self.project / "parts" / PN, self.scratch):
             folder.mkdir(parents=True)
         self.path = self.project / "parts" / PN / "part.step"
-        step.write_step(shape, "Vendor tube", self.path)
+        if write is None:
+            step.write_step(shape, "Vendor tube", self.path)
+        else:
+            write(shape, self.path)
         self.sha = hashlib.sha256(self.path.read_bytes()).hexdigest()
         self.runs = 0
         self._rows: list[dict[str, Any]] | None = None
@@ -143,12 +152,12 @@ class Study:
 
 
 @pytest.fixture
-def studies(tmp_path: Path) -> Iterator[Callable[[Any], Study]]:
+def studies(tmp_path: Path) -> Iterator[Callable[..., Study]]:
     """Makes the study of a shape below ``tmp_path``, and stops its provider when the test ends."""
     made: list[Study] = []
 
-    def make(shape: Any) -> Study:
-        made.append(Study(tmp_path, shape))
+    def make(shape: Any, write: Callable[[Any, Path], None] | None = None) -> Study:
+        made.append(Study(tmp_path, shape, write))
         return made[-1]
 
     yield make
@@ -157,7 +166,7 @@ def studies(tmp_path: Path) -> Iterator[Callable[[Any], Study]]:
 
 
 @pytest.fixture
-def tube(studies: Callable[[Any], Study]) -> Study:
+def tube(studies: Callable[..., Study]) -> Study:
     return studies(_tube())
 
 
@@ -171,15 +180,15 @@ def _written(tube: Study, features: dict[str, Any]) -> dict[str, Any]:
 def test_the_listing_gives_each_face_its_type_axis_radius_witness_and_outward_normal(tube: Study) -> None:
     values = tube.values({"kind": "face_list"})
     assert (values["total_faces"], values["first"]) == (TUBE_FACES, 0)
-    by_face = {row["face"]: row for row in values["face_list"]}
-    assert sorted(by_face) == [0, 1, 2, 3]
-    assert sorted((row["type"], row.get("radius_mm")) for row in by_face.values()) == [
+    rows = values["face_list"]
+    assert [row["face"] for row in rows] == [0, 1, 2, 3]
+    assert sorted((row["type"], row.get("radius_mm")) for row in rows) == [
         ("cylinder", pytest.approx(5.0)),
         ("cylinder", pytest.approx(10.0)),
         ("plane", None),
         ("plane", None),
     ]
-    for row in by_face.values():
+    for row in rows:
         point, normal = row["witness"]["point_mm"], row["witness"]["normal"]
         assert math.hypot(*normal) == pytest.approx(1.0, abs=1e-12)
         if row["type"] == "plane":
@@ -195,9 +204,12 @@ def test_the_listing_gives_each_face_its_type_axis_radius_witness_and_outward_no
 
 def test_the_listing_is_read_in_pages_with_the_files_face_count(tube: Study) -> None:
     whole = tube.rows()
-    page = tube.values({"kind": "face_list", "first": 1, "limit": 2})
-    assert (page["total_faces"], page["first"]) == (TUBE_FACES, 1)
-    assert page["face_list"] == whole[1:3]
+    assert tube.values({"kind": "face_list"})["face_list"] == whole, (
+        "a second load of the same bytes lists the same"
+    )
+    pages = [tube.values({"kind": "face_list", "first": first, "limit": 2}) for first in (0, 2)]
+    assert [(page["total_faces"], page["first"]) for page in pages] == [(TUBE_FACES, 0), (TUBE_FACES, 2)]
+    assert [row for page in pages for row in page["face_list"]] == whole
     past = tube.values({"kind": "face_list", "first": 4, "limit": 10})
     assert (past["total_faces"], past["face_list"]) == (TUBE_FACES, [])
 
@@ -254,7 +266,7 @@ def test_the_witness_a_table_cites_is_the_one_the_listing_gives(tube: Study) -> 
 
 
 def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(
-    studies: Callable[[Any], Study],
+    studies: Callable[..., Study],
 ) -> None:
     chamfered = studies(_tube(chamfer=True))
     bore, cone = chamfered.face("cylinder", 5.0), chamfered.face("cone")
@@ -266,7 +278,7 @@ def test_a_bores_lead_in_cone_is_written_with_its_region_and_validates(
     assert chamfered.build(table)["status"] == "pass"
 
 
-def test_the_listing_gives_a_cone_its_axis_and_a_radius(studies: Callable[[Any], Study]) -> None:
+def test_the_listing_gives_a_cone_its_axis_and_a_radius(studies: Callable[..., Study]) -> None:
     chamfered = studies(_tube(chamfer=True))
     (cone,) = [row for row in chamfered.rows() if row["type"] == "cone"]
     assert abs(cone["axis"]["direction"][2]) == pytest.approx(1.0)
@@ -290,7 +302,7 @@ def _touching_boxes() -> Any:
 
 
 def test_a_face_with_no_point_on_it_alone_has_no_witness_and_is_refused_when_chosen(
-    studies: Callable[[Any], Study],
+    studies: Callable[..., Study],
 ) -> None:
     stacked = studies(_touching_boxes())
     rows = stacked.rows()
@@ -302,13 +314,98 @@ def test_a_face_with_no_point_on_it_alone_has_no_witness_and_is_refused_when_cho
         {"kind": "features", "features": {"seam": {"kind": "plane_face", "faces": bare[:1]}}}
     )
     assert finding["code"] == "kernel.query_invalid"
-    assert (
-        finding["message"] == f"seam: face {bare[0]} has no point that lies on it alone, so it can't be cited"
+    assert finding["message"] == (
+        f"seam: the kernel found no point that lies on face {bare[0]} alone, so it can't cite it"
     )
     held = next(row["face"] for row in rows if "witness" in row)
     assert (
         _written(stacked, {"side": {"kind": "plane_face", "faces": [held]}})["side"]["kind"] == "plane_face"
     )
+
+
+def _write_two_roots(shape: Any, path: Path) -> None:
+    """Write each solid of ``shape`` as its own top-level product of one STEP file."""
+    from OCP.IFSelect import IFSelect_RetDone  # noqa: PLC0415
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
+    from OCP.TopExp import TopExp_Explorer  # noqa: PLC0415
+
+    writer, solids = STEPControl_Writer(), TopExp_Explorer(shape, TopAbs_SOLID)
+    while solids.More():
+        assert writer.Transfer(solids.Current(), STEPControl_AsIs) == IFSelect_RetDone
+        solids.Next()
+    assert writer.Write(str(path)) == IFSelect_RetDone
+
+
+def _separated_boxes() -> Any:
+    """Two 10 mm cubes 10 mm apart, as one compound."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    whole, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(whole)
+    for x in (0.0, 20.0):
+        builder.Add(whole, BRepPrimAPI_MakeBox(gp_Pnt(x, 0, 0), 10.0, 10.0, 10.0).Shape())
+    return whole
+
+
+def test_a_step_the_build_refuses_gets_no_witness_and_no_table(studies: Callable[..., Study]) -> None:
+    """The reviewer's regression: a STEP file of two top-level products, which the build refuses as an imported
+    part, has a face of the first box at x 0 that a listing of all its shapes would give a witness."""
+    two = studies(_separated_boxes(), _write_two_roots)
+    reason = "holds 2 top-level shapes, not one"
+    listed = two.refused({"kind": "face_list"})
+    assert (listed["code"], reason in listed["message"]) == ("kernel.query_invalid", True), listed
+    table = two.refused({"kind": "features", "features": {"side": {"kind": "plane_face", "faces": [0]}}})
+    assert (table["code"], reason in table["message"]) == ("kernel.query_invalid", True), table
+    side = {"support_type": "plane", "point_mm": [0.0, 5.0, 5.0], "normal": [-1.0, 0.0, 0.0]}
+    built = two.build({"side": {"kind": "plane_face", "patches": [side]}})
+    assert built["status"] != "pass"
+    assert reason in json.dumps(built), built
+
+
+def _pins() -> Any:
+    """A 12 by 15 grid of 180 separate pins about z, each of radius 1 mm from z 0 to 2, turned 0.3 rad about z so that
+    every coordinate of a listing is a long decimal: 540 faces, whose 180 top caps lie in the plane z 2."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform  # noqa: PLC0415
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder  # noqa: PLC0415
+    from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    whole, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(whole)
+    for row in range(12):
+        for column in range(15):
+            at = gp_Ax2(gp_Pnt(3.0 * column, 3.0 * row, 0.0), gp_Dir(0, 0, 1))
+            builder.Add(whole, BRepPrimAPI_MakeCylinder(at, 1.0, 2.0).Shape())
+    turn = gp_Trsf()
+    turn.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0.3)
+    return BRepBuilderAPI_Transform(whole, turn, True).Shape()
+
+
+def test_a_page_and_a_table_fit_the_least_reply_a_host_may_negotiate(studies: Callable[..., Study]) -> None:
+    pins = studies(_pins())
+    whole = pins.values({"kind": "face_list", "limit": MOST_PAGE})["face_list"]
+    assert len(framing.dumps(whole)) > LEAST_MESSAGE_BYTES, (
+        "the page this test needs is larger than the reply"
+    )
+    caps = [row["face"] for row in whole if row["type"] == "plane" and row["witness"]["normal"][2] > 0.5][:64]
+    chosen = {f"cap_{n}": {"kind": "plane_face", "faces": caps} for n in range(16)}
+    assert set(pins.values({"kind": "features", "features": chosen})) == {"toml"}, "the table holds"
+    with provider(pins.project, pins.scratch, limit=LEAST_MESSAGE_BYTES) as least:
+        pins._host = least
+        page = pins.values({"kind": "face_list", "limit": MOST_PAGE})
+        assert 0 < len(page["face_list"]) < MOST_PAGE
+        assert page["face_list"] == whole[: len(page["face_list"])]
+        after = pins.values({"kind": "face_list", "first": len(page["face_list"]), "limit": 1})["face_list"]
+        assert after == [whole[len(page["face_list"])]]
+        finding = pins.refused({"kind": "features", "features": chosen})
+        assert finding["code"] == "kernel.query_invalid"
+        assert "write fewer features or faces at a time" in finding["message"]
+        pins._host = None
 
 
 REFUSED = [
