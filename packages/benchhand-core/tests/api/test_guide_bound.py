@@ -75,7 +75,9 @@ def _misfit(stage: str, role: str, answer: dict[str, Any]) -> str | None:
     if size > BUDGET_BYTES - MARGIN_BYTES:
         return f"{stage}/{role}: {size} bytes, over {BUDGET_BYTES} less {MARGIN_BYTES}"
     if size > RESULT_BOUND_BYTES - CLEAR_OF_BOUND_BYTES:
-        return f"{stage}/{role}: {size} bytes, within {CLEAR_OF_BOUND_BYTES} of the bound {RESULT_BOUND_BYTES}"
+        return (
+            f"{stage}/{role}: {size} bytes, within {CLEAR_OF_BOUND_BYTES} of the bound {RESULT_BOUND_BYTES}"
+        )
     return None
 
 
