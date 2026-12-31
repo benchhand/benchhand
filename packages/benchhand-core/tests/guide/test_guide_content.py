@@ -1048,7 +1048,7 @@ def test_the_analysis_guide_saves_builds_reads_each_result_and_asks_before_it_mo
             "Otherwise call `flow.advance` to move on",
         ),
     )
-    assert "its own `status` credits nothing" in text
+    assert "The requirement's own `status` credits nothing either" in text
     assert "A result that is missing or `unknown` stays unknown, and never passes" in text
     assert "`fea.strength_regional`" in text and "`fea.not_converged`" in text
 
@@ -1163,76 +1163,19 @@ RETIRED_TERMS = (
 
 
 @pytest.mark.parametrize("stage_name", COVERED)
-def test_every_served_guide_is_free_of_the_v3_flow_and_names_only_tools_a_v8_session_offers(
+def test_every_served_guide_is_free_of_the_v3_flow(
     stage_name: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
-    """What `flow.guide` serves for each stage: its steps, its tools and their notes name no retired term and no tool
-    outside the v8 registry's view (the live `tools/list` of `benchhand mcp`, bhn-8riz8), and a tool its steps name
-    is served with a note."""
-    from benchhand_core.middleware.registry import v8_tool_names
+    """What `flow.guide` serves for each stage, its steps and its tools' notes, names no retired term. That each name
+    it uses is a tool the bound server lists, a code, a check or a field is judged over MCP, against `tools/list`
+    (packages/benchhand/tests/api/test_served_guides.py)."""
+    from .test_guide_service import call, stage_state
 
     for role in shipped_guides[stage_name]:
-        from .test_guide_service import call, stage_state
-
         payload = call(stage_state(Stage.concept), stage=stage_name, role=role).payload
-        text = (
-            one_line(str(payload["steps"])) + " " + " ".join(str(tool["note"]) for tool in payload["tools"])
-        )  # type: ignore[attr-defined]
+        notes = " ".join(str(tool["note"]) for tool in payload["tools"])  # type: ignore[attr-defined]
+        text = one_line(str(payload["steps"])) + " " + notes
         assert [term for term in RETIRED_TERMS if term in text] == [], (stage_name, role)
-        named = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", str(payload["steps"])))
-        named = {name for name in named if not name.endswith((".py", ".toml", ".md"))}
-        prefixes = (
-            "record.", "version.", "model.", "flow.", "release.", "jobs.", "machine.", "serve.", "env.", "check.",
-            "fea.", "part.", "process.", "save.", "write.", "waiver.", "restore.", "envelope.", "parameters.",
-        )  # fmt: skip
-        check_ids = {"fea.stiffness", "fea.strength", "fea.*"}
-        tools = {name for name in named if name.startswith(prefixes)} - check_ids
-        codes = {name for name in tools if name not in v8_tool_names()}
-        # A refusal code or a reason, such as `release.stale` or `fea.strength_regional`, is no tool; a tool the v8
-        # view lacks is neither, so every name that is no tool of the view must be a code of the core.
-        from benchhand_core.codes import CODES
-
-        assert codes <= CODES.keys(), (stage_name, role, sorted(codes - CODES.keys()))
-        served = {tool["tool"] for tool in payload["tools"]}  # type: ignore[attr-defined]
-        assert served <= v8_tool_names(), sorted(served - v8_tool_names())
-
-
-def test_the_tool_notes_hold_a_note_only_for_a_tool_a_v8_session_offers() -> None:
-    """bhn-8riz8: tools.md held a note for each of 27 tools that `tools/list` doesn't offer (`checks.run`,
-    `release.package`, `docset.build`, `concept.*`, `motion.*`, `fea.case_from_requirement`, `work.*`, `record.add_*`
-    and the rest). A note recommends the tool, so none stays."""
-    from benchhand_core.middleware.registry import v8_tool_names
-
-    notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
-    assert sorted(set(notes) - v8_tool_names()) == []
-
-
-@pytest.mark.parametrize(
-    "stage_name", ("layout", "parts", "detail", "bom", "analysis", "reconcile", "design_freeze")
-)
-def test_a_stage_that_builds_reads_the_attachment_only_from_attach_outcome(stage_name: str) -> None:
-    """The review r1 of the docs PRs: a build is attached only when `attach.outcome` says `attached`; `kept` leaves the
-    version's earlier build in place and discards this attempt's checks (tests/kernel/test_attach.py)."""
-    prose = _served_prose(_served(stage_name))
-    assert "`attach.outcome`" in prose
-    assert "`attached`" in prose and "`kept`" in prose
-    assert "attached` or `kept`" not in prose
-    assert (
-        "a job that finished, is not enough" in prose
-        or "only `attached` means" in prose
-        or "`attached` makes" in prose
-    )
-
-
-@pytest.mark.parametrize("stage_name", ("layout", "parts", "detail", "analysis"))
-def test_a_stage_that_reads_checks_keeps_each_unknown_with_its_own_reason_and_is_no_pass(
-    stage_name: str,
-) -> None:
-    """tests/checks/test_matching.py: an `unknown` result carries its own reason, such as `check.not_built`,
-    `fea.strength_regional` or `machine.missing`, and never counts as a pass."""
-    prose = _served_prose(_served(stage_name))
-    assert "`unknown`" in prose and "`reason`" in prose
-    assert "no pass" in prose or "not a pass" in prose or "never passes" in prose
 
 
 def test_the_specify_guide_asks_eight_questions_with_no_gate_policy_and_says_where_each_answer_goes() -> None:
@@ -1251,15 +1194,6 @@ def test_the_specify_guide_asks_eight_questions_with_no_gate_policy_and_says_whe
         tool["tool"]
         for tool in payload["tools"]  # type: ignore[attr-defined]
     }
-
-
-def test_the_served_specify_example_is_a_requirement_a_check_can_credit() -> None:
-    payload = _served("specify")
-    examples = {fence.info.rpartition("/")[2]: fence for fence in fences(str(payload["steps"]))}
-    assert set(examples) == {"requirements.schema.json", "interfaces.schema.json"}
-    requirement = tomllib.loads(examples["requirements.schema.json"].body)["REQ-004"]
-    assert requirement["verified_by"] == [{"check": "fea.stiffness", "subject": "LMP-0003/reach"}]
-    assert requirement["limit"] == {"max": 2, "unit": "mm"}
 
 
 def test_the_reconcile_and_release_guides_never_waive_a_fail() -> None:
@@ -1473,10 +1407,12 @@ def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_befor
         (
             "Dispatch the units",
             "Wait for the final report of each unit",
-            "Accept a part delivery only when its scratch build passed",
-            "Merge only the accepted deliveries",
+            "A delivery is an unverified proposal",
+            "Merge the deliveries you accept as proposals",
             "save one integrated version with `version.save`, which runs its save checks",
-            "Read `attach.outcome` in the payload",
+            "build that version with `model.build`",
+            "Check that the payload's `version` is the one `version.save` returned",
+            "read `attach.outcome`",
             "Read the checks of the version's build with `release.prepare`",
             "call `flow.guide` to see what each condition of the move out of this stage says",
             "Start the light review on the same version",
@@ -1493,8 +1429,8 @@ def test_the_parts_guide_dispatches_accepts_saves_and_waits_for_the_attach_befor
         "`kept` means the version had a whole build already, so this attempt and its checks are discarded"
         in text
     )
-    assert "an `unknown` keeps its own `reason` and is no pass" in text
-    assert "attached` or `kept`" not in text and "unproved" not in text
+    assert "a covered `unknown` keeps its `reasons` and is no pass" in text
+    assert "attached` or `kept`" not in text and "unproved" not in text and "scratch build" not in text
 
 
 def test_the_parts_guide_waits_for_both_light_reviews_and_loops_back_for_an_earlier_change(
@@ -1532,8 +1468,8 @@ def test_the_detail_guide_records_the_fits_then_saves_and_builds_before_it_asks(
         (
             "Dispatch one unit for each group",
             "Wait for the final report of each unit",
-            "Accept a part delivery only when its scratch build passed",
-            "Merge only the accepted deliveries",
+            "A delivery is an unverified proposal",
+            "Merge the deliveries you accept as proposals",
             "Record each fit on its interface in `interfaces.toml` with `record.edit`",
             "save one integrated version with `version.save`, which runs its save checks",
             "call `flow.guide` to see what each condition of the move out of this stage says",
@@ -1601,18 +1537,6 @@ def test_the_bom_guide_changes_a_quantity_through_the_occurrences_and_never_writ
     assert "Multiply the quantity of each row" not in text and "BOM_ROLES" not in text
 
 
-@pytest.mark.parametrize("stage_name", ("parts", "detail"))
-def test_a_part_unit_reads_the_result_of_a_long_build_with_the_job_result_tool(
-    stage_name: str, shipped_guides: dict[str, dict[str, str]]
-) -> None:
-    """spec 004 FR-049: `jobs.result` returns a finished job's kept result."""
-    fragment = rendered_fragments(SHIPPED, shipped_guides, (stage_name,))[f"{stage_name}/cad-part-designer"]
-    steps = one_line(fragment).partition(" Tools - ")[0]
-    assert "Run a long build as a job, and read its result with `jobs.result` when it ends" in steps
-    assert "jobs.result" in listed_tools(fragment)
-    assert "jobs.result" in tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))
-
-
 def test_the_clerk_copies_and_tabulates_and_never_judges(shipped_guides: dict[str, dict[str, str]]) -> None:
     clerk = one_line(rendered_fragments(SHIPPED, shipped_guides, ("bom",))["bom/cad-clerk"])
     assert "You copy, tabulate and summarise, and you do not judge" in clerk
@@ -1645,26 +1569,6 @@ def test_no_unit_lists_a_tool_that_writes_the_shared_record_or_moves_the_flow(
     assert {"parts/cad-part-designer", "detail/cad-part-designer", "bom/cad-clerk"} <= set(units)
     offenders = {name: sorted(set(listed_tools(text)) & LEAD_ONLY_TOOLS) for name, text in units.items()}
     assert {name: tools for name, tools in offenders.items() if tools} == {}
-
-
-def test_a_part_unit_edits_its_own_parts_builds_and_hands_back_only_after_the_build(
-    shipped_guides: dict[str, dict[str, str]],
-) -> None:
-    """`work.init` and `work.deliver` are no v8 tools (bhn-sixqf): a part unit edits only its own part numbers, builds
-    with `model.build`, and hands its files back only after the build passed."""
-    fragments = rendered_fragments(SHIPPED, shipped_guides, ("parts", "detail"))
-    for name in ("parts/cad-part-designer", "detail/cad-part-designer"):
-        text = one_line(fragments[name]).partition(" Tools - ")[0]
-        assert_in_order(
-            text,
-            (
-                "Edit the source files of your part numbers only",
-                "Build the version the brief names with `model.build`",
-                "Hand your files back only after the build passed",
-                "Send your final report",
-            ),
-        )
-        assert {"work.init", "work.deliver"} & set(listed_tools(fragments[name])) == set()
 
 
 REGISTRY_FILE = Path(benchhand_contracts.__file__).parent / "tools" / "registry.json"

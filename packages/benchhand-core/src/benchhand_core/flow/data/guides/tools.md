@@ -30,7 +30,7 @@ Use it when you have no tool of your own to list the project folder. It names ev
 
 ## record.read
 
-It reads one file at a time, by its path in the project folder, so list the folder with your own tools first, or with `record.list`: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
+It reads one file at a time, as it is now in the project folder, never as a saved version holds it, so list the folder with your own tools first, or with `record.list`: `spec.md`, `benchhand.toml`, `requirements.toml`, `assembly.toml`, `interfaces.toml`, `materials.toml`, a part's `parts/<PN>/part.toml` and `model.py`, and a decision under `decisions/`. Read before you write, so that you add to what is there and don't repeat it. To create a file the project doesn't have yet, such as a new part's `part.toml`, write it with your own editor: `record.edit` changes only a file that exists.
 
 ## record.edit
 
@@ -94,7 +94,7 @@ Use it to read the kept result of a job that has ended, with the job id of its h
 
 ## release.prepare
 
-Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. It also gives the status and reason of each save and build check of that build, so it is how you read the checks of a build. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
+Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. It is also how you read the checks of a build, as a summary, not each result. Its `save_checks` and `build_checks` results list in `covers` only the pairs that aren't `pass` or `not_applicable`, each with its status and its `reasons`; a pair that passed or doesn't apply is left out. A pair the build expected and didn't run is covered as `missing`. Each `must` requirement gets its own `requirements_met` result on its id, whose status and `credit` say whether measurement credits it. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
 
 ## release.approve
 

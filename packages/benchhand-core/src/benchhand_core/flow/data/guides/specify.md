@@ -13,9 +13,9 @@ The lead does this stage itself.
 ## Steps
 
 1. Ask the project-start questions below, each shown with its default. Record each answer where this guide says, and never fill in an answer for the user.
-2. Record each requirement in `requirements.toml` with `record.edit`, one table for each `REQ-nnn` id: its `text`, its `priority` of `must`, `should` or `may`, its `rationale` and its `criteria`. A requirement that a check can measure also names its `quantity`, its `limit` and the check and subject that verify it in `verified_by`. A requirement credits only through that check, never through its own `status`. Keep the capability of the shop apart from the requirements.
-3. Record the interfaces in `interfaces.toml` with `record.edit`, one table for each `IF-nnn` id: its `kind`, its two ends and, for a fit, its `fit` and `clearance_mm`. Leave a limit that no source gives out, and say that it is unknown.
-4. Record each part's route in its `parts/<PN>/part.toml` as the layout and parts stages need it. Write the brief's open questions in `spec.md` with your own editor.
+2. Record each requirement in `requirements.toml`, one table for each `REQ-nnn` id: its `text`, its `priority` of `must`, `should` or `may`, its `rationale` and its `criteria`. A new project has no `requirements.toml` and `record.edit` changes only a file that exists, so create the file with your own editor first, then change it with `record.edit`. A requirement that a check can measure also names its `quantity`, its `limit` and the check and subject that verify it in `verified_by`. A requirement credits only through its `requirements_met` result, never through its own `status`. Keep the capability of the shop apart from the requirements.
+3. Record the interfaces in `interfaces.toml`, one table for each `IF-nnn` id: its `kind`, its two ends and, for a fit, its `fit` and `clearance_mm`. Create the file with your own editor when the project has none, then change it with `record.edit`. Leave a limit that no source gives out, and say that it is unknown.
+4. Record each part's route in its `parts/<PN>/part.toml` as the layout and parts stages need it: create a new part's file with your own editor, and change one that exists with `record.edit`. Write the brief's open questions in `spec.md` with your own editor.
 5. List the open questions that remain.
 6. Move on only when requirements and interfaces are recorded. The conditions of the move only warn, so tell the user what `flow.guide` says is missing.
 
