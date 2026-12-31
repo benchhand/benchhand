@@ -269,6 +269,56 @@ def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> s
     return text if not anchor else section(text, anchor) or ""
 
 
+def test_each_role_is_served_the_section_that_briefs_it(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """A role's anchor names the section that opens with its own brief: the lead's opens with its goal, and a unit's
+    with a line that names the role. Two roles with their anchors swapped each get the other's brief and fail."""
+    wrong: list[str] = []
+    for name, fragment in rendered_fragments(SHIPPED, shipped_guides, (stage,)).items():
+        role = name.partition("/")[2]
+        opening = first_paragraph(fragment).partition(". ")[0]
+        if role == "lead":
+            ok = opening.startswith("Goal: ")
+        else:
+            ok = opening.startswith("You are ") and f"`{role}`" in opening
+        if not ok:
+            wrong.append(f"{name}: opens with {opening[:70]!r}")
+    assert wrong == []
+
+
+def unit_roles(text: str) -> dict[str, list[str]]:
+    """The roles that each unit section of a guide file briefs, by the anchor of the section. A unit section is one
+    that opens with `You are`, and it briefs the roles that its first sentence names."""
+    briefed: dict[str, list[str]] = {}
+    for mark in headings(text):
+        opening = first_paragraph(section(text, slug(mark.text)) or "").partition(". ")[0]
+        if opening.startswith("You are "):
+            briefed[slug(mark.text)] = re.findall(r"`(cad-[a-z-]+)`", opening)
+    return briefed
+
+
+def test_every_unit_section_of_a_stage_guide_is_served_to_each_role_it_briefs(
+    stage: str, shipped_guides: dict[str, dict[str, str]]
+) -> None:
+    """Giving each role its own section drops no rule: a unit's section stays in its file, and the stage names it as
+    the guide of every role it briefs. The lead's section is the one that no unit section is part of."""
+    roles = shipped_guides[stage]
+    lead = lead_fragment(shipped_guides, stage)
+    unserved: list[str] = []
+    for path in sorted({reference.partition("#")[0] for reference in roles.values()}):
+        text = (SHIPPED / path).read_text(encoding="utf-8")
+        for anchor, briefed in unit_roles(text).items():
+            unserved += [
+                f"{stage}: {path}#{anchor} briefs {role}, whose guide is {roles.get(role)}"
+                for role in briefed
+                if roles.get(role) != f"{path}#{anchor}"
+            ]
+            if (section(text, anchor) or "") in lead:
+                unserved.append(f"{stage}: the lead's section holds {path}#{anchor}")
+    assert unserved == []
+
+
 # --- fragment resolution (FR-021) ------------------------------------------------------------------------------------
 
 
@@ -281,8 +331,8 @@ def test_missing_anchor_fails(tmp_path: Path, shipped_guides: dict[str, dict[str
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
     text = concept.read_text(encoding="utf-8")
-    assert "## Variant unit" in text
-    concept.write_text(text.replace("## Variant unit", "## Variant worker"), encoding="utf-8")
+    assert "\n# Variant unit\n" in text
+    concept.write_text(text.replace("\n# Variant unit\n", "\n# Variant worker\n"), encoding="utf-8")
     problems = resolution_problems(copy, shipped_guides, ["concept"])
     assert len(problems) == 1
     assert "variant-unit" in problems[0]
@@ -862,7 +912,7 @@ def test_a_fragment_without_its_own_tools_list_fails(
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
     text = concept.read_text(encoding="utf-8")
-    unit_tools = "\n### Tools\n\n- `record.read`\n"
+    unit_tools = "\n## Tools\n\n- `record.read`\n"
     assert unit_tools in text
     concept.write_text(text.replace(unit_tools, ""), encoding="utf-8")
     notes = tool_notes(TOOL_NOTES.read_text(encoding="utf-8"))

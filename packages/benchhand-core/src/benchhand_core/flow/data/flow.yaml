@@ -39,7 +39,7 @@ stages:
     outputs: [requirements.yaml, interfaces.yaml, verification.csv]
   concept:
     guides:
-      lead: guides/concept.md
+      lead: guides/concept.md#concept
       cad-concept-designer: guides/concept.md#variant-unit
   layout:
     guides: {lead: guides/layout.md}
@@ -53,19 +53,19 @@ stages:
       cad-dfm-reviewer: guides/parts-units.md#light-review
   detail:
     guides:
-      lead: guides/detail.md
+      lead: guides/detail.md#detail
       cad-part-designer: guides/detail.md#detail-unit
   bom:
     guides:
-      lead: guides/bom.md
+      lead: guides/bom.md#bill-of-materials
       cad-clerk: guides/bom.md#clerk-chore
   analysis:
     guides:
-      lead: guides/analysis.md
+      lead: guides/analysis.md#analysis
       cad-analyst: guides/analysis.md#analysis-case
   critique:
     guides:
-      lead: guides/critique.md
+      lead: guides/critique.md#critique
       cad-mech-reviewer: guides/critique.md#mechanical-review
       cad-dfm-reviewer: guides/critique.md#dfm-review
   reconcile:

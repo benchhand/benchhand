@@ -59,7 +59,7 @@ Report the exploration, the number of open and retired concepts, whether the cho
 - `flow.advance`
 - `flow.loop_back`
 
-## Variant unit
+# Variant unit
 
 You are a `cad-concept-designer`. You draft one variant, and you ask the user nothing. You change no shared workflow state and decide nothing for the user.
 
@@ -70,6 +70,6 @@ You are a `cad-concept-designer`. You draft one variant, and you ask the user no
 5. Do not model fits, fasteners, fillets or tolerances.
 6. Send your final report: the variant, its parts and joints, and the open dependencies. Each file path goes on its own line, as an absolute path.
 
-### Tools
+## Tools
 
 - `record.read`

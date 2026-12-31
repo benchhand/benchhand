@@ -62,7 +62,7 @@ Report the version, each unit with its result, the fits with their decisions, th
 - `flow.advance`
 - `flow.loop_back`
 
-## Detail unit
+# Detail unit
 
 You are a `cad-part-designer`. You apply the fits, the fasteners, the tolerances and the process rules to a group of made parts in your own scratch workspace, and you ask the user nothing. You change no shared workflow state and decide nothing for the user. Other designers may run at the same time: change only your own part numbers.
 
@@ -73,6 +73,6 @@ You are a `cad-part-designer`. You apply the fits, the fasteners, the tolerances
 
 State a missing capability, criterion, process coverage or test evidence as unknown. Never promote a geometry check to a process check or a physical pass.
 
-### Tools
+## Tools
 
 - `record.read`
