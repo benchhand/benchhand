@@ -208,6 +208,10 @@ def _build(served: Served, journey: Journey) -> str:
         assert time.monotonic() < deadline, f"the build of {version} didn't end within {BUILD_S} s"
         time.sleep(POLL_S)
     journey.replies["result"] = served.call("jobs.result", {"job_id": job_id})
+    built = journey.payload("result")["result"]
+    # A build that failed attaches nothing, so release.prepare would refuse it as release.not_built with no word of
+    # why (bhn-4x22w); say here what the build said.
+    assert built["status"] == "ok", (version, [(each["code"], each["message"]) for each in built["findings"]])
     return version
 
 
