@@ -2,10 +2,14 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Static facts for the M1.2 behaviour inventory: which test modules are in scope, and what each one imports.
+"""The M1.2 behaviour inventory check: which test modules are in scope, what each one imports, and whether the table agrees.
 
 The inventory table (`docs/migration/behaviour-inventory/`) gives every test module of the v8 migration one of
-three dispositions. `tests/test_behaviour_inventory.py` checks the table against what this module finds in the tree.
+three dispositions, the record constitution VIII keeps of which reference behaviours were ported, are covered
+elsewhere or were excluded with a reason. The check runs at the release scope freeze, not on every pull request:
+`task inventory-check` (`python -m release_gate inventory`), and the release gate's `inventory-check` item for a tag
+that covers rc.10 (bead bhn-ouate; the freeze is bhn-9yoet). It reports each way the table and the tree disagree as
+a failing row, by code and module.
 Nothing here imports a test module or the code it tests; it reads source text with `ast` and walks the files.
 `docs/migration/v8-beads.toml` lists the beads a `port` row may name, apart from the table, so a row can't name a bead
 that exists only because the table declares it.
@@ -35,7 +39,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 CORE_TESTS = "packages/benchhand-core/tests"
 
@@ -371,11 +375,6 @@ def closure(resolver: Resolver, path: Path) -> Iterator[tuple[Path, FileFacts]]:
         pending.extend(facts.helpers)
 
 
-def imported_modules(resolver: Resolver, path: Path) -> set[str]:
-    """Every source module a test file imports, through the helpers of the test tree it imports from."""
-    return {module for _, facts in closure(resolver, path) for module in facts.modules}
-
-
 # --- what M5.7 deletes --------------------------------------------------------------------------------------------------
 
 
@@ -534,26 +533,6 @@ def explicit_slices(row: dict[str, Any]) -> list[str]:
     return [named] if isinstance(named, str) else list(named)
 
 
-def row_slices(index: DeletionIndex, resolver: Resolver, row: dict[str, Any]) -> list[str]:
-    """Every slice of M5.7 a row's module depends on: by import or asset, and by the row's own `slice`."""
-    found = (
-        {hit.slice for hit in index.hit_set(resolver, row["path"])}
-        if (resolver.repo / row["path"]).is_file()
-        else set()
-    )
-    return sorted(found | set(explicit_slices(row)))
-
-
-def slice_rows(repo: Path, table: dict[str, Any]) -> dict[str, list[str]]:
-    """`slice -> the rows' paths` the slice must port or retire before it deletes: what M5.7 reads to select its rows."""
-    resolver, index = make_resolver(repo), DeletionIndex(deletions(table))
-    selected: dict[str, list[str]] = {d.slice: [] for d in index.deletions}
-    for row in table.get("module", []):
-        for name in row_slices(index, resolver, row):
-            selected.setdefault(name, []).append(row["path"])
-    return {name: sorted(paths) for name, paths in selected.items()}
-
-
 def _row_shape_problems(row: dict[str, Any], bead_ids: set[str], slices: set[str]) -> Iterator[Problem]:
     path = row.get("path", "?")
     for key in sorted(set(row) - ROW_KEYS):
@@ -580,8 +559,7 @@ def _keep_problems(
 ) -> Iterator[Problem]:
     """A keep row that imports a module M5.7 deletes: it tests code v8 does not leave alone.
 
-    A keep row that only names an asset a slice changes (`flags.yaml`) stays a keep row: the slice edits its path, and
-    `slice_rows` lists the row for that slice.
+    A keep row that only names an asset a slice changes (`flags.yaml`) stays a keep row: the slice edits its path.
     """
     path = row["path"]
     if row.get("disposition") != "keep" or not (repo / path).is_file():
@@ -646,3 +624,27 @@ def check_inventory(repo: Path, table: dict[str, Any], beads: dict[str, Any]) ->
         problems.extend(_keep_problems(repo, resolver, index, row))
     problems.extend(_coverage_problems(repo, rows, scope))
     return sorted(problems)
+
+
+# --- the report -----------------------------------------------------------------------------------------------------
+
+
+def report(repo: Path = REPO_ROOT) -> tuple[int, str]:
+    """`(exit code, text)` of the check: 0 when the table agrees with the tree, 1 with one `FAIL` row per problem,
+    2 when it can't tell (a table or bead file that doesn't load, or a table with no rows or a tree with no test
+    module in scope), so that an empty input is never a pass."""
+    try:
+        table = load_table(repo / TABLE_PATH.relative_to(REPO_ROOT))
+        beads = load_beads(repo / BEADS_PATH.relative_to(REPO_ROOT))
+        problems = check_inventory(repo, table, beads)
+        scope = derive_scope(repo, make_resolver(repo), DeletionIndex(deletions(table)))
+    except (OSError, ValueError, KeyError, SyntaxError) as err:
+        return 2, f"inventory-check: incomplete: {type(err).__name__}: {err}"
+    rows = table.get("module", [])
+    if not rows or not scope:
+        return 2, f"inventory-check: incomplete: {len(rows)} rows and {len(scope)} test modules in scope"
+    lines = [f"FAIL {p.code} {p.path}" + (f" ({p.detail})" if p.detail else "") for p in problems]
+    if problems:
+        lines.append(f"inventory-check: {len(problems)} failing rows")
+        return 1, "\n".join(lines)
+    return 0, f"inventory-check: pass: {len(rows)} rows cover {len(scope)} test modules in scope"

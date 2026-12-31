@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 
-from . import dist, gate, provenance, published, pypi
+from . import dist, gate, inventory, provenance, published, pypi
 from .tags import parse_tag
 
 
@@ -50,6 +50,13 @@ def _check_config(args: argparse.Namespace) -> int:
     for result in results:
         print(f"{result.id} {result.status} {result.evidence}")
     return 0 if all(result.status == gate.PASS for result in results) else 1
+
+
+def _inventory(args: argparse.Namespace) -> int:
+    """The behaviour inventory check (release_gate.inventory): exit 0, 1 with the failing rows, 2 when it can't tell."""
+    code, text = inventory.report(args.root)
+    print(text)
+    return code
 
 
 def _tag(args: argparse.Namespace) -> int:
@@ -318,6 +325,13 @@ def _parser() -> argparse.ArgumentParser:
     configured.add_argument("tag", help="rc/vX.Y.Z-rc.N or vX.Y.Z")
     configured.add_argument("--config", type=Path, default=gate.CONFIG)
     configured.set_defaults(handler=_check_config)
+
+    checked = commands.add_parser(
+        "inventory",
+        help="every test module in scope has one behaviour-inventory row, and every row's module exists",
+    )
+    checked.add_argument("--root", type=Path, default=gate.REPO_ROOT)
+    checked.set_defaults(handler=_inventory)
 
     tag = commands.add_parser("tag", help="print a release tag's kind and versions")
     tag.add_argument("name")

@@ -55,12 +55,14 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
     # with a skip in it, as `task eval-smoke` does.
     "acceptance-eval-smoke": ("uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"),
+    # The behaviour inventory (constitution VIII), checked at the scope freeze before rc.10 and not on every pull request.
+    "inventory-check": ("task", "inventory-check"),
 }  # fmt: skip
 # A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
 # until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
 # request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
 # stable tag, runs it.
-CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10}
+CANDIDATE_COMMANDS: dict[str, int] = {"acceptance-rc10": 10, "inventory-check": 10}
 
 # A retired acceptance runs nothing: what it checked went with the old layout, and the row says so, with the reason
 # pinned here, so it is never reported as a pass and an edit to release-gate.toml alone can't retire a live command.

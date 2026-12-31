@@ -30,6 +30,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 ## Rules
 
 - Port a prototype test case only if it guards behaviour benchhand still has. Don't port tests of prototype internals.
+- A pull request needs no behaviour-inventory row for a test module it adds or changes. `task inventory-check` compares `docs/migration/behaviour-inventory/` with the tree at the release scope freeze, and the release gate runs it for a tag that covers rc.10. Add or fix the rows when it fails, not per pull request.
 - List the expected accept and reject cases of a check literally in the test, one row per case, whatever the check reads. Never compute them from the production schema, enum, flow or stage order the check uses: a change there then changes the expectation with it and the test can't fail. When a doc says a check always runs, a test pins that, and the doc names each exception.
 - Don't test generated code, third-party libraries, or a mock against itself.
 - Prefer one API test that drives a real path over several unit tests that each mock a neighbour.

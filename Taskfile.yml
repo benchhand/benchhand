@@ -904,6 +904,15 @@ tasks:
         [ $# -eq 1 ] || { echo "release-gate takes one argument: task release-gate -- TAG" >&2; exit 1; }
         PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1"
 
+  # The behaviour inventory (docs/migration/behaviour-inventory/, constitution VIII): every test module in scope has one
+  # row, and every row's module exists. It runs at the release scope freeze (bead bhn-9yoet) and as the release gate's
+  # `inventory-check` item for a tag that covers rc.10, not on pull requests. Exit 1 lists each failing row with its
+  # module; exit 2 means the check could not tell (an unreadable table, or no rows).
+  inventory-check:
+    desc: The behaviour inventory has a row for every test module in scope and no row for a module that is gone.
+    cmds:
+      - PYTHONPATH=tools/release uv run --locked python -m release_gate inventory
+
   # Regenerate the published schemas from contracts/*.tsp, then the models, types, validators, fixtures and
   # reference docs from those (ADR-0017), and the compile tool's Go types, formatted by the pinned Go's gofmt. A
   # TypeSpec warning fails the compile.

@@ -168,6 +168,11 @@ id = "acceptance-eval-smoke"
 title = "eval smoke: the simple suite and the fuzz corpus replay"
 run = ["uv", "run", "--locked", "pytest", "-m", "eval_smoke", "-p", "no:xdist", "-p", "no:randomly", "-p", "no:cacheprovider", "--refuse-skips"]
 
+[[command]]
+id = "inventory-check"
+title = "behaviour inventory: every test module in scope has a row, and no row names a module that is gone (bhn-ouate)"
+run = ["task", "inventory-check"]
+
 # Owner scenarios, each run only by the full gate (`task release-gate -- TAG`) for a candidate the tag covers, and
 # pinned like a command in TRUSTED_SCENARIOS in tools/release/release_gate/gate.py. Each needs a private record that
 # the lead names in the environment, so CI's `--commands-only` run never runs one.

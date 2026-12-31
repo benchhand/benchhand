@@ -124,12 +124,6 @@ bead = "M1.3"
 reason = "roles, context groups and nesting survive in the generated TOML models; M1.3 checks fixtures, not the role set"
 
 [[module]]
-path = "tests/test_behaviour_inventory.py"
-disposition = "keep"
-bead = "M1.2"
-reason = "the M1.2 check itself: it reads source text and the table, and imports no project module"
-
-[[module]]
 path = "tests/test_bounded_payloads.py"
 disposition = "keep"
 reason = "envelope bounding is kept (§13 envelope/)"

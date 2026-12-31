@@ -9,8 +9,9 @@
 # tests/>` after the module's path (`benchhand-core-record.toml`; `-root` for a module directly under a tests/ folder),
 # so two changes that add rows in different areas touch different files. A row in another file still counts.
 #
-# One row per test module of the v8 migration. `tests/test_behaviour_inventory.py` derives the scope from the paths
-# and from each module's imports and fails when this table and the tree disagree. Edit a row when its module moves,
+# One row per test module of the v8 migration. `task inventory-check` (tools/release/release_gate/inventory.py) derives the scope from the paths
+# and from each module's imports and fails when this table and the tree disagree. It runs at the release scope
+# freeze and in the release gate for a tag that covers rc.10, not on pull requests. Edit a row when its module moves,
 # and delete the row when the module goes (the slice that deletes the module does both).
 #
 #   disposition  port    the behaviour survives; `bead` names the v8 bead whose acceptance check owns a test of it
