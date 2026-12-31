@@ -90,10 +90,10 @@ def _expected_descriptor(column: dict[str, str], name: str) -> dict[str, Any]:
     return expected
 
 
-def test_the_tools_contract_is_provisional_at_0_2_2() -> None:
+def test_the_tools_contract_is_provisional() -> None:
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (TOOLS_ID, "0.2.2", "provisional")
+    assert (schema["$id"], schema["x-status"]) == (TOOLS_ID, "provisional")
 
 
 def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() -> None:

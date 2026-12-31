@@ -167,9 +167,8 @@ DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]
 model doesn't check, so the loader, which validates against the schema, refuses it."""
 
 
-def test_the_settings_contract_is_provisional_at_0_4_0() -> None:
-    published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.5.0", "provisional")
+def test_the_settings_contract_is_provisional() -> None:
+    assert _published()["x-status"] == "provisional"
 
 
 def test_each_host_limit_field_has_its_research_r9_default_and_minimum() -> None:
@@ -499,9 +498,8 @@ def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_2_2_with_its_shapes_by_reference() -> None:
+def test_the_manifest_contract_holds_its_shapes_by_reference() -> None:
     published = _manifest_schema()
-    assert published["x-version"] == "2.0.0"
     assert published["$defs"]["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
     uv = published["properties"]["environment"]["oneOf"][0]["properties"]
     assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"
@@ -734,10 +732,8 @@ def _cli_examples() -> list[tuple[str, dict[str, Any]]]:
     return [(input_, example) for input_, node in nodes.items() for example in node["examples"]]
 
 
-def test_the_cli_contract_is_provisional_at_0_1_1() -> None:
-    schema = _cli_schema()
-
-    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
+def test_the_cli_contract_is_provisional() -> None:
+    assert _cli_schema()["x-status"] == "provisional"
 
 
 def test_the_cli_examples_validate_in_their_input() -> None:

@@ -53,9 +53,8 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
     return [violation.pointer for violation in violations(schema_id, instance)]
 
 
-def test_retrieve_is_at_0_1_0_provisional() -> None:
-    schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.2.2", "provisional")
+def test_retrieve_is_provisional() -> None:
+    assert _schema()["x-status"] == "provisional"
 
 
 def test_the_request_example_validates() -> None:

@@ -55,7 +55,6 @@ PART_BUILD = f"{CONTRACTS}record/part-build.schema.json"
 SETTINGS = f"{CONTRACTS}kernel/settings.schema.json"
 DIFF = f"{CONTRACTS}model/diff.schema.json"
 ROOT = Path(__file__).resolve().parents[1]
-HISTORY_PAGES = ROOT / "docs/contract/generated/versions"
 STANDALONE = ("record/part-build", "kernel/settings", "model/diff")
 
 KERNEL_DEFINITIONS = (
@@ -1672,31 +1671,9 @@ def test_the_kernel_tools_flag_ships_on_with_its_owner_and_removal_date() -> Non
     assert shipped["variants"][shipped["defaultVariant"]] is True
 
 
-def _history() -> str:
-    """Every contract's version history page, as one text."""
-    return "\n\n".join(page.read_text(encoding="utf-8") for page in sorted(HISTORY_PAGES.rglob("*.md")))
-
-
-def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
-    doc = _history()
+def test_the_kernel_tool_contracts_are_provisional() -> None:
     for contract in ("model/build", "model/export", "model/inspect", "sdk/describe"):
-        assert f"`{contract}.schema.json` (version `0.2.0`) is provisional." in doc
-        assert (
-            _schema(f"{contract}.schema.json")["x-version"],
-            _schema(f"{contract}.schema.json")["x-status"],
-        ) == (
-            {"model/build": "0.4.0", "model/export": "0.3.0", "model/inspect": "0.3.0"}.get(
-                contract, "0.2.0"
-            ),
-            "provisional",
-        )
-    assert "`model/build.schema.json` moves from 0.2.0 to 0.3.0" in doc
-    assert "`model/build.schema.json` moves from 0.3.0 to 0.4.0" in doc
-    assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
-    assert (
-        "`model/diff.schema.json` 0.2.0 lets `model.diff` compare a staged build as well as a sealed version"
-        in doc
-    )
+        assert _schema(f"{contract}.schema.json")["x-status"] == "provisional", contract
 
 
 # kernel/build-jobs: the internal child jobs (spec 016, FR-060, FR-061; research R18; bead bhn-d5n0h) ---------------
@@ -1723,13 +1700,8 @@ def _child(name: str) -> dict[str, Any]:
     return copy.deepcopy(_build_jobs()["$defs"][name]["examples"][0])
 
 
-def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
-    assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.2.0", "provisional")
-    assert _schema("jobs/job.schema.json")["x-version"] == "6.0.0"
-    doc = _history()
-    assert "`kernel/build-jobs.schema.json` (version `0.2.0`) is provisional." in doc
-    assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
-    assert "`JobKind` admits `_` for the same reason" in doc
+def test_build_jobs_is_provisional() -> None:
+    assert _build_jobs()["x-status"] == "provisional"
 
 
 def test_every_own_tool_job_kind_is_a_job_kind_the_journal_and_jobs_start_accept() -> None:

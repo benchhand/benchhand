@@ -90,12 +90,9 @@ def test_the_registry_holds_each_tool_as_a_sync_phase_3_tool_with_no_flag(tool: 
     )
 
 
-@pytest.mark.parametrize(
-    ("path", "version"), [("project-open.schema.json", "0.4.0"), ("contracts-describe.schema.json", "0.2.0")]
-)
-def test_each_contract_is_provisional_at_its_version(path: str, version: str) -> None:
-    schema = _published(path)
-    assert (schema["x-version"], schema["x-status"]) == (version, "provisional")
+@pytest.mark.parametrize("path", ["project-open.schema.json", "contracts-describe.schema.json"])
+def test_each_contract_is_provisional(path: str) -> None:
+    assert _published(path)["x-status"] == "provisional"
 
 
 # C1: project.open

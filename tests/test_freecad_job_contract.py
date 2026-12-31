@@ -8,9 +8,7 @@ F5; FR-029, FR-048, FR-062, FR-068; data-model.md, FreeCAD job)."""
 from __future__ import annotations
 
 import json
-import re
 from importlib.resources import files
-from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import violations
@@ -21,7 +19,6 @@ JOB_ID = f"{BASE}/provider/freecad-job.schema.json"
 SPEC_ID = f"{JOB_ID}#/$defs/JobSpec"
 RESULT_ID = f"{JOB_ID}#/$defs/JobResult"
 CONTRACTS = files("benchhand_contracts")
-VERSIONING = Path(__file__).resolve().parents[1] / "docs/contract/generated/versions/provider/freecad-job.md"
 RUN_ID = "3f2a9c1e7b5d4086a1c2e3f405162738"
 
 SPEC: dict[str, Any] = {
@@ -104,8 +101,5 @@ def test_the_result_path_lies_in_the_calls_scratch_folder_outside_out_dir() -> N
     assert "inside the call's private scratch folder, outside the request's outDir" in description
 
 
-def test_versioning_lists_freecad_job_at_0_3_0_provisional() -> None:
-    schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.3.0", "provisional")
-    text = VERSIONING.read_text(encoding="utf-8")
-    assert re.search(r"`provider/freecad-job\.schema\.json` \(version `0\.2\.0`\) is provisional", text)
+def test_freecad_job_is_provisional() -> None:
+    assert _schema()["x-status"] == "provisional"

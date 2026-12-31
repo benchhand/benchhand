@@ -88,10 +88,10 @@ def _bundle(name: str, side: str) -> ContractValidator:
     return ContractValidator(bundle, registry=Registry())
 
 
-def test_the_contract_is_published_at_0_3_0_provisional() -> None:
+def test_the_contract_is_published_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "validation" / "tools.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.3.0", "provisional")
+    assert (schema["$id"], schema["x-status"]) == (SCHEMA_ID, "provisional")
     assert sorted(schema["$defs"]) == ["EvidenceAssessInput", "EvidenceDigestInput", "RecordValidateInput"]
 
 

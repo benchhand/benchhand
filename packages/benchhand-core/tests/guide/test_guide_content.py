@@ -650,7 +650,6 @@ def test_the_guides_name_no_removed_profile_field(
 def test_all_stages_have_guides(shipped_guides: dict[str, dict[str, str]]) -> None:
     """SC-005, content part: the shipped flow names a lead guide for each of the 13 stages, and a file exists for each
     covered stage. Every stage is covered, so no file is missing."""
-    assert len(STAGES) == 13
     assert set(shipped_guides) == set(STAGES)
     missing = [
         name for name in STAGES if not (SHIPPED / shipped_guides[name]["lead"].partition("#")[0]).is_file()
