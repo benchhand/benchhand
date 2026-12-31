@@ -1,6 +1,6 @@
 # Policy
 
-Status: `record/policy` is version `2.0.0`. `policy/contribution` is provisional, version `0.1.1`, and Phase 2 builds the merge in the flow interpreter. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Sources: [`contracts/record/policy.tsp`](../../contracts/record/policy.tsp) and [`contracts/policy/contribution.tsp`](../../contracts/policy/contribution.tsp). Reference: [the generated policy reference](generated/record/policy.md) and [the generated contribution reference](generated/policy/contribution.md).
+Status: `record/policy` is version `2.0.0`. No contract holds a provider contribution: `policy/contribution` 0.2.0 had no reader, so M5.7h removed it (bead `bhn-dvcjf.7`; [archived history](versions/policy/contribution.md)). The rules below are the design for when the flow interpreter builds the merge. Decisions: [ADR-0003](../adr/0003-gates-guide.md), [ADR-0014](../adr/0014-flow-rules-cel.md), [ADR-0020](../adr/0020-cel-rule-pipeline.md). Source: [`contracts/record/policy.tsp`](../../contracts/record/policy.tsp). Reference: [the generated policy reference](generated/record/policy.md).
 
 Gates guide the standard process. They are not a security control (ADR-0003).
 

@@ -19,20 +19,25 @@ Relationships in diagram 1:
 | gate_decision | association via `transition` | GateTransition (flow/flow) | 0..1 |
 | gate_decision | association via `scope` | ApprovalScope (flow/flow) | 0..1 |
 | gate_decision | composition via `removes` | removed_item | 0..* |
-| OwnerDecision (flow/view) | inheritance (the source is the parent) | gate_decision | — |
+| decision | inheritance (the source is the parent) | gate_decision | — |
 | design_decision | composition via `accepts` | acceptance_scope | 0..1 |
 | design_decision | composition via `migrated_gate` | migrated_gate | 0..1 |
 | design_decision | composition via `carry_forward` | carry_forward | 0..1 |
 | design_decision | composition via `policy` | policy_scope | 0..1 |
 | design_decision | composition via `accepts_unproved_intervals` | interval_acceptance | 0..1 |
 | design_decision | composition via `recheck` | recheck_scope | 0..1 |
-| OwnerDecision (flow/view) | inheritance (the source is the parent) | design_decision | — |
-| decision | inheritance (the source is the parent) | gate_decision | — |
 | decision | inheritance (the source is the parent) | design_decision | — |
 
-Types of other contracts, drawn as stubs: [`flow/flow`](../flow/flow.md), [`flow/view`](../flow/view.md).
+Types of other contracts, drawn as stubs: [`flow/flow`](../flow/flow.md).
 
 ## Types
+
+### `decision` «abstract»
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `id` | `decision` | yes |  |
+| `kind` | `enum gate\|design` | yes |  |
 
 ### `gate_decision`
 
@@ -172,13 +177,6 @@ A lowered recheck threshold: from, the recorded flow.recheck_from before the cha
 | `from` | `stage` | yes |  |
 | `to` | `stage` | yes |  |
 | `impact` | `sha256` | yes |  |
-
-### `decision` «abstract»
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `id` | `decision` | yes |  |
-| `kind` | `enum gate\|design` | yes |  |
 
 ## Enums
 

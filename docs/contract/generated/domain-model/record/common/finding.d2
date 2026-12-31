@@ -18,6 +18,18 @@ direction: right
     "conditions": "text"
     "note": "text"
   }
+  "record_common__criterion_or_unknown": {
+    class: union
+    label: "criterion_or_unknown  «union»"
+    shape: sql_table
+  }
+  "record_common__file_hash": {
+    class: owned
+    label: "file_hash  «type»"
+    shape: sql_table
+    "path": "project_path or sealed_file_path" { constraint: "req" }
+    "sha256": "sha256" { constraint: "req" }
+  }
   "record_common__finding": {
     class: owned
     label: "finding  «type»"
@@ -53,11 +65,6 @@ direction: right
     shape: sql_table
     "text": "text" { constraint: "req" }
   }
-  "record_common__criterion_or_unknown": {
-    class: union
-    label: "criterion_or_unknown  «union»"
-    shape: sql_table
-  }
   "record_common__finding__method": {
     class: owned
     label: "finding.method  «type»"
@@ -65,13 +72,6 @@ direction: right
     "name": "text" { constraint: "req" }
     "tool": "text"
     "evidence": "file_hash[1..*]"
-  }
-  "record_common__file_hash": {
-    class: owned
-    label: "file_hash  «type»"
-    shape: sql_table
-    "path": "project_path or sealed_file_path" { constraint: "req" }
-    "sha256": "sha256" { constraint: "req" }
   }
   "record_common__finding__alternatives": {
     class: owned
@@ -150,7 +150,7 @@ direction: right
 "stub__record_common__boolean_fact": {
   class: stub
   label: "boolean_fact"
-  link: "./obligation-outcome.svg"
+  link: "./boolean-fact.svg"
 }
 "stub__record_common__fact": {
   class: stub
@@ -165,7 +165,7 @@ direction: right
 "stub__record_common__money_fact": {
   class: stub
   label: "money_fact"
-  link: "./fact.svg"
+  link: "./boolean-fact.svg"
 }
 "stub__record_common__quantity_fact": {
   class: stub
@@ -180,7 +180,7 @@ direction: right
 "stub__record_common__texts_fact": {
   class: stub
   label: "texts_fact"
-  link: "./obligation-outcome.svg"
+  link: "./fact.svg"
 }
 "stub__record_product__use_case__consequences__severity": {
   class: stub
@@ -198,20 +198,20 @@ direction: right
   link: "../product/use-case.svg"
 }
 
-"record_common__fact_unknown" -> "stub__record_common__fact_open": { class: inheritance }
-"record_common__fact_unknown" -> "stub__record_common__text_fact": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__quantity_fact": { class: inheritance }
-"record_common__fact_unknown" -> "stub__record_common__money_fact": { class: inheritance }
-"stub__common_quantity__quantity" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
-"aggregate__record_common__finding"."record_common__finding__measured__2" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
-"record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
-"aggregate__record_common__finding"."record_common__criterion" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
-"record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
+"record_common__fact_unknown" -> "stub__record_common__text_fact": { class: inheritance }
 "stub__project_assembly__ProjectEdgeDistance__criterion" -> "aggregate__record_common__finding"."record_common__criterion": { class: inheritance }
+"record_common__fact_unknown" -> "stub__record_common__fact_open": { class: inheritance }
 "stub__record_assembly__assembly_operation__edge_distance__criterion" -> "aggregate__record_common__finding"."record_common__criterion": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__fact": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__texts_fact": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_common__boolean_fact": { class: inheritance }
+"record_common__fact_unknown" -> "stub__record_common__money_fact": { class: inheritance }
+"aggregate__record_common__finding"."record_common__criterion" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
+"record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__criterion_or_unknown": { class: inheritance }
+"stub__common_quantity__quantity" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
+"aggregate__record_common__finding"."record_common__finding__measured__2" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
+"record_common__fact_unknown" -> "aggregate__record_common__finding"."record_common__finding__measured": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_product__use_case__service_class": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_product__use_case__consequences__severity": { class: inheritance }
 "record_common__fact_unknown" -> "stub__record_product__use_case__evidence_policy": { class: inheritance }

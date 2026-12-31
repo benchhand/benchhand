@@ -136,7 +136,6 @@ capabilities:
       - packages/benchhand-core
     contracts:
       - record/policy.schema.json
-      - policy/contribution.schema.json
     mcp:
       resources:
         - policy.*
@@ -347,49 +346,49 @@ tools:
   - name: flow.migrate
     capability: flow-engine
     access: write
-    input: flow/migration.schema.json
-    output: flow/migration.schema.json#/$defs/MigrationResult
+    input: not yet defined
+    output: not yet defined
     envelope: sync
     gate: none
     phase: 3
     status: dropped
     source:
-      kind: contract
-      ref: contracts/flow/migration.tsp#MigrationInput
-    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
-      flow/migration 0.3.0 drops its descriptor. A v8 project's flow is
-      its flow.toml.
+      kind: plan
+      ref: docs/contract/versions/flow/migration.md#removed
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h
+      removed its flow/migration contract. A v8 project's flow is its
+      flow.toml.
   - name: recheck.stamp
     capability: design-recheck
     access: write
-    input: recheck/stamp.schema.json
-    output: record/recheck-stamp.schema.json
+    input: not yet defined
+    output: not yet defined
     envelope: sync
     gate: none
     phase: 3
     status: dropped
     source:
-      kind: contract
-      ref: contracts/recheck/stamp.tsp#RecheckStampArguments
-    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/stamp
-      0.3.0 drops its descriptor. v8 has no recheck stamp.
+      kind: plan
+      ref: docs/contract/versions/recheck/stamp.md#removed
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h
+      removed its recheck/stamp and record/recheck-stamp contracts. v8
+      has no recheck stamp.
     replaces:
       - stamp.py
   - name: recheck.verify
     capability: design-recheck
     access: read
-    input: recheck/verify.schema.json#/$defs/RecheckVerifyArguments
-    output: recheck/verify.schema.json
+    input: not yet defined
+    output: not yet defined
     envelope: sync
     gate: none
     phase: 3
     status: dropped
     source:
-      kind: contract
-      ref: contracts/recheck/verify.tsp#RecheckVerifyArguments
-    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
-      recheck/verify 0.3.0 drops its descriptor. v8 has no recheck
-      stamp.
+      kind: plan
+      ref: docs/contract/versions/recheck/verify.md#removed
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h
+      removed its recheck/verify contract. v8 has no recheck stamp.
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed

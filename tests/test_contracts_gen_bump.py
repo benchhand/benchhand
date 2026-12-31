@@ -218,17 +218,66 @@ def _drop_widget(repo: Path, keep: str = "record/gadget.schema.json") -> None:
     _add_history(repo, keep, "0.1.0")
 
 
-def test_deleting_a_contract_that_an_rc_tag_released_fails_and_names_it(repo: Path) -> None:
+def test_deleting_a_contract_that_a_stable_tag_released_fails_and_names_it(tmp_path: Path) -> None:
+    repo = _release(tmp_path, OBJECT, "1.0.0", tag="v0.3.0")
     _drop_widget(repo)
     [problem] = _check(repo)
     assert problem.startswith(f"{WIDGET}: removed since main")
-    assert "x-version 1.0.0 is in a release tag" in problem
+    assert "x-version 1.0.0 is in a release tag, and a stable release tag is reachable" in problem
 
 
-def test_renaming_a_released_contract_fails_as_a_removal(repo: Path) -> None:
+def test_a_stable_tag_after_release_candidates_brings_the_refusal_back(repo: Path) -> None:
+    """Lead decision D23: once any non-prerelease v* tag is reachable, the old refusal applies unchanged."""
+    _git(repo, "tag", "v0.3.0")
+    _drop_widget(repo)
+    _archive_widget(repo)
+    [problem] = _check(repo)
+    assert "a released contract can't be removed or renamed" in problem
+
+
+def test_renaming_a_stably_released_contract_fails_as_a_removal(tmp_path: Path) -> None:
+    repo = _release(tmp_path, OBJECT, "1.0.0", tag="v0.3.0")
     _drop_widget(repo, keep="record/gizmo.schema.json")
     [problem] = _check(repo)
     assert problem.startswith(f"{WIDGET}: removed since main")
+
+
+def _archive_widget(
+    repo: Path, entry: str = "Removed by bead `bhn-dvcjf.7`. The last tag that held it is `rc/v0.3.0-rc.2`."
+) -> Path:
+    archive = repo / REMOVED_DIR / "record" / "widget.md"
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    archive.write_text(f"# `record/widget` version history\n\n## Removed\n\n{entry}\n\n## 1.0.0\n\nNotes.\n")
+    return archive
+
+
+def test_while_only_release_candidates_are_reachable_a_released_contract_may_be_removed(repo: Path) -> None:
+    """Lead decision D23: before the first stable tag a released contract may go, with its page archived and a
+    removal entry that names the bead and the last tag that held it."""
+    _git(repo, "switch", "-q", "main")
+    _commit_empty_then_tag(repo, "rc/v0.3.0-rc.10")
+    _git(repo, "tag", "rc/v0.3.0-rc.9")
+    _git(repo, "switch", "-q", "feature")
+    _git(repo, "merge", "-q", "--ff-only", "main")
+    _drop_widget(repo)
+    assert _check(repo) == [
+        f"{WIDGET}: removed, and release tag rc/v0.3.0-rc.10 held it; {REMOVED_DIR}/record/widget.md needs a "
+        "`## Removed` entry that names the bead (bhn-...) and the last tag that held it, `rc/v0.3.0-rc.10`"
+    ]
+    archive = _archive_widget(repo)
+    [problem] = _check(repo)
+    assert "`rc/v0.3.0-rc.10`" in problem, "rc.2 is not the last tag that held it"
+    _archive_widget(repo, "Removed. The last tag that held it is `rc/v0.3.0-rc.10`.")
+    [problem] = _check(repo)
+    assert "names the bead" in problem
+    _archive_widget(repo, "Removed by bead `bhn-dvcjf.7`. The last tag that held it is `rc/v0.3.0-rc.10`.")
+    assert _check(repo) == []
+    assert archive.is_file()
+
+
+def _commit_empty_then_tag(repo: Path, tag: str) -> None:
+    _git(repo, "commit", "-q", "--allow-empty", "-m", f"candidate {tag}")
+    _git(repo, "tag", tag)
 
 
 def _regenerate_history(repo: Path) -> str:
@@ -270,6 +319,11 @@ def test_deleting_a_contract_whose_version_is_unreleased_needs_its_history_page_
     assert problem.endswith("(it lacks the heading of 1.0.0)")
 
     archive.write_text(page)
+    [problem] = _check(repo)
+    assert "needs a `## Removed` entry" in problem, "rc/v0.3.0-rc.2 held the widget at 1.0.0"
+    archive.write_text(
+        page + "\n## Removed\n\nRemoved by bead `bhn-nmbtp`; the last tag that held it is `rc/v0.3.0-rc.2`.\n"
+    )
     assert _check(repo) == []
     index = _regenerate_history(repo)
     assert (

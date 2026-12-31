@@ -1099,11 +1099,11 @@ def test_python_and_ajv_validators_agree_on_edge_cases() -> None:
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
 
 
-def _staged_build_with_input(path: str) -> dict[str, Any]:
-    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "record" / "staged-build.schema.json").read_text())
-    build = copy.deepcopy(schema["examples"][0])
-    build["inputs"][path] = "1" * 64
-    return build
+def _manifest_with_source(path: str) -> dict[str, Any]:
+    schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "store" / "manifest.schema.json").read_text())
+    manifest = copy.deepcopy(schema["examples"][0])
+    manifest["source"][path] = "1" * 64
+    return manifest
 
 
 # A lone surrogate isn't I-JSON (RFC 7493), so RFC 8785 can't write it: a string or key holding one is refused
@@ -1112,7 +1112,7 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
     ("jobs/job", "#/$defs/JobText", "no \ud800 here", ""),
     ("jobs/job", "#/$defs/JobFilePath", "/work/\udfff.log", ""),
     ("jobs/job", "#/$defs/JobHandle", {**_JOB_HANDLE, "error": "\ud83d"}, "/error"),
-    ("record/staged-build", "", _staged_build_with_input("parts/\ud800.yaml"), "/inputs/parts~1\ud800.yaml"),
+    ("store/manifest", "", _manifest_with_source("parts/\ud800.yaml"), "/source/parts~1\ud800.yaml"),
 ]
 
 

@@ -142,7 +142,7 @@ def test_a_part_refuses_a_value_outside_its_field(field: str, value: Any, pointe
 @pytest.mark.parametrize("status", ["ok", "pending", "error"])
 def test_a_reason_belongs_only_to_a_refused_whole(status: str) -> None:
     part = {
-        "tool": "version.seal",
+        "tool": "version.save",
         "whole_status": status,
         "part": 2,
         "reason": "the staged build is still running",
@@ -152,7 +152,7 @@ def test_a_reason_belongs_only_to_a_refused_whole(status: str) -> None:
 
 
 def test_a_part_that_continues_the_metadata_carries_no_payload() -> None:
-    part = {"tool": "version.seal", "whole_status": "refused", "part": 2, "metadata_continues": True}
+    part = {"tool": "version.save", "whole_status": "refused", "part": 2, "metadata_continues": True}
     assert violations(PART_ID, part) == []
     assert _pointers(PART_ID, {**part, "payload": {"pairs": 30}}) == [""]
     del part["metadata_continues"]
@@ -165,11 +165,11 @@ def test_a_part_that_continues_the_metadata_carries_no_payload() -> None:
 # never reaches the model; the generated models' own model_validate is held to each case separately below.
 
 STAMP: dict[str, Any] = {
-    "tool": "version.seal",
+    "tool": "version.save",
     "benchhand_version": "0.3.0",
     "contracts": {
-        "input": {"id": f"{BASE}/version/seal.schema.json", "version": "0.3.0"},
-        "payload": {"id": f"{BASE}/version/seal.schema.json#/$defs/VersionSealPayload", "version": "0.3.0"},
+        "input": {"id": f"{BASE}/version/save.schema.json", "version": "0.2.0"},
+        "payload": {"id": f"{BASE}/version/save.schema.json#/$defs/VersionSavePayload", "version": "0.2.0"},
     },
     "arguments_sha256": "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
     "inputs": [
@@ -190,14 +190,14 @@ OK_PART: dict[str, Any] = {
     "lossy": True,
 }
 LEADING_PART: dict[str, Any] = {
-    "tool": "version.seal",
+    "tool": "version.save",
     "whole_status": "refused",
     "part": 2,
-    "reason": "version.seal needs a completed staged build",
+    "reason": "version.save needs a completed build",
     "metadata_continues": True,
 }
 LAST_LEADING_PART: dict[str, Any] = {
-    "tool": "version.seal",
+    "tool": "version.save",
     "whole_status": "refused",
     "part": 3,
     "stamp": STAMP,

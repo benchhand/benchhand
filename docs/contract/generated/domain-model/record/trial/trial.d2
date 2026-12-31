@@ -4,6 +4,12 @@ direction: right
 "aggregate__record_trial": {
   class: aggregate
   label: "trial"
+  "record_trial": {
+    class: document
+    label: "trial  «document»"
+    shape: sql_table
+    "trials": "trial[1..*]" { constraint: "req" }
+  }
   "record_trial__trial": {
     class: owned
     label: "trial  «type»"
@@ -38,12 +44,6 @@ direction: right
     shape: sql_table
     "bundle": "sealed_bundle_path or project_path" { constraint: "req" }
     "manifest_sha256": "sha256" { constraint: "req" }
-  }
-  "record_trial": {
-    class: document
-    label: "trial  «document»"
-    shape: sql_table
-    "trials": "trial[1..*]" { constraint: "req" }
   }
 }
 

@@ -2,12 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""record/policy.schema.json's rigor and commitment gates, and policy/contribution.schema.json's rules and gate
-requirements."""
+"""record/policy.schema.json's rigor and commitment gates."""
 
 from __future__ import annotations
-
-from typing import Any
 
 import pytest
 from ajv_support import VALIDATORS, ajv_verdicts, needs_ajv
@@ -15,7 +12,6 @@ from benchhand_contracts import schema_at, violations
 
 CONTRACTS = "https://benchhand.dev/contracts/"
 POLICY_ID = f"{CONTRACTS}record/policy.schema.json"
-CONTRIBUTION_ID = f"{CONTRACTS}policy/contribution.schema.json"
 
 
 @pytest.mark.parametrize("rigor", ["standard", "regulated"])
@@ -84,41 +80,3 @@ def test_the_ajv_validator_refuses_auto_on_each_commitment_gate_and_accepts_a_ci
     ]
     accepted = [{"policy_version": 1, "default": "auto", "decision": "DR-001"}]
     assert ajv_verdicts(POLICY_VALIDATOR, refused + accepted) == [False] * len(refused) + [True]
-
-
-def _reference(file: str) -> dict[str, Any]:
-    return {"file": file, "rules_version": 1}
-
-
-@pytest.mark.parametrize(
-    "contribution",
-    [
-        pytest.param({}, id="empty"),
-        pytest.param({"rules": {}}, id="no-rule-list"),
-        pytest.param({"rules": {"routing": _reference("routing.celpolicy")}}, id="unknown-rule-list"),
-        pytest.param({"rules": {"dispatch": _reference("dispatch.yaml")}}, id="not-a-celpolicy-file"),
-        pytest.param({"rules": {"dispatch": _reference("dispatch.rules.yaml")}}, id="old-rules-yaml-name"),
-        pytest.param({"rules": {"dispatch": _reference("../dispatch.celpolicy")}}, id="outside-the-provider"),
-        pytest.param(
-            {"rules": {"dispatch": {**_reference("dispatch.celpolicy"), "rules_version": 2}}},
-            id="unknown-version",
-        ),
-        pytest.param(
-            {"rules": {"dispatch": {"rules_version": 1, "policy": {"name": "dispatch"}}}}, id="inline-policy"
-        ),
-        pytest.param({"gates": {"parts": {}}}, id="gate-without-step"),
-        pytest.param({"gates": {"parts": {"review": ["true"]}}}, id="unknown-step"),
-        pytest.param({"gates": {"Parts": {"human": ["true"]}}}, id="bad-gate-id"),
-        pytest.param({"gates": {"parts": {"human": [""]}}}, id="empty-expression"),
-    ],
-)
-def test_a_contribution_outside_the_flow_shapes_is_refused(contribution: dict[str, Any]) -> None:
-    assert violations(CONTRIBUTION_ID, contribution)
-
-
-def test_a_contribution_adds_rule_lists_and_gate_requirements() -> None:
-    contribution = {
-        "rules": {"checks_by_iteration": _reference("rules/checks.celpolicy")},
-        "gates": {"release": {"human": ["record.frozen.present"]}},
-    }
-    assert violations(CONTRIBUTION_ID, contribution) == []

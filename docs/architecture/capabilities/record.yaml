@@ -140,7 +140,6 @@ capabilities:
     contracts:
       - record/evidence-assessment.schema.json
       - record/manufacturing-evidence.schema.json
-      - record/manufacturing-check-result.schema.json
       - record/manufacturing-guideline.schema.json
       - record/bundle-manifest.schema.json
     prototype:

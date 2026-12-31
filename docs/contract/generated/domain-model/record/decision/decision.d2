@@ -4,6 +4,13 @@ direction: right
 "aggregate__record_decision": {
   class: aggregate
   label: "decision"
+  "record_decision": {
+    class: union
+    label: "decision  «abstract»"
+    shape: sql_table
+    "id": "decision" { constraint: "req" }
+    "kind": "enum gate|design" { constraint: "req" }
+  }
   "record_decision__gate_decision": {
     class: owned
     label: "gate_decision  «type»"
@@ -121,13 +128,6 @@ direction: right
     "to": "stage" { constraint: "req" }
     "impact": "sha256" { constraint: "req" }
   }
-  "record_decision": {
-    class: union
-    label: "decision  «abstract»"
-    shape: sql_table
-    "id": "decision" { constraint: "req" }
-    "kind": "enum gate|design" { constraint: "req" }
-  }
 }
 "stub__flow_flow__ApprovalScope": {
   class: stub
@@ -139,14 +139,7 @@ direction: right
   label: "GateTransition\n(flow/flow)"
   link: "../../flow/flow/gateview.svg"
 }
-"stub__flow_view__OwnerDecision": {
-  class: stub
-  label: "OwnerDecision\n(flow/view)"
-  link: "../../flow/view/view.svg"
-}
 
-"aggregate__record_decision"."record_decision__gate_decision" -> "stub__flow_view__OwnerDecision": { class: inheritance }
-"aggregate__record_decision"."record_decision__design_decision" -> "stub__flow_view__OwnerDecision": { class: inheritance }
 "aggregate__record_decision"."record_decision__gate_decision" -> "aggregate__record_decision"."record_decision": { class: inheritance }
 "aggregate__record_decision"."record_decision__design_decision" -> "aggregate__record_decision"."record_decision": { class: inheritance }
 "aggregate__record_decision"."record_decision__gate_decision"."approval" -> "aggregate__record_decision"."record_decision__approval": "approval [0..1]" { class: composition }

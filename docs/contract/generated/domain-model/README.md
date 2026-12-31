@@ -30,10 +30,8 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | interfaces | references | assembly | 1 ref |
 | interfaces | references | common (library) | 44 refs |
 | interfaces | references | drawing (library) | 5 refs |
-| label-claim | references | common (library) | 3 refs |
 | list (library) | references | common (library) | 1 ref |
 | manufacturing-capabilities | references | common (library) | 56 refs |
-| manufacturing-check-result | references | common (library) | 9 refs |
 | manufacturing-evidence | references | bundle-manifest | 1 ref |
 | manufacturing-evidence | references | common (library) | 34 refs |
 | manufacturing-findings | references | bundle-manifest | 1 ref |
@@ -52,15 +50,11 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | product | references | decision | 1 ref |
 | product | references | drawing (library) | 1 ref |
 | read | references | common (library) | 2 refs |
-| recheck-stamp | references | common (library) | 11 refs |
 | requirements | references | assembly | 2 refs |
 | requirements | references | common (library) | 29 refs |
 | seal-intent | references | bundle-manifest | 1 ref |
 | seal-intent | references | common (library) | 4 refs |
 | selection-assessment | references | common (library) | 22 refs |
-| service-scope | references | common (library) | 2 refs |
-| staged-build | references | bundle-manifest | 2 refs |
-| staged-build | references | common (library) | 2 refs |
 | trial | references | bundle-manifest | 1 ref |
 | trial | references | common (library) | 10 refs |
 | verification-row | references | common (library) | 2 refs |
@@ -92,7 +86,6 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`cel/bundle`](cel/bundle.md) |
 | [`cel/profile`](cel/profile.md) |
 | [`cel/scope`](cel/scope.md) |
-| [`cel/settings`](cel/settings.md) |
 
 ### `common`
 
@@ -149,9 +142,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`flow/guide`](flow/guide.md) |
 | [`flow/impact`](flow/impact.md) |
 | [`flow/loop-back`](flow/loop-back.md) |
-| [`flow/migration`](flow/migration.md) |
 | [`flow/rules`](flow/rules.md) |
-| [`flow/view`](flow/view.md) |
 
 ### `harness`
 
@@ -181,12 +172,6 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`model/diff`](model/diff.md) |
 | [`model/export`](model/export.md) |
 | [`model/inspect`](model/inspect.md) |
-
-### `policy`
-
-| Contract |
-|---|
-| [`policy/contribution`](policy/contribution.md) |
 
 ### `process`
 
@@ -226,13 +211,6 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`provider/settings`](provider/settings.md) |
 | [`provider/warm-state`](provider/warm-state.md) |
 
-### `recheck`
-
-| Contract |
-|---|
-| [`recheck/stamp`](recheck/stamp.md) |
-| [`recheck/verify`](recheck/verify.md) |
-
 ### `record`
 
 | Contract |
@@ -249,10 +227,8 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/edit`](record/edit.md) |
 | [`record/evidence-assessment`](record/evidence-assessment.md) |
 | [`record/interfaces`](record/interfaces.md) |
-| [`record/label-claim`](record/label-claim.md) |
 | [`record/list`](record/list.md) |
 | [`record/manufacturing-capabilities`](record/manufacturing-capabilities.md) |
-| [`record/manufacturing-check-result`](record/manufacturing-check-result.md) |
 | [`record/manufacturing-evidence`](record/manufacturing-evidence.md) |
 | [`record/manufacturing-findings`](record/manufacturing-findings.md) |
 | [`record/manufacturing-guideline`](record/manufacturing-guideline.md) |
@@ -263,12 +239,9 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`record/policy`](record/policy.md) |
 | [`record/product`](record/product.md) |
 | [`record/read`](record/read.md) |
-| [`record/recheck-stamp`](record/recheck-stamp.md) |
 | [`record/requirements`](record/requirements.md) |
 | [`record/seal-intent`](record/seal-intent.md) |
 | [`record/selection-assessment`](record/selection-assessment.md) |
-| [`record/service-scope`](record/service-scope.md) |
-| [`record/staged-build`](record/staged-build.md) |
 | [`record/trial`](record/trial.md) |
 | [`record/verification-row`](record/verification-row.md) |
 | [`record/write-decision`](record/write-decision.md) |
@@ -405,7 +378,6 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`version/parts`](version/parts.md) |
 | [`version/restore`](version/restore.md) |
 | [`version/save`](version/save.md) |
-| [`version/seal`](version/seal.md) |
 | [`version/verify`](version/verify.md) |
 
 ### `viewer`

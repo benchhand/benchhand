@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope import envelope_schema
-from benchhand_contracts.models.policy import contribution_schema
+from benchhand_contracts.models.flow import rules_schema
 from contracts_gen.emit import TSP, read_source
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -31,7 +31,7 @@ NODE_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / T
 needs_node = pytest.mark.skipif(not NODE_READY, reason="needs node and `pnpm install` in contracts/")
 
 ENVELOPE = "envelope/envelope.schema.json"
-CONTRIBUTION = "policy/contribution.schema.json"
+RULES = "flow/rules.schema.json"
 # The generated class name a prose title of a provisional root gave: a word ending in Provisional, maybe numbered.
 TITLE_CLASS = re.compile(r"\b[A-Za-z0-9]+Provisional\d*\b")
 
@@ -60,16 +60,16 @@ def root_names() -> dict[str, str]:
 
 
 @needs_node
-def test_the_envelope_and_contribution_roots_have_stable_class_and_type_names(
+def test_the_envelope_and_rule_list_roots_have_stable_class_and_type_names(
     root_names: dict[str, str],
 ) -> None:
-    assert (root_names[ENVELOPE], root_names[CONTRIBUTION]) == ("Envelope", "PolicyContribution")
+    assert (root_names[ENVELOPE], root_names[RULES]) == ("Envelope", "RuleList")
     assert envelope_schema.Envelope.__name__ == "Envelope"
-    assert contribution_schema.PolicyContribution.__name__ == "PolicyContribution"
+    assert rules_schema.RuleList.__name__ == "RuleList"
     envelope_ts = (REPO_ROOT / TYPESCRIPT_OUT / "envelope" / "envelope.ts").read_text()
-    contribution_ts = (REPO_ROOT / TYPESCRIPT_OUT / "policy" / "contribution.ts").read_text()
+    rules_ts = (REPO_ROOT / TYPESCRIPT_OUT / "flow" / "rules.ts").read_text()
     assert "export type Envelope = Envelope1;" in envelope_ts
-    assert "export interface PolicyContribution {" in contribution_ts
+    assert "export interface RuleList {" in rules_ts
 
 
 @needs_node
@@ -98,7 +98,7 @@ def test_every_root_model_keeps_its_published_title_in_its_json_schema(root_name
 
 
 def test_each_provisional_root_keeps_x_status_and_its_class_names_no_status() -> None:
-    assert (_published(ENVELOPE)["x-status"], _published(CONTRIBUTION)["x-status"]) == (
+    assert (_published(ENVELOPE)["x-status"], _published(RULES)["x-status"]) == (
         "provisional",
         "provisional",
     )

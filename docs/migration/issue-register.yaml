@@ -375,7 +375,7 @@ design_rules:
       - handoff §1.2
     benchhand_next: The record contracts carry not_assessed as a
       result distinct from pass.
-    pointer: contracts/record/manufacturing-check-result.tsp
+    pointer: contracts/record/common.tsp
   - id: RULE-35
     rule: A stage advance is approved only by its gate's decision
       record, which states the transition it approves; a recheck
@@ -7396,7 +7396,7 @@ bead_dispositions:
   - bead_id: benchhand-tw6.20
     area: cad-record
     disposition: already-covered
-    pointer: contracts/record/manufacturing-check-result.tsp
+    pointer: contracts/record/common.tsp
     reason: The not_assessed outcome value (RULE-34).
   - bead_id: benchhand-tw6.23
     area: cad-record

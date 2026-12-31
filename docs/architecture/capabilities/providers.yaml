@@ -221,7 +221,6 @@ capabilities:
       - providers/policy-default
     contracts:
       - provider/protocol.schema.json#/$defs/PolicyEvaluateParams
-      - policy/contribution.schema.json
     depends_on:
       - provider-host
       - gate-policy

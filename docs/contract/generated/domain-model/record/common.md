@@ -14,29 +14,29 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| criterion | composition via `source` | source | 1 |
-| fact_open | inheritance (the source is the parent) | fact_unknown | — |
-| text_fact | inheritance (the source is the parent) | fact_unknown | — |
 | quantity_fact | inheritance (the source is the parent) | fact_unknown | — |
+| text_fact | inheritance (the source is the parent) | fact_unknown | — |
+| criterion | composition via `source` | source | 1 |
+| criterion | inheritance (the source is the parent) | ProjectEdgeDistance.criterion (project/assembly) | — |
+| fact_open | inheritance (the source is the parent) | fact_unknown | — |
+| criterion | inheritance (the source is the parent) | assembly_operation.edge_distance.criterion (record/assembly) | — |
+| fact | inheritance (the source is the parent) | fact_unknown | — |
+| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
+| boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
 | money_fact | inheritance (the source is the parent) | fact_unknown | — |
+| criterion_or_unknown | inheritance (the source is the parent) | criterion | — |
+| criterion_or_unknown | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `subject` | subject | 1 |
 | finding.measured | inheritance (the source is the parent) | quantity (common/quantity) | — |
 | finding.measured | inheritance (the source is the parent) | finding.measured.2 | — |
 | finding.measured | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `measured` | finding.measured | 1 |
-| criterion_or_unknown | inheritance (the source is the parent) | criterion | — |
-| criterion_or_unknown | inheritance (the source is the parent) | fact_unknown | — |
 | finding | composition via `criterion` | criterion_or_unknown | 1 |
 | finding.method | composition via `evidence` | file_hash | 0..* |
 | finding | composition via `method` | finding.method | 1 |
 | finding | composition via `alternatives` | finding.alternatives | 0..* |
 | finding.recheck | composition via `scope` | subject | 0..* |
 | finding | composition via `recheck` | finding.recheck | 1 |
-| criterion | inheritance (the source is the parent) | ProjectEdgeDistance.criterion (project/assembly) | — |
-| criterion | inheritance (the source is the parent) | assembly_operation.edge_distance.criterion (record/assembly) | — |
-| fact | inheritance (the source is the parent) | fact_unknown | — |
-| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
-| boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.service_class (record/product) | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.consequences.severity (record/product) | inheritance (the source is the parent) | fact_unknown | — |
 | use_case.evidence_policy (record/product) | inheritance (the source is the parent) | fact_unknown | — |
@@ -50,28 +50,29 @@ Relationships in diagram 2:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | obligation | composition via `subject` | subject | 1 |
-| fact_open | inheritance (the source is the parent) | fact_unknown | — |
-| fact_open | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | composition via `sources` | source | 1..* |
 | fact_known | composition via `uncertainty` | uncertainty | 0..1 |
-| fact_known | inheritance (the source is the parent) | text_fact.known | — |
-| text_fact | inheritance (the source is the parent) | text_fact.known | — |
-| text_fact | inheritance (the source is the parent) | fact_unknown | — |
-| text_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact | inheritance (the source is the parent) | fact_unknown | — |
 | quantity_fact | inheritance (the source is the parent) | fact_not_applicable | — |
-| fact_known | inheritance (the source is the parent) | money_fact.known | — |
-| money_fact.known | composition via `value` | money | 1 |
-| money_fact | inheritance (the source is the parent) | money_fact.known | — |
-| money_fact | inheritance (the source is the parent) | fact_unknown | — |
-| money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| fact_known | inheritance (the source is the parent) | text_fact.known | — |
+| text_fact | inheritance (the source is the parent) | text_fact.known | — |
+| text_fact | inheritance (the source is the parent) | fact_unknown | — |
+| text_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| fact_open | inheritance (the source is the parent) | fact_unknown | — |
+| fact_open | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact | inheritance (the source is the parent) | fact_known | — |
 | fact | inheritance (the source is the parent) | fact_unknown | — |
 | fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | texts_fact.known | — |
+| texts_fact | inheritance (the source is the parent) | texts_fact.known | — |
+| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
+| texts_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | boolean_fact.known | — |
+| fact_known | inheritance (the source is the parent) | money_fact.known | — |
+| money_fact.known | composition via `value` | money | 1 |
+| money_fact | inheritance (the source is the parent) | money_fact.known | — |
 | load | composition via `magnitude` | quantity_fact | 1 |
 | load | composition via `application` | subject | 0..1 |
 | load | composition via `duration` | quantity_fact | 0..1 |
@@ -83,33 +84,34 @@ Relationships in diagram 2:
 | fact_known | inheritance (the source is the parent) | use_case.service_class.known (record/product) | — |
 | fact_known | inheritance (the source is the parent) | use_case.consequences.severity.known (record/product) | — |
 
-### 3. `obligation_outcome`
+### 3. `boolean_fact`
 
-![Diagram 3 of record/common, obligation_outcome: the table below lists its relationships](common/obligation-outcome.svg)
+![Diagram 3 of record/common, boolean_fact: the table below lists its relationships](common/boolean-fact.svg)
 
 Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| fact_open | inheritance (the source is the parent) | fact_not_applicable | — |
-| fact_known | inheritance (the source is the parent) | text_fact.known | — |
-| text_fact | inheritance (the source is the parent) | text_fact.known | — |
-| text_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact.known | association via `value` | quantity (common/quantity) | 1 |
 | quantity_fact | inheritance (the source is the parent) | quantity_fact.known | — |
 | quantity_fact | inheritance (the source is the parent) | fact_not_applicable | — |
-| money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
-| obligation_outcome | composition via `source` | source | 0..1 |
+| fact_known | inheritance (the source is the parent) | text_fact.known | — |
+| text_fact | inheritance (the source is the parent) | text_fact.known | — |
+| text_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| fact_open | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | texts_fact.known | — |
 | texts_fact | inheritance (the source is the parent) | texts_fact.known | — |
-| texts_fact | inheritance (the source is the parent) | fact_unknown | — |
 | texts_fact | inheritance (the source is the parent) | fact_not_applicable | — |
 | fact_known | inheritance (the source is the parent) | boolean_fact.known | — |
 | boolean_fact | inheritance (the source is the parent) | boolean_fact.known | — |
 | boolean_fact | inheritance (the source is the parent) | fact_unknown | — |
 | boolean_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| money_fact | inheritance (the source is the parent) | money_fact.known | — |
+| money_fact | inheritance (the source is the parent) | fact_unknown | — |
+| money_fact | inheritance (the source is the parent) | fact_not_applicable | — |
+| obligation_outcome | composition via `source` | source | 0..1 |
 | waiver | composition via `subject` | subject | 1 |
 
 Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity.md), [`project/assembly`](../project/assembly.md), [`record/assembly`](assembly.md), [`record/part`](part.md), [`record/product`](product.md).
@@ -133,6 +135,21 @@ A measurable or categorical acceptance criterion with its source
 | `source` | `source` | yes |  |
 | `conditions` | `text` | no |  |
 | `note` | `text` | no |  |
+
+### `criterion_or_unknown` «union»
+
+In diagram 1.
+
+No fields of its own.
+
+### `file_hash`
+
+In diagram 1.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `project_path or sealed_file_path` | yes | project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/ |
+| `sha256` | `sha256` | yes |  |
 
 ### `finding`
 
@@ -176,12 +193,6 @@ In diagram 1.
 |---|---|---|---|
 | `text` | `text` | yes |  |
 
-### `criterion_or_unknown` «union»
-
-In diagram 1.
-
-No fields of its own.
-
 ### `finding.method`
 
 In diagram 1.
@@ -191,15 +202,6 @@ In diagram 1.
 | `name` | `text` | yes |  |
 | `tool` | `text` | no |  |
 | `evidence` | `file_hash[1..*]` | no |  |
-
-### `file_hash`
-
-In diagram 1.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `project_path or sealed_file_path` | yes | project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/ |
-| `sha256` | `sha256` | yes |  |
 
 ### `finding.alternatives`
 
@@ -334,14 +336,6 @@ In diagram 2.
 | `requirements` | `requirement_ids` | no |  |
 | `note` | `text` | no |  |
 
-### `money_fact.known`
-
-In diagram 2.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `value` | `money` | yes |  |
-
 ### `money`
 
 In diagram 2.
@@ -350,6 +344,14 @@ In diagram 2.
 |---|---|---|---|
 | `amount` | `number` | yes |  |
 | `currency` | `string` | yes |  |
+
+### `money_fact.known`
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `value` | `money` | yes |  |
 
 ### `obligation`
 
@@ -368,14 +370,6 @@ One expected check, enumerated by manufacturing_intent.required_checks before an
 | `requirement` | `requirement_id` | no |  |
 | `criterion` | `semantic_id` | no |  |
 
-### `fact_open` «abstract»
-
-In diagram 2.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `discriminator` | yes |  |
-
 ### `text_fact` «abstract»
 
 In diagram 2.
@@ -384,23 +378,59 @@ In diagram 2.
 |---|---|---|---|
 | `status` | `discriminator` | yes |  |
 
-### `function_entry`
-
-In diagram 2.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `function` | `function` | yes |  |
-| `description` | `text` | no |  |
-| `requirements` | `requirement_ids` | no |  |
-
-### `money_fact` «abstract»
+### `fact_open` «abstract»
 
 In diagram 2.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `status` | `discriminator` | yes |  |
+
+### `target`
+
+In diagram 2.
+
+A feature of a part, by its semantic drawing-feature id, and optionally a region of it or the component it lies on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `semantic_id` | yes |  |
+| `region` | `semantic_id` | no |  |
+| `component` | `semantic_id` | no |  |
+
+### `texts_fact` «abstract»
+
+In diagram 2.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `discriminator` | yes |  |
+
+### `boolean_fact` «abstract»
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `discriminator` | yes |  |
+
+### `money_fact` «abstract»
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `discriminator` | yes |  |
+
+### `function_entry`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `function` | `function` | yes |  |
+| `description` | `text` | no |  |
+| `requirements` | `requirement_ids` | no |  |
 
 ### `obligation_outcome`
 
@@ -417,34 +447,6 @@ In diagram 3.
 | `uncertainty` | `text` | no |  |
 | `coverage` | `text` | yes | what the method covered, and what it did not |
 | `findings` | `semantic_ids` | no |  |
-
-### `target`
-
-In diagram 3.
-
-A feature of a part, by its semantic drawing-feature id, and optionally a region of it or the component it lies on
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `feature` | `semantic_id` | yes |  |
-| `region` | `semantic_id` | no |  |
-| `component` | `semantic_id` | no |  |
-
-### `texts_fact` «abstract»
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `discriminator` | yes |  |
-
-### `boolean_fact` «abstract»
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `status` | `discriminator` | yes |  |
 
 ### `waiver`
 
@@ -465,6 +467,14 @@ An explicit, scoped, justified and approved waiver: its exact subject, criterion
 | `consequence` | `text` | yes |  |
 | `authority` | `text` | yes |  |
 
+### `quantity_fact.known`
+
+In diagram 3.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `value` | `quantity` | yes |  |
+
 ### `fact_not_applicable`
 
 In diagram 3.
@@ -482,14 +492,6 @@ In diagram 3.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `value` | `text` | yes |  |
-
-### `quantity_fact.known`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `value` | `quantity` | yes |  |
 
 ### `texts_fact.known`
 

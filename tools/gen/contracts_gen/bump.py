@@ -15,11 +15,15 @@ the version went down. The change is classified by :mod:`contracts_gen.breaking`
   (semver §4; ADR-0026, cut 13).
 
 A contract that is not on the base is new, and needs a history entry only. A contract that is on the base
-and gone from the working tree is a removal: it fails when its version is released, so renaming a released
-contract fails too (a removal plus an addition). An unreleased removal takes its generated history page with it,
-so it fails unless the contract's page is archived under ``docs/contract/versions/`` with a ``## <version>``
-heading for each version the page had at the base (``versions.REMOVED_DIR``). A contract edited in place at
-a version that no release tag contains is allowed: that version is still unreleased (``ReleasedVersions``).
+and gone from the working tree is a removal. While every reachable release tag is a prerelease (``rc/v*``, or
+a ``v*`` tag with a prerelease suffix), a removal passes, released or not (lead decision D23: pre-release, no
+stable consumers, ADR-0026 cut 13). Once a stable ``v*`` tag is reachable, a removal fails when its version is
+released, so renaming a released contract fails too (a removal plus an addition). A removal takes its generated
+history page with it, so it fails unless the contract's page is archived under ``docs/contract/versions/`` with a
+``## <version>`` heading for each version the page had at the base (``versions.REMOVED_DIR``). When a release
+tag held the contract, the archive also needs a ``## Removed`` entry that names the bead and the last such tag.
+A contract edited in place at a version that no release tag contains is allowed: that version is still
+unreleased (``ReleasedVersions``).
 """
 
 from __future__ import annotations
@@ -49,6 +53,12 @@ DEFAULT_BASE_BRANCH = "main"
 VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 _HEADING = re.compile(r"^## (\S+)$", re.MULTILINE)
 """A version's heading on a history page (``versions.render_history_page``)."""
+REMOVED_HEADING = "## Removed"
+"""The heading of an archived page's removal entry, which names the bead and the last tag that held it."""
+_REMOVAL_ENTRY = re.compile(r"^## Removed\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
+_BEAD = re.compile(r"\bbhn-[0-9a-z]+(?:\.[0-9a-z]+)*\b")
+_TAG_VERSION = re.compile(r"(?:rc/)?v(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?")
+"""A release tag's name: ``v1.2.0``, or a candidate such as ``rc/v0.3.0-rc.10``."""
 
 
 class BumpGateError(Exception):
@@ -103,6 +113,15 @@ class ReleasedVersions:
     def contains(self, rel_path: str, version: str) -> bool:
         return any(self._version_at(tag, rel_path) == version for tag in self._reachable_tags())
 
+    def has_stable(self) -> bool:
+        """Whether a reachable release tag is not a prerelease: a ``v*`` tag without a ``-`` suffix."""
+        return any(is_stable_tag(tag) for tag in self._reachable_tags())
+
+    def last_holding(self, rel_path: str) -> str | None:
+        """The newest reachable release tag whose contracts include ``rel_path``, by its version."""
+        holding = [tag for tag in self._reachable_tags() if self._version_at(tag, rel_path) is not None]
+        return max(holding, key=tag_order, default=None)
+
     def _reachable_tags(self) -> list[str]:
         if self._tags is None:
             listing = git_output(self._repo_root, "tag", "--merged", "HEAD", "--list", *RELEASE_TAG_GLOBS)
@@ -121,6 +140,22 @@ class ReleasedVersions:
 
 History = Mapping[str, Sequence[str]]
 """The versions of each contract's ``x-history``, keyed by its path (``normalise.Source.history``)."""
+
+
+def is_stable_tag(tag: str) -> bool:
+    """A release, not a release candidate: ``v*`` with no prerelease suffix."""
+    return tag.startswith("v") and "-" not in tag
+
+
+def tag_order(tag: str) -> tuple[int, ...]:
+    """A sort key that puts ``rc/v0.3.0-rc.9`` before ``rc/v0.3.0-rc.10``, and both before ``v0.3.0``.
+    A tag of another form sorts first."""
+    match = _TAG_VERSION.fullmatch(tag)
+    if match is None:
+        return (-1,)
+    major, minor, patch, candidate = match.groups()
+    final = (1, 0) if candidate is None else (0, int(candidate))
+    return (int(major), int(minor), int(patch), *final)
 
 
 def has_history(history: History, rel_path: str, version: str) -> bool:
@@ -170,12 +205,30 @@ def _removal_problems(
 ) -> list[str]:
     repo_root, point, base = where
     version = str(old.get("x-version"))
-    if released.contains(rel_path, version):
+    if released.has_stable() and released.contains(rel_path, version):
         return [
-            f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag; a released "
-            "contract can't be removed or renamed"
+            f"{rel_path}: removed since {base}, but its x-version {version} is in a release tag, and a stable "
+            "release tag is reachable; a released contract can't be removed or renamed"
         ]
-    return _archive_problems(repo_root, point, rel_path, base)
+    problems = _archive_problems(repo_root, point, rel_path, base)
+    return problems or _removal_entry_problems(repo_root, rel_path, released.last_holding(rel_path))
+
+
+def _removal_entry_problems(repo_root: Path, rel_path: str, last_tag: str | None) -> list[str]:
+    """A contract that a release tag held needs a ``## Removed`` entry on its archived page that names the bead
+    and ``last_tag``, the newest tag that held it (lead decision D23)."""
+    if last_tag is None:
+        return []
+    archive = f"{REMOVED_DIR}/{rel_path.removesuffix(SCHEMA_SUFFIX)}.md"
+    path = repo_root / archive
+    match = _REMOVAL_ENTRY.search(path.read_text(encoding="utf-8")) if path.is_file() else None
+    entry = match[1] if match else ""
+    if match and _BEAD.search(entry) and f"`{last_tag}`" in entry:
+        return []
+    return [
+        f"{rel_path}: removed, and release tag {last_tag} held it; {archive} needs a `{REMOVED_HEADING}` entry "
+        f"that names the bead (bhn-...) and the last tag that held it, `{last_tag}`"
+    ]
 
 
 def _archive_problems(repo_root: Path, point: str, rel_path: str, base: str) -> list[str]:

@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The descriptor contracts of spec 013's four tools: selection/assess, flow/impact, recheck/stamp and
-recheck/verify (spec 013, FR-039, FR-042 and FR-064; research R12; data-model.md, "Recheck verdict" and "Tool
-arguments"). The FR-064 refused and error envelopes are built here and checked against each tool's bundled output
+"""The descriptor contracts of spec 013's two remaining tools: selection/assess and flow/impact (spec 013, FR-039,
+FR-042 and FR-064; research R12; data-model.md, "Tool arguments"). M5.7h removed the recheck/stamp and recheck/verify
+contracts of the two tools that M5.7b deleted. The FR-064 refused and error envelopes are built here and checked against each tool's bundled output
 schema, because no contract on main carries per-tool envelope examples (contracts_gen/tools.py drops the
 envelope's own)."""
 
@@ -34,23 +34,15 @@ PACKAGE = files("benchhand_contracts")
 TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
-VERDICT_ID = f"{CONTRACTS}recheck/verify.schema.json"
 # Each tool's input and payload, as the catalogue names them: a contract path under contracts/, with a $defs
 # fragment for an input that isn't its contract's root.
 CONTRACT_OF = {
     "selection.assess": ("selection/assess.schema.json", "record/selection-assessment.schema.json"),
     "flow.impact": ("flow/impact.schema.json", "record/change-impact.schema.json"),
-    "recheck.stamp": ("recheck/stamp.schema.json", "record/recheck-stamp.schema.json"),
-    "recheck.verify": (
-        "recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
-        "recheck/verify.schema.json",
-    ),
 }
 NAMES = list(CONTRACT_OF)
-# recheck/stamp 0.3.0 and recheck/verify 0.3.0 drop their descriptors with the tools (design-v8.7 §14, M5.7b); the
-# shapes stay until M5.7h.
+# The tools M5.7b deleted, whose contracts M5.7h removed (design-v8.7 §14).
 DROPPED = ["recheck.stamp", "recheck.verify"]
-REGISTERED = [name for name in NAMES if name not in DROPPED]
 READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
 NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
 
@@ -130,7 +122,7 @@ def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versio
 
     assert [name for name in DROPPED if name in entries] == []
     assert [name for name in DROPPED if (TOOLS / f"{name}.input.schema.json").is_file()] == []
-    for name in REGISTERED:
+    for name in NAMES:
         input_contract, payload_contract = CONTRACT_OF[name]
         entry = entries[name]
         assert entry["input"] == {
@@ -145,7 +137,7 @@ def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versio
         )
 
 
-@pytest.mark.parametrize("name", REGISTERED)
+@pytest.mark.parametrize("name", NAMES)
 def test_each_tool_is_sync_with_no_stage_gate_in_phase_3(name: str) -> None:
     # FR-039 and research R12: the read tools are sync, gate none, phase 3, no flag.
     descriptor = _entries()[name]["descriptor"]
@@ -161,7 +153,7 @@ def test_each_tool_is_sync_with_no_stage_gate_in_phase_3(name: str) -> None:
     assert descriptor["annotations"] == READ_HINTS
 
 
-@pytest.mark.parametrize("name", REGISTERED)
+@pytest.mark.parametrize("name", NAMES)
 def test_each_descriptor_passes_spec_011s_descriptor_check(name: str) -> None:
     entry = _entries()[name]
     input_schema = json.loads((TOOLS / entry["input_schema"]).read_text())
@@ -184,12 +176,12 @@ def test_each_input_and_payload_example_validates_against_its_contract(name: str
     assert payloads
     for example in inputs:
         assert violations(CONTRACTS + input_contract, example) == [], example
-        assert name in DROPPED or _bundle(name, "input").is_valid(example), example
+        assert _bundle(name, "input").is_valid(example), example
     for example in payloads:
         assert violations(CONTRACTS + payload_contract, example) == [], example
 
 
-@pytest.mark.parametrize("name", REGISTERED)
+@pytest.mark.parametrize("name", NAMES)
 def test_an_ok_result_carrying_each_payload_example_fits_the_tools_output_schema(name: str) -> None:
     output = _bundle(name, "output")
 
@@ -197,7 +189,7 @@ def test_an_ok_result_carrying_each_payload_example_fits_the_tools_output_schema
         assert output.is_valid(_ok(payload)), payload
 
 
-@pytest.mark.parametrize("name", REGISTERED)
+@pytest.mark.parametrize("name", NAMES)
 def test_the_output_schema_refuses_an_ok_result_with_another_tools_payload(name: str) -> None:
     # The bundle narrows payload to the tool's own contract, so a sibling's payload doesn't pass.
     other = NAMES[(NAMES.index(name) + 1) % len(NAMES)]
@@ -206,7 +198,7 @@ def test_the_output_schema_refuses_an_ok_result_with_another_tools_payload(name:
     assert not _bundle(name, "output").is_valid(_ok(foreign))
 
 
-@pytest.mark.parametrize("name", REGISTERED)
+@pytest.mark.parametrize("name", NAMES)
 def test_each_tools_fr_064_refused_or_error_result_fits_its_output_schema(name: str) -> None:
     result = FAILED_RESULTS[name]
 
@@ -225,7 +217,7 @@ def test_each_generated_malformed_input_is_refused_by_the_tools_input_schema(nam
     assert case["invalid"]
     for fixture in case["invalid"]:
         assert violations(CONTRACTS + input_contract, fixture["instance"]) != [], fixture
-        assert name in DROPPED or not _bundle(name, "input").is_valid(fixture["instance"]), fixture
+        assert not _bundle(name, "input").is_valid(fixture["instance"]), fixture
 
 
 def test_flow_impact_requires_a_since_version_that_is_a_version_label() -> None:
@@ -236,76 +228,6 @@ def test_flow_impact_requires_a_since_version_that_is_a_version_label() -> None:
     assert [found.pointer for found in violations(schema_id, {"since_version": "3"})] == ["/since_version"]
 
 
-def test_recheck_verify_takes_committed_and_defaults_to_staged() -> None:
-    schema_id = f"{VERDICT_ID}#/$defs/RecheckVerifyArguments"
-
-    assert violations(schema_id, {}) == []
-    assert violations(schema_id, {"committed": True}) == []
-    assert (
-        _published("recheck/verify.schema.json#/$defs/RecheckVerifyArguments")["properties"]["committed"][
-            "default"
-        ]
-        is False
-    )
-
-
-def _verdict(**change: Any) -> dict[str, Any]:
-    verdict = {
-        "mode": "staged",
-        "required": True,
-        "status": "pass",
-        "changed_inputs": [],
-        "changed_inputs_omitted": 0,
-        "findings": [],
-    }
-    return {**verdict, **change}
-
-
-@pytest.mark.parametrize(
-    ("change", "valid"),
-    [
-        ({}, True),
-        ({"required": False, "status": "not_required"}, True),
-        ({"required": False, "status": "pass"}, False),
-        ({"required": True, "status": "not_required"}, False),
-        ({"status": "fail"}, False),
-        (
-            {
-                "required": False,
-                "status": "fail",
-                "findings": [
-                    _finding(
-                        "recheck.threshold_raised",
-                        "recheck_from was raised past the baseline's",
-                        path="design/product.yaml",
-                    )
-                ],
-            },
-            True,
-        ),
-        (
-            {
-                "status": "fail",
-                "findings": [
-                    _finding("recheck.stamp_missing", "no recheck stamp", path=".benchhand/recheck.json")
-                ],
-            },
-            True,
-        ),
-        ({"status": "incomplete"}, False),
-        ({"mode": "working_tree"}, False),
-        ({"changed_inputs": ["../outside.yaml"]}, False),
-        ({"changed_inputs_omitted": -1}, False),
-        ({"record_sha256": "a" * 64}, False),
-    ],
-)
-def test_the_recheck_verdict_ties_not_required_and_pass_to_required_and_a_fail_to_its_finding(
-    change: dict[str, Any], valid: bool
-) -> None:
-    # data-model.md, "Recheck verdict"; FR-064 and FR-079: no incomplete status, and a fail carries its finding.
-    assert (violations(VERDICT_ID, _verdict(**change)) == []) is valid
-
-
 def test_the_catalogue_names_each_tools_input_and_payload_from_its_contract() -> None:
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
     tools = {tool["name"]: tool for tool in catalogue.tools}
@@ -313,6 +235,7 @@ def test_the_catalogue_names_each_tools_input_and_payload_from_its_contract() ->
     for name, (input_contract, payload_contract) in CONTRACT_OF.items():
         tool = tools[name]
         assert (tool["input"], tool["output"]) == (input_contract, payload_contract), name
-        status = "dropped" if name in DROPPED else "planned"
-        assert (tool["status"], tool["source"]["kind"]) == (status, "contract"), name
+        assert (tool["status"], tool["source"]["kind"]) == ("planned", "contract"), name
+    for name in DROPPED:
+        assert (tools[name]["status"], tools[name]["input"]) == ("dropped", "not yet defined"), name
     assert tools["recheck.diff"]["status"] == "dropped"

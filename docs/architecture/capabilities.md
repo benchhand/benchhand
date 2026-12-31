@@ -541,7 +541,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.guide` | [guide-service](#guide-service) | read | `flow/guide.schema.json` | `flow/guide.schema.json#/$defs/GuidePayload` | sync | none | P3 | planned | contract: `contracts/flow/guide.tsp#flowGuideTool` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp#flowImpactTool` | `impact.py` |
 | `flow.loop_back` | [flow-engine](#flow-engine) | write | `flow/loop-back.schema.json` | `flow/loop-back.schema.json#/$defs/FlowLoopBackPayload` | sync | none | P3 | planned | contract: `contracts/flow/loop-back.tsp#flowLoopBackTool` | – |
-| `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | dropped | contract: `contracts/flow/migration.tsp#MigrationInput` | – |
+| `flow.migrate` | [flow-engine](#flow-engine) | write | not yet defined | not yet defined | sync | none | P3 | dropped | plan: `docs/contract/versions/flow/migration.md#removed` | – |
 | `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
@@ -589,8 +589,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `project.record_profile` | [project-profile](#project-profile) | write | `project/profile.schema.json` | `project/profile.schema.json#/$defs/RecordedProfile` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp#projectRecordProfileTool` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp#providerCliRead` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
-| `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | dropped | contract: `contracts/recheck/stamp.tsp#RecheckStampArguments` | `stamp.py` |
-| `recheck.verify` | [design-recheck](#design-recheck) | read | `recheck/verify.schema.json#/$defs/RecheckVerifyArguments` | `recheck/verify.schema.json` | sync | none | P3 | dropped | contract: `contracts/recheck/verify.tsp#RecheckVerifyArguments` | `stamp.py --verify`, `stamp.py --verify --committed` |
+| `recheck.stamp` | [design-recheck](#design-recheck) | write | not yet defined | not yet defined | sync | none | P3 | dropped | plan: `docs/contract/versions/recheck/stamp.md#removed` | `stamp.py` |
+| `recheck.verify` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | P3 | dropped | plan: `docs/contract/versions/recheck/verify.md#removed` | `stamp.py --verify`, `stamp.py --verify --committed` |
 | `record.add_bom_row` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.add_evidence` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `record.add_interface` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
@@ -1055,14 +1055,14 @@ None.
 
 - `evidence.assess` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor. A v8 version's checks are its build's.
 - `evidence.digest` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor.
-- `flow.migrate` ([flow-engine](#flow-engine), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); flow/migration 0.3.0 drops its descriptor. A v8 project's flow is its flow.toml.
+- `flow.migrate` ([flow-engine](#flow-engine), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h removed its flow/migration contract. A v8 project's flow is its flow.toml.
 - `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
 - `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
 - `flow.transition` ([flow-engine](#flow-engine), contract): v8's advisory flow (design-v8.7 §5 Flow graph; O3) has no gate to pass, so flow.advance and flow.loop_back move the stage instead. Its request was TransitionRequest (flow/flow 0.5.0, spec 012 FR-001 and FR-003).
 - `motion.check` ([motion-analysis](#motion-analysis), catalogue): Proposed for `motion.py check`, which doesn't exist at the pin; `motion.py plan` checks coverage, and motion.plan replaces it.
 - `recheck.diff` ([design-recheck](#design-recheck), catalogue): Proposed for `stamp.py diff`, which doesn't exist at the pin; stamp.py has flag-only modes, and `--verify --committed` goes to recheck.verify.
-- `recheck.stamp` ([design-recheck](#design-recheck), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/stamp 0.3.0 drops its descriptor. v8 has no recheck stamp.
-- `recheck.verify` ([design-recheck](#design-recheck), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); recheck/verify 0.3.0 drops its descriptor. v8 has no recheck stamp.
+- `recheck.stamp` ([design-recheck](#design-recheck), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h removed its recheck/stamp and record/recheck-stamp contracts. v8 has no recheck stamp.
+- `recheck.verify` ([design-recheck](#design-recheck), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h removed its recheck/verify contract. v8 has no recheck stamp.
 - `record.migrate` ([record-migrate](#record-migrate), contract): owner 2026-11-27: no migration offered at first release
 - `version.seal` ([version-snapshots](#version-snapshots), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); version/seal 0.6.0 drops its descriptor. A v8 project saves a version with version.save.
 
@@ -1315,7 +1315,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:evidence`
 - Phase and status: P1, dropped, deferred
 - Owner: `packages/benchhand-core`
-- Contracts: `record/evidence-assessment.schema.json`, `record/manufacturing-evidence.schema.json`, `record/manufacturing-check-result.schema.json`, `record/manufacturing-guideline.schema.json`, `record/bundle-manifest.schema.json`
+- Contracts: `record/evidence-assessment.schema.json`, `record/manufacturing-evidence.schema.json`, `record/manufacturing-guideline.schema.json`, `record/bundle-manifest.schema.json`
 - MCP tools: `evidence.assess`, `evidence.digest`
 - CLI: –
 - Depends on: [record-store](#record-store)
@@ -1398,7 +1398,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:flowEngine`
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `record/policy.schema.json`, `policy/contribution.schema.json`
+- Contracts: `record/policy.schema.json`
 - MCP tools: `policy.get`
 - CLI: `benchhand policy get`, `benchhand policy set`
 - Depends on: [flow-engine](#flow-engine), [decision-records](#decision-records), [rule-lists](#rule-lists)
@@ -2027,7 +2027,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: providers, `containers.md:checks`
 - Phase and status: P4, planned, baseline
 - Owner: `providers/checks-process`
-- Contracts: `provider/protocol.schema.json#/$defs/ProcessCheckCheckParams`, `record/manufacturing-check-result.schema.json`, `record/manufacturing-findings.schema.json`
+- Contracts: `provider/protocol.schema.json#/$defs/ProcessCheckCheckParams`, `record/manufacturing-findings.schema.json`
 - MCP tools: `checks.form`
 - CLI: –
 - Depends on: [provider-host](#provider-host), [rule-lists](#rule-lists)
@@ -2042,7 +2042,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:evidence`
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `record/manufacturing-check-result.schema.json`, `envelope/envelope.schema.json`
+- Contracts: `envelope/envelope.schema.json`
 - MCP tools: `model.check`, `checks.run`
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment), [rule-lists](#rule-lists), [job-service](#job-service), [process-checks](#process-checks)
@@ -2200,7 +2200,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: providers, `containers.md:policy`
 - Phase and status: no phase, planned, deferred
 - Owner: `providers/policy-default`
-- Contracts: `provider/protocol.schema.json#/$defs/PolicyEvaluateParams`, `policy/contribution.schema.json`
+- Contracts: `provider/protocol.schema.json#/$defs/PolicyEvaluateParams`
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-host](#provider-host), [gate-policy](#gate-policy)
