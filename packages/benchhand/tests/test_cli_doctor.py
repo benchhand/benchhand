@@ -219,12 +219,30 @@ def test_the_config_check_says_so_when_no_benchhand_toml_was_read(
     _code, out, _err = _run(["doctor", "--json"], capsys)
     [bare] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
     assert bare["status"] == "pass"
-    assert "No benchhand.toml was found, which is valid" in bare["reason"]
+    assert bare["reason"] == "No benchhand.toml file was read, which is valid."
 
     project = _project(tmp_path / "project")
     _code, out, _err = _run(["doctor", "--json", "--project", str(project)], capsys)
     [read] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
     assert (read["status"], read.get("reason")) == ("pass", None)
+
+
+def test_the_config_check_with_a_limit_flag_and_no_file_says_only_that_no_file_was_read(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PR #1681 review, P0: a fileless run with a non-default ``--limit`` has no file to read, which is valid, but its
+    reason said every setting was a default, beside the limit fact that says otherwise."""
+    _install_uv(machine)
+
+    _code, out, _err = _run(["doctor", "--json", "--limit", "chain.max_arguments_bytes=4096"], capsys)
+
+    [config] = [check for check in json.loads(out)["payload"]["checks"] if check["id"] == "config"]
+    assert config["status"] == "pass"
+    assert config["reason"] == "No benchhand.toml file was read, which is valid."
+    assert "default" not in config["reason"]
+    assert {fact["name"]: fact["value"] for fact in config["facts"]} == {
+        "chain.max_arguments_bytes": "4096 (cli)"
+    }
 
 
 def test_allow_unsupported_is_the_tools_argument(
@@ -361,6 +379,12 @@ def test_a_finding_about_the_users_config_shows_the_home_folder_as_a_tilde(
     assert config["line"] >= 1 and config["column"] >= 1
     assert "path" not in config
     assert str(private_user_state) not in out
+
+    _code, text, _err = _run(["doctor"], capsys)
+
+    located = [line for line in text.splitlines() if line.startswith("error doctor.config.fail")]
+    assert len(located) == 1  # the table has no place for the location, so the finding line keeps it
+    assert f"{config['host_path']}:{config['line']}:{config['column']}" in located[0]
 
 
 def _project(root: Path) -> Path:

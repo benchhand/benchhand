@@ -1389,11 +1389,12 @@ def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_
     live.host.close()
     assert before.warm is not None and after.warm is not None
     assert (before.status, before.warm.state.value) == (U, "missing")
-    assert (
-        before.fix
-        == "Run benchhand doctor --warm, which reuses a finished environment of beta and reports it ready, or builds "
-        "a missing one and reports its state; or benchhand setup, which plans that build for your review."
+    assert before.fix is not None
+    assert before.fix.startswith(
+        "Run benchhand doctor --warm, which resolves the current environment key of beta"
     )
+    assert "reuses a finished environment for that key" in before.fix
+    assert "builds a new one when none matches" in before.fix
     assert (after.status, after.fix, after.reason) == (P, None, None)
     assert (after.warm.state.value, facts_of(after)) == (
         "finished",

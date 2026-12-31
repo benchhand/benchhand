@@ -49,7 +49,10 @@ ENVIRONMENT_STEP_PREFIX = "provider.environment."
 """The start of the id of a step that built a provider's environment."""
 WARM_HINT = (
     "A plain `benchhand doctor` can't see the environments this run built, so it reads them unknown. "
-    "Run `{command}`, which finds them ready."
+    "Run `{command}`, which resolves each provider's environment key now and reuses a finished environment for "
+    "that key. It builds a new one when the key changed, for example when an unlocked provider resolved a newer "
+    "wheel. The first doctor verdict it prints is from before the warm-up; the environments' final states follow it "
+    "(on stderr with --json)."
 )
 PLAN_QUESTION = "Apply this plan?"
 FREECAD_QUESTION = "Download FreeCAD?"

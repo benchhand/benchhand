@@ -150,6 +150,9 @@ def _show_warm(envelope: Envelope) -> str:
     return "".join(lines) or "no provider environment to warm\n"
 
 
+_LOCATION = ("path", "pointer", "host_path", "line", "column")
+"""The fields of a finding that say where it is."""
+
 _QUIET = (CheckStatus.pass_, CheckStatus.skip)
 """The statuses of a check that has no finding."""
 
@@ -157,8 +160,11 @@ _QUIET = (CheckStatus.pass_, CheckStatus.skip)
 def _in_the_table(envelope: Envelope, finding: Finding) -> bool:
     """Whether ``finding`` is the one of a check the table already prints, with the check's reason, facts and fix: a
     ``doctor.<id>.<status>`` finding whose subject is that check. The text prints it once, in the table (bead
-    bhn-prt1e); ``--json`` and the exit code still hold it."""
+    bhn-prt1e); ``--json`` and the exit code still hold it. A finding that names a file, line or column stays in the
+    text: the table has no place for that location."""
     if envelope.payload is None or not finding.code.startswith("doctor."):
+        return False
+    if any(getattr(finding, name) is not None for name in _LOCATION):
         return False
     report = DoctorReport.model_validate(envelope.payload)
     return any(check.id == finding.subject and check.status not in _QUIET for check in report.checks)

@@ -352,10 +352,7 @@ def _is_missing(error: system_git.SystemGitError) -> bool:
 # --- config --------------------------------------------------------------------------------------------------
 
 
-_NO_CONFIG_FILE = (
-    "No benchhand.toml was found, which is valid: there is no project folder and no user file here, so every "
-    "setting is its default."
-)
+_NO_CONFIG_FILE = "No benchhand.toml file was read, which is valid."
 
 
 class ConfigCheck:
@@ -366,10 +363,10 @@ class ConfigCheck:
     and the file for the first two, shown as a finding shows it (FR-065, FR-076). A project value above the user's
     is a plain override, never a warning (FR-074; ADR-0026).
 
-    ``files_read`` is how many configuration files the loader read. A run that read none, outside a project and with
-    no user file, has no ``benchhand.toml`` to check: having none is valid, since the settings then are their
-    defaults, and the check passes and says so rather than pass as if it had read a file (bead bhn-prt1e). ``None``
-    leaves that unsaid."""
+    ``files_read`` is how many configuration files the loader read, a project bound after the start included. A run
+    that read none has no ``benchhand.toml`` to check: having none is valid, so the check passes and says only that
+    no file was read, rather than pass as if it had read one (bead bhn-prt1e). It doesn't say the settings are
+    defaults, since a ``--limit`` or a bound project's file may set one. ``None`` leaves that unsaid."""
 
     id = "config"
     title = "benchhand.toml"

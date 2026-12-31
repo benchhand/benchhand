@@ -214,7 +214,7 @@ def env_doctor_body(
         config = ConfigCheck(
             in_force.findings(inputs.config_findings),
             in_force.resolved(inputs.limits),
-            files_read=len(inputs.config_files),
+            files_read=len(in_force.reads(inputs.config_files)),
         )
         freecad = FreeCADCheck(
             replace(Host.current(), environ=dict(inputs.environ)),

@@ -561,12 +561,14 @@ def _build_fix(name: str, *, gap: bool = False) -> str:
     again, and ``benchhand setup`` plans a step that builds it once the user agrees (``ProviderEnvironmentSource``,
     bhn-vlrmb). A ``gap`` provider, a FreeCAD one the warm-up builds nothing for, is built when it starts, so neither
     can build it: the fix is a call that starts it. A plain doctor reads only the warm-ups of its own process
-    (bead bhn-z49g3), so the fix is the warm-up that reuses what an earlier one built."""
+    (bead bhn-z49g3), so the fix is the warm-up, which reuses what an earlier one built for the same key."""
     if gap:
         return _GAP_FIX.format(name=name)
     return (
-        f"Run benchhand doctor --warm, which reuses a finished environment of {name} and reports it ready, or builds "
-        "a missing one and reports its state; or benchhand setup, which plans that build for your review."
+        f"Run benchhand doctor --warm, which resolves the current environment key of {name}, reuses a finished "
+        "environment for that key and reports it ready, or builds a new one when none matches (a key changes when an "
+        "unlocked provider resolves a newer wheel) and reports its state; or benchhand setup, which plans that build "
+        "for your review."
     )
 
 

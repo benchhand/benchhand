@@ -37,6 +37,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import tempfile
@@ -880,14 +881,18 @@ def _fixes_in(node: Any, owner: str = "") -> Iterator[Pair]:
             yield from _fixes_in(item, owner)
 
 
-RUNS = re.compile(r"\brun `?(benchhand(?: [a-z][a-z-]*| --[a-z-]+| [/~][^\s`,]*)*)")
-"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then words, options and the path an option
-names, such as the folder of ``--project``."""
+_PATH = r"""(?=[/~'"])(?:'[^']*'|"[^"]*"|[^\s`,'"])+"""
+"""A path a fix gives an option, bare, or quoted for a shell when it holds a space, with a leading ``~/`` bare."""
+
+RUNS = re.compile(rf"\brun `?(benchhand(?: [a-z][a-z-]*)*(?: --[a-z-]+(?: {_PATH})?)*)")
+"""An instruction to run this CLI in a fix: ``run`` and ``benchhand``, then the command's words, then options, each
+with the path it names, such as the folder of ``--project``, when one follows. A word after an option that isn't a
+path is prose, so it ends the instruction."""
 
 
 def _options_with_values(leaf: Command, words: list[str]) -> list[str]:
     """The options among ``words``, each with the one word after it when the leaf's option takes a value, such as
-    ``--project DIR``; every other word is prose."""
+    ``--project DIR``; every other word is prose. ``words`` are a shell's, so a quoted path is one word."""
     takes_value = {
         name
         for param in leaf.params
@@ -909,7 +914,7 @@ def _unrunnable(fix: str) -> list[str]:
     command, or Click refuses its options. Words after the command that aren't options are prose."""
     refused: list[str] = []
     for line in (match.group(1) for match in RUNS.finditer(fix)):
-        words = line.split()[1:]
+        words = [os.path.expanduser(word) for word in shlex.split(line)[1:]]  # noqa: PTH111 - the shell's tilde
         command = next(
             (words[:size] for size in range(len(words), 0, -1) if tuple(words[:size]) in LEAVES), None
         )
@@ -1207,6 +1212,18 @@ def test_fix_inventory(  # noqa: PLR0913  (the fixtures of one run)
     assert _undeclared_codes(run.envelope) == []
     must_emit = SCENARIOS[name].must_emit
     assert must_emit is None or must_emit in [finding["code"] for finding in run.envelope["findings"]]
+
+
+def test_the_inventory_judges_a_quoted_path_with_spaces_and_not_the_prose_after_an_option() -> None:
+    """PR #1681 review, P2: the harness split a fix at whitespace, so a project path with a space was cut in two, and
+    the prose word after ``--project`` was taken for its value."""
+    quoted = shlex.quote("/tmp/a folder/with spaces")
+    assert _unrunnable(f"then run benchhand setup --yes --project {quoted}, then check.") == []
+    assert _unrunnable("then run benchhand setup --yes --project ~/'a folder' to retry.") == []
+    assert _unrunnable("then run benchhand setup --project and try again.") == ["benchhand setup --project"]
+    assert _unrunnable("then run benchhand frobnicate --project /tmp/x.") == [
+        "benchhand frobnicate --project /tmp/x."
+    ]
 
 
 FIRING = frozenset({"warn", "fail", "unknown"})
