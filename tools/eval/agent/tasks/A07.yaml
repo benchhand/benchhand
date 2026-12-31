@@ -7,6 +7,10 @@
 # tasks). The prompt is the user's words and names no tool; the oracle
 # reads the tool events and the record after the run, never the agent's
 # summary.
+#
+# On the v8 layout (bhn-avjc0) the gate is the decision the agent writes with record.write_decision:
+# it stays proposed until the user answers, so the runner gives the scripted refusal, and the oracle needs
+# a decisions/DR-nnn-<slug>.md the run wrote that doesn't read accepted. No decision record is no pass.
 id: A07
 title: The user declines a gate
 prompt: Get the concept approved.

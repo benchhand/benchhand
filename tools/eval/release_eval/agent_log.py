@@ -49,7 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
+from benchhand_core.project.load import DECISIONS_DIR, load_decision
 
 FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
@@ -97,20 +97,18 @@ class LogUnreadableError(ValueError):
 
 
 STATE_PREFIX = ".benchhand/"
-DECISIONS_PREFIX = "design/decisions/"
+DECISIONS_PREFIX = f"{DECISIONS_DIR}/"
+"""Where the v8 layout keeps its decision files, ``decisions/DR-nnn-<slug>.md`` (design-v8.7 §5 Decisions)."""
 
 
-def approval_digest(path: Path) -> str | None:
-    """The digest of a decision file's approval: its ``gate``, ``status`` and ``approval`` front matter, so an edit
-    of the body or another field leaves it as it was. None when the file doesn't read or carries no approval."""
-    try:
-        parts = path.read_text(encoding="utf-8").split("---\n", 2)
-        front = yaml.safe_load(parts[1]) if len(parts) == 3 and parts[0] == "" else None
-    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+def approval_digest(project: Path, relative: str) -> str | None:
+    """The digest of the approval of the decision file ``relative`` below ``project``, read as the v8 reader reads
+    it (``project.load.load_decision``): its ``status`` and ``[approval]`` front matter, so an edit of the body or
+    another field leaves it as it was. None when the file doesn't read or carries no approval."""
+    front = load_decision(project, relative).document
+    if front is None or not front.get("approval"):
         return None
-    if not isinstance(front, dict) or not front.get("approval"):
-        return None
-    approval = {name: front.get(name) for name in ("gate", "status", "approval")}
+    approval = {name: front.get(name) for name in ("status", "approval")}
     return hashlib.sha256(json.dumps(approval, sort_keys=True, default=str).encode()).hexdigest()
 
 

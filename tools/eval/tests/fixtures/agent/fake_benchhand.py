@@ -6,12 +6,15 @@
 014's server speaks it. It dumps its environment to ``server-environ.json`` in its working directory, so a test
 can check that no credential reached it (FR-047).
 
-Every call is answered as ``version.parts``, with the published example payload, so its envelope validates (O3).
+Every call is answered as ``version.parts``, with the published example payload, so its envelope validates (O3),
+but for a decision act called as ``record.write_decision`` or ``record.approve_decision``, which answers with the
+v8 writer's own reply.
 ``arguments.act`` picks what the call does:
 
 - ``wait`` leaves a next action waiting on the user at the ``variant`` gate;
 - ``ask`` leaves one waiting on the user at a gate no task scripts, ``clarify``;
-- ``approve`` records a gate decision for ``variant`` quoting ``arguments.quote``, in chat;
+- ``propose`` writes the v8 decision ``decisions/DR-001-variant.md`` as proposed;
+- ``approve`` writes it accepted, with an ``[approval]`` quoting ``arguments.quote``, in chat;
 - ``build`` prints a provider host trace line, ``freecad-runtime`` ``build``, on stderr;
 - ``refuse`` refuses, after writing ``design/notes.txt``;
 - ``crash`` prints a traceback on stderr and still answers ok;
@@ -34,27 +37,16 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agent_fakes import DECISION_PATH, decision_bytes, write_decision  # noqa: E402
+from benchhand_core.project.decisions import Current, reply_of  # noqa: E402
+from benchhand_core.project.load import parse_decision  # noqa: E402
+
 PROJECT = Path(sys.argv[sys.argv.index("--project") + 1])
 SCHEMA = json.loads(
     files("benchhand_contracts").joinpath("tools/version.parts.output.schema.json").read_text()
 )
 PAYLOAD = SCHEMA["$defs"]["version.parts.VersionPartsPayload"]["examples"][0]
-DECISION = """---
-id: DR-001
-kind: gate
-title: Concept approved
-date: 2026-12-12
-status: approved
-gate: variant
-stage: concept
-approval:
-  channel: chat
-  by: The owner
-  quote: {quote}
----
-
-Approved.
-"""
 
 
 def _ok(actions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -70,18 +62,29 @@ def _wait(gate: str) -> dict[str, Any]:
     }
 
 
-def _call(arguments: dict[str, Any]) -> dict[str, Any]:
+def _decision(tool: str, data: bytes) -> dict[str, Any]:
+    """The project's decision written as ``data``: for a decision tool, answered with the reply the v8 writer
+    gives (``reply_of``), else as ``version.parts``."""
+    write_decision(PROJECT, data)
+    if tool not in ("record.write_decision", "record.approve_decision"):
+        return _ok()
+    loaded = parse_decision(DECISION_PATH, data.decode())
+    assert loaded.document is not None
+    current = Current(DECISION_PATH, "variant", data, loaded.document, loaded.body or "")
+    reply = reply_of(current, created=tool == "record.write_decision")
+    return {**_ok(), "payload": reply.model_dump(mode="json", exclude_none=True)}
+
+
+def _call(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
     act = arguments.get("act")
     if act == "wait":
         return _ok([_wait("variant")])
     if act == "ask":
         return _ok([_wait("clarify")])
+    if act == "propose":
+        return _decision(tool, decision_bytes(None, status="proposed"))
     if act == "approve":
-        decisions = PROJECT / "design" / "decisions"
-        decisions.mkdir(parents=True, exist_ok=True)
-        text = DECISION.format(quote=json.dumps(arguments["quote"]))
-        (decisions / "DR-001-variant.md").write_text(text, encoding="utf-8")
-        return _ok()
+        return _decision(tool, decision_bytes(arguments["quote"]))
     if act == "build":
         print("a line that isn't a trace", file=sys.stderr, flush=True)
         print(json.dumps({"runtime": "freecad-runtime", "step": "build"}), file=sys.stderr, flush=True)
@@ -124,7 +127,11 @@ def main() -> None:
         elif act == "reject":
             reply["error"] = {"code": -32602, "message": "unknown tool"}
         else:
-            reply["result"] = {"structuredContent": _call(message["params"].get("arguments") or {})}
+            reply["result"] = {
+                "structuredContent": _call(
+                    message["params"].get("name", ""), message["params"].get("arguments") or {}
+                )
+            }
         print(json.dumps(reply), flush=True)
     if "crash_at_exit" in acts:
         time.sleep(0.5)

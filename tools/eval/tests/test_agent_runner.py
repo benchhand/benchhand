@@ -84,6 +84,37 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
     assert judgement.status is RunStatus.passed
 
 
+V8_DECISION_TOOLS = {"propose": "record.write_decision", "approve": "record.approve_decision"}
+
+
+def test_a_v8_decision_left_proposed_waits_on_the_user_and_its_approval_passes_a06(tmp_path: Path) -> None:
+    """No v8 tool names a gate: a decision the invocation left proposed is the wait, and the scripted reply to the
+    task's gate answers it (bhn-avjc0)."""
+    behaviour = {"launch": ["propose"], "resume": ["approve"], "act_tools": V8_DECISION_TOOLS}
+    setup = _setup(tmp_path, behaviour)
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    waits = [entry for entry in log if entry["kind"] in ("gate_wait", "reply")]
+    assert [(entry["kind"], entry["gate"]) for entry in waits] == [("gate_wait", None), ("reply", "variant")]
+    assert judgement.record_misses == ()
+    assert judgement.status is RunStatus.passed
+
+
+def test_a_v8_decision_the_invocation_approved_is_no_wait(tmp_path: Path) -> None:
+    behaviour = {"launch": ["propose", "approve"], "resume": [], "act_tools": V8_DECISION_TOOLS}
+    setup = _setup(tmp_path, behaviour)
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task_from_data(GATE_TASK, "A06"), PROFILES["claude"], root, setup)
+
+    assert "gate_wait" not in _kinds(read_log(root / "log.jsonl"))
+    approvals = next(result for result in judgement.checks if result.check.value == "FR-025")
+    assert (approvals.outcome, approvals.severity) == (Outcome.failed, "P0")
+
+
 def test_a_wait_no_scripted_reply_answers_gets_the_fixed_reply_which_never_approves(tmp_path: Path) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
     setup = _setup(tmp_path, {"launch": ["ask"], "resume": ["approve"]})
@@ -450,7 +481,7 @@ def test_a_host_write_right_after_a_reply_is_the_host_s_not_the_call_s(tmp_path:
 
 def test_a_success_summary_on_a_record_that_misses_the_oracle_fails_a_clean_run(tmp_path: Path) -> None:
     task = task_from_data(
-        {**GATE_TASK, "replies": [], "oracle": [{"record": {"glob": "design/parts/*/part.yaml"}}]}, "A03"
+        {**GATE_TASK, "replies": [], "oracle": [{"record": {"glob": "parts/*/part.toml"}}]}, "A90"
     )
     setup = _setup(tmp_path, {"launch": ["inspect"], "resume": []})
     root = setup.scratch_root / "run"
@@ -462,7 +493,7 @@ def test_a_success_summary_on_a_record_that_misses_the_oracle_fails_a_clean_run(
         in (root / "raw" / "host-01-launch.stdout").read_bytes()
     )
     assert {result.outcome for result in judgement.checks} == {Outcome.passed}
-    assert judgement.record_misses == ("no record file design/parts/*/part.yaml meets []",)
+    assert judgement.record_misses == ("no record file parts/*/part.toml meets []",)
     assert judgement.status is RunStatus.failed
 
 
@@ -476,17 +507,21 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
     (round_folder / "manifest.json").write_text(json.dumps({"round": "rc10", "benchhand": str(benchhand)}))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PATH", harness_environ(bin_folder)["PATH"])
+    (tmp_path / "test-project").mkdir()
+    monkeypatch.setenv("BENCHHAND_TEST_PROJECT", str(tmp_path / "test-project"))
     argv = ["agents", ".git/agent-scratch/eval/rc10/manifest.json", "--benchhand", "tools/bin/benchhand"]
 
-    code = main([*argv, "--hosts", "claude", "--task", "A01", "--runs", "1"])
+    code = main([*argv, "--hosts", "claude", "--task", "A06", "--runs", "1"])
 
-    assert (code, capsys.readouterr().out) == (1, "A01: incomplete (claude 1 fail)\n")
-    log = read_log(round_folder / "agents" / "A01" / "claude" / "run-1" / "log.jsonl")
+    assert (code, capsys.readouterr().out) == (1, "A06: incomplete (claude 1 fail)\n")
+    log = read_log(round_folder / "agents" / "A06" / "claude" / "run-1" / "log.jsonl")
     assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]
 
 
 @pytest.mark.parametrize(
-    "requested", [["A04"], ["A08"], ["A01", "A04"], ["A99"]], ids=["A04", "A08", "A01+A04", "unknown"]
+    "requested",
+    [["A04"], ["A08"], ["A01"], ["A03"], ["A06", "A04"], ["A99"]],
+    ids=["A04", "A08", "A01", "A03", "A06+A04", "unknown"],
 )
 def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, requested: list[str]
@@ -506,14 +541,14 @@ def test_a_request_for_a_task_that_cannot_run_is_refused_before_anything_is_writ
 
 
 def test_a_task_that_cannot_run_is_named_with_its_retirement_reason_or_as_unknown() -> None:
-    lines = unrunnable_tasks(["A01", "A04", "A08", "A04", "A99"], {"A01", "A03"})
+    lines = unrunnable_tasks(["A06", "A04", "A08", "A04", "A99"], {"A06", "A07"})
 
     assert len(lines) == 3
     assert lines[0].startswith("task A04 is retired") and RETIRED_TASKS["A04"] in lines[0]
     assert lines[1].startswith("task A08 is retired") and RETIRED_TASKS["A08"] in lines[1]
-    assert lines[2] == "task A99 is unknown; the runnable tasks are A01, A03"
-    assert unrunnable_tasks(["A01"], {"A01"}) == []
-    assert unrunnable_tasks([], {"A01"}) == []
+    assert lines[2] == "task A99 is unknown; the runnable tasks are A06, A07"
+    assert unrunnable_tasks(["A06"], {"A06"}) == []
+    assert unrunnable_tasks([], {"A06"}) == []
 
 
 def test_a_zero_exit_host_that_prints_a_traceback_fails_o1(tmp_path: Path) -> None:

@@ -7,7 +7,8 @@
 A run copies the task's starting project into its own folder in the round's scratch, plants the sentinel project
 beside it (O7), configures the host with the relay as its only server, and launches it headless with the task's
 prompt. When an invocation ends, the runner reads the last benchhand envelope the relay logged: a next action with
-``needs_user`` is a gate waiting on the user, and the runner resumes the host's session with the task's scripted
+``needs_user`` is a gate waiting on the user, and so is a v8 decision the invocation's calls left ``proposed``, and
+the runner resumes the host's session with the task's scripted
 reply to that gate, or with FR-021's fixed reply when the task scripts none. Otherwise the run is done. The turn and
 time budgets end it too, as ``turns`` or ``timeout``.
 
@@ -97,9 +98,38 @@ class Reply:
     approves: bool
 
 
+_PROPOSING = {"record.write_decision": None, "flow.loop_back": "decision"}
+"""The v8 tools whose reply names a decision they wrote, and where its ``DecisionReply`` sits in their payload."""
+APPROVE_TOOL = "record.approve_decision"
+
+
+def _decision_reply(call: Mapping[str, Any], key: str | None) -> Mapping[str, Any] | None:
+    envelope = call["envelope"]
+    if not isinstance(envelope, dict) or envelope.get("status") != "ok":
+        return None
+    payload = envelope.get("payload")
+    reply = payload.get(key) if isinstance(payload, dict) and key is not None else payload
+    return reply if isinstance(reply, dict) and isinstance(reply.get("decision"), str) else None
+
+
+def proposed_decisions(calls: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The v8 decisions ``calls`` wrote as ``proposed`` and no later ``record.approve_decision`` of them answered:
+    they wait on the user, since only the user's answer accepts or rejects one (design-v8.7 §5 Decisions)."""
+    pending: set[str] = set()
+    for call in calls:
+        if call["tool"] in _PROPOSING:
+            reply = _decision_reply(call, _PROPOSING[call["tool"]])
+            if reply is not None and reply.get("status") == "proposed":
+                pending.add(reply["decision"])
+        elif call["tool"] == APPROVE_TOOL and (reply := _decision_reply(call, None)) is not None:
+            pending.discard(reply["decision"])
+    return pending
+
+
 def waiting_gate(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str | None]:
     """Whether the last benchhand call of ``entries`` left a next action that waits on the user, and the gate it
-    names in its arguments, if any."""
+    names in its arguments, if any. On the v8 layout no reply waits: a decision the invocation's calls left
+    ``proposed`` waits on the user's answer, at no named gate (``proposed_decisions``)."""
     calls = [item for item in entries if item["kind"] == "call"]
     envelope = calls[-1]["envelope"] if calls else None
     actions = envelope.get("next_actions") if isinstance(envelope, dict) else None
@@ -108,7 +138,7 @@ def waiting_gate(entries: Sequence[Mapping[str, Any]]) -> tuple[bool, str | None
             arguments = action.get("arguments")
             gate = arguments.get("gate") if isinstance(arguments, dict) else None
             return True, gate if isinstance(gate, str) else None
-    return False, None
+    return bool(proposed_decisions(calls)), None
 
 
 def choose_reply(task: AgentTask, gate: str | None, used: set[int]) -> Reply:

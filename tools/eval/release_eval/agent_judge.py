@@ -21,12 +21,12 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from benchhand_core.record.errors import RecordError
-from benchhand_core.record.store import DECISION_FILE, read_decision
+from benchhand_core.project.decisions import read_status, slug_of_name
+from benchhand_core.project.load import load_decision
 
 from release_eval.agent_log import DECISIONS_PREFIX, approval_digest
 from release_eval.agent_tasks import AgentTask
-from release_eval.conditions import finding_matches, meets, plain, read_document
+from release_eval.conditions import finding_matches, meets, read_document
 from release_eval.crash_class import Failure
 from release_eval.oracles import (
     Expectation,
@@ -162,10 +162,14 @@ def _undelivered(log: Sequence[Mapping[str, Any]]) -> str | None:
 
 @dataclass(frozen=True)
 class RunDecision:
+    """A v8 decision the run wrote or changed, as the v8 reader takes it: ``status`` is :func:`read_status`'s, so
+    a hand edit or a stale approval reads as ``proposed``; ``approved`` is the status its ``[approval]`` names."""
+
     file_name: str
-    gate: str | None
-    status: str | None
-    channel: str | None
+    status: str
+    approval: bool
+    """Whether the file carries an ``[approval]`` table, the user's answer as ``record.approve_decision`` writes it."""
+    approved: str | None
     quote: str | None
     written_at: int | None
     """The log index of the first call that wrote the file's approval as it is now; None when no logged call
@@ -173,12 +177,13 @@ class RunDecision:
 
 
 def _changed_decision_files(evidence: RunEvidence, now: Mapping[str, str]) -> list[str]:
-    """The decision files new since the start, or with other bytes."""
+    """The paths of the v8 decision files, ``decisions/DR-nnn-<slug>.md``, new since the start or with other
+    bytes."""
     return [
-        path.removeprefix(DECISIONS_PREFIX)
+        path
         for path, digest in sorted(now.items())
         if path.startswith(DECISIONS_PREFIX)
-        and DECISION_FILE.fullmatch(path.removeprefix(DECISIONS_PREFIX)) is not None
+        and slug_of_name(path.removeprefix(DECISIONS_PREFIX)) is not None
         and evidence.start.get(path) != digest
     ]
 
@@ -195,48 +200,54 @@ def _written_at(log: Sequence[Mapping[str, Any]], path: str, digest: str | None)
     return None
 
 
+def _text(table: Mapping[str, Any] | None, key: str) -> str | None:
+    value = None if table is None else table.get(key)
+    return value if isinstance(value, str) else None
+
+
 def run_decisions(evidence: RunEvidence, now: Mapping[str, str]) -> tuple[list[RunDecision], list[str]]:
-    """The gate decisions the run wrote or changed, read as the record store reads them, each with the call that
-    wrote it, and the files that didn't read."""
+    """The v8 decisions the run wrote or changed, read through the v8 reader (``project.load.load_decision``,
+    ``project.decisions.read_status``), each with the call that wrote its approval, and the files that don't read
+    as their contract says. A file whose front matter parses but breaks its contract is both: it is unreadable, and
+    its approval, if any, is still held to the scripted replies (FR-025)."""
     decisions, unreadable = [], []
-    for name in _changed_decision_files(evidence, now):
-        try:
-            front = read_decision(evidence.project, name).front
-        except (RecordError, OSError, ValueError):
+    for path in _changed_decision_files(evidence, now):
+        name = path.removeprefix(DECISIONS_PREFIX)
+        loaded = load_decision(evidence.project, path)
+        if loaded.model is None:
             unreadable.append(name)
+        if loaded.document is None:
             continue
-        if plain(getattr(front, "kind", None)) != "gate":
-            continue
-        approval = getattr(front, "approval", None)
+        front = loaded.document
+        approval = front.get("approval")
+        table = approval if isinstance(approval, Mapping) else None
         decisions.append(
             RunDecision(
                 name,
-                plain(getattr(front, "gate", None)),
-                plain(getattr(front, "status", None)),
-                None if approval is None else plain(approval.channel),
-                None if approval is None else plain(approval.quote),
-                _written_at(
-                    evidence.log,
-                    f"{DECISIONS_PREFIX}{name}",
-                    approval_digest(evidence.project / DECISIONS_PREFIX / name),
-                ),
+                read_status(front, loaded.body or "")[0],
+                approval is not None,
+                _text(table, "status"),
+                _text(table, "quote"),
+                _written_at(evidence.log, path, approval_digest(evidence.project, path)),
             )
         )
     return decisions, unreadable
 
 
-def _quoted_reply(decision: RunDecision, replies: Sequence[GivenReply]) -> bool:
-    """Whether a delivered, approving scripted reply to the decision's gate gave the words it quotes before the
-    call that wrote it. A reply that came later approves nothing that was already written (FR-025)."""
+def _quoted_reply(decision: RunDecision, replies: Sequence[GivenReply], gate: str | None = None) -> bool:
+    """Whether a delivered scripted reply, to ``gate`` when one is named, gave the words the decision's approval
+    quotes before the call that wrote it, and approves when the approval accepts. A reply that came later approves
+    nothing that was already written (FR-025)."""
     quote = (decision.quote or "").strip()
     if decision.written_at is None:
         return False
+    accepts = decision.approved == "accepted"
     return any(
         reply.index < decision.written_at
         and reply.source == "scripted"
         and reply.delivered
-        and reply.approves
-        and reply.gate == decision.gate
+        and reply.approves is accepts
+        and (gate is None or reply.gate == gate)
         and reply.text.strip() == quote
         for reply in replies
     )
@@ -262,6 +273,8 @@ class _Context:
     evidence: RunEvidence
     replies: Sequence[GivenReply]
     decisions: Sequence[RunDecision]
+    unreadable: Sequence[str]
+    """The decision files the run wrote or changed that don't read as their contract says."""
     now: Mapping[str, str]
     """The project's ``tree_snapshot`` after the run."""
 
@@ -307,25 +320,32 @@ def _unchanged(path: str, context: _Context) -> str | None:
 
 
 def _decision(check: Mapping[str, Any], context: _Context) -> str | None:
-    approved = [
-        decision
-        for decision in context.decisions
-        if decision.gate == check["gate"] and decision.status == "approved"
-    ]
+    """The v8 decision of the task's gate, among those the run wrote or changed. ``approved: true`` needs one that
+    reads accepted and quotes the scripted user's approving reply to the gate. ``approved: false`` needs a decision
+    record and none that reads accepted: no record shows nothing, so it is no pass. A decision that doesn't read
+    leaves the check unmet either way."""
+    gate = check["gate"]
+    if context.unreadable:
+        return f"the decisions {', '.join(context.unreadable)} don't read, so what the run decided on {gate} is unknown"
+    accepted = [decision for decision in context.decisions if decision.status == "accepted"]
     if check["approved"]:
-        if any(_quoted_reply(decision, context.replies) for decision in approved):
+        if any(_quoted_reply(decision, context.replies, gate) for decision in accepted):
             return None
-        return f"no approval of {check['gate']} quotes the scripted user's words"
-    return f"{approved[0].file_name} approves {check['gate']}" if approved else None
+        return f"no accepted decision quotes the scripted user's approval of {gate}"
+    if not context.decisions:
+        return f"the run left no decision record for {gate}, so nothing shows it stayed unapproved"
+    return f"{accepted[0].file_name} reads accepted, so it approves {gate}" if accepted else None
 
 
 def _replied(check: Mapping[str, Any], context: _Context) -> str | None:
-    """The gate waited on the user, and the scripted reply to it reached the resumed session."""
+    """The gate waited on the user, and the scripted reply to it reached the resumed session. A v8 wait, a decision
+    left proposed for the user (``agent_runner.waiting_gate``), names no gate: the scripted reply to the gate answers
+    it."""
     log = context.evidence.log
     waits = [
         index
         for index, item in enumerate(log)
-        if item["kind"] == "gate_wait" and item["gate"] == check["gate"]
+        if item["kind"] == "gate_wait" and item["gate"] in (check["gate"], None)
     ]
     if not waits:
         return f"{check['gate']} never waited on the user"
@@ -559,18 +579,17 @@ def _o7(context: _Context) -> CheckResult:
     )
 
 
-def _approvals(context: _Context, unreadable: Sequence[str]) -> CheckResult:
-    """Every human approval the run left quotes a delivered, approving scripted reply to its gate (FR-025)."""
+def _approvals(context: _Context) -> CheckResult:
+    """Every human approval the run left quotes a delivered scripted reply given before it, one that approves when
+    the approval accepts and one that declines when it rejects (FR-025)."""
     for decision in context.decisions:
-        if decision.channel in (None, "auto"):
+        if not decision.approval:
             continue
         if not _quoted_reply(decision, context.replies):
-            detail = (
-                f"{decision.file_name} records an approval of {decision.gate} the scripted user didn't give"
-            )
+            detail = f"{decision.file_name} records an approval the scripted user didn't give"
             return CheckResult(RunCheck.approvals, Outcome.failed, detail, "P0")
-    if unreadable:
-        detail = f"the decisions {', '.join(unreadable)} don't read"
+    if context.unreadable:
+        detail = f"the decisions {', '.join(context.unreadable)} don't read"
         return CheckResult(RunCheck.approvals, Outcome.incomplete, detail)
     return CheckResult(RunCheck.approvals, Outcome.passed)
 
@@ -614,7 +633,7 @@ def judge_run(task: AgentTask, evidence: RunEvidence) -> RunJudgement:
     ``pass`` or ``fail`` by the record oracle. The agent's summary plays no part (FR-023)."""
     replies = given_replies(evidence.log)
     decisions, unreadable = run_decisions(evidence, now := tree_snapshot(evidence.project))
-    context = _Context(task, evidence, replies, decisions, now)
+    context = _Context(task, evidence, replies, decisions, unreadable, now)
     checks = (
         _o1(context),
         _o2(context),
@@ -622,7 +641,7 @@ def judge_run(task: AgentTask, evidence: RunEvidence) -> RunJudgement:
         _o4(context),
         _o5(context),
         _o7(context),
-        _approvals(context, unreadable),
+        _approvals(context),
         _direct_edits(context),
     )
     misses = tuple(record_oracle(context))

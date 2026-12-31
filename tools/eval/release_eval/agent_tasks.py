@@ -28,9 +28,20 @@ STARTING_TURNS = 40
 STARTING_SECONDS = 600
 """Each run's starting budget, 40 turns and 10 minutes, which the dry run freezes (FR-021, FR-028)."""
 RETIRED_TASKS = {
+    "A01": (
+        "Start a project from a brief: its oracle needs the brief's requirements in requirements.toml, and a new v8 "
+        "project has none: project.open's init writes only benchhand.toml and flow.toml, record.edit creates no "
+        "file, and the agent's own editor, which the v8 guide names for a new file, is a host tool FR-022 fails; a "
+        "port needs a tool that records a requirement (bhn-avjc0)"
+    ),
     "A02": (
         "Migrate an old project: its oracle needed flow.migrate, which went with M5.7b, and no kept tool migrates the "
         "prototype's layout (the v8 tools refuse it with project.old_layout)"
+    ),
+    "A03": (
+        "Add a part: a new part is a new parts/<PN>/part.toml, which on the v8 layout only the agent's own editor "
+        "creates (record.edit creates no file), a host tool FR-022 fails; its record.validate check had no body "
+        "since M5.7 slice (f2); a port needs a tool that creates a part (bhn-avjc0)"
     ),
     "A04": (
         "Choose a material: its oracle needed selection.assess, which has no tool body and no surface lists (bead "

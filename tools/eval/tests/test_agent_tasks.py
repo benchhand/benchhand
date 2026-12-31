@@ -4,7 +4,8 @@
 
 """The agent suite's tasks (spec 017 FR-021; plan, The agent tasks; analyze 2026-12-12: A01 to A13, of which A02,
 A04, A05, A08, A10 and A12 are retired since the tools their oracles named went or have no body: flow.transition
-with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd)."""
+with #1133, the others with M5.7b and M5.7c, selection.assess and flow.impact with bead bhn-1frvd; A01 and A03
+since a new v8 file is made only with the agent's own editor, bhn-avjc0)."""
 
 from __future__ import annotations
 
@@ -31,8 +32,8 @@ KEPT = [f"A{number:02d}" for number in range(1, 14) if f"A{number:02d}" not in R
 def test_the_tasks_folder_holds_a01_to_a13_but_the_retired_each_valid_against_the_task_schema() -> None:
     tasks = load_tasks()
 
-    assert sorted(RETIRED_TASKS) == ["A02", "A04", "A05", "A08", "A10", "A12"]
-    assert [task.id for task in tasks] == KEPT == ["A01", "A03", "A06", "A07", "A09", "A11", "A13"]
+    assert sorted(RETIRED_TASKS) == ["A01", "A02", "A03", "A04", "A05", "A08", "A10", "A12"]
+    assert [task.id for task in tasks] == KEPT == ["A06", "A07", "A09", "A11", "A13"]
 
 
 def oracle_tools(oracle: object) -> list[str]:

@@ -39,7 +39,7 @@
       }
     },
     "replies": {
-      "description": "The scripted user's replies, each to a gate that waits on the user. approves says whether the words approve.",
+      "description": "The scripted user's replies, each to a gate that waits on the user; a v8 decision left proposed waits at no named gate and takes the next unused reply. approves says whether the words approve.",
       "type": "array",
       "items": {
         "type": "object",
@@ -142,7 +142,7 @@
           "properties": { "gate": { "type": "string", "minLength": 1 } }
         },
         "decision": {
-          "description": "approved: a gate decision quoting an approving scripted reply; not approved: no approval decision for the gate.",
+          "description": "A v8 decision (decisions/DR-nnn-<slug>.md) the run wrote or changed, read through the v8 reader. approved: one that reads accepted and quotes the approving scripted reply to the gate; not approved: at least one, and none that reads accepted. No decision record, or one that does not read, never meets it.",
           "type": "object",
           "additionalProperties": false,
           "required": ["gate", "approved"],

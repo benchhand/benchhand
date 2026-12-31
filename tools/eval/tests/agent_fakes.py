@@ -13,9 +13,45 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from benchhand_core.project.decisions import decision_digest, render
+
 FIXTURES = Path(__file__).parent / "fixtures" / "agent"
 DUMMY_ANTHROPIC = "sk-ant-dummy-0123456789abcdef"  # gitleaks:allow (a fake credential the tests seed)
 DUMMY_OPENAI = "sk-dummy-openai-fedcba9876543210"  # gitleaks:allow (a fake credential the tests seed)
+DECISION_PATH = "decisions/DR-001-variant.md"
+"""The v8 decision file the agent tests' runs leave (design-v8.7 §5 Decisions)."""
+
+
+def decision_bytes(
+    quote: str | None, status: str = "accepted", approved: str | None = None, body: str = "Approved.\n"
+) -> bytes:
+    """A v8 decision file, rendered and digested by the v8 writer's own helpers: ``status`` as its front matter
+    says it, and with ``quote`` an ``[approval]`` of ``approved`` (default ``status``) bound to its digest. Pass
+    ``body`` to edit it after the approval, so the approval no longer binds it."""
+    document: dict[str, Any] = {
+        "id": "DR-001",
+        "title": "Go with the concept",
+        "status": status,
+        "date": "2026-12-12",
+    }
+    if quote is not None:
+        document["approval"] = {
+            "by": "The owner",
+            "channel": "chat",
+            "quote": quote,
+            "at": "2026-12-12T10:00:00Z",
+            "status": approved or status,
+            "decision_sha256": decision_digest(document, "Approved.\n"),
+        }
+    return render(document, body)
+
+
+def write_decision(project: Path, data: bytes) -> Path:
+    """``data`` written as the project's ``DECISION_PATH``."""
+    path = project / DECISION_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return path
 
 
 def _script(path: Path, *argv: str) -> Path:
