@@ -11,10 +11,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import tomllib
+import zipfile
+from email.parser import Parser
 from pathlib import Path
 
 import pytest
+from packaging.specifiers import SpecifierSet
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 PROVIDER_DIR = PACKAGE_DIR.parent / "benchhand-provider"
@@ -62,14 +64,6 @@ def _module_names(source: Path, package: str) -> set[str]:
     return names
 
 
-def test_benchhand_contracts_declares_the_python_floor_of_benchhand_provider() -> None:
-    # Ruff checks the syntax of the sources it covers against 3.11 (the generated models are excluded in
-    # pyproject.toml; the wheel test below imports every packaged module on 3.11), not the metadata a wheel
-    # advertises. The provider's own floor is checked in packages/benchhand-provider/tests/test_runtime.py.
-    contracts = tomllib.loads((PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    assert contracts["requires-python"] == ">=3.11"
-
-
 @pytest.mark.wheel
 @pytest.mark.skipif(UV is None, reason="needs uv")
 def test_benchhand_provider_installs_with_benchhand_contracts_and_imports_every_module_on_python_3_11(
@@ -86,6 +80,13 @@ def test_benchhand_provider_installs_with_benchhand_contracts_and_imports_every_
 
     for package in (PACKAGE_DIR, PROVIDER_DIR):
         run(UV, "build", "--wheel", "--quiet", "--out-dir", dist, package)
+    for wheel in dist.glob("*.whl"):
+        with zipfile.ZipFile(wheel) as archive:
+            (name,) = [entry for entry in archive.namelist() if entry.endswith(".dist-info/METADATA")]
+            metadata = Parser().parsestr(archive.read(name).decode("utf-8"))
+        floor = SpecifierSet(metadata["Requires-Python"])
+        # The floor is 3.11: an installer takes the wheel there and refuses it on every 3.10.
+        assert floor.contains("3.11.0") and not floor.contains("3.10.999"), f"{wheel.name}: {floor}"
     # uv finds an installed Python 3.11 or downloads one, as the wheels job in CI does.
     run(UV, "venv", "--quiet", "--python", "3.11", venv)
     python = venv / "bin" / "python"

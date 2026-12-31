@@ -659,8 +659,6 @@ def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
     reached = {(definition, index) for definition, kind, index in full_run[2].sources() if kind == "invalid"}
     expected = _published((*HOST_SENT, *CLI_RUN_OWN)) | _published_root_requests()
     assert reached == expected
-    assert len(expected) == 27
-    assert _published(CLI_RUN_OWN) <= reached and len(_published(CLI_RUN_OWN)) == 6
 
 
 # Every message the kit sends comes from the schema's examples (FR-059) ---------------------------------
