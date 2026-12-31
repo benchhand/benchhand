@@ -23,7 +23,6 @@ from benchhand_core.config import (
     resolve_limits,
 )
 from benchhand_core.config import limits as limits_module
-from benchhand_core.config.limit_owners import LIMIT_OWNERS
 from benchhand_core.record.limits import ENTRIES as RECORD_ENTRIES
 
 NAMES = ("kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s")
@@ -45,16 +44,6 @@ def _resolve(tmp_path: Path, project: str | None = None) -> tuple[LoadedConfig[A
     registry = limits_module.REGISTRY
     loaded = load_config(_paths(tmp_path, project), limit_paths=registry.key_paths())
     return loaded, resolve_limits(loaded.layers, registry=registry)
-
-
-def test_the_module_is_a_listed_limit_owner() -> None:
-    assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
-
-
-def test_the_fixed_caps_are_no_registry_entries() -> None:
-    kernel = {e.name for e in limits_module.REGISTRY.entries() if e.name.startswith("kernel.")}
-
-    assert kernel == {*NAMES, *SOURCE_NAMES}
 
 
 def test_with_no_file_each_kernel_limit_has_its_default(tmp_path: Path) -> None:

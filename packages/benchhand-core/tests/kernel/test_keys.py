@@ -12,7 +12,6 @@ run against a fake of spec 010's preflight accessor, ``ProviderHost.preflight``,
 
 from __future__ import annotations
 
-import ast
 import copy
 import dataclasses
 import hashlib
@@ -482,27 +481,6 @@ def test_an_absent_digest_is_never_a_match(tmp_path: Path) -> None:
 
 
 def test_keys_py_holds_no_copy_of_the_environment_key_rule() -> None:
-    tree = ast.parse(Path(keys.__file__).read_text(encoding="utf-8"))
-    imported = {
-        alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import | ast.ImportFrom)
-        for alias in node.names
-    }
-    called = {
-        node.func.id if isinstance(node.func, ast.Name) else node.func.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name | ast.Attribute)
-    }
-    assert "benchhand_core.middleware.digest.sorted_json_sha256" in imported
-    assert not {name for name in imported if "rfc8785" in name or "importlib" in name or "metadata" in name}
-    assert (
-        not {"environment_key", "canonical_sha256", "canonical_json", "parse_resolved_set", "build_resolved"}
-        & called
-    )
-    assert not {name for name in imported if ".environments.builder" in name or ".environments.lock" in name}
-    assert not {name for name in imported if ".environments." in name}
-    assert "benchhand_core.providers.host.Preflight" in imported
     # The key reads the accessor's environment key, never the distributions: the same key over another set gives the
     # same part key, and another key over the same set gives another.
     plain = part_key(

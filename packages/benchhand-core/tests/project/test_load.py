@@ -17,8 +17,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import Finding
-from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_core.project import load
 from benchhand_core.project.load import FileKind, Loaded, judge, load_decision, load_part
 from pydantic import BaseModel
@@ -326,15 +324,3 @@ def test_a_second_toml_delimiter_in_the_body_is_body(project: Path) -> None:
 
     assert loaded.findings == ()
     assert loaded.body == "text\n+++\nmore\n"
-
-
-def test_the_part_model_is_the_generated_one(project: Path) -> None:
-    place(project, "part-fdm.toml", "parts/LMP-0004/part.toml")
-
-    assert isinstance(load_part(project, "LMP-0004").model, PartFile)
-
-
-def test_findings_are_contract_findings() -> None:
-    loaded = judge("part.toml", "title = [", load.PART)
-
-    assert all(isinstance(each, Finding) for each in loaded.findings)

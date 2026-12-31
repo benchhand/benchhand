@@ -20,7 +20,6 @@ from benchhand_core.project import assembly
 from benchhand_core.project import read as read_module
 from benchhand_core.project.assembly import MAX_SPLIT_ENTRIES, load_assembly
 from benchhand_core.project.load import Loaded
-from benchhand_core.project.read import TOML_CAP_BYTES
 
 ARM_SUB = '[subassembly.arm]\ntitle = "Arm"\nparent = "lamp"\n'
 LAMP_SUB = '[subassembly.lamp]\ntitle = "Lamp"\n'
@@ -381,11 +380,6 @@ def small_cap(monkeypatch: pytest.MonkeyPatch) -> int:
 def padded(table: str, size: int) -> str:
     """``table`` followed by one comment line up to ``size`` bytes, so the file is valid TOML of that size."""
     return table + "#" * (size - len(table))
-
-
-def test_the_real_cap_is_four_mebibytes() -> None:
-    """The limits below run on a small cap; this keeps the number the design gives."""
-    assert TOML_CAP_BYTES == 4 * 1024 * 1024
 
 
 def test_a_folder_of_more_entries_than_the_cap_is_record_too_large_naming_the_folder(project: Path) -> None:

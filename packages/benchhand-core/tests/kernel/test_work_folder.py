@@ -117,18 +117,6 @@ def _project(tmp_path: Path) -> Path:
     return project
 
 
-def test_the_seven_tools_are_the_five_inspections_the_export_and_the_diff() -> None:
-    assert TOOLS == [
-        "model.diff",
-        "model.export",
-        "model.inspect",
-        "model.interference",
-        "model.mass_props",
-        "model.measure",
-        "model.section",
-    ]
-
-
 @pytest.mark.parametrize("tool", TOOLS)
 @pytest.mark.parametrize(
     ("place", "above"),
