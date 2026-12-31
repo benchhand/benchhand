@@ -98,8 +98,8 @@ A replayed start returns the handle of the job that ran: the same `jobId`, with 
 | `max_running_jobs` | 8 per service | `jobs.too_many_running` |
 | `log_max_bytes` | 16 MiB | the log keeps the first `<N>` bytes of the worker's output, as written, then one line, `benchhand: log truncated at <N> bytes`. The supervisor stops writing at the bound while the job runs, and the job runs on. Nothing in it is masked |
 | fixed 8 MiB result cap, not a setting (ADR-0024 amendment) | a worker output over it isn't read: a job that would have succeeded ends `failed`, and is finalised with no output. A finalised result over it isn't kept: `resultSha256` is set, `resultPath` is null, and `jobs.result` answers `jobs.result_too_large`, also after a restart |
-| `writer_wait_ms` | 5,000 | `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory |
-| `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, `jobs.journal_busy` for a keyed start, nothing spawned; an unkeyed start runs from memory |
+| `writer_wait_ms` | 5,000 | `jobs.journal_busy` for every start, keyed or not, nothing spawned |
+| `writer_hold_ms` | 2,000 for the start transaction, which holds no spawn | the transaction rolls back, `jobs.journal_busy` for every start, keyed or not, nothing spawned |
 
 A start's argument size is the chain's bound (spec 011 FR-069); the service has no argument limit of its own, and `jobs.max_arguments_bytes` and `jobs.result_max_bytes` are retired keys (ADR-0024 amendment, ADR-0026). Spec 009 composes the remaining fields into `benchhand.toml` (plan M8). The defaults are unvalidated estimates, measured at the Phase 2 review gate (lead decision LD1 in [analyze.md](analyze.md)).
 
@@ -173,7 +173,7 @@ These are Python types in `benchhand_core.jobs`. They cross no process boundary 
 
 Known limitation (bhn-mol-zg6.8): `JobWork.terminate(grace)` documents a grace period, but `SupervisedProcess` fixes the TERM-to-KILL escalation at launch. A longer `grace` has no effect on the work. A shorter one can end it early: after `grace` plus five seconds, `terminate` kills the supervisor and the anchor kills the job group.
 
-History: the `JobStart` row named `JobSpec` or `JobWork` as the work. Superseded by bhn-mol-zg6.8: a tool body passes a `JobSpec` or a `WorkSpec`, and the service builds the `JobWork` through the launcher after the `queued` row is committed (FR-050), or in memory for an unkeyed start while the journal is unavailable or busy (FR-055).
+History: the `JobStart` row named `JobSpec` or `JobWork` as the work. Superseded by bhn-mol-zg6.8: a tool body passes a `JobSpec` or a `WorkSpec`, and the service builds the `JobWork` through the launcher after the `queued` row is committed (FR-050), or in memory for an unkeyed start while the journal is unavailable (FR-007). A busy journal refuses every start (bhn-ewpkx).
 
 ## Finding codes
 
@@ -188,7 +188,7 @@ Stable codes in `findings.py`, each under the finding contract's code pattern (`
 | `jobs.kind_requires_own_tool` | `jobs.start` names an `OwnToolJobKind` | `refused`, next action: the kind's tool |
 | `jobs.key_conflict` | the key exists with another tool or digest | `refused`, the reason names the key; next action: `jobs.status` of the existing job |
 | `jobs.journal_unavailable` | a keyed start while the journal is unavailable | `refused`; next action: the same start with the key once the journal is restored, or `jobs.status` of earlier work; the start without a key only as a separate, named choice (S6) |
-| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error` for a keyed start, nothing spawned; an unkeyed start runs from memory and the journal stays on (FR-007, FR-050, FR-055) |
+| `jobs.journal_busy` | a start waited on or held the writer past its limit | `error` for every start, keyed or not, nothing spawned, and the journal stays on (FR-007, FR-050, FR-055) |
 | `jobs.start_undetermined` | the commit raised, or the reread after it failed | `error`, nothing spawned; next action: the same call with the same key. A retry spawns a confirmed `queued` row once, or starts fresh when no row exists (FR-050) |
 | `jobs.launch_failed` | the worker failed to launch after a confirmed commit | `error`; the row is `failed` with this code, written in its own transaction, and the key starts a fresh run (FR-024, FR-050) |
 | `jobs.too_many_running` | `max_running_jobs` jobs already run | `refused`, no row; next action: `jobs.status` of a running job |

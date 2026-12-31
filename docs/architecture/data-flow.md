@@ -51,8 +51,10 @@ sequenceDiagram
   S->>J: start(JobStart: tool, arguments, JobSpec, recovery action)
   alt the journal is available
     J->>St: commit the row, status queued, and read it back
-  else the journal is off, or its writer is busy
+  else the journal is off
     J->>J: the job lives in memory only, and no row is written for it
+  else its writer is busy past its limit
+    J-->>S: jobs.journal_busy, nothing is spawned, and the start ends here
   end
   J->>Sup: SupervisedProcess(argv)
   Sup->>C: start in a process group of its own, with BENCHHAND_JOB_ID and BENCHHAND_JOB_RESULT

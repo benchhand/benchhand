@@ -160,7 +160,8 @@ def test_a_write_the_database_refuses_as_read_only_turns_the_journal_off_and_job
 def test_a_database_locked_past_writer_wait_keeps_the_journal_on_and_writes_the_outcome_next_call(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Contention (C5): a lock queues the final write, the answers come from memory, and the next call writes it."""
+    """Contention (C5): a lock queues the final write, status and cancel answer from memory, a start is refused
+    as busy, and the next call writes the outcome."""
     monkeypatch.setattr(
         service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
     )
@@ -168,7 +169,9 @@ def test_a_database_locked_past_writer_wait_keeps_the_journal_on_and_writes_the_
         earlier = service.start(unkeyed(SLEEP))
         with closing(sqlite3.connect(state_file(project))) as writer:
             writer.execute("BEGIN IMMEDIATE")
-            answers_from_memory(service)
+            assert service.status(earlier.job_id).status is JobStatus.running
+            with pytest.raises(JournalBusy):  # a start needs its row, so a busy writer refuses it (bhn-ewpkx)
+                service.start(unkeyed(SLEEP))
             assert service.cancel(earlier.job_id).status is JobStatus.cancelled
             assert rows(project)[earlier.job_id]["status"] == "running"
             writer.execute("COMMIT")
@@ -188,13 +191,15 @@ def _never_launched(launched: list[str]) -> Any:
     return launcher
 
 
-def test_a_busy_journal_refuses_an_unkeyed_model_build_so_no_build_runs_that_no_reader_sees(
+def test_a_busy_journal_refuses_every_unkeyed_start_and_runs_nothing(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Hardening bhn-0yt90 (#1195 fix1 review P0 3): every service orders a version's builds by the admission its
     committed start gives it (M3.8). An unkeyed `model.build` whose start the writer's lock blocks would run in
     memory only, unseen, while another service still credits the older build, so it is refused with
-    `jobs.journal_busy` and nothing runs. Another unkeyed job still runs from memory (FR-007)."""
+    `jobs.journal_busy` and nothing runs. So is any other unkeyed start (bhn-ewpkx): the contract says past the
+    writer limits nothing is spawned, and a job without its row loses its record at a restart. Once the writer
+    is free the same start runs and is journaled."""
     monkeypatch.setattr(
         service_module, "JobJournal", partial(JobJournal, settings=JobSettings(writer_wait_ms=50))
     )
@@ -209,11 +214,15 @@ def test_a_busy_journal_refuses_an_unkeyed_model_build_so_no_build_runs_that_no_
         with closing(sqlite3.connect(state_file(project))) as writer:
             writer.execute("BEGIN IMMEDIATE")
             outcome = start_job(service, build)
-            other = service.start(unkeyed(SLEEP))
+            with pytest.raises(JournalBusy):
+                service.start(unkeyed(SLEEP))
             writer.execute("COMMIT")
         assert isinstance(outcome, Refused) and outcome.code == JOURNAL_BUSY, outcome
         assert launched == []
+        assert (service.list_jobs(), rows(project)) == ([], {})
+        other = service.start(unkeyed(SLEEP))
         assert [handle.job_id for handle in service.list_jobs()] == [other.job_id]
+        assert other.job_id in rows(project)
         assert service.cancel(other.job_id).status is JobStatus.cancelled
 
 

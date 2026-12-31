@@ -256,9 +256,10 @@ def start(self: JobService, start: JobStart) -> JobHandle:
     digest, raises KeyConflict (`jobs.key_conflict`), and a claim row that fails a read rule raises RecordError;
     neither leaves a row (keys.py). A keyed start whose journal is off raises JournalUnavailableRefusal
     (`jobs.journal_unavailable`, FR-025), and one whose journal is busy raises JournalBusy; neither spawns
-    anything. An unkeyed one runs from memory (FR-007), unless it is a `model.build` of a version: a busy
-    journal raises JournalBusy and an off one JournalUnavailableRefusal, since no reader could see its admission
-    (bhn-0yt90). A start while `max_running_jobs` jobs run raises
+    anything. A busy journal raises JournalBusy for an unkeyed start too, and spawns nothing: a job without its
+    row would lose its record at a restart. An unkeyed one whose journal is off runs from memory (FR-007), unless
+    it is a `model.build` of a version: an off journal raises JournalUnavailableRefusal, since no reader could
+    see its admission (bhn-0yt90). A start while `max_running_jobs` jobs run raises
     TooManyRunning (`jobs.too_many_running`) before any row exists, and leaves the journal as it was, once the
     call would create a job. A keyed replay of a job that runs still answers its handle at the limit.
 

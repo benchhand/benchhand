@@ -67,6 +67,10 @@ def keyed(argv: Sequence[str]) -> JobStart:
     return JobStart("jobs.start", arguments, JobSpec("kernel/build", list(argv)), finaliser=EMPTY_RESULT)
 
 
+def keyed_sleep() -> JobStart:
+    return keyed(SLEEP)
+
+
 @pytest.fixture
 def services() -> Iterator[ExitStack]:
     with ExitStack() as stack:
@@ -240,30 +244,35 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
     assert len(spawns) == 1
 
 
-def test_an_unkeyed_start_during_a_writer_wait_runs_from_memory_and_the_journal_stays_on(
+def test_an_unkeyed_start_during_a_writer_wait_answers_busy_and_spawns_nothing(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
 ) -> None:
-    """FR-007's transient case: the busy writer costs the unkeyed start its row, not its run."""
+    """The contract's `writer_wait_ms` (bhn-ewpkx): past it a start answers jobs.journal_busy and nothing is
+    spawned, keyed or not. A job the journal never took would lose its record at a restart, so none runs."""
     writer_limits(monkeypatch, writer_wait_ms=50)
     service = open_service(project, services)
     with closing(sqlite3.connect(project / ".benchhand" / "jobs.sqlite")) as other:
         other.execute("BEGIN IMMEDIATE")
-        started = start_job(service, sleeper())
+        busy = refusal_of(start_job(service, sleeper()))
         other.execute("ROLLBACK")
 
-    assert isinstance(started, Started)
-    assert len(spawns) == 1
-    assert [handle.job_id for handle in service.list_jobs()] == [started.handle.job_id]
+    assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
+    assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None
-    later = start_job(service, keyed(SLEEP))  # the journal still takes a keyed start
-    assert isinstance(later, Started) and later.handle.job_id in rows(project)
+    retried = start_job(service, sleeper())  # the same call, once the writer is free
+    assert isinstance(retried, Started) and retried.handle.job_id in rows(project)
+    assert len(spawns) == 1
 
 
+@pytest.mark.parametrize("make_start", [keyed_sleep, sleeper], ids=["keyed", "unkeyed"])
 def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_back_and_answers_busy(
-    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
+    project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any], make_start: Any
 ) -> None:
     """The start transaction inserts its row, then is held past the limit (SQLite's trace callback runs on the
     journal's connection as each statement starts). Leaving the block finds the hold over: all of it rolls back.
+
+    A start without a key answers busy too (bhn-ewpkx): the job's row was never written, so it would lose its
+    record at a restart, and the contract says nothing is spawned.
 
     The hold is read from a clock the test moves, never from the host's: the insert holds the writer by moving the
     clock past the limit, and a start that does not move it can never run past 50 ms, however loaded the host is."""
@@ -289,13 +298,13 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
     monkeypatch.setattr(service_module, "JobsDatabaseFile", SlowInsertDatabase)
     service = open_service(project, services)
 
-    busy = refusal_of(start_job(service, keyed(SLEEP)))
+    busy = refusal_of(start_job(service, make_start()))
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None
     slow[0] = False
-    retried = start_job(service, keyed(SLEEP))
+    retried = start_job(service, make_start())
     assert isinstance(retried, Started) and retried.handle.job_id in rows(project)
     answer = job_status(service, retried.handle.job_id)
     assert answer.handle.status is JobStatus.running  # type: ignore[union-attr]  # an Answered

@@ -65,7 +65,6 @@ from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
 from benchhand_core.jobs.identity import Unsupported, process_identity, require_posix
 from benchhand_core.jobs.journal import (
     JobJournal,
-    JournalBusy,
     JournalOffReason,
     JournalUnavailable,
     JournalWrite,
@@ -416,11 +415,12 @@ class JobService:
     def _commit_queued(self, job: _Job, start: JobStart, cwd: Path) -> JobHandle | None:
         """Commit the `queued` row and read it back (FR-050 steps 1 and 2), then mark the job journaled. Returns the
         replayed handle of a keyed start, which commits nothing. A journal that is off leaves an unkeyed job in memory
-        only (FR-007), and so does a busy one; a keyed start raises JournalUnavailableRefusal or JournalBusy, since
-        without its claim another start of the key could spawn too (FR-025). An ordered start (`_ordered`) raises
-        JournalBusy too: its admission is what every service's reader orders its attempts by, so one that no reader
-        sees would leave another service crediting an older attempt while it runs, so it raises
-        JournalUnavailableRefusal for an off journal too (M3.8, bhn-0yt90). A commit or a
+        only (FR-007). A busy one raises JournalBusy for every start, keyed or not, and nothing is spawned: a job
+        whose row the journal never took would lose its record at a restart (`writer_wait_ms`, `writer_hold_ms`).
+        A keyed start raises JournalUnavailableRefusal for an off journal, since without its claim another start
+        of the key could spawn too (FR-025). An ordered start (`_ordered`) does too: its admission is what every
+        service's reader orders its attempts by, so one that no reader sees would leave another service crediting
+        an older attempt while it runs (M3.8, bhn-0yt90). A commit or a
         reread that fails keeps the start as unconfirmed and raises StartUndetermined."""
         entry = job.entry
         try:
@@ -432,10 +432,6 @@ class JobService:
         except JournalUnavailable as off:
             if entry.idempotency_key is not None or _ordered(entry):
                 raise self._journal_unavailable(start, entry.idempotency_key, off.reason) from None
-            return None
-        except JournalBusy:
-            if entry.idempotency_key is not None or _ordered(entry):
-                raise
             return None
         except StartUndetermined as undetermined:
             self._unconfirmed[entry.job_id] = _UnconfirmedStart(

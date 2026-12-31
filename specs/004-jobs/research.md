@@ -146,7 +146,7 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R14. When the journal is unavailable
 
-- **Decision**: `JobJournal` opens the database through spec 003. A durable failure (a missing folder that can't be created, a read-only or torn file, a schema mismatch) switches it to unavailable for the rest of the session and records why. A transient failure (`SQLITE_BUSY` or a lock past `writer_wait_ms`, one failed write) keeps it available and queues the write for the next call (critique C5). A lock is contention, never unavailability. Unavailable means:
+- **Decision**: `JobJournal` opens the database through spec 003. A durable failure (a missing folder that can't be created, a read-only or torn file, a schema mismatch) switches it to unavailable for the rest of the session and records why. A transient failure (`SQLITE_BUSY` or a lock past `writer_wait_ms`, one failed write) keeps it available and queues the write for the next call (critique C5). A lock is contention, never unavailability. A start that meets contention spawns nothing and answers `jobs.journal_busy`, keyed or not (bhn-ewpkx). Unavailable means:
   - an unkeyed start runs from memory (FR-007);
   - a keyed start is refused with `jobs.journal_unavailable` (FR-025);
   - `status`, `result` and `cancel` answer from memory;
