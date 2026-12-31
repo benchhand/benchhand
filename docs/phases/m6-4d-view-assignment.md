@@ -37,9 +37,9 @@ moves those beads. The design is design-v8.8 §M6.4d.
 | Item | Test | On origin/main |
 |---|---|---|
 | A view that hides the feature's edge loses to a later view that sees it | `test_drawing_view_assignment.py::test_a_thickness_goes_to_the_later_view_that_sees_its_floor_s_edge_not_the_one_that_hides_it` | fails: front |
-| Ties go to the earlier view | `test_drawing_view_assignment.py::test_a_tie_goes_to_the_earlier_view` | passes: record order was the old rule |
+| Ties go to the earlier view | `test_drawing_view_assignment.py::test_a_tie_goes_to_the_earlier_view` | passes: the old rule was record order |
 | The datum in the same view | `test_drawing_view_assignment.py::test_a_diameter_with_its_frame_goes_to_the_view_where_its_datum_stands` | fails: right |
-| A moved characteristic is credited only from its own view | `test_drawing_view_assignment.py::test_a_characteristic_moved_to_another_view_is_credited_only_from_that_view` | fails: the sheet places it in the front |
+| A moved characteristic is credited only from its own view | `test_drawing_view_assignment.py::test_a_characteristic_moved_to_another_view_is_credited_only_from_that_view` | passes: the reconciliation was already strict |
 | A pocket's detail shows hidden edges | `test_drawing_view_assignment.py::test_a_pocket_s_detail_shows_the_hidden_edges_its_parent_view_draws` | passes: on main already |
 | Cutting letters by their section's line | `test_drawing_section.py::test_the_planes_line_arrows_and_letters_are_on_the_parent_view` | passes: on main already |
 | The lamp's golden of (characteristic, view) | `test_drawing_frame.py::test_each_lamp_characteristic_lands_in_the_view_its_score_picks` | passes: the score keeps every lamp placement |
