@@ -566,7 +566,7 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret(
 # {"lose": true} makes the call take effect, a PATCH included, and then exits 1, as a lost response does. A route
 # whose key ends in "*" answers every call whose key starts with the rest.
 FAKE_GH = """\
-import json, pathlib, subprocess, sys
+import json, pathlib, subprocess, sys, urllib.parse
 here = pathlib.Path(__file__).parent
 state = json.loads((here / "state.json").read_text())
 args, method, jq, url = sys.argv[2:], "GET", None, None
@@ -602,9 +602,23 @@ if isinstance(answer, dict) and "sequence" in answer:
     state["count"][key] = count + 1
     (here / "state.json").write_text(json.dumps(state))
     answer = answer["sequence"][min(count, len(answer["sequence"]) - 1)]
-body = json.dumps(answer)
+query = urllib.parse.parse_qs(urllib.parse.urlsplit(url or "").query)
+if isinstance(answer, dict) and "by_event" in answer:
+    # One answer per value of the query's `event`.
+    answer = answer["by_event"][query["event"][0]]
+if isinstance(answer, dict) and "workflow_runs_listed" in answer:
+    # A workflow's runs list: the API keeps the runs that match the query's event, head_sha and status (a conclusion
+    # such as success) and counts them, unless the answer says it ignores the filters, as an API change could.
+    runs = answer["workflow_runs_listed"]
+    if answer.get("filters", True):
+        for field, name in (("event", "event"), ("head_sha", "head_sha"), ("conclusion", "status")):
+            if name in query:
+                runs = [run for run in runs if run.get(field) == query[name][0]]
+    answer = {"total_count": len(runs), "workflow_runs": runs[: int(query.get("per_page", ["30"])[0])]}
+# `raw` is the body as it comes, a blank or broken one included; anything else is answered as JSON.
+body = answer["raw"] if isinstance(answer, dict) and "raw" in answer else json.dumps(answer) + "\\n"
 if jq is None:
-    print(body)
+    sys.stdout.write(body)
 else:
     sys.exit(subprocess.run(["jq", "-r", jq], input=body, text=True, check=False).returncode)
 """
@@ -786,85 +800,303 @@ def output(tmp_path: Path) -> str:
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="needs jq, which every runner has")
 
 
-# The merge-queue check in validate, run against the fake API: ci.yml has no push trigger, so a successful merge_group
-# run of it at the tagged commit is the evidence that main's CI ran there.
-MERGE_QUEUE_RUNS = (
-    f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs"
-    f"?event=merge_group&head_sha={RUN_SHA}&status=success&per_page=1"
-)
+# The CI evidence validate requires, run against the fake API. ci.yml has no push trigger, and main's commits are the
+# merge queue's merge-group commits. The queue is HEADGREEN: a commit that landed ahead of a group's head entry can have
+# no merge_group run of its own, so a candidate counts a merge_group run or a dispatch run at its exact commit, and
+# needs the dispatch run anyway, as the merge queue leaves out the heavy tier. A stable tag runs no CI lookup: its
+# candidate's provenance proves its tree. Each case runs with an API that applies the query's filters and with one
+# that ignores them, so each step has to judge the runs itself.
+CI_RUNS = f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs*"
 
 
-@needs_jq
-@pytest.mark.parametrize(
-    ("total_count", "passes"),
-    [(0, False), (None, False), ("", False), (1, True)],
-    ids=["zero", "null", "empty", "one"],
-)
-def test_a_tag_run_needs_a_green_merge_queue_run_of_ci_at_the_tagged_commit(
-    total_count: int | str | None, passes: bool, tmp_path: Path
-) -> None:
-    named = [
-        s for s in steps(JOBS["validate"]) if s.get("name") == "The tagged commit passed the merge queue"
-    ]
-    assert len(named) == 1, "no validate step 'The tagged commit passed the merge queue'"
-    queue = named[0]
-    bin_dir = install_fake_gh(
-        tmp_path, {"patched": False, "routes": {MERGE_QUEUE_RUNS: {"total_count": total_count}}, "after": {}}
+def ci_run(event: str, conclusion: str, sha: str = RUN_SHA, status: str = "completed") -> dict:
+    return {"event": event, "status": status, "conclusion": conclusion, "head_sha": sha}
+
+
+def runs_on(event: str, kind: str, condition: str | None) -> bool:
+    """Whether a validate step with this `if:` runs for a tag of `kind` pushed (or dispatched, `event`). A condition
+    other than `&&`-joined comparisons of the event and the tag's kind fails the test, so a new one is read, not
+    guessed."""
+    if condition is None:
+        return True
+    context = {"github.event_name": event, "steps.tag.outputs.kind": kind}
+    for term in condition.split("&&"):
+        found = re.fullmatch(r"\s*([\w.]+) == '([^']*)'\s*", term)
+        assert found, f"a condition this test cannot evaluate: {condition}"
+        if context[found.group(1)] != found.group(2):
+            return False
+    return True
+
+
+CI_STEP, HEAVY_STEP = "The candidate's commit passed CI", "The candidate's commit passed the heavy tier"
+
+
+def ci_evidence(
+    tmp_path: Path, kind: str, tag: str, answer: dict
+) -> tuple[dict[str, subprocess.CompletedProcess[str]], list[list[str]]]:
+    """Run each validate step that reads ci.yml's runs and runs for a pushed tag of `kind`, each on its own; return
+    each one's result by its name, and every API call they made."""
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {CI_RUNS: answer}, "after": {}})
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GITHUB_SHA": RUN_SHA,
+        "GH_REPO": RUN_REPO,
+        "GH_TOKEN": "token",
+        "TAG": tag,
+    }
+    outcomes = {
+        step["name"]: run_step(step["run"], env, tmp_path)
+        for step in steps(JOBS["validate"])
+        if "actions/workflows/ci.yml/runs" in step.get("run", "") and runs_on("push", kind, step.get("if"))
+    }
+    return outcomes, logged_calls(bin_dir)
+
+
+def candidate_outcomes(tmp_path: Path, answer: dict) -> dict[str, subprocess.CompletedProcess[str]]:
+    """The CI step and the heavy-tier step of a candidate, each run against `answer`."""
+    outcomes, _ = ci_evidence(tmp_path, "rc", RUN_TAG, answer)
+    assert set(outcomes) == {CI_STEP, HEAVY_STEP}, (
+        "validate's CI lookups for a candidate are not the two expected"
     )
-    env = {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "GITHUB_SHA": RUN_SHA,
-        "GH_REPO": RUN_REPO,
-        "GH_TOKEN": "token",
-    }
-    done = run_step(queue["run"], env, tmp_path)
-    assert (done.returncode == 0) == passes, done.stdout + done.stderr
-    if not passes:
-        assert f"::error::no successful ci.yml merge_group run was found for {RUN_SHA}" in done.stdout
+    return outcomes
 
 
-# A candidate also needs a heavy run of ci.yml at its commit, as the merge queue leaves out the heavy tier. The fake
-# API answers every query of ci.yml's runs with the same list, so each step has to judge the runs itself.
-def ci_run(event: str, conclusion: str, sha: str = RUN_SHA) -> dict:
-    return {"event": event, "conclusion": conclusion, "head_sha": sha}
+def assert_refusals_name_the_fix(outcomes: dict[str, subprocess.CompletedProcess[str]]) -> None:
+    for name, done in outcomes.items():
+        if done.returncode != 0:
+            assert "::error::" in done.stdout, (name, done.stdout + done.stderr)
+            assert (
+                f"dispatch ci.yml on {RUN_TAG} and re-run" in done.stdout or "re-run this run" in done.stdout
+            ), (
+                name,
+                done.stdout,
+            )
+
+
+@needs_jq
+@pytest.mark.parametrize("filters", [True, False], ids=["api-filters", "api-ignores-filters"])
+@pytest.mark.parametrize(
+    ("runs", "ci_passes", "heavy_passes"),
+    [
+        # A commit that landed ahead of its group's head entry: its merge_group run was cancelled, or never ran.
+        ([ci_run("workflow_dispatch", "success")], True, True),
+        ([ci_run("merge_group", "cancelled"), ci_run("workflow_dispatch", "success")], True, True),
+        ([ci_run("merge_group", "success"), ci_run("workflow_dispatch", "success")], True, True),
+        # A merge_group run is CI evidence, but the merge queue leaves out the heavy tier.
+        ([ci_run("merge_group", "success")], True, False),
+        ([ci_run("merge_group", "success"), ci_run("workflow_dispatch", "failure")], True, False),
+        # A nightly run of an unchanged main succeeds without the heavy tier, and is no evidence either.
+        ([ci_run("merge_group", "success"), ci_run("schedule", "success")], True, False),
+        ([ci_run("schedule", "success")], False, False),
+        ([], False, False),
+        (
+            [ci_run("merge_group", "success", "b" * 40), ci_run("workflow_dispatch", "success", "b" * 40)],
+            False,
+            False,
+        ),
+        ([ci_run("merge_group", "cancelled"), ci_run("workflow_dispatch", "failure")], False, False),
+        ([ci_run("merge_group", "failure"), ci_run("workflow_dispatch", "cancelled")], False, False),
+        # A record that claims success while it still runs contradicts itself, and proves nothing.
+        (
+            [
+                ci_run("merge_group", "success", status="in_progress"),
+                ci_run("workflow_dispatch", "success", status="in_progress"),
+            ],
+            False,
+            False,
+        ),
+    ],
+    ids=[
+        "dispatch-only",
+        "merge-group-cancelled-dispatch-green",
+        "both",
+        "merge-group-only",
+        "dispatch-failed",
+        "merge-group-and-nightly",
+        "nightly-only",
+        "neither",
+        "both-on-another-sha",
+        "cancelled-and-failed",
+        "failed-and-cancelled",
+        "in-progress-with-a-success-conclusion",
+    ],
+)
+def test_a_candidate_needs_a_green_dispatch_run_of_ci_at_the_tagged_commit_and_no_merge_group_run_of_its_own(
+    runs: list[dict], ci_passes: bool, heavy_passes: bool, filters: bool, tmp_path: Path
+) -> None:
+    outcomes = candidate_outcomes(tmp_path, {"workflow_runs_listed": runs, "filters": filters})
+    assert (outcomes[CI_STEP].returncode == 0) == ci_passes, (
+        outcomes[CI_STEP].stdout + outcomes[CI_STEP].stderr
+    )
+    assert (outcomes[HEAVY_STEP].returncode == 0) == heavy_passes, (
+        outcomes[HEAVY_STEP].stdout + outcomes[HEAVY_STEP].stderr
+    )
+    assert_refusals_name_the_fix(outcomes)
+
+
+GREEN_DISPATCH = {"workflow_runs_listed": [ci_run("workflow_dispatch", "success")]}
+GREEN_MERGE_GROUP = {"workflow_runs_listed": [ci_run("merge_group", "success")]}
+BLANK, BROKEN, NOT_A_LIST = {"raw": ""}, {"raw": '{"workflow_runs": ['}, {"raw": "{}\n"}
 
 
 @needs_jq
 @pytest.mark.parametrize(
-    ("other_runs", "passes"),
+    ("merge_group", "dispatch"),
     [
-        ([ci_run("workflow_dispatch", "success")], True),
-        ([], False),
-        ([ci_run("workflow_dispatch", "failure")], False),
-        ([ci_run("workflow_dispatch", "success", "b" * 40)], False),
-        # A nightly run of an unchanged main succeeds without the heavy tier.
-        ([ci_run("schedule", "success")], False),
+        (BLANK, GREEN_DISPATCH),
+        (GREEN_MERGE_GROUP, BLANK),
+        (BROKEN, GREEN_DISPATCH),
+        (GREEN_MERGE_GROUP, BROKEN),
+        (NOT_A_LIST, GREEN_DISPATCH),
+        (GREEN_MERGE_GROUP, NOT_A_LIST),
+        ({"raw": '{"workflow_runs": []}\n{"workflow_runs": []}\n'}, GREEN_DISPATCH),
     ],
-    ids=["heavy-present", "heavy-absent", "heavy-failed", "heavy-on-another-sha", "nightly-only"],
+    ids=[
+        "blank-then-green",
+        "green-then-blank",
+        "broken-then-green",
+        "green-then-broken",
+        "no-list-then-green",
+        "green-then-no-list",
+        "two-documents-then-green",
+    ],
 )
-def test_a_candidate_needs_a_green_heavy_run_of_ci_at_the_tagged_commit(
-    other_runs: list[dict], passes: bool, tmp_path: Path
+def test_the_ci_step_stops_on_a_runs_answer_it_cant_read_even_when_the_other_event_is_green(
+    merge_group: dict, dispatch: dict, tmp_path: Path
 ) -> None:
-    runs = [ci_run("merge_group", "success"), *other_runs]
-    route = f"GET repos/{RUN_REPO}/actions/workflows/ci.yml/runs*"
-    answer = {"total_count": len(runs), "workflow_runs": runs}
-    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": {route: answer}, "after": {}})
+    outcomes = candidate_outcomes(
+        tmp_path, {"by_event": {"merge_group": merge_group, "workflow_dispatch": dispatch}}
+    )
+    assert outcomes[CI_STEP].returncode != 0, outcomes[CI_STEP].stdout + outcomes[CI_STEP].stderr
+    assert "re-run this run" in outcomes[CI_STEP].stdout, outcomes[CI_STEP].stdout
+
+
+@needs_jq
+def test_an_empty_runs_list_of_one_event_falls_through_to_the_other(tmp_path: Path) -> None:
+    empty = {"raw": '{"total_count": 0, "workflow_runs": []}\n'}
+    outcomes = candidate_outcomes(
+        tmp_path, {"by_event": {"merge_group": empty, "workflow_dispatch": GREEN_DISPATCH}}
+    )
+    assert outcomes[CI_STEP].returncode == 0, outcomes[CI_STEP].stdout + outcomes[CI_STEP].stderr
+    assert outcomes[HEAVY_STEP].returncode == 0, outcomes[HEAVY_STEP].stdout + outcomes[HEAVY_STEP].stderr
+
+
+@needs_jq
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"fail": True},
+        {"workflow_runs": None},
+        {},
+        {"raw": ""},
+        # jq's `[]` iterates an object's values too, so a green run as a value of an object would count unless the
+        # answer's shape is checked first.
+        {
+            "workflow_runs": {
+                "0": ci_run("merge_group", "success"),
+                "1": ci_run("workflow_dispatch", "success"),
+            }
+        },
+    ],
+    ids=["api-error", "null", "empty-object", "zero-bytes", "object-valued-runs"],
+)
+def test_a_candidate_is_refused_when_the_runs_cant_be_read(answer: dict, tmp_path: Path) -> None:
+    outcomes = candidate_outcomes(tmp_path, answer)
+    assert all(done.returncode != 0 for done in outcomes.values()), {
+        name: done.stdout + done.stderr for name, done in outcomes.items()
+    }
+
+
+def candidate_repo(tmp_path: Path) -> tuple[Path, str, str]:
+    """A checkout with a candidate rc/v0.3.0-rc.1 and, on a later commit of the same tree, the stable tag v0.3.0, as
+    a squash merge of the release branch leaves them. Returns it, the candidate's commit and the stable one."""
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+    }
+
+    def git(*args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    git("init", "-q")
+    (repo / "pyproject.toml").write_text("[project]\nname = 'benchhand'\n", encoding="utf-8")
+    git("add", "pyproject.toml")
+    git("commit", "-q", "-m", "candidate")
+    git("tag", "rc/v0.3.0-rc.1")
+    candidate = git("rev-parse", "HEAD")
+    git("commit", "-q", "--allow-empty", "-m", "stable")
+    git("tag", "v0.3.0")
+    return repo, candidate, git("rev-parse", "HEAD")
+
+
+def provenance_check(tmp_path: Path, candidate_pypi: str) -> subprocess.CompletedProcess[str]:
+    """Run release-provenance.yml's check for v0.3.0 against the fake API, where the candidate's release.yml push run
+    passed and its pypi job ended with `candidate_pypi`."""
+    repo, candidate, stable = candidate_repo(tmp_path)
+    run = {
+        "id": 5,
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "head_sha": candidate,
+        "head_branch": "rc/v0.3.0-rc.1",
+        "path": ".github/workflows/release.yml",
+    }
+    routes = {
+        f"GET repos/{RUN_REPO}/actions/runs?*": {"workflow_runs": [run]},
+        f"GET repos/{RUN_REPO}/actions/runs/5/jobs*": {
+            "jobs": [{"name": "pypi", "conclusion": candidate_pypi}]
+        },
+    }
+    bin_dir = install_fake_gh(tmp_path, {"patched": False, "routes": routes, "after": {}})
+    (check,) = [
+        s
+        for s in steps(workflow("release-provenance.yml")["jobs"]["provenance"])
+        if "check-stable" in s.get("run", "")
+    ]
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-        "GITHUB_SHA": RUN_SHA,
-        "GH_REPO": RUN_REPO,
+        "TAG": "v0.3.0",
+        "SHA": stable,
         "GH_TOKEN": "token",
-        "TAG": RUN_TAG,
+        "GITHUB_REPOSITORY": RUN_REPO,
+        "PYTHONPATH": str(ROOT / "tools" / "release"),
     }
-    refusals = []
-    for step in steps(JOBS["validate"]):
-        if "actions/workflows/ci.yml/runs" in step.get("run", ""):
-            done = run_step(step["run"], env, tmp_path)
-            if done.returncode != 0:
-                refusals.append(done.stdout)
-    assert (not refusals) == passes, refusals
-    if not passes:
-        assert f"dispatch ci.yml on {RUN_TAG} and re-run" in refusals[0]
+    return run_step(check["run"], env, tmp_path, cwd=repo)
+
+
+@needs_jq
+@pytest.mark.parametrize(("candidate_pypi", "passes"), [("success", True), ("failure", False)])
+def test_a_stable_tag_needs_no_merge_group_run_as_its_candidates_provenance_gates_the_release(
+    candidate_pypi: str, passes: bool, tmp_path: Path
+) -> None:
+    # No ci.yml run at all at the stable tag's commit: validate asks for none.
+    (tmp_path / "validate").mkdir()
+    (tmp_path / "provenance").mkdir()
+    outcomes, calls = ci_evidence(tmp_path / "validate", "stable", "v0.3.0", {"workflow_runs_listed": []})
+    assert outcomes == {}
+    assert calls == []
+    # The provenance check stands in for it: a candidate of the same tree that reached PyPI passes, a broken one refuses.
+    done = provenance_check(tmp_path / "provenance", candidate_pypi)
+    assert (done.returncode == 0) == passes, done.stdout + done.stderr
+    # The release job needs provenance, and its `if:` reads no status function, so it runs only once provenance
+    # succeeded; the PyPI upload needs the release job, and
+    # test_pypi_starts_only_after_the_one_release_job_of_its_kind_passed_and_the_other_was_skipped checks its `if:`.
+    assert "provenance" in STABLE_RELEASE["needs"]
+    assert not re.search(r"\b(always|cancelled|failure|success)\(", STABLE_RELEASE["if"])
+    assert "release" in PYPI["needs"]
 
 
 # --- the draft release-please made is adopted; the job never creates a release ---

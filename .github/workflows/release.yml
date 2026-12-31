@@ -16,8 +16,9 @@
 #
 # validate parses the tag and outputs its kind, `rc` (rc/vX.Y.Z-rc.N, version X.Y.ZrcN) or `stable` (vX.Y.Z), and
 # fails the run on any other kind. Every later job gates on that kind as well. Both kinds run: validate
-# (require the commit on main, the tag's release configuration, the tag on the commit, a successful merge-queue
-# run of ci.yml at it and, for a candidate, a successful heavy (workflow_dispatch) run of ci.yml at it) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the
+# (require the commit on main, the tag's release configuration, the tag on the commit and, for a candidate, a successful
+# merge-queue or workflow_dispatch run of ci.yml at it and a successful heavy (workflow_dispatch) run of ci.yml at it; a stable tag's
+# provenance stands in for its CI runs) -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the
 # built wheels the way the docs say, and check `benchhand version`). Then:
 # - a candidate: release-rc (attest, adopt release-please's draft prerelease, attach every asset, check the tag
 #   ruleset and the uploaded digests, publish the prerelease) -> pypi;
@@ -100,7 +101,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      actions: read # the merge-queue check below reads ci.yml's runs
+      actions: read # the CI evidence checks below read ci.yml's runs
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
       kind: ${{ steps.tag.outputs.kind }}
@@ -168,24 +169,51 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: tools/release
         run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
-      # ci.yml has no push trigger, and main's commits are the merge queue's merge-group commits, so a successful
-      # merge_group run of ci.yml at this commit is the evidence that CI ran on it. This run tests nothing itself.
-      - name: The tagged commit passed the merge queue
-        if: github.event_name == 'push'
+      # The evidence that CI ran on a candidate's commit. ci.yml has no push trigger, and main's commits are the merge
+      # queue's merge-group commits. The queue is HEADGREEN (ruleset 29457794): in a group of several entries only the
+      # head entry's merge_group run must pass, and the runs of the entries ahead of it can be cancelled, so a commit
+      # that landed as one of those has no merge_group run at its exact SHA. So either a successful merge_group run or
+      # a successful workflow_dispatch run of ci.yml at this commit counts. A dispatch run, always heavy, runs every job
+      # and check a merge_group run gates on (ci.yml's plan selects veraPDF, the shard collection check and a secret
+      # scan for it too), and the next step needs that dispatch run anyway, so in practice it is a candidate's evidence.
+      # The jq filter judges each run again (its event, that it completed, its conclusion and its exact commit), so a
+      # filter the API ignores can't let another run count. An answer that is not one runs list stops the step before
+      # it counts. This run tests nothing itself.
+      #
+      # A stable tag skips the step. Its tree is its candidate's, and the provenance job proves that a candidate of that
+      # tree passed its own run of this workflow, these two steps included. The order holds that up: provenance
+      # needs validate, the release job needs provenance (and its `if:` reads no status function, so a failed or skipped
+      # provenance skips it), and pypi needs the release job's success, so nothing of a stable tag is published before
+      # provenance passed. build and smoke run beside provenance and publish nothing.
+      - name: The candidate's commit passed CI
+        if: github.event_name == 'push' && steps.tag.outputs.kind == 'rc'
         env:
+          TAG: ${{ steps.tag.outputs.tag }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          count="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=merge_group&head_sha=${GITHUB_SHA}&status=success&per_page=1" --jq .total_count)"
-          if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::no successful ci.yml merge_group run was found for ${GITHUB_SHA} (count: ${count:-none}); tag a commit the merge queue merged to main with a green ci run"
+          passed=false
+          for event in merge_group workflow_dispatch; do
+            url="repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=${event}&head_sha=${GITHUB_SHA}&status=success&per_page=100"
+            runs="$(gh api "${url}")"
+            # Exactly one JSON object with a workflow_runs list. A blank answer gives jq no input, so it would count
+            # nothing and exit 0, and the other event's run would then pass alone; an empty list is an answer.
+            if ! jq -e -s 'length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array")' <<< "${runs}" > /dev/null 2>&1; then
+              echo "::error::the API's answer for ci.yml's ${event} runs at ${GITHUB_SHA} is not one runs list; re-run this run, and if it fails again, read the answer of gh api '${url}'"
+              exit 1
+            fi
+            count="$(jq --arg event "${event}" --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == $event and .status == "completed" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
+            if [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then passed=true; fi
+          done
+          if [ "${passed}" != true ]; then
+            echo "::error::no successful ci.yml merge_group or workflow_dispatch run was found for ${GITHUB_SHA}; dispatch ci.yml on ${TAG} and re-run this run once it is green (gh workflow run ci.yml --ref ${TAG})"
             exit 1
           fi
       # The merge queue leaves out the heavy tier, so a candidate also needs a heavy run of ci.yml at this commit. A
       # workflow_dispatch run is the one kind that is always heavy (a nightly of an unchanged main isn't). The jq
       # filter judges each run again, so a filter the API ignores can't let another run count. A stable tag has its
-      # candidate's tree, so it needs no run of its own.
+      # candidate's tree, so it needs no run of its own (see the step above).
       - name: The candidate's commit passed the heavy tier
         if: github.event_name == 'push' && steps.tag.outputs.kind == 'rc'
         env:
@@ -194,8 +222,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          runs="$(gh api "repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100")"
-          count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
+          url="repos/${GH_REPO}/actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${GITHUB_SHA}&status=success&per_page=100"
+          runs="$(gh api "${url}")"
+          # Exactly one JSON object with a workflow_runs list, as in the step above: jq's `[]` also iterates an object's
+          # values, so a runs object would count too.
+          if ! jq -e -s 'length == 1 and (.[0] | type == "object") and (.[0].workflow_runs | type == "array")' <<< "${runs}" > /dev/null 2>&1; then
+            echo "::error::the API's answer for ci.yml's workflow_dispatch runs at ${GITHUB_SHA} is not one runs list; re-run this run, and if it fails again, read the answer of gh api '${url}'"
+            exit 1
+          fi
+          count="$(jq --arg sha "${GITHUB_SHA}" '[.workflow_runs[] | select(.event == "workflow_dispatch" and .status == "completed" and .conclusion == "success" and .head_sha == $sha)] | length' <<< "${runs}")"
           if ! [[ "${count}" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::no successful heavy ci.yml run was found for ${GITHUB_SHA}; dispatch ci.yml on ${TAG} and re-run this run once it is green (gh workflow run ci.yml --ref ${TAG})"
             exit 1

@@ -553,11 +553,153 @@ def test_the_lint_job_lints_the_ui_and_leaves_the_browser_tests_to_their_own_job
     assert not [run for run in runs if "playwright" in run]
 
 
-@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
-def test_no_other_event_plans_verapdf_or_kernel_lock_even_for_their_inputs(
-    tmp_path: Path, event: str
+def test_a_nightly_run_plans_neither_verapdf_nor_kernel_lock_even_for_their_inputs(tmp_path: Path) -> None:
+    assert pr_checks(run_plan(tmp_path, "schedule", changed=("tools/ci/verapdf-pins.toml",))) == NEITHER
+
+
+# Under the HEADGREEN merge queue a commit that landed ahead of its group's head entry has no merge_group run, and
+# release.yml takes a candidate's dispatch run as its CI evidence instead. So a dispatch run, which is always heavy,
+# must run every job and check a merge group gates on, or one that covers the same tests.
+@pytest.mark.parametrize("heavy", ["true", "false"])
+def test_a_dispatch_plans_verapdf_and_leaves_the_kernel_locks_to_provider_conformance(
+    tmp_path: Path, heavy: str
 ) -> None:
-    assert pr_checks(run_plan(tmp_path, event, changed=("tools/ci/verapdf-pins.toml",))) == NEITHER
+    assert pr_checks(run_plan(tmp_path, "workflow_dispatch", heavy)) == VERAPDF_ONLY
+
+
+def lint_steps_that_run(outputs: dict[str, str], event: str) -> set[tuple[str, int]]:
+    """The (part, step index) of each `lint` step that runs for `event` with the plan's `outputs`, once every earlier
+    step passed."""
+    ran = set()
+    for part in JOBS["lint"]["strategy"]["matrix"]["part"]:
+        context = ModeledContext(
+            {
+                "github.event_name": event,
+                "matrix.part": part,
+                "steps.toolchain.outcome": "success",
+                "steps.kernel-python.outcome": "success",
+                "needs.changes.outputs.kernel-lock": outputs["kernel-lock"],
+                "needs.changes.outputs.verapdf": outputs["verapdf"],
+            }
+        )
+        for index, step in enumerate(JOBS["lint"]["steps"]):
+            condition = step.get("if", "'run' == 'run'")
+            if condition.startswith("${{"):
+                condition = expression_body(condition)
+            # The shared evaluator reads no function but the status ones; an event list is read here.
+            condition = re.sub(
+                r"contains\(fromJSON\('(\[[^']*\])'\), github\.event_name\)",
+                lambda listed: "'in' == 'in'" if event in json.loads(listed[1]) else "'in' == 'out'",
+                condition,
+            )
+            if Expression(condition, context, {"cancelled()": False}).value():
+                ran.add((part, index))
+    return ran
+
+
+def lint_step_at(marker: str) -> tuple[str, int]:
+    """The part and index of the one `lint` step whose script holds `marker`."""
+    (found,) = [
+        (part, index)
+        for part in JOBS["lint"]["strategy"]["matrix"]["part"]
+        for index, step in enumerate(JOBS["lint"]["steps"])
+        if marker in step.get("run", "") and f"matrix.part == '{part}'" in step.get("if", "")
+    ]
+    return found
+
+
+RECORDER = """\
+import json, os, sys
+with open(os.environ["CALL_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps([os.path.basename(sys.argv[0]), *sys.argv[1:]]) + "\\n")
+"""
+
+
+def run_recorded(tmp_path: Path, scripts: list[str], env: dict[str, str]) -> list[list[str]]:
+    """Run each script with bash as a runner does, with `task`, `uv` and `sudo` stubs that record their calls and an
+    `ldconfig` that lists Mesa's EGL; return the calls, in order."""
+    tmp_path.mkdir(exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    if not bin_dir.exists():
+        bin_dir.mkdir()
+        for name in ("task", "uv", "sudo"):
+            (bin_dir / name).write_text(f"#!{sys.executable}\n{RECORDER}", encoding="utf-8")
+            (bin_dir / name).chmod(0o755)
+        (bin_dir / "ldconfig").write_text("#!/bin/sh\necho libEGL.so.1\n", encoding="utf-8")
+        (bin_dir / "ldconfig").chmod(0o755)
+    log = tmp_path / "calls"
+    log.write_text("", encoding="utf-8")
+    for script in scripts:
+        done = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", script],
+            cwd=tmp_path,
+            env={**os.environ, **env, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CALL_LOG": str(log)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == 0, script + done.stdout + done.stderr
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def pytest_suites(calls: list[list[str]]) -> set[tuple[str, str]]:
+    """The (uv project, test path) of each `uv run --project P ... pytest PATH` call."""
+    return {
+        (call[call.index("--project") + 1], call[call.index("pytest") + 1])
+        for call in calls
+        if call[:2] == ["uv", "run"] and "--project" in call and "pytest" in call
+    }
+
+
+def test_a_dispatch_run_runs_every_job_and_check_a_merge_group_gates_on(tmp_path: Path) -> None:
+    group = run_plan(tmp_path, "merge_group", "false", changed=("docs/a.md",))
+    dispatch = run_plan(tmp_path, "workflow_dispatch", "true")
+    group_plan, dispatch_plan = json.loads(group["plan"]), json.loads(dispatch["plan"])
+
+    # The one gated job a heavy run plans out is `provider-unit-tests`; `provider-conformance` takes its place.
+    assert {job for job in GATED if group_plan[job] and not dispatch_plan[job]} == {"provider-unit-tests"}
+    assert dispatch_plan["provider-conformance"] is True
+
+    # What the merge group's `provider-unit-tests` runs, with the providers its plan names.
+    unit = run_recorded(
+        tmp_path / "unit",
+        [step["run"] for step in JOBS["provider-unit-tests"]["steps"] if "run" in step],
+        {"PROVIDERS": " ".join(json.loads(group["providers"]))},
+    )
+    unit_suites = pytest_suites(unit)
+    assert {project for project, _ in unit_suites} == {
+        f"providers/{provider}" for provider in plan_step()["env"]["PROVIDERS"].split()
+    }
+
+    # What the dispatch run's `provider-conformance` runs: its steps, then each task it calls without arguments, with
+    # the Taskfile's own commands.
+    # Every step of the job runs once the job runs: a step with a condition of its own would need reading here.
+    assert [step["name"] for step in JOBS["provider-conformance"]["steps"] if "if" in step] == []
+    conformance = run_recorded(
+        tmp_path / "conformance",
+        [step["run"] for step in JOBS["provider-conformance"]["steps"] if "run" in step],
+        {},
+    )
+    tasks = [call[1] for call in conformance if call[0] == "task" and len(call) == 2]
+    expanded = run_recorded(
+        tmp_path / "tasks",
+        [
+            command.replace("{{.CLI_ARGS}}", "")
+            for name in tasks
+            for command in taskfile_support.commands(name)
+        ],
+        {},
+    )
+    assert unit_suites <= pytest_suites(expanded), unit_suites - pytest_suites(expanded)
+
+    # Of `lint`'s checks, a dispatch run leaves out the kernel-lock check alone, which `provider-conformance` runs.
+    # It scans its commit for secrets as a merge group scans its range (see the tests of that step below).
+    left_out = lint_steps_that_run(group, "merge_group") - lint_steps_that_run(dispatch, "workflow_dispatch")
+    kernel_python = ("contracts", [step.get("id") for step in JOBS["lint"]["steps"]].index("kernel-python"))
+    assert left_out == {kernel_python, lint_step_at("task kernel-lock")}
+    lint_kernel_lock = run_recorded(tmp_path / "lint", [lint_step("task kernel-lock")["run"]], {})
+    assert lint_kernel_lock == [["task", "kernel-lock", "--", "--check"]]
+    assert lint_kernel_lock[0] in conformance
 
 
 @pytest.mark.parametrize(
@@ -1135,6 +1277,18 @@ def test_a_merge_group_scans_for_secrets_from_the_merge_base_not_from_the_entry_
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert calls == [f"secrets-range -- {fork}"]
     assert fork != ahead
+
+
+def test_a_dispatch_run_scans_its_commits_own_change_for_secrets(tmp_path: Path) -> None:
+    # `main` takes squash commits only, so a commit's change is the range from its first parent.
+    checkout, _, ahead = queue_checkout(tmp_path)
+
+    completed, calls = run_secrets_step(
+        tmp_path, checkout, EVENT="workflow_dispatch", BASE_SHA="", MERGE_GROUP_BASE_REF=""
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert calls == [f"secrets-range -- {ahead}"]
 
 
 @pytest.mark.parametrize("base_ref", ["refs/heads/gone", ""])
