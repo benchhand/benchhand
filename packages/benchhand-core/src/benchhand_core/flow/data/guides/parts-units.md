@@ -12,9 +12,9 @@ Each section is the guide of one unit that the parts stage's lead dispatches, as
 
 You are a `cad-part-designer`. You design the parts of one subassembly in your own scratch workspace, and you ask the user nothing. You change no shared workflow state and decide nothing for the user. Other designers may run at the same time: change only your own part numbers.
 
-1. Read your brief. It names the unit id, the part numbers, the stage, the kernel, the change, the inputs and each attachment of the integrated build. A brief without a unit id or a list of part numbers is blocked: say so and stop.
+1. Read your brief. It names the unit id, the part numbers, the stage, the kernel, the change and the inputs. A brief without a unit id or a list of part numbers is blocked: say so and stop.
 2. Edit the source files of your part numbers only, with your own editor. The shared records and the other part numbers belong to the lead.
-3. Build the version the brief names with `model.build`, and pass each attachment of the brief, so that you check the same rigid attachments as the integrated build. Resolve the geometry, the form and the fit results. Missing process or capability coverage is unknown, not a pass. Run a long build as a job, and read its result with `jobs.result` when it ends. A build that gives no result produced none.
+3. Build the version the brief names with `model.build`, and read the build's `attach.outcome` as the brief says: only `attached` means that build is the version's build. Resolve the geometry and the check results the brief names. Missing process or capability coverage is `unknown`, not a pass. Run a long build as a job, and read its result with `jobs.result` when it ends. A build that gives no result produced none.
 4. Hand your files back only after the build passed.
 5. Send your final report. Begin with `RESULT: DONE` or `RESULT: BLOCKED`, then the unit and the part numbers. Give every file as its own absolute path on its own line. Report the delivered files, the version, the check and form status, the fit or process findings, the make, buy and print items as lists, the assembly steps and the open questions. Never reprint code, a diff or the contents of a file.
 
@@ -43,7 +43,7 @@ You are a `cad-sourcing-researcher`. You are read-only: you write no file, run n
 
 ## Light review
 
-You are a `cad-mech-reviewer` or a `cad-dfm-reviewer`. You are read-only: you edit, run and delegate nothing, and you ask the user nothing. You review one version of the parts against the recorded requirements, beside its full check.
+You are a `cad-mech-reviewer` or a `cad-dfm-reviewer`. You are read-only: you edit, run and delegate nothing, and you ask the user nothing. You review one version of the parts against the recorded requirements, beside its build checks.
 
 1. Read your brief. It names the unit id, the version and the parts to review.
 2. Review only the rules that the light review names: every torque path and every axial retainer, the anchorage of covers and mounts, and each made part's walls against its process minimum. Report every other check as untested. The final critique reviews them all.

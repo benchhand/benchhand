@@ -6,36 +6,33 @@ SPDX-License-Identifier: MPL-2.0
 
 # Reconcile
 
-Goal: Resolve every finding of the critique by a fix, a decline or a waiver, rerun only the checks that the changes affect, and leave each finding with a recorded disposition.
+Goal: Resolve every finding of the critique by a fix, a decline or an accepted risk, rebuild the version that the changes affect, and leave each finding with a recorded disposition.
 
 The lead does this stage itself and dispatches the rework units. A rework unit is sized as a parts or a detail unit, and the lead runs at most three writer units at once.
 
 ## Steps
 
 1. Read the findings of both reviewers with `record.read`. Group them by the part, the interface or the case they concern, and by the stage the fix belongs to.
-2. Decide what each finding needs. A finding that names a defect gets a fix. A finding that names an unknown gets the missing evidence, or an explicit acceptance. Never treat a finding as closed because the work moved on.
+2. Decide what each finding needs. A finding that names a defect gets a fix. A finding that names an unknown gets the missing evidence, or, at the release, the user's waiver with a reason. Never treat a finding as closed because the work moved on.
 3. List what each change affects: the parts, the dependents, the cases and the checks that are now stale. Unaffected parts keep their evidence. Recheck from the earliest stage that a change affects.
 4. Dispatch a rework unit for each affected part or case, with a self-contained brief that names the finding, the part numbers and the absolute paths of the inputs. Apply a returned delivery only after its scratch build passed. Otherwise dispatch the unit again. Apply accepted proposals to the shared record yourself, and record why you declined a proposal.
-5. Save a fixed version with `version.save`, which runs its save checks, and build it with `model.build`, which runs its build checks, the finite-element cases among them. A fix in an earlier stage reopens that stage and every stage built on it: rebuild them on the fixed version before you go on.
-6. Record a disposition for each finding. The disposition names the finding, the producer bundle it came from, its status and the reason.
-   - `resolved` needs replacement evidence or a decision.
-   - `declined` needs a decision.
-   - `accepted_waiver` needs a decision and the waiver's subject, criterion, operating envelope, reason, consequence and authority. It also needs an expiry or the change that ends it.
-7. Accept an unknown result as it stands only with `accepted_not_verified`. It is no finding disposition: it applies to one result row whose outcome is unknown, and needs no finding. It names the requirement, the version, the obligation and the result bundle, and it needs an accepted decision by the owner. That decision's scope names the same requirement, version, obligation and bundle, and the identity of the bundle's current result. The result still reads unknown, and the same obligation in another bundle stays unverified.
-8. When both reviews returned no findings, record an explicit empty findings list. When they returned findings, every finding needs its disposition.
-9. Once every finding has a disposition, call `flow.advance` to move to the design freeze.
+5. Save a fixed version with `version.save`, which runs its save checks and never blocks, and build it with `model.build`, which runs its build checks, the finite-element cases among them. Read `attach.outcome` in the build's `jobs.result`: only `attached` means this build is now the version's build, and `kept` means this attempt and its checks are discarded. Read the checks of the version's build with `release.prepare`. A fix in an earlier stage reopens that stage and every stage built on it: rebuild them on the fixed version before you go on.
+6. Record a disposition for each finding as a decision with `record.write_decision`. Its body names the finding, the reviewer and the part, the status and the reason, and `affects` names the parts and requirements. A disposition is one of these:
+   - `resolved`: it names the version that holds the fix and the check result that shows it.
+   - `declined`: it gives your reason. A declined finding keeps its original outcome.
+   - `accepted_risk`: the user accepts the risk of a finding that stays. Ask the user first, and record their answer with `record.approve_decision` only after they have answered.
+7. A result that reads `unknown` stays unknown, with its own reason. The user's acceptance of one is a waiver at the release, and nowhere earlier: `release.prepare` lists each such (check, subject) pair in `waivable`, and `release.approve` takes the user's reason for it. A pair that reads `fail` is never waivable. Do not write a disposition that turns a `fail` or an `unknown` into a pass.
+8. When both reviews returned no findings, write one decision that says so. When they returned findings, every finding needs its disposition.
+9. Once every finding has a disposition, call `flow.advance` to move to the design freeze. The move only warns, so the lead holds it back until then.
 
-A decline or a waiver never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs a decision with your reason. A waiver and the acceptance of an unknown are choices of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited. A later one supersedes it.
+A decline or an accepted risk never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs your reason in the decision. An accepted risk is a choice of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited: a later decision that names it in `supersedes` replaces it.
 
-```yaml https://benchhand.dev/contracts/record/manufacturing-findings.schema.json
-dispositions:
-  - finding: wall_below_minimum_1
-    producer:
-      bundle: hw/checks/v3/LMP-0001
-      manifest_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    status: declined
-    reason: The lower link carries no load in service, so the thin wall stays.
-    decision: DR-031
+```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
+op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0X1
+title: Finding wall_below_minimum_1, declined
+body: Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.
+affects:
+  - LMP-0001
 ```
 
 Report the findings by disposition, the changes you made with the version that holds them, the checks you reran, and the checks you did not need to rerun, with the reason. Give every file as an absolute path on its own line.
@@ -45,6 +42,12 @@ Report the findings by disposition, the changes you made with the version that h
 - `record.read`
 - `record.edit`
 - `version.save`
+- `model.build`
+- `jobs.status`
+- `jobs.result`
+- `release.prepare`
+- `result.retrieve`
 - `record.write_decision`
+- `record.approve_decision`
 - `flow.advance`
 - `flow.loop_back`
