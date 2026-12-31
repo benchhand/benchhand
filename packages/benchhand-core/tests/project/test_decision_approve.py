@@ -129,12 +129,19 @@ def test_a_digest_taken_before_an_edit_is_decision_stale_and_writes_nothing(proj
 def test_a_hand_edit_of_an_accepted_decisions_body_reads_as_proposed_with_approval_stale(
     project: Project,
 ) -> None:
-    _approved(project)
+    """The release and design-freeze guides tell the agent to require both statuses `accepted` and the stored
+    approval digest equal to the one `record.read` returns: the raw text alone still says `accepted`."""
+    approved = _approved(project)
 
     _edit(project, "hold the arm", "hold the arm firmly")
 
     assert _references(project) == ("warn", ["decision.approval_stale"])
     assert _derived_status(project) == "proposed"
+    front = project.front(PATH)
+    assert (front["status"], front["approval"]["status"]) == ("accepted", "accepted")
+    stored = front["approval"]["decision_sha256"]
+    assert stored == approved["payload"]["decision_sha256"]
+    assert project.read(PATH)["decision_sha256"] != stored
 
 
 def test_a_hand_typed_accepted_with_no_approval_reads_as_proposed_with_approval_missing(

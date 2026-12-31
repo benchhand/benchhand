@@ -25,3 +25,9 @@ path = "packages/benchhand-core/tests/guide/test_bootstrap_text.py"
 disposition = "port"
 bead = "M5.7g"
 reason = "the bootstrap skill and server instructions stay (spec 008 B9); the test reads the skill's front matter with PyYAML (:37), so M5.7g chooses the reader and the cases carry over unchanged"
+
+[[module]]
+path = "packages/benchhand-core/tests/guide/test_guide_content.py"
+disposition = "port"
+bead = "M5.7g"
+reason = "the served-guide checks stay (bhn-qgnn1, #1689): each stage guide's tools are registered v8 tools, its codes are in the registry, and its examples validate against their contracts. It reads YAML front matter with PyYAML and the gate-state model, which M5.7g's reader choice and the flow contract cover, as for test_bootstrap_text.py"
