@@ -23,6 +23,7 @@ import pytest
 import taskfile_support
 import yaml
 from task_support import TaskEnv
+from kernel_env.locks import SUITES
 from test_release_workflows import Expression
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -654,6 +655,42 @@ def pytest_suites(calls: list[list[str]]) -> set[tuple[str, str]]:
     }
 
 
+def provider_conformance_calls(tmp_path: Path) -> list[list[str]]:
+    """Run, for each leg of `provider-conformance`'s matrix, the steps its values select, with `run_recorded`'s stubs;
+    return the calls of all legs."""
+    job = JOBS["provider-conformance"]
+    calls = []
+    for leg in job["strategy"]["matrix"]["include"]:
+        matrix = {f"matrix.{key}": leg.get(key, "") for key in ("leg", "suite", "tests", "conformance")}
+        for step in job["steps"]:
+            if "run" not in step or not Expression(step.get("if", "'run' == 'run'"), matrix, {}).value():
+                continue
+            env = {name: matrix[expression_body(value)] for name, value in step.get("env", {}).items()}
+            calls += run_recorded(tmp_path / leg["leg"], [step["run"]], env)
+    return calls
+
+
+def test_the_provider_conformance_legs_run_every_kernel_test_file_once(tmp_path: Path) -> None:
+    calls = provider_conformance_calls(tmp_path)
+
+    # `task kernel-test -- SUITE -- PYTEST_ARGS`: every suite runs, and its legs' paths hold each of its files once.
+    ran: dict[str, list[Path]] = {}
+    for call in calls:
+        if call[:2] == ["task", "kernel-test"]:
+            suite, paths = call[3], [ROOT / argument for argument in call[5:] if not argument.startswith("-")]
+            assert paths, f"{suite}: without a path, `kernel_env test` leaves pytest to choose what to run"
+            for path in paths:
+                ran.setdefault(suite, []).extend(path.rglob("test_*.py") if path.is_dir() else [path])
+    assert set(ran) == set(SUITES)
+    for name, suite in SUITES.items():
+        assert sorted(ran[name]) == sorted((ROOT / suite.tests).rglob("test_*.py")), name
+
+    conformance = [call[3] for call in calls if call[:2] == ["task", "kernel-conformance"]]
+    assert sorted(conformance) == sorted(name for name, suite in SUITES.items() if suite.manifest)
+    assert calls.count(["task", "kernel-lock", "--", "--check"]) == 1
+    assert calls.count(["task", "provider-conformance"]) == 1
+
+
 def test_a_dispatch_run_runs_every_job_and_check_a_merge_group_gates_on(tmp_path: Path) -> None:
     group = run_plan(tmp_path, "merge_group", "false", changed=("docs/a.md",))
     dispatch = run_plan(tmp_path, "workflow_dispatch", "true")
@@ -674,15 +711,9 @@ def test_a_dispatch_run_runs_every_job_and_check_a_merge_group_gates_on(tmp_path
         f"providers/{provider}" for provider in plan_step()["env"]["PROVIDERS"].split()
     }
 
-    # What the dispatch run's `provider-conformance` runs: its steps, then each task it calls without arguments, with
-    # the Taskfile's own commands.
-    # Every step of the job runs once the job runs: a step with a condition of its own would need reading here.
-    assert [step["name"] for step in JOBS["provider-conformance"]["steps"] if "if" in step] == []
-    conformance = run_recorded(
-        tmp_path / "conformance",
-        [step["run"] for step in JOBS["provider-conformance"]["steps"] if "run" in step],
-        {},
-    )
+    # What the dispatch run's `provider-conformance` runs: the steps of every leg, then each task they call without
+    # arguments, with the Taskfile's own commands.
+    conformance = provider_conformance_calls(tmp_path)
     tasks = [call[1] for call in conformance if call[0] == "task" and len(call) == 2]
     expanded = run_recorded(
         tmp_path / "tasks",
