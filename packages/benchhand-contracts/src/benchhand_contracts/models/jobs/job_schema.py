@@ -24,11 +24,9 @@ class JobStatus(Enum):
 
 class OwnToolJobKind(Enum):
     """
-    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
+    A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds
     """
 
-    version_seal = "version/seal"
-    release_package = "release/package"
     model_build = "model/build"
     kernel_build_parts = "kernel/build_parts"
     kernel_build_assemble = "kernel/build_assemble"

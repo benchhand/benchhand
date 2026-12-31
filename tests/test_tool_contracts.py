@@ -72,8 +72,8 @@ def test_the_registry_example_is_valid() -> None:
 
 def test_the_registry_example_names_the_tools_own_input_model() -> None:
     entry = _registry()["tools"][0]
-    assert entry["descriptor"]["name"] == "policy.get"
-    assert entry["input"]["id"].endswith("/contracts/policy/effective.schema.json#/$defs/PolicyGetInput")
+    assert entry["descriptor"]["name"] == "version.list"
+    assert entry["input"]["id"].endswith("/contracts/version/list.schema.json")
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
     # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
     descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
 
-    assert _schema("tool/descriptor")["x-version"] == "0.4.1"
+    assert _schema("tool/descriptor")["x-version"] == "0.4.2"
     assert violations(DESCRIPTOR_ID, descriptor) == []
     model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"
@@ -495,7 +495,7 @@ def test_a_pending_entry_without_its_job_is_refused() -> None:
 
 @pytest.mark.parametrize("status", ["pending", "ok", "error", "refused"])
 def test_a_job_id_is_valid_on_a_pending_start_and_on_a_finalised_jobs_final_status(status: str) -> None:
-    entry = {**_entry("ok", job=True), "status": status}
+    entry = {**_entry("error", job=True), "status": status}
     if status == "refused":
         entry["reason_code"] = entry["finding_codes"][0]
     assert violations(AUDIT_ID, entry) == []
@@ -610,7 +610,7 @@ def _audit_cases() -> dict[str, tuple[dict[str, Any], bool]]:
         "a known tool": (_entry(), True),
         "an unknown tool": (_entry("error", known=False), True),
         "a pending start": (_entry("pending", job=True), True),
-        "a finalised job": (_entry("ok", job=True), True),
+        "a finalised job": (_entry("error", job=True), True),
         "both a tool and unknown_tool": ({**_entry(), "unknown_tool": True}, False),
         "neither a tool nor unknown_tool": (neither, False),
         "a reason code on an ok entry": (

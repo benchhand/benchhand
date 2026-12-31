@@ -16,6 +16,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.1",
+      note: """
+        `tool/registry.schema.json` 0.2.1 changes one `@@example` (bead `bhn-frwtm`). It listed `policy.get`, which the v8 registry doesn't hold, with input and payload ids of a contract that doesn't exist. It is the entry of `version.list` now, as the registry holds it. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `tool/registry.schema.json` (version `0.2.0`) is provisional too. It is the list of built tools that the generator lifts from those extensions, and nothing else writes it. Both move to `1.0.0` when spec 24 registers the first MCP tools in Phase 3.\n
@@ -29,7 +35,7 @@ namespace Tool.Registry;
 /** Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it */
 @summary("benchhand tool registry, provisional")
 @id("https://benchhand.dev/contracts/tool/registry.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 model ToolRegistry {
   tools: ToolRegistryEntry[];
@@ -68,10 +74,7 @@ model ContractReference {
 @extension("not", #{ pattern: "(^|/)\\.\\.(/|$)|^[A-Za-z]:" })
 scalar ToolSchemaPath extends string;
 
-// The input and payload ids are hypothetical. policy.get's input is its own model, which extends NoArguments
-// (`model PolicyGetInput is Tool.Descriptor.NoArguments`) and carries the tool's x-tool. Its payload is the
-// effective policy. Spec 001 owns both and plans them in contracts/policy/effective.tsp (001 FR-052 and
-// FR-053). That contract doesn't exist yet.
+// The entry is the one the shipped registry holds for version.list.
 
 @@example(
   ToolRegistry,
@@ -79,13 +82,14 @@ scalar ToolSchemaPath extends string;
     tools: #[
       #{
         descriptor: #{
-          name: "policy.get",
-          title: "Read the gate policy",
-          description: "Returns each gate's effective mode, the decision each relaxation cites, and the rigor. Without a policy file, every gate reads ask and the rigor standard.",
+          name: "version.list",
+          title: "List the saved versions",
+          description: "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, its message, who asked for it, when it was saved and the bump its save chose, with the reasons. Also names the version the next save follows. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
           access: "read",
           stage_gate_class: "none",
           execution_mode: "sync",
           phase: 3,
+          v8_layout: true,
           annotations: #{
             read_only: true,
             destructive: false,
@@ -94,15 +98,15 @@ scalar ToolSchemaPath extends string;
           },
         },
         input: #{
-          id: "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/PolicyGetInput",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/version/list.schema.json",
+          version: "0.2.0",
         },
         payload: #{
-          id: "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
+          version: "0.2.0",
         },
-        input_schema: "policy.get.input.schema.json",
-        output_schema: "policy.get.output.schema.json",
+        input_schema: "version.list.input.schema.json",
+        output_schema: "version.list.output.schema.json",
       }
     ],
   }

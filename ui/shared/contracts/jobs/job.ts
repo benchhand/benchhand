@@ -32,10 +32,9 @@ export type JobText = string;
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
- * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
+ * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds
  */
-export type OwnToolJobKind =
-  "version/seal" | "release/package" | "model/build" | "kernel/build_parts" | "kernel/build_assemble";
+export type OwnToolJobKind = "model/build" | "kernel/build_parts" | "kernel/build_assemble";
 /**
  * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
  */

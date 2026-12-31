@@ -48,12 +48,12 @@ def _arguments_of_tools_with_an_input_schema() -> list[dict[str, Any]]:
 
 
 def test_the_job_next_actions_carry_job_id_the_field_the_job_tools_take() -> None:
-    jobs = {a["tool"]: a["arguments"] for a in _next_actions() if a["tool"].startswith("jobs.")}
+    jobs = [(a["tool"], a["arguments"]) for a in _next_actions() if a["tool"].startswith("jobs.")]
 
-    assert jobs == {
-        "jobs.status": {"job_id": "3f9c1a7b02de"},
-        "jobs.result": {"job_id": "3f9c1a7b02de"},
-    }
+    assert jobs == [
+        ("jobs.status", {"job_id": "3f9c1a7b02de"}),
+        ("jobs.status", {"job_id": "01MB5WNG0QD6YXHRFQSNYVMQEJ"}),
+    ]
 
 
 @pytest.mark.parametrize(

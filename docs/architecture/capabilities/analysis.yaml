@@ -394,8 +394,8 @@ tools:
     replaces:
       - sweep.py
       - merge_sweeps.py
-    note: The envelope contract's pending example is a collision/sweep
-      job (contracts/envelope/envelope.tsp#Envelope).
+    note: The envelope contract's pending example is a model.build job,
+      and a sweep would answer the same way (contracts/envelope/envelope.tsp#Envelope).
   - name: motion.spot_check
     capability: motion-analysis
     access: read

@@ -649,7 +649,7 @@ def provider_not_approved(case: Case) -> list[Outcome]:
 
 
 def kind_requires_own_tool(case: Case) -> list[Outcome]:
-    return [case.start_kind(None, "version/seal")]
+    return [case.start_kind(None, "model/build")]
 
 
 def key_conflict(case: Case) -> list[Outcome]:
@@ -725,7 +725,7 @@ CASES: dict[str, Callable[[Case], list[Outcome]]] = {
 OWN_OUTCOMES: dict[str, type] = {"jobs.unknown_job": Unknown, "jobs.unverifiable": Unverifiable}
 # Next actions the finding table names, by code.
 NEXT_TOOLS = {
-    "jobs.kind_requires_own_tool": ["version.seal"],
+    "jobs.kind_requires_own_tool": ["model.build"],
     "jobs.key_conflict": ["jobs.status"],
     "jobs.journal_unavailable": [
         SYNTHETIC_START,

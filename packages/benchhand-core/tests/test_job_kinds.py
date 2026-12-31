@@ -177,6 +177,18 @@ def test_registering_an_own_tool_kind_raises(kind: OwnToolJobKind, tmp_path: Pat
     assert kinds.get(kind.value) is None
 
 
+@pytest.mark.parametrize("kind", ["version/seal", "release/package"])
+def test_a_kind_of_a_retired_tool_is_an_unknown_kind_not_a_next_action_to_an_unknown_tool(
+    service: JobService, project: Path, kind: str
+) -> None:
+    """The v8 registry holds neither version.seal nor release.package, so a refusal that sent the agent to one would
+    send it to a tool the server answers with chain.dispatch.unknown_tool (bead bhn-frwtm)."""
+    with pytest.raises(UnknownKind) as unknown:
+        start(service, JobKinds(), kind, {"version": "v3"})
+    assert unknown.value.code == "jobs.unknown_kind"
+    assert nothing_started(service, project)
+
+
 def test_an_unregistered_kind_is_an_unknown_kind(service: JobService, project: Path) -> None:
     with pytest.raises(UnknownKind) as unknown:
         start(service, JobKinds(), "test/missing", {})

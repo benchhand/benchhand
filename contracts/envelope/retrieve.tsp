@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.2",
+      note: """
+        `envelope/retrieve.schema.json` 0.2.2 changes one `@@example` (bead `bhn-frwtm`). It was a part of a `collision.check` result, a tool the v8 registry doesn't hold. It is a part of an `env.doctor` result now, with a slice of the checks that tool returned. No accepted instance changes and no field or constraint changes.
+        """,
+    },
+    #{
       version: "0.2.1",
       note: """
         `envelope/retrieve.schema.json` 0.2.1 changes one `@@example` (bead `bhn-am9yq`; the lead's check of fix1). The refused part was a `version.seal` call, and no registry holds `version.seal` since M5.7b: a call to it is an unknown tool. The part is a `release.compose` call now, refused with `release.not_approved`, with the guidance, reason, next action and provenance stamp the tool returns. No accepted instance changes and no field or constraint changes.
@@ -53,7 +59,7 @@ const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart */
 @summary("benchhand retrieve request, provisional")
 @id("https://benchhand.dev/contracts/envelope/retrieve.schema.json")
-@extension("x-version", "0.2.1")
+@extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 @extension("x-tool", resultRetrieveTool)
 @extension("x-tool-payload", RetrievedPart)
@@ -120,15 +126,33 @@ model RetrievedPart {
 
 @@example(RetrieveRequest, #{ handle: "5d41402abc4b2a76b9719d911017c592" });
 
-// The first example's tool and payload are hypothetical, as in the envelope's examples.
+// The first example's tool is env.doctor, whose result is ok with the verdict fail on a host without uv. The slice
+// holds two of the checks a live `benchhand mcp` run returned for a copy of tests/fixtures/lamp-fdm.
 @@example(
   RetrievedPart,
   #{
-    tool: "collision.check",
+    tool: "env.doctor",
     whole_status: "ok",
     whole_verdict: "fail",
     part: 2,
-    payload: #{ pairs: 30, interferences: 412 },
+    payload: #{
+      checks: #[
+        #{
+          id: "config",
+          title: "benchhand.toml",
+          owner: "cli",
+          required: true,
+          status: "pass",
+        },
+        #{
+          id: "provider.manifests",
+          title: "Provider manifests",
+          owner: "provider-runtime",
+          required: true,
+          status: "pass",
+        }
+      ],
+    },
     lossy: true,
   }
 );

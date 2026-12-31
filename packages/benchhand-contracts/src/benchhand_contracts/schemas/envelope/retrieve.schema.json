@@ -4,7 +4,7 @@
   "title": "benchhand retrieve request, provisional",
   "description": "Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart",
   "x-status": "provisional",
-  "x-version": "0.2.1",
+  "x-version": "0.2.2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -133,13 +133,27 @@
       ],
       "examples": [
         {
-          "tool": "collision.check",
+          "tool": "env.doctor",
           "whole_status": "ok",
           "whole_verdict": "fail",
           "part": 2,
           "payload": {
-            "pairs": 30,
-            "interferences": 412
+            "checks": [
+              {
+                "id": "config",
+                "title": "benchhand.toml",
+                "owner": "cli",
+                "required": true,
+                "status": "pass"
+              },
+              {
+                "id": "provider.manifests",
+                "title": "Provider manifests",
+                "owner": "provider-runtime",
+                "required": true,
+                "status": "pass"
+              }
+            ]
           },
           "lossy": true
         },

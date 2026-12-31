@@ -38,13 +38,27 @@
       "schema_id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
       "valid": [
         {
-          "tool": "collision.check",
+          "tool": "env.doctor",
           "whole_status": "ok",
           "whole_verdict": "fail",
           "part": 2,
           "payload": {
-            "pairs": 30,
-            "interferences": 412
+            "checks": [
+              {
+                "id": "config",
+                "title": "benchhand.toml",
+                "owner": "cli",
+                "required": true,
+                "status": "pass"
+              },
+              {
+                "id": "provider.manifests",
+                "title": "Provider manifests",
+                "owner": "provider-runtime",
+                "required": true,
+                "status": "pass"
+              }
+            ]
           },
           "lossy": true
         },
@@ -101,8 +115,22 @@
             "whole_verdict": "fail",
             "part": 2,
             "payload": {
-              "pairs": 30,
-              "interferences": 412
+              "checks": [
+                {
+                  "id": "config",
+                  "title": "benchhand.toml",
+                  "owner": "cli",
+                  "required": true,
+                  "status": "pass"
+                },
+                {
+                  "id": "provider.manifests",
+                  "title": "Provider manifests",
+                  "owner": "provider-runtime",
+                  "required": true,
+                  "status": "pass"
+                }
+              ]
             },
             "lossy": true
           }
@@ -112,13 +140,27 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "tool": "collision.check",
+            "tool": "env.doctor",
             "whole_status": "ok",
             "whole_verdict": "fail",
             "part": 2,
             "payload": {
-              "pairs": 30,
-              "interferences": 412
+              "checks": [
+                {
+                  "id": "config",
+                  "title": "benchhand.toml",
+                  "owner": "cli",
+                  "required": true,
+                  "status": "pass"
+                },
+                {
+                  "id": "provider.manifests",
+                  "title": "Provider manifests",
+                  "owner": "provider-runtime",
+                  "required": true,
+                  "status": "pass"
+                }
+              ]
             },
             "lossy": true,
             "x-conformance-unknown": true
@@ -134,8 +176,22 @@
             "whole_verdict": "fail",
             "part": 2,
             "payload": {
-              "pairs": 30,
-              "interferences": 412
+              "checks": [
+                {
+                  "id": "config",
+                  "title": "benchhand.toml",
+                  "owner": "cli",
+                  "required": true,
+                  "status": "pass"
+                },
+                {
+                  "id": "provider.manifests",
+                  "title": "Provider manifests",
+                  "owner": "provider-runtime",
+                  "required": true,
+                  "status": "pass"
+                }
+              ]
             },
             "lossy": true
           }

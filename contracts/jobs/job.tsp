@@ -25,6 +25,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "6.0.0",
+      note: """
+        `jobs/job.schema.json` 6.0.0 removes two members from `OwnToolJobKind`: `version/seal` and `release/package` (bead `bhn-frwtm`). Each read as a tool, `version.seal` and `release.package`, and the v8 registry holds neither. A `jobs.start` of either kind was refused with `jobs.kind_requires_own_tool` and a next action that called the tool, so an agent followed it to an unknown tool. It is refused with `jobs.unknown_kind` now, as any kind no host registered. The removal is breaking (docs/contract/versioning.md), so the contract takes a major bump. `JobKind`, `JobJournalEntry` and every other member are unchanged. A journal entry of either kind still validates, because `JobKind` takes any name that its pattern allows. Migration note: a consumer that held `version/seal` or `release/package` as a member of `OwnToolJobKind` drops it. An example of a job of the kind `collision/sweep` or `fem/solve` stays: `JobKind` names any kind a host registers, and the v8 server registers none for `jobs.start`.
+        """,
+    },
+    #{
       version: "5.0.1",
       note: """
         `jobs/job.schema.json` 5.0.1 changes one `@@example` and one description (bead `bhn-am9yq`; the lead's check of fix1). The journal entry of a `version.seal` job is the entry of a `kernel.build_parts` child job now, whose `recoveryAction` is its parent's `model.build` call, as the journal holds it for a build, and the description of `OwnToolJobKind` no longer lists `version.seal` as a tool that starts a job. The member `version/seal` stays. No accepted instance changes and no field or constraint changes.
@@ -93,7 +99,7 @@ namespace Jobs.Job;
 @summary("benchhand job")
 @id("https://benchhand.dev/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "5.0.1")
+@extension("x-version", "6.0.0")
 union Job {
   JobJournalEntry,
   JobHandle,
@@ -123,10 +129,8 @@ union JobStatus {
 @maxLength(128)
 scalar IdempotencyKey extends string;
 
-/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: release.package and model.build. The member version/seal names the retired version.seal, which no registry holds. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). */
+/** A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: model.build for model/build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061). Each member names a tool the shipped registry or the internal registry holds */
 union OwnToolJobKind {
-  "version/seal",
-  "release/package",
   "model/build",
   "kernel/build_parts",
   "kernel/build_assemble",

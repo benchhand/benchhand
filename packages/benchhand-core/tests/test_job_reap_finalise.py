@@ -158,8 +158,8 @@ def test_a_reused_output_path_hands_the_next_job_no_earlier_output(
     target = project / "seal.json"
     finaliser = CountingFinaliser()
     for code in (WRITES_OUTPUT, "pass"):
-        spec = JobSpec("version/seal", python(code), result_path=target)
-        finished(service, service.start(JobStart("version.seal", {}, spec, finaliser=finaliser)).job_id)
+        spec = JobSpec("model/build", python(code), result_path=target)
+        finished(service, service.start(JobStart("model.build", {}, spec, finaliser=finaliser)).job_id)
     assert [job.output for job in finaliser.finished] == [b'{"answer": 42}', None]
     assert not target.exists()
 
@@ -262,8 +262,8 @@ def test_an_output_path_inside_the_job_logs_folder_is_refused_and_deletes_nothin
     first = finished(service, service.start(start_of(WRITES_OUTPUT, CountingFinaliser())).job_id)
     earlier = kept(project, first.job_id)
     assert earlier.is_file()
-    spec = JobSpec("version/seal", python("pass"), result_path=earlier)
+    spec = JobSpec("model/build", python("pass"), result_path=earlier)
     with pytest.raises(ValueError, match="logs/jobs"):
-        service.start(JobStart("version.seal", {}, spec, finaliser=CountingFinaliser()))  # type: ignore[arg-type]
+        service.start(JobStart("model.build", {}, spec, finaliser=CountingFinaliser()))  # type: ignore[arg-type]
     assert earlier.is_file()
     assert len(rows(project)) == 1

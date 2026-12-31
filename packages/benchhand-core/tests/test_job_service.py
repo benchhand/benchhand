@@ -92,7 +92,7 @@ def test_a_kind_of_its_own_tool_can_choose_its_result_path(service: JobService, 
     target = project / "out" / "answer.txt"
     target.parent.mkdir()
     code = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('42')"
-    handle = service.start(unkeyed(JobSpec("version/seal", python(code), result_path=target), "version.seal"))
+    handle = service.start(unkeyed(JobSpec("model/build", python(code), result_path=target), "model.build"))
     finished(service, handle.job_id)
     assert service.result(handle.job_id) == target.resolve()
 
@@ -326,7 +326,7 @@ def _refused_start(
     with JobService(root, grace_seconds=0.5) as jobs:
         with pytest.raises(ContractRefusal) as refused:
             jobs.start(
-                unkeyed(JobSpec("version/seal", python("pass"), result_path=result_path), "version.seal")
+                unkeyed(JobSpec("model/build", python("pass"), result_path=result_path), "model.build")
             )
         assert jobs.list_jobs() == []
         journaled = jobs.start_report.journal_available
@@ -402,7 +402,7 @@ def test_a_directory_is_no_result(service: JobService, project: Path) -> None:
     target = project / "out"
     target.mkdir()
     handle = service.start(
-        unkeyed(JobSpec("version/seal", python("pass"), result_path=target), "version.seal")
+        unkeyed(JobSpec("model/build", python("pass"), result_path=target), "model.build")
     )
     assert finished(service, handle.job_id).result_path is None
     with pytest.raises(JobNotSucceeded):

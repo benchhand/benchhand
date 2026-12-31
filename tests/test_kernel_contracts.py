@@ -1725,7 +1725,7 @@ def _child(name: str) -> dict[str, Any]:
 
 def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
     assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.2.0", "provisional")
-    assert _schema("jobs/job.schema.json")["x-version"] == "5.0.1"
+    assert _schema("jobs/job.schema.json")["x-version"] == "6.0.0"
     doc = _history()
     assert "`kernel/build-jobs.schema.json` (version `0.2.0`) is provisional." in doc
     assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
@@ -1742,8 +1742,6 @@ def test_every_own_tool_job_kind_is_a_job_kind_the_journal_and_jobs_start_accept
 
 def test_build_jobs_own_tool_job_kinds_hold_the_three_build_kinds() -> None:
     assert _schema("jobs/job.schema.json")["$defs"]["OwnToolJobKind"]["enum"] == [
-        "version/seal",
-        "release/package",
         "model/build",
         "kernel/build_parts",
         "kernel/build_assemble",
