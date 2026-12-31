@@ -152,6 +152,21 @@ def _running(pid: int) -> bool:
     return stat.rsplit(")", 1)[1].split()[0] != "Z"
 
 
+def _kill_dispatched(pid: int) -> bool:
+    """Whether a SIGKILL was sent to ``pid``: it ended (gone, or a zombie), or the kernel holds the signal pending
+    for it, as it does between the send and the next time the process runs. A starved process can be listed for a
+    while after the kill; this reads the kill's own record, so it needs no wait and no elapsed time. The ``deaf``
+    helper takes SIGTERM and goes on, so only a KILL ends it."""
+    try:
+        status = Path(f"/proc/{pid}/status").read_text()
+    except OSError:
+        return True
+    fields = dict(line.split(":\t", 1) for line in status.splitlines() if ":\t" in line)
+    if fields["State"].startswith("Z"):
+        return True
+    return any(int(fields[name], 16) & (1 << (signal.SIGKILL - 1)) for name in ("SigPnd", "ShdPnd"))
+
+
 def _eventually_gone(baseline: set[int]) -> list[Live]:
     """The processes of the session still running once none is, or once the watchdog ran out."""
     deadline = time.monotonic() + WATCHDOG_S
@@ -454,15 +469,20 @@ def test_a_helper_that_goes_on_after_its_sigterm_is_killed_before_the_exit(
 ) -> None:
     """FR-006, normal stop, with the KILL fallback (PR #1203 review fix1): cleanup stops the provider, and its
     supervisor sends the group SIGTERM, which the ``deaf`` helper takes and goes on after; the KILL after the grace
-    ends it, and the server exits 0 with nothing of the session left. SIGKILL ends a process when the kernel next runs
-    it, not when it is sent, so a helper starved of CPU is still listed for a moment after the exit: the check waits
-    for the group to be gone (``_eventually_gone``) instead of reading the table once."""
+    ends it, and the server exits 0 with nothing of the session left. The ordering is the claim, and a forced stop,
+    where the supervisor's KILL comes after the exit, ends the group too: so the KILL's dispatch is read at the
+    exit, from the kernel's record of it (``_kill_dispatched``). SIGKILL ends a process when the kernel next runs
+    it, not when it is sent, so a helper starved of CPU is still listed for a moment after the exit: the check then
+    waits for the group to be gone (``_eventually_gone``) instead of reading the table once. The provider's
+    shutdown timer is 1 s, so the host's handshake is short and the TERM that the helper's marker proves is not
+    cut off by a KILL that comes with no TERM before it."""
     world = _world(tmp_path, "deaf")
-    server, provider = _building(world)
+    server, provider = _building(world, Options(limits=("providers.shutdown_timeout_s=1",)))
 
     _end(server, "SIGTERM")
 
     assert server.exited() == 0
+    assert _kill_dispatched(provider.helper)  # before the exit, not by the supervisors after it
     assert _eventually_gone(reaper) == []
     assert json.loads((world.signals / f"{provider.helper}.term").read_text()) == {"mode": "deaf"}
 
