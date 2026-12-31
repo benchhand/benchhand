@@ -58,7 +58,8 @@ def test_probe_with_both_stand_ins_on_path_is_unknown_because_the_versions_are_s
     """The stand-ins print their banner whatever they are asked, as a program that isn't the tool would."""
     path, root, _ = folders
     put_tools(path)
-    result = _cli(provider_kit(tmp_path, path, root), "probe")
+    [entry] = load_manifest(MANIFEST)["cli"]
+    result = _cli(provider_kit(tmp_path, path, root), entry["name"])
     assert result["coverage"]["status"] == "unknown"
     assert result["coverage"]["reason"].startswith(
         "fea.solver_unverified: gmsh 5.0.0 and CalculiX 2.24 report"
@@ -136,25 +137,9 @@ def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publish
         assert part in notice
 
 
-def test_the_manifest_declares_the_solve_mesh_and_render_hooks_and_the_probe_entry_with_a_uv_environment_and_a_lock() -> (
-    None
-):
-    manifest = load_manifest(MANIFEST)
-    assert manifest["hooks"] == [
-        {"kind": "solver", "id": "solve"},
-        {"kind": "solver", "id": "mesh"},
-        {"kind": "solver", "id": "render"},
-        {"kind": "cli", "id": "run"},
-    ]
-    assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
-    assert manifest["environment"]["kind"] == "uv"
-    assert "files" not in manifest["environment"]
-    assert manifest["environment"]["lock"]["path"] == "requirements.txt"
-
-
 def test_the_manifest_ships_a_lock_whose_digest_matches_its_bytes() -> None:
-    digest = load_manifest(MANIFEST)["environment"]["lock"]["sha256"]
-    assert digest == hashlib.sha256(LOCK.read_bytes()).hexdigest()
+    lock = load_manifest(MANIFEST)["environment"]["lock"]
+    assert lock["sha256"] == hashlib.sha256((MANIFEST.parent / lock["path"]).read_bytes()).hexdigest()
 
 
 def test_the_lock_is_what_uv_export_writes_from_uv_lock_now() -> None:

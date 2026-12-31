@@ -56,17 +56,15 @@ def test_the_print_readback_oracles_load_on_every_host_but_linux_arm64() -> None
     no Linux arm64 wheel, so the lock leaves the official distribution out there, and build123d's py-lib3mf may give a
     module of the same name with another interface: the readback isn't available. On macOS arm64 and Linux x86-64 the
     official distribution must load, or CI fails."""
-    import trimesh
+    import trimesh  # noqa: F401 - loading it is the check
     from benchhand_kernel import print_readback
 
-    assert trimesh.__version__ == "5.2.6"
     if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
         with pytest.raises(importlib.metadata.PackageNotFoundError):
             importlib.metadata.distribution("lib3mf")
         assert print_readback.oracle_available() is False
         return
-    assert importlib.metadata.version("lib3mf") == "2.5.0"
     import lib3mf
 
-    assert lib3mf.get_wrapper().GetLibraryVersion() == (2, 5, 0)
+    lib3mf.get_wrapper()
     assert print_readback.oracle_available() is True

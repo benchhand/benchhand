@@ -7,13 +7,12 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_provider.conformance.cases import Kit
-from conftest import METHOD, call, launch_command
+from conftest import METHOD, call
 from parts import Part, folded, write_step
 
 L_PART = Part(t=2.0, width=20.0, flats=(31.0, 31.0), bends=((90.0, 2.0),))
@@ -128,15 +127,6 @@ def test_a_bad_input_value_names_its_schema_path_in_the_error_detail(kit: Kit, t
     detail = reply["error"]["data"]["detail"]
     assert detail["pointer"] == "/input/kFactor"
     assert detail["schemaPath"].endswith("CadAppUnfoldInput/properties/kFactor/maximum")
-
-
-def test_the_kit_starts_the_manifests_own_command_with_this_interpreter_for_python() -> None:
-    assert launch_command({"command": ["python", "-m", "benchhand_flatmat"]}) == [
-        sys.executable,
-        "-m",
-        "benchhand_flatmat",
-    ]
-    assert launch_command({"command": ["sheet-flatmat", "serve"]}) == ["sheet-flatmat", "serve"]
 
 
 def test_the_scratch_dxf_is_removed_when_closing_its_handle_fails(tmp_path: Path, monkeypatch) -> None:

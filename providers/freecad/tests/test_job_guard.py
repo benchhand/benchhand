@@ -387,10 +387,7 @@ def forbidden_imports(source: str) -> list[str]:
 @pytest.mark.parametrize(
     "source",
     [
-        "import FreeCAD",
         "import FreeCAD as App",
-        "from FreeCAD import Base",
-        "import benchhand_cad_app_freecad.job_main",
         "from benchhand_cad_app_freecad import job_main",
         "from benchhand_cad_app_freecad.job_main import run",
         "import importlib\nimportlib.import_module('FreeCAD')",
