@@ -32,9 +32,11 @@ It builds the candidate and the kernel and flatmat environments: a ``wheel`` tes
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import time
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,6 +57,7 @@ pytestmark = [
 
 FIXTURES = ROOT / "tests" / "fixtures"
 SHEET_BRACKET = FIXTURES / "sheet-bracket"
+LAMP_FDM = FIXTURES / "lamp-fdm"
 LAMP_FDM_FULL = FIXTURES / "lamp-fdm-full"
 """The lamp with its steps, part sheets and FreeCAD document, which bhn-hdcaj.36's sheets complete."""
 BRACKET_BRIEF = (
@@ -67,6 +70,7 @@ LAMP_BRIEF = (
     "# Desk lamp\n\nAn FDM desk lamp: a weighted base, two arm links and a shade, with its assembly steps, a part\n"
     "sheet for each printed part and a FreeCAD document of the assembly.\n"
 )
+LAMP_FDM_BRIEF = "# Desk lamp\n\nAn FDM desk lamp: a weighted base, two arm links and a shade, printed on the shop's H2D.\n"
 SPEC = "spec.md"
 WORKSHOP = "workshop"
 """The user's git repository, new and empty, which holds the project in a folder of its own."""
@@ -363,6 +367,52 @@ def test_a_backup_by_the_rule_restored_into_a_clean_folder_keeps_the_recovered_e
     code, envelope = bracket.restored
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
     assert envelope["payload"]["zip"]["present"] is True
+
+
+@pytest.fixture(scope="module")
+def lamp(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> Journey:
+    """One run of the journey on lamp-fdm, for the module: an FDM project, whose build lays its printed parts on the
+    machine's plates."""
+    return run_journey(candidate, tmp_path_factory.mktemp("lamp"), LAMP_FDM, LAMP_FDM_BRIEF)
+
+
+def test_the_lamp_fdm_release_ships_the_print_plates_its_build_laid_out(lamp: Journey) -> None:
+    """M6.6a (bhn-bn3w.9.18), from the installed candidate: the release of lamp-fdm is prepared and composed with the
+    two plate files, ``print/plates/h2d-1.3mf`` and ``.step``, among its manifest's entries and the zip's files,
+    each with the sha256 and size the manifest names, and the owner's ``benchhand verify`` passes every check."""
+    assert lamp.payload("prepare")["view"]["failed"] == []
+    found = lamp.recipient
+    plates = {"print/plates/h2d-1.3mf", "print/plates/h2d-1.step"}
+    assert plates <= set(found["listed"])
+    assert plates <= set(found["files"])
+    assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
+    assert lamp.owner is not None
+    code, envelope = lamp.owner
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+
+
+def test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what_it_lacks(
+    lamp: Journey,
+) -> None:
+    """M6.6b (bhn-bn3w.9.19), from the installed candidate: the zip's ``okh.toml`` names the project's title, the
+    release's version and the manifest's readme and bill of materials, holds the approval's date, and its
+    ``[benchhand]`` table says it is partial, derived from ``manifest.json``, and lacks the four fields OKH requires
+    that a Benchhand record doesn't hold."""
+    okh = tomllib.loads((Path(lamp.recipient["folder"]) / "okh.toml").read_text(encoding="utf-8"))
+
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", okh.pop("release_date"))
+    assert okh == {
+        "okhv": "2.4",
+        "name": "Lamp arm",
+        "version": "0.1.0",
+        "readme": "index.html",
+        "bom": "bom.csv",
+        "benchhand": {
+            "partial": True,
+            "source": "manifest.json",
+            "missing": ["repo", "license", "licensor", "function"],
+        },
+    }
 
 
 @pytest.mark.xfail(raises=AssertionError, strict=True, reason="needs bhn-hdcaj.36: lamp part sheets")

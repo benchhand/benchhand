@@ -56,9 +56,12 @@ from _rc_candidate import Candidate, user_of
 from _rc_candidate import build_candidate as _candidate
 from _rc_mcp import Served
 from _rc_wheels import UV, ok_in
+from benchhand_core.checks.fea import LABEL as FEA_LABEL
+from benchhand_core.kernel.field_image import read_png
 from release_gate.cli import main as release_gate
 from release_gate.dist import (
     FLATMAT,
+    OWN_PROVIDERS,
     own_version,
 )
 
@@ -666,8 +669,15 @@ def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> t
     return result, lamp / ".benchhand" / "tmp" / f"job-{job_id}"
 
 
+@pytest.fixture(scope="module")
+def lamp_built(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
+    """One build of lamp-fdm through the installed candidate, for the module's lamp cases: the ``jobs.result`` payload
+    and the job folder. Each case reads it and changes nothing."""
+    return _lamp_build(candidate, tmp_path_factory.mktemp("lamp"))
+
+
 def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files(
-    candidate: Candidate, tmp_path: Path
+    lamp_built: tuple[dict[str, Any], Path],
 ) -> None:
     """M3.7e (bhn-ni4ib.46): from the installed candidate, ``model.build`` of a saved copy of lamp-fdm, its models
     as the fixture holds them, builds every part and the assembly on kernel-cadquery and publishes the viewer and
@@ -678,7 +688,7 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     bhn-g8glc). At the fixture's 2.4 mm shade wall its rim torus's own mesh lies past the reach, so LMP-0004's readback
     is unknown with ``readback.not_compared`` (bhn-iradr, bhn-l0vrv). It builds the kernel environments and six real
     parts: a ``wheel`` test, never a PR's fast tier."""
-    result, job = _lamp_build(candidate, tmp_path)
+    result, job = lamp_built
 
     kept = result["result"]
     assert kept["status"] == "ok", kept
@@ -712,6 +722,55 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     assert {pn: (each["status"], each.get("reason")) for pn, each in readback.items()} == read
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, ["3mf", "stl"]
+    )
+
+
+PLATES = ("print/plates/h2d-1.3mf", "print/plates/h2d-1.step")
+"""The lamp's one plate on the H2D's bed (M6.6a): its two parts are PETG, so they share a plate."""
+
+
+def _receipt_rows(job: Path, prefix: str) -> dict[str, dict[str, Any]]:
+    """The rows of ``job``'s receipt whose role starts with ``prefix``, by role."""
+    receipt = json.loads((job / "receipt.json").read_bytes())
+    return {row["role"]: row for row in receipt["outputs"] if row["role"].startswith(prefix)}
+
+
+def test_an_installed_candidate_lays_the_lamp_s_printed_parts_on_one_plate_of_the_h2d_and_publishes_its_files(
+    lamp_built: tuple[dict[str, Any], Path],
+) -> None:
+    """M6.6a (bhn-bn3w.9.18), from the installed candidate: the build of lamp-fdm lists ``print/plates/h2d-1.3mf`` and
+    ``.step`` and no other plate, kernel-build123d produced both, and each file in the job folder is the bytes its
+    row's sha256 and size name. The 3MF holds one build item for each of the lamp's two printed parts, and the STEP
+    is a STEP file."""
+    _, job = lamp_built
+
+    rows = _receipt_rows(job, "print/plates/")
+    assert {role: row["producer"] for role, row in rows.items()} == dict.fromkeys(PLATES, "kernel-build123d")
+    assert sorted(path.name for path in (job / "print" / "plates").iterdir()) == ["h2d-1.3mf", "h2d-1.step"]
+    for role, row in rows.items():
+        held = (job / role).read_bytes()
+        assert (hashlib.sha256(held).hexdigest(), len(held)) == (row["sha256"], row["size"]), role
+    assert (job / PLATES[1]).read_bytes().startswith(b"ISO-10303-21;")
+    with zipfile.ZipFile(job / PLATES[0]) as archive:
+        model = archive.read("3D/3dmodel.model").decode("utf-8")
+    assert model.count("<item ") == len(LAMP_MADE), model[:2000]
+
+
+def test_an_installed_candidate_names_the_plate_and_its_files_in_each_printed_part_s_print_readback(
+    lamp_built: tuple[dict[str, Any], Path],
+) -> None:
+    """M6.6a: each of LMP-0001 and LMP-0004 has its ``fdm.print_readback`` report name its plate, ``h2d-1``, and the
+    sha256 of the plate's 3MF and STEP as the build published them, which are the files in the job folder."""
+    _, job = lamp_built
+
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    readback = {each["subject"]: each for each in checks if each["check"] == "fdm.print_readback"}
+    files = {
+        fmt: hashlib.sha256((job / f"print/plates/h2d-1.{fmt}").read_bytes()).hexdigest()
+        for fmt in ("3mf", "step")
+    }
+    assert {pn: each["report"]["plate"] for pn, each in readback.items()} == dict.fromkeys(
+        LAMP_MADE, {"name": "h2d-1", "files": files}
     )
 
 
@@ -757,6 +816,52 @@ def test_an_installed_candidate_builds_sheet_bracket_with_its_cut_files_and_shee
         if each["check"].startswith("sheet.")
     }
     assert sheet == BRACKET_CHECKS
+
+
+LAMP_MOTION = ROOT / "tests" / "fixtures" / "lamp-fdm-motion"
+DYNAMICS = next(each for each in OWN_PROVIDERS if each.name == "dynamics-mujoco")
+SWEEP_LINE = '  "joint_sweep",\n'
+HOLD_SUBJECT = "head-reach/j-003"
+
+
+def test_an_installed_candidate_starts_dynamics_mujoco_and_gets_a_measured_motion_hold_drift_of_lamp_fdm_motion(
+    candidate: Candidate, tmp_path: Path
+) -> None:
+    """M6.9b (bhn-bn3w.9.25), from the installed candidate: ``model.build`` of a saved copy of lamp-fdm-motion builds
+    the parts, asks kernel-build123d for their masses and sends ``head-reach`` to dynamics-mujoco, which the host
+    builds from its stamped lock, with its own wheel from the wheel folder. The head pivot's 1.5 N m holds the head
+    within REQ-008's 1 degree, measured in degrees; the printed head's mass is only an estimate, so the result is
+    ``unknown`` with ``motion.mass_estimated``, never a pass. The copy's flow leaves ``joint_sweep`` out: it is
+    most of a build, and the case reads ``motion.hold`` alone. It builds three kernel environments and MuJoCo's:
+    a ``wheel`` test, never a PR's fast tier."""
+    fixture = tmp_path / "fixture"
+    shutil.copytree(LAMP_MOTION, fixture, ignore=shutil.ignore_patterns("__pycache__"))
+    flow = fixture / "flow.toml"
+    text = flow.read_text(encoding="utf-8")
+    assert text.count(SWEEP_LINE) == 1
+    flow.write_text(text.replace(SWEEP_LINE, ""), encoding="utf-8")
+
+    result, job = _lamp_build(candidate, tmp_path / "run", fixture)
+
+    kept = result["result"]
+    assert kept["status"] == "ok", kept
+    checks = json.loads((job / "checks.json").read_bytes())["checks"]
+    (held,) = [each for each in checks if each["check"] == "motion.hold"]
+    assert (held["subject"], held["status"], held.get("reason")) == (
+        HOLD_SUBJECT,
+        "unknown",
+        "motion.mass_estimated",
+    ), held
+    assert (held["measured"]["quantity"], held["measured"]["unit"]) == ("drift", "deg")
+    assert 0 <= held["measured"]["value"] < 1
+    own = own_version(candidate.root, DYNAMICS)
+    installed = _installed(tmp_path / "run" / "benchhand-cache")
+    assert {
+        f"benchhand_dynamics_mujoco-{own}.dist-info",
+        f"benchhand_provider-{candidate.version}.dist-info",
+    } <= installed
+    assert any(name.startswith("mujoco") for name in installed), sorted(installed)
+    assert not (tmp_path / "run" / "benchhand-cache" / "workspace-wheels").exists()
 
 
 LAMP_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
@@ -837,3 +942,55 @@ def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
             for each in (first, second)
         ]
         assert outcome[0] == outcome[1]
+
+
+FEA_PICTURE = "analysis/LMP-0001/head.png"
+"""The picture of lamp-fdm-fea's one load case, at the study's finest mesh level (M6.8b)."""
+
+
+@pytestmark_fea
+def test_an_installed_candidate_publishes_the_picture_of_lamp_fdm_fea_s_load_case_and_it_says_what_its_study_found(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """M6.8b (bhn-bn3w.9.23), from the installed candidate, on the real gmsh, ccx and the solver provider's own
+    rendering: each build lists ``analysis/LMP-0001/head.png`` and no other picture, the file is the bytes its row's
+    sha256 and size name, and a PNG the build takes (``read_png``). Its caption says the study's finest mesh level, and
+    ``converged`` or ``not converged`` as the study's own report does, then the displacement's scale, then the model's
+    label. It says nothing of strength. A host that can't draw offscreen leaves no picture, so this fails there."""
+    for _, job in lamp_fea:
+        rows = _receipt_rows(job, "analysis/")
+        assert sorted(rows) == [FEA_PICTURE]
+        held = (job / FEA_PICTURE).read_bytes()
+        assert (hashlib.sha256(held).hexdigest(), len(held)) == (
+            rows[FEA_PICTURE]["sha256"],
+            rows[FEA_PICTURE]["size"],
+        )
+        picture = read_png(held)
+        assert picture is not None, "the file is not a PNG the build takes"
+        report = _fea_checks(job)["fea.strength"]["report"]
+        converged = {"converged": "converged", "not_converged": "not converged"}[report["status"]]
+        level = report["levels"][-1]["level"]
+        assert picture.caption[:2] == (f"mesh level {level}", converged)
+        assert picture.caption[2].startswith("displacement scale x"), picture.caption
+        assert picture.caption[-1] == FEA_LABEL
+        assert len(picture.caption) == 4  # noqa: PLR2004 - the level, the convergence, the scale and the label
+
+
+@pytestmark_fea
+def test_an_installed_candidate_lists_the_picture_of_lamp_fdm_fea_s_load_case_in_its_report(
+    lamp_fea: list[tuple[dict[str, Any], Path]],
+) -> None:
+    """M6.8b: ``report/report.json`` holds one analysis case, LMP-0001's ``head``, whose ``image`` is the picture the
+    build published: its role, the sha256 of its bytes and the lines its PNG says."""
+    for _, job in lamp_fea:
+        report = json.loads((job / "report" / "report.json").read_bytes())
+        cases = [(each["part"], each["load_case"]) for each in report["analyses"]]
+        assert cases == [("LMP-0001", "head")]
+        held = (job / FEA_PICTURE).read_bytes()
+        picture = read_png(held)
+        assert picture is not None
+        assert report["analyses"][0]["image"] == {
+            "path": FEA_PICTURE,
+            "sha256": hashlib.sha256(held).hexdigest(),
+            "caption": list(picture.caption),
+        }
