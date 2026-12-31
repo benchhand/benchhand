@@ -95,8 +95,10 @@ HEAVY_BUDGETS: dict[tuple[str, str], int] = {
 (bead bhn-caxbf). Sized from two full runs of the target's tests, at 25 and at 50 to 100 examples a cell (on a
 local arm host, whose time up to the 95% mark matched the hosted nightly of 2026-12-31 within 5%): an F1 in-process
 example costs about 0.3 s, an F1 stdio example about 0.6 s, an F2 to F8 example 0.06 to 0.2 s, and an F10 race 2.4 s.
-The job's fixed cost, with no example at all, is about 26 minutes (the 126 F1 stdio cells' server starts, 8 to 10 s
-each, and the harness tests) and 25 examples a cell add about 6, so the job takes about 32 minutes. Fewer examples
+The job's fixed cost, with no example at all, was about 26 minutes (the 126 F1 stdio cells' server starts, 8 to 10 s
+each, and the harness tests) and 25 examples a cell add about 6, so the job took about 32 minutes. The cells of one tool
+now share one project opened with ``init`` and one server (bhn-u123r), so the F1 stdio cells' 1,000 s on the local arm
+host came to 530 s; the sizing above is of the job before that change. Fewer examples
 would take F1's generation below what ``ci`` runs, and the heavy tier is the only one that generates F1; more
 would cost F1 about 0.3 s an example a cell. The count never decides whether a cell reaches its budget: a draw that
 leaves an oracle unobserved does, and F2's did while its load worker's output bound (1 MiB) cut the reply of a huge

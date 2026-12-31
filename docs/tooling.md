@@ -171,7 +171,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 The heavy tier (T3 of sjors-agentic/ci-workflows `docs/test-tiers.md`) holds the slow parts of CI that most changes don't need before they land:
 
 - the line coverage of the six `tests` shards;
-- the generated and random examples of the fuzz targets (`task test-fuzz` at the `heavy` profile: a fixed count per cell, never a time budget, and a pinned seed; the job's floor is about 26 minutes on a hosted runner, mostly the 8 to 10 s start of each F1 stdio cell's server, a follow-up candidate);
+- the generated and random examples of the fuzz targets (`task test-fuzz` at the `heavy` profile: a fixed count per cell, never a time budget, and a pinned seed; the job's floor was about 26 minutes on a hosted runner, mostly the 8 to 10 s start of each F1 stdio cell's server; a tool's two stdio cells now share one server and one opened project, so the stdio cells take about half as long on the local arm host: the twin server of the O6 sample still starts for each cell, and a hosted run is unmeasured);
 - the `provider-conformance` job, with the sheet-flatmat and topopt-scikit suites and the spec 016 kernel suites, one matrix leg per kernel suite (build123d's in two) and one for the other providers.
 - the `provider-dynamics-mujoco-host` job, with the lamp's motion case through the real provider host (`task provider-dynamics-mujoco-host`), apart from `provider-conformance` so each stays inside its time budget.
 
