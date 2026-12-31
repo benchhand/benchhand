@@ -381,8 +381,8 @@ def test_forgetting_a_project_ends_its_job_service_and_thread_before_the_folder_
 
     forgotten = ask({"op": "forget"})
 
-    assert forgotten == {"forgotten": 1, "close_failed": []}
     assert job_threads() == before, "the acknowledgement came with the job service still running"
+    assert forgotten == {"forgotten": 1, "close_failed": []}
 
 
 # Seeds over stdio: the same schemas, the v8 project, and results of their own
