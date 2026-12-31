@@ -49,7 +49,7 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 
 def test_retrieve_is_at_0_1_0_provisional() -> None:
     schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.1", "provisional")
 
 
 def test_the_request_example_validates() -> None:
@@ -79,7 +79,7 @@ def test_a_part_example_validates_with_its_flag_true(field: str) -> None:
 
 def test_a_part_example_carries_a_stamp_that_validates_as_a_provenance_stamp() -> None:
     part = _part("stamp")
-    assert part["stamp"]["tool"] == "version.seal"
+    assert part["stamp"]["tool"] == "release.compose"
     assert violations(STAMP_ID, part["stamp"]) == []
     assert violations(PART_ID, part) == []
 
@@ -322,5 +322,5 @@ def test_the_generated_registry_holds_result_retrieve() -> None:
         # The MCP hints readOnlyHint, destructiveHint, idempotentHint and openWorldHint.
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     }
-    assert entry["input"] == {"id": REQUEST_ID, "version": "0.2.0"}
-    assert entry["payload"] == {"id": PART_ID, "version": "0.2.0"}
+    assert entry["input"] == {"id": REQUEST_ID, "version": "0.2.1"}
+    assert entry["payload"] == {"id": PART_ID, "version": "0.2.1"}

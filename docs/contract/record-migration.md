@@ -1,6 +1,6 @@
 # Record migration: prototype record version 2 to record version 3
 
-Status: history. The migrate code this page describes is deleted (see the first amendment below), and nothing in a release reads, refuses or converts a prototype record by these rules. The page records the list of changes the migrate service's dry run reported; its apply was deprecated ([Dry run and apply](#dry-run-and-apply)). Schemas: [`contracts/record/`](../../contracts/record/). Decisions: [ADR-0012](../adr/0012-python-host-rewrite.md), [ADR-0017](../adr/0017-contracts.md).
+Status: history. The migrate code is deleted (see the first amendment below), and nothing in a release reads, refuses or converts a prototype record by these rules. The page records the list of changes the migrate service's dry run reported; its apply was deprecated ([Dry run and apply](#dry-run-and-apply)). Schemas: [`contracts/record/`](../../contracts/record/). Decisions: [ADR-0012](../adr/0012-python-host-rewrite.md), [ADR-0017](../adr/0017-contracts.md).
 
 **Amended 2026-12-30 (M5.7 slice (d), bead bhn-dvcjf.7): the code is deleted.** `benchhand_core.record.migrate` is gone, and an import-linter contract keeps anything from importing it again. This page records what it did. The YAML text editor its rules shared is `benchhand_core.record.yaml_edit` now, for the profile recorder. The tests take the reference records' last conversion frozen (`packages/benchhand-core/tests/record_support.py`).
 

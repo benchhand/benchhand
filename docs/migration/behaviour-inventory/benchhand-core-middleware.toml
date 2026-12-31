@@ -27,6 +27,12 @@ bead = "M5.7a"
 reason = "chain core order and refusal handling stay; the provenance step and the cache answer go (§13)"
 
 [[module]]
+path = "packages/benchhand-core/tests/middleware/test_dispatch.py"
+disposition = "port"
+bead = "M5.7a"
+reason = "dispatch refusals and their audit entries stay; the stamp each refusal carries goes with the provenance step (§13)"
+
+[[module]]
 path = "packages/benchhand-core/tests/middleware/test_cut_seam.py"
 disposition = "port"
 bead = "M5.7a"

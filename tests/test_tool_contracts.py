@@ -46,8 +46,15 @@ def _registry() -> dict[str, Any]:
 
 
 def _stamp(*, known: bool = True) -> dict[str, Any]:
+    """The first published stamp of a known tool that names a provider (a ``model.build``), or of an unknown one."""
     examples = _schema("tool/provenance")["examples"]
-    return copy.deepcopy(next(example for example in examples if ("tool" in example) == known))
+    return copy.deepcopy(
+        next(
+            example
+            for example in examples
+            if ("tool" in example) == known and (not known or example["providers"])
+        )
+    )
 
 
 def _pointers(schema_id: str, instance: Any) -> list[str]:
@@ -100,7 +107,7 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
     # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
     descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
 
-    assert _schema("tool/descriptor")["x-version"] == "0.4.0"
+    assert _schema("tool/descriptor")["x-version"] == "0.4.1"
     assert violations(DESCRIPTOR_ID, descriptor) == []
     model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"
