@@ -734,7 +734,7 @@ tasks:
   # The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
   # pytest-xdist and without pytest-randomly, so the corpus replay item (tests/fuzz/test_f00_replay.py, collected first)
   # runs before any generation: a shuffled order could generate first and still pass. The other test tasks leave them
-  # out.
+  # out. CI's heavy tier sets HYPOTHESIS_PROFILE=heavy and BENCHHAND_FUZZ_SEED (bhn-caxbf).
   test-fuzz:
     desc: The fuzz targets of the release eval (spec 017), serially.
     cmds:

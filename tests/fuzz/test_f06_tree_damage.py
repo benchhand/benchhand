@@ -35,11 +35,12 @@ import pytest
 from hypothesis import given, settings
 from release_eval.boundary import ProjectCopies
 from release_eval.budget import (
-    CAP_SECONDS,
     MATRIX_BUDGET,
     BudgetCounter,
     Deadline,
     UncoveredCellError,
+    active_profile,
+    cap_seconds,
     target_budget,
 )
 from release_eval.coverage import (
@@ -245,7 +246,7 @@ def build_f06_run(
 ) -> FuzzRun:
     """Every F6 cell a kept tool reaches, each made on first use on its own copies of the v8 seed, under the
     target's one 60-minute cap."""
-    deadline = Deadline.after(CAP_SECONDS["F6"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F6"))
     random_budget = target_budget(os.environ.get("HYPOTHESIS_PROFILE", "ci"), "F6", "random")
     lock = store_lock_file(seed_project)
 

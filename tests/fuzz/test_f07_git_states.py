@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 from release_eval import tree_states
 from release_eval.boundary import ProjectCopies
-from release_eval.budget import CAP_SECONDS, MATRIX_BUDGET, ROUND_BUDGETS, Deadline
+from release_eval.budget import MATRIX_BUDGET, ROUND_BUDGETS, Deadline, active_profile, cap_seconds
 from release_eval.coverage import F7_REACHING, GIT_FAMILIES, uncovered
 from release_eval.fuzz import DebugWorker, FuzzCell, FuzzRun
 from release_eval.oracles import OracleId, Outcome, tree_snapshot
@@ -82,7 +82,7 @@ def build_f07_run(
 ) -> FuzzRun:
     """Every F7 cell a kept tool reaches, each made on first use on its own copies of the v8 seed, under the
     target's one 30-minute cap."""
-    deadline = Deadline.after(CAP_SECONDS["F7"])
+    deadline = Deadline.after(cap_seconds(active_profile(), "F7"))
 
     def make(case: str) -> FuzzCell:
         copies = ProjectCopies.plant(tmp_path_factory.mktemp("f07-cell"), seed_project)
