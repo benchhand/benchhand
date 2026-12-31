@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.1",
       note: """
-        `tool/audit.schema.json` 0.3.1 changes one `@@example` (bead `bhn-am9yq`; PR #1672 review r1, r2). The refused entry was a `version.seal` call that listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3, and no registry holds `version.seal` since M5.7b: a call to it is an unknown tool. The entry is a `project.open` call now, refused with `project.not_found`, as the tool returns it for a folder that holds no project, with the stage-gate class `none` the registry gives it. No accepted instance changes and no field or constraint changes.
+        `tool/audit.schema.json` 0.3.1 changes `@@example` values only (bead `bhn-am9yq`; PR #1672 review r1, r2, and the lead's check of fix1). No registry holds `version.seal` since M5.7b: a call to it is an unknown tool, and the examples named it as a known tool and one of them listed the finding code `record.version_unsupported`, which went with the record store in M5.7 slice f3. The `ok` entry is now a `record.read` call, with the access `read`, the stage-gate class `none`, and the input `parts/LMP-0001/part.toml` and contract ids the tool gives, taken from a real audit line of a copy of `tests/fixtures/lamp-fdm`. The refused entry that held a `version.seal` call is a `project.open` call refused with `project.not_found`, as the tool returns it for a folder that holds no project. The `chain.validation.argument_invalid` entry is a `version.save` call, with the access `write` and the stage-gate class `none`, and its status is `error`, as the chain gives it, with no `reason_code`, which only a refused entry carries. No accepted instance changes and no field or constraint changes.
         """,
     },
     #{
@@ -157,38 +157,40 @@ model AuditSettings {
   rotate_bytes?: integer = 8388608;
 }
 
-// The provenance stamps are tool/provenance's examples, and the tool is the one of tool/registry's example.
+// The first entry's values are those of a real audit line: record.read of parts/LMP-0001/part.toml on a copy of
+// tests/fixtures/lamp-fdm, and its provenance stamp is tool/provenance's first example. The entry of version.save
+// is a real line too, a call whose message the input contract refused.
 
 @@example(
   AuditEntry,
   #{
     time: "2026-03-02T09:14:07.412Z",
     call_id: "c-7f3a91d2",
-    tool: "version.seal",
-    access: "write",
-    stage_gate_class: "seal",
-    arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+    tool: "record.read",
+    access: "read",
+    stage_gate_class: "none",
+    arguments_sha256: "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
     status: "ok",
     finding_codes: #[],
-    duration_ms: 214,
+    duration_ms: 9,
     provenance: #{
-      tool: "version.seal",
+      tool: "record.read",
       benchhand_version: "0.3.0",
       contracts: #{
         input: #{
-          id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/record/read.schema.json",
+          version: "0.5.1",
         },
         payload: #{
-          id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
-          version: "0.1.0",
+          id: "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+          version: "0.5.1",
         },
       },
-      arguments_sha256: "3f2a9c1e7b5d40868a1f6e2c9d3b7a5014e8c6f2a9d3b1e7c5f08a2d4b6e9c13",
+      arguments_sha256: "70198cc6dc5368458d9e4087018f4cca72d789390492abc5fe7e9b8955e36029",
       inputs: #[
         #{
-          path: "design/product.yaml",
-          sha256: "c4e7a1d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6",
+          path: "parts/LMP-0001/part.toml",
+          sha256: "65d13a489cf85773895af40a552413d231e84de3c559df6f897d5b55006bfa36",
         }
       ],
       providers: #[],
@@ -216,13 +218,29 @@ model AuditSettings {
   #{
     time: "2026-03-02T09:16:02Z",
     call_id: "c-51ce2f07",
-    tool: "version.seal",
+    tool: "version.save",
     access: "write",
-    stage_gate_class: "seal",
-    status: "refused",
-    reason_code: "chain.validation.argument_invalid",
+    stage_gate_class: "none",
+    status: "error",
     finding_codes: #["chain.validation.argument_invalid"],
     duration_ms: 2,
+    provenance: #{
+      tool: "version.save",
+      benchhand_version: "0.3.0",
+      contracts: #{
+        input: #{
+          id: "https://benchhand.dev/contracts/version/save.schema.json",
+          version: "0.2.0",
+        },
+        payload: #{
+          id: "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+          version: "0.2.0",
+        },
+      },
+      inputs: #[],
+      providers: #[],
+      cached: false,
+    },
   }
 );
 @@example(

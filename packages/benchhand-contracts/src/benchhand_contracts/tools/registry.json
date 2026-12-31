@@ -380,7 +380,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "5.0.0"
+        "version": "5.0.1"
       },
       "input_schema": "jobs.cancel.input.schema.json",
       "output_schema": "jobs.cancel.output.schema.json"
@@ -438,7 +438,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "input_schema": "jobs.start.input.schema.json",
       "output_schema": "jobs.start.output.schema.json"
@@ -466,7 +466,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "5.0.0"
+        "version": "5.0.1"
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"
@@ -1114,7 +1114,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.4.0"
+        "version": "0.4.1"
       },
       "input_schema": "record.validate.input.schema.json",
       "output_schema": "record.validate.output.schema.json"
@@ -1362,11 +1362,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
-        "version": "0.2.0"
+        "version": "0.2.1"
       },
       "input_schema": "result.retrieve.input.schema.json",
       "output_schema": "result.retrieve.output.schema.json"
