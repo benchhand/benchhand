@@ -562,7 +562,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # The kernel suites alone outgrew 40 min: cadquery 379 -> 494 and build123d 590 -> about 1,150 tests from 12-25 to
+    # 12-31, about 52 min in all (heavy tier only: RC, nightly, dispatch).
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

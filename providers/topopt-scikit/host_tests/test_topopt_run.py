@@ -135,7 +135,7 @@ def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, tuple[TopoptOutc
             "BENCHHAND_FREECAD_ROOT", str(Host.current().managed_root if installs else root / "no-freecad")
         )
         step = _block_step(root / "geometry")
-        edge = checkout_edge(root, monkeypatch, v8=True)
+        edge = checkout_edge(root, monkeypatch, server=True)
         host = edge.providers
         assert host is not None
         files = (step.read_bytes(), json.dumps(FEATURES).encode())

@@ -31,20 +31,17 @@ MATERIALS = '[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n\n[petg.mechanical]\ne
 PART_FILE = 'title = "Block"\nsupply = "make"\nmaterial = "petg"\nprocess = "fdm"\nmodel = "model.py"\n'
 
 
-def checkout_edge(root: Path, monkeypatch: pytest.MonkeyPatch, *, v8: bool = False) -> Edge:
+def checkout_edge(root: Path, monkeypatch: pytest.MonkeyPatch, *, server: bool = False) -> Edge:
     """The edge ``benchhand`` builds from this checkout in a project of the user's: ``Host.current()``, given no
     built-in folder or manifest, with the user's folders, the environment cache and the project in ``root``, all
-    fresh. It reads the user's file as it is, so nothing lists the manifest. With ``v8`` the project is a new v8 one,
-    opened, and the edge is the server's, started on it as ``benchhand mcp --project`` does: a server binds its
-    project from that option or a client's roots, never from the working folder, so a build job directory in it is
-    the core's to read."""
+    fresh. It reads the user's file as it is, so nothing lists the manifest. The project is a new v8 one, opened.
+    Without ``server`` the edge is a one-shot command's, run in the project folder. With it, the edge is the server's,
+    started on the project as ``benchhand mcp --project`` does: a server binds its project from that option or a
+    client's roots, never from the working folder, so a build job directory in it is the core's to read."""
     project = root / "project"
     project.mkdir(parents=True)
-    if v8:
-        opened = open_project(project, init=True)
-        assert isinstance(opened, Opened), opened
-    else:
-        (project / "design").mkdir()
+    opened = open_project(project, init=True)
+    assert isinstance(opened, Opened), opened
     monkeypatch.setenv("HOME", str(root / "home"))
     for name in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(root / "home" / name.lower()))
@@ -52,7 +49,7 @@ def checkout_edge(root: Path, monkeypatch: pytest.MonkeyPatch, *, v8: bool = Fal
     for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_WHEELHOUSE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(project)
-    return build_edge(project if v8 else None, Host.current(), server=v8)
+    return build_edge(project if server else None, Host.current(), server=server)
 
 
 def hand_built(project: Path, pn: str, files: tuple[bytes, bytes], load_cases: str) -> BuildSource:
