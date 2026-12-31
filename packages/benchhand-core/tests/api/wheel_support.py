@@ -86,6 +86,9 @@ def wheel_sha(folder: Path, version: str) -> str:
     return sha((folder / f"synthpkg-{version}-py3-none-any.whl").read_bytes())
 
 
+LISTING = "python list"
+
+
 @dataclass
 class FakeUv:
     """The stand-in for `uv` (`fixtures/fake_uv.py`): its path, and what it saw."""
@@ -97,6 +100,15 @@ class FakeUv:
     argv: Path | None = None
 
     def commands(self) -> list[str]:
+        """Each build tool command, in order. The ``python list`` that checks a provider's ``requires-python`` against
+        the supported range is a query, not a step of the build: ``listings`` counts it."""
+        return [each for each in self._logged() if each != LISTING]
+
+    def listings(self) -> int:
+        """How many ``uv python list`` reads the supported-range check made."""
+        return self._logged().count(LISTING)
+
+    def _logged(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def arguments(self) -> list[dict[str, Any]]:

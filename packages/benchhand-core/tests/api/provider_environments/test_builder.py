@@ -461,6 +461,10 @@ class ScriptedTools:
 
     def run_tool(self, command: list[str], *, bounds: Bounds, **_options: Any) -> tuple[int, bytes]:
         name = " ".join(command[1:3]) if command[0] == self.uv else "probe"
+        if (
+            name == "python list"
+        ):  # the supported-range check's version list: none, so uv decides; it takes no time
+            return 0, b"[]"
         self.ran.append(name)
         assert self.steps, f"ran {name} after the resolution's tools"
         expected, seconds, code, output = self.steps.pop(0)
@@ -748,7 +752,9 @@ def test_build_a_reader_that_fails_to_start_ends_the_tools_group_and_removes_the
     def failing_start(thread: threading.Thread) -> None:
         if thread.name == "build-output":
             started.append(thread)
-            if len(started) == 5:  # python find and the probe have two readers each: this is the venv's first
+            if (
+                len(started) == 9
+            ):  # the two lists, python find and the probe have two readers each: the venv's first
                 assert wait_until(lambda: len(fake_uv.processes()) >= 2, 30.0)
                 raise RuntimeError("can't start new thread")
         start(thread)

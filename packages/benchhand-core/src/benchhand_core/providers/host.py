@@ -428,6 +428,7 @@ class ProviderHost:
         pinned = getattr(provider.manifest.environment, "lock", None)
         if builder is None or request.lock is None or pinned is None:
             return request
+        builder.require_supported_python(request)  # before the release's wheels are looked up
         try:
             installed = _installed_locked(provider, builder, request.lock, pinned.sha256)
         except OSError as error:
@@ -998,6 +999,8 @@ def _uv_environment(
     if isinstance(lock, ProviderFailure):
         return lock
     try:
+        request = _uv_request(provider, lock)
+        builder.require_supported_python(request, cancel=preparation.closing)  # before any wheel is built
         request = _uv_request(provider, _workspace_locked(provider, builder, lock, preparation.closing))
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:

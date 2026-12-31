@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 import threading
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
@@ -466,3 +467,72 @@ def test_the_warmed_environment_has_the_key_a_launch_builds(
     assert len(seen) == 2  # the warm-up's preparation, then the launch's
     assert not isinstance(launched, Exception)
     assert warmed.environment.key == launched.key
+
+
+def _only_unsupported_cpythons(tmp_path: Path, fake_uv: FakeUv) -> None:
+    """A host whose uv has 3.15.0 and nothing else, so no provider that builds within ``>=3.12,<3.15`` has a CPython."""
+    link = tmp_path / "python-3.15.0" / "bin" / "python"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(sys.executable)
+    fake_uv.set(FAKE_UV_PYTHONS=json.dumps({"3.15.0": str(link)}), FAKE_UV_DOWNLOADS="[]")
+
+
+def test_an_unsupported_python_is_refused_before_the_warm_up_prepares_a_lock_or_builds_a_wheel(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A built-in provider's lock is prepared with wheels built from the checkout, and a host whose CPythons are all
+    outside the supported range can't use it (bhn-yy42e): the warm-up fails with the range finding, before that
+    build starts, and a launch of the provider does the same."""
+    prepared: list[str] = []
+
+    def with_wheels(_builder: Any, lock: str, _sha: str, **_options: Any) -> str:
+        prepared.append(lock)
+        return lock
+
+    monkeypatch.setattr(workspace, "uv_lock_with_workspace_wheels", with_wheels)
+    _only_unsupported_cpythons(tmp_path, fake_uv)
+    user, project = tmp_path / "user", tmp_path / "project"
+    user.mkdir()
+    project.mkdir()
+    (user / "benchhand.toml").write_text('[providers]\nselect = ["solver-calculix"]\n')
+    builder = EnvironmentBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = ProviderHost(
+        load_config(
+            ConfigPaths(user_file=user / "benchhand.toml", project_file=None, home=tmp_path / "home")
+        ),
+        project_root=project,
+        builtin_root=BUILTIN,
+        roots=[],
+        builder=builder,
+        input_roots=InputRoots(project=project, package=(BUILTIN,)),
+    )
+    machine = machine_of(Session(host, None, tmp_path / "cache", user, project), tmp_path)  # type: ignore[arg-type]
+    machine.package_root = BUILTIN
+    try:
+        machine.warm()
+        assert host.wait_warm(WAIT)
+        warmed = next(each for each in host.inspect().providers if each.name == "solver-calculix")
+        provider = host.provider("solver-calculix")
+        assert isinstance(provider, DiscoveredProvider)
+        inputs = host._warm_inputs  # noqa: SLF001 - the bytes the warming call opened, which a launch holds too
+        assert inputs is not None
+        launched = host_module._uv_environment(  # noqa: SLF001 - the launch's own build
+            provider,
+            host_module._Preparation(host._freecad, builder, threading.Event(), inputs, 1.0),  # noqa: SLF001
+        )
+        with pytest.raises(EnvironmentBuildFailure, match="requires an unsupported Python"):
+            host._filled_request(  # noqa: SLF001 - the preflight's lock, for an installed release
+                provider,
+                host_module._uv_request(provider, "synthpkg==1.0 --hash=sha256:" + "1" * 64),  # noqa: SLF001
+            )
+    finally:
+        host.close()
+
+    assert warmed.environment.failure is not None
+    assert warmed.environment.failure.message.startswith(
+        "provider solver-calculix requires an unsupported Python"
+    )
+    assert isinstance(launched, EnvironmentBuildFailure)
+    assert launched.message.startswith("provider solver-calculix requires an unsupported Python")
+    assert prepared == []
+    assert fake_uv.commands() == []

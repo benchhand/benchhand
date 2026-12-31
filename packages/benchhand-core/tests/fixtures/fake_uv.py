@@ -7,7 +7,7 @@ can make one build step slow, noisy, held or failing. A test installs it as an e
 the test's interpreter. The variables, each naming a command as ``venv``, ``python find``, ``pip compile`` or
 ``pip sync``:
 
-- ``FAKE_UV_REAL``: the real ``uv``; ``FAKE_UV_LOG``: a file that gets the name of every command it is given;
+- ``FAKE_UV_REAL``: the real ``uv``; ``FAKE_UV_LOG``: a file that gets the name of every command it is given (``FAKE_UV_PIDS`` the pids of all but ``python list``);
 - ``FAKE_UV_NOISE``: the command writes four lines to standard error first (a start marker, a 10 KB line, a
   1000-byte line that begins ``LONG-`` and an end marker), after it wrote its pid to ``FAKE_UV_PIDS``;
 - ``FAKE_UV_FAIL``: the command ends with status 1 once it has written its noise;
@@ -27,7 +27,11 @@ the test's interpreter. The variables, each naming a command as ``venv``, ``pyth
 - ``FAKE_UV_PYTHONS``: a JSON object of the CPythons this host has, version to interpreter path. ``python find``
   prints the newest one that satisfies the request it is given, as uv does, or ends with status 2 when none does;
   ``python install`` ends with status 0 when one does, and with uv's status 1 and message for no download otherwise,
-  installing nothing. It takes the place of ``FAKE_UV_PYTHON_MARK``.
+  installing nothing. It takes the place of ``FAKE_UV_PYTHON_MARK``. ``python list`` prints, as uv's JSON, the
+  CPythons of this object for ``--only-installed`` and those of ``FAKE_UV_DOWNLOADS`` for ``--only-downloads``;
+- ``FAKE_UV_DOWNLOADS``: a JSON array of the CPython versions uv could download (default none), as ``python list
+  --only-downloads`` lists them while ``FAKE_UV_PYTHONS`` is set. ``FAKE_UV_LIST_FAIL`` makes ``python list`` end
+  with status 1.
 """
 
 from __future__ import annotations
@@ -51,7 +55,9 @@ def chosen(variable: str) -> bool:
 def record() -> None:
     with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
         log.write(NAME + "\n")
-    if WRITE_PID in os.environ:
+    if (
+        WRITE_PID in os.environ and NAME != "python list"
+    ):  # the pids are of the build's tools, not of its queries
         with open(os.environ[WRITE_PID], "a", encoding="utf-8") as pids:
             pids.write(f"{os.getpid()}\n")
 
@@ -97,11 +103,31 @@ def python_mark() -> None:
         sys.exit(0)
 
 
+def listed_pythons(installed: dict[str, str]) -> None:
+    """``python list``: the JSON of the installed CPythons, or of the downloadable ones, as uv prints it."""
+    if "FAKE_UV_LIST_FAIL" in os.environ:
+        sys.stderr.write("error: can't list\n")
+        sys.exit(1)
+    found: list[dict[str, str | None]]
+    if "--only-installed" in ARGUMENTS:
+        found = [
+            {"implementation": "cpython", "version": each, "path": path} for each, path in installed.items()
+        ]
+    else:
+        downloads = json.loads(os.environ.get("FAKE_UV_DOWNLOADS", "[]"))
+        found = [{"implementation": "cpython", "version": each, "path": None} for each in downloads]
+    found.append({"implementation": "pypy", "version": "3.99.0", "path": None})  # never a CPython
+    print(json.dumps(found))
+    sys.exit(0)
+
+
 def host_pythons() -> None:
     """``FAKE_UV_PYTHONS``: a host that has the CPythons it names, and no others to download."""
     pythons = os.environ.get("FAKE_UV_PYTHONS")
-    if pythons is None or NAME not in ("python find", "python install"):
+    if pythons is None or NAME not in ("python find", "python install", "python list"):
         return
+    if NAME == "python list":
+        listed_pythons(json.loads(pythons))
     from packaging.specifiers import SpecifierSet  # noqa: PLC0415 - only the test interpreter needs it
     from packaging.version import Version  # noqa: PLC0415
 

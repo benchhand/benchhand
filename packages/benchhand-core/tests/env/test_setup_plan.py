@@ -845,16 +845,19 @@ def test_environment_step_plans_and_builds_a_missing_environment(
     live.host.close()
 
 
-def host_pythons(tmp_path: Path, fake_uv: FakeUv, *versions: str) -> dict[str, str]:
+def host_pythons(
+    tmp_path: Path, fake_uv: FakeUv, *versions: str, downloads: tuple[str, ...] = ()
+) -> dict[str, str]:
     """A host whose uv has one CPython for each of ``versions``, each a link to the test's interpreter under its own
-    folder, so a test sees which one a command named."""
+    folder, so a test sees which one a command named, and lists ``downloads`` as CPythons it could download (its
+    ``python install`` installs none of them)."""
     found = {}
     for version in versions:
         link = tmp_path / f"python-{version}" / "bin" / "python"
         link.parent.mkdir(parents=True)
         link.symlink_to(sys.executable)
         found[version] = str(link)
-    fake_uv.set(FAKE_UV_PYTHONS=json.dumps(found))
+    fake_uv.set(FAKE_UV_PYTHONS=json.dumps(found), FAKE_UV_DOWNLOADS=json.dumps(list(downloads)))
     return found
 
 
@@ -883,7 +886,7 @@ def test_environment_step_refuses_a_host_with_no_supported_cpython_and_says_how_
 ) -> None:
     """A host that has only 3.15 and can't download another gets no environment: the step fails with the finding of
     the failed build, whose fix names the install command for the supported range, and builds nothing."""
-    host_pythons(tmp_path, fake_uv, "3.15.0")
+    host_pythons(tmp_path, fake_uv, "3.15.0", downloads=("3.14.2",))
     live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
     planner = SetupPlanner([environment_source(live)], machine.home)
 
@@ -911,7 +914,7 @@ def test_environment_step_refuses_a_provider_that_requires_an_unsupported_python
 ) -> None:
     """A provider that needs ``>=3.15`` meets no CPython of the supported range, so no install could help even on a
     host that has 3.14 and 3.15: the step fails with a finding that names both ranges and a provider release, not
-    `uv python install '>=3.15,>=3.12,<3.15'` (bhn-yy42e), and asks uv for nothing."""
+    `uv python install '>=3.15,>=3.12,<3.15'` (bhn-yy42e), and runs no build tool."""
     host_pythons(tmp_path, fake_uv, "3.14.2", "3.15.0")
     needs_new = UV_ENVIRONMENT.replace('">=3.12"', '">=3.15"')
     live = session(tmp_path, wheels, fake_uv, {"beta": needs_new})
@@ -932,6 +935,39 @@ def test_environment_step_refuses_a_provider_that_requires_an_unsupported_python
     assert "'>=3.12,<3.15'" in failure.message
     assert "uv python install" not in failure.message
     assert fake_uv.commands() == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(("!=3.12.*,<3.13.1", "3.13.0", True), id="the-one-patch-no-endpoint-names"),
+        pytest.param((">=3.12.0.1,<3.12.1", "3.12.5", False), id="a-four-part-version-is-not-a-cpython"),
+        pytest.param(("==3.14.0rc1", "3.14.0rc1", True), id="an-installed-prerelease"),
+    ],
+)
+def test_environment_step_intersects_a_provider_range_with_the_supported_one_over_the_cpythons_uv_can_select(
+    machine: Machine, tmp_path: Path, wheels: Path, fake_uv: FakeUv, case: tuple[str, str, bool]
+) -> None:
+    """The range check asks uv which CPythons exist, not which versions the clauses name (bhn-yy42e): 3.13.0 meets
+    ``!=3.12.*,<3.13.1`` and an installed 3.14.0rc1 meets ``==3.14.0rc1``, so those build; no CPython is
+    ``>=3.12.0.1,<3.12.1``, so that one is refused with the release fix and builds nothing."""
+    declared, present, built = case
+    host_pythons(tmp_path, fake_uv, present, downloads=("3.12.0", "3.12.1", "3.13.1", "3.14.0"))
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT.replace('">=3.12"', f'"{declared}"')})
+    planner = SetupPlanner([environment_source(live)], machine.home)
+
+    applied = approve(planner, machine.root, planner.plan(machine.root), "prompt")
+    live.host.close()
+
+    if built:
+        assert states(applied) == {"provider.environment.beta": "done"}
+        assert "venv" in fake_uv.commands()
+        return
+    assert states(applied) == {"provider.environment.beta": "failed"}
+    failure = live.warmer.state("beta").failure
+    assert failure is not None
+    assert failure.message.startswith("provider beta requires an unsupported Python")
+    assert fake_uv.commands() == []  # it only listed the CPythons
 
 
 def test_environment_step_plans_nothing_for_a_freecad_provider_the_warm_up_cant_build(

@@ -16,6 +16,12 @@ from pathlib import Path
 
 import install_platforms as resolver
 import pytest
+from benchhand_core.providers.environments.python_range import (
+    NEWEST_MINOR,
+    OLDEST_MINOR,
+    SUPPORTED_PYTHON,
+    SUPPORTED_PYTHON_NAMES,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL_PAGE = ROOT / "site/src/content/docs/getting-started/install.md"
@@ -36,6 +42,22 @@ def _documented_table() -> list[str]:
 
 def test_the_documented_table_is_what_the_resolve_found() -> None:
     assert _documented_table() == resolver.table(resolver.load())
+
+
+def test_the_runtime_supported_pythons_are_the_ones_the_table_documents() -> None:
+    """Provider environments are built within ``SUPPORTED_PYTHON`` and its recovery text says ``3.12 to 3.14``: both
+    are the span every row of the install page's table holds, and the newest supported CPython is the newest one the
+    resolve found installable (bhn-yy42e)."""
+    rows = [line.split("|")[3].strip() for line in _documented_table()[2:]]
+    assert rows
+    assert set(rows) == {SUPPORTED_PYTHON_NAMES}
+    installable = [
+        python
+        for python in resolver.PYTHONS
+        if any(row[python] is None for row in resolver.load()["resolves"].values())
+    ]
+    assert installable == [f"3.{minor}" for minor in range(OLDEST_MINOR, NEWEST_MINOR + 1)]
+    assert SUPPORTED_PYTHON == f">=3.{OLDEST_MINOR},<3.{NEWEST_MINOR + 1}"
 
 
 def test_glibc_2_17_is_not_documented_as_installable() -> None:

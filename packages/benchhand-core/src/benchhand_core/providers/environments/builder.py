@@ -74,11 +74,12 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal, Protocol
 
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+from packaging.version import Version
 
 from benchhand_core.config.provider_limits import ENTRIES
 from benchhand_core.providers import sinks
@@ -94,7 +95,12 @@ from benchhand_core.providers.environments.key import (
     environment_key,
 )
 from benchhand_core.providers.environments.lock import ResolvedSetError, names_index, parse_resolved_set
-from benchhand_core.providers.environments.python_range import meets_supported
+from benchhand_core.providers.environments.python_range import (
+    SUPPORTED_PYTHON,
+    SUPPORTED_PYTHON_NAMES,
+    cpython_versions,
+    meets_supported,
+)
 from benchhand_core.providers.environments.runner import (
     POLL_SECONDS,
     Bounds,
@@ -135,12 +141,14 @@ PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 UV_NO_INTERPRETER = 2
 """The status of ``uv python find`` when no installed interpreter matches."""
-SUPPORTED_PYTHON = ">=3.12,<3.15"
-"""The CPythons benchhand supports, 3.12 to 3.14 (the install page's platform table). Every provider environment is
-built with one: uv's own pick is the newest, and a CPython newer than the table has no wheels for some providers'
-packages (bhn-k2jkn)."""
-SUPPORTED_PYTHON_NAMES = "3.12 to 3.14"
-"""``SUPPORTED_PYTHON`` as the findings say it."""
+VERSION_LIST_BYTES = 4 << 20
+"""The most of a ``uv python list`` a read keeps: the list is about 70 KB, and one that outgrows this is unreadable."""
+VERSION_LISTS = (
+    ("python", "list", "--all-versions", "--only-downloads", "--output-format", "json", "--quiet"),
+    ("python", "list", "--all-versions", "--only-installed", "--output-format", "json", "--quiet"),
+)
+"""The two lists of the CPythons uv can select: those it downloads, and those found on the host. ``--quiet`` keeps
+uv's warnings about an interpreter it can't inspect out of the JSON."""
 PYTHON_INSTALL_LOCK = "python-install.lock"
 """The lock under ``<cache>/envs`` that one ``uv python install`` at a time holds, across builds and servers."""
 GET_UV = "install uv with its official installer or your system's package manager"
@@ -422,6 +430,38 @@ class EnvironmentBuilder:
             resolved.target,
         )
 
+    def require_supported_python(
+        self, request: BuildRequest, *, cancel: threading.Event | None = None
+    ) -> None:
+        """Raise the ``EnvironmentBuildFailure`` of a ``requires-python`` that no CPython of the supported range
+        meets, before the caller prepares a lock or builds a wheel for it. It runs ``uv python list`` twice and
+        nothing else. A list that can't be read leaves the question to uv, which fails on the combined range."""
+        call, envs = self._begin(None, cancel)
+        try:
+            self._require_supported_python(request, call, envs)
+        except ToolStopped as stopped:
+            raise _stopped(stopped, call) from None
+
+    def _require_supported_python(self, request: BuildRequest, call: _Call, envs: Path) -> None:
+        if not request.requires_python.strip():
+            return  # the supported range itself: what uv can select within it is for uv to say
+        versions = self._selectable_cpythons(call, envs)
+        if versions and not meets_supported(request.requires_python, versions):
+            raise _unsupported_python(request)
+
+    def _selectable_cpythons(self, call: _Call, envs: Path) -> list[Version]:
+        """The CPython versions uv can select: its downloads and the interpreters found on the host. Empty when
+        either list can't be read (uv failed, or printed what isn't a list), so that no one refuses on a guess."""
+        listed = replace(call, tail_bytes=VERSION_LIST_BYTES)
+        versions: list[Version] = []
+        for arguments in VERSION_LISTS:
+            code, output = self._execute([self.uv, *arguments], listed, envs)
+            found = cpython_versions(output) if code == 0 else None
+            if found is None:
+                return []
+            versions += found
+        return versions
+
     @staticmethod
     def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
         """The key of the ``freecad`` kind's environment of ``request``: a folder that holds the pinned files and
@@ -536,8 +576,7 @@ class EnvironmentBuilder:
         """The key, the resolved set and the interpreter of ``request``."""
         _refuse_aliases(request.files)
         sources = self.sources()  # before any lookup: a found folder is never credited under another source
-        if not meets_supported(request.requires_python, SUPPORTED_PYTHON):
-            raise _unsupported_python(request)
+        self._require_supported_python(request, call, envs)
         interpreter = self._interpreter(
             supported_python(request.requires_python), call, envs, install=install_python
         )

@@ -655,6 +655,7 @@ def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
 
 GATED_FAILING_UV = (
     '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\n'
+    'if [ "$1 $2" = "python list" ]; then echo "[]"; exit 0; fi\n'  # the range check's list: none, so uv decides
     'read -r _ < "$UV_GATE"\necho "no index" >&2\nexit 1\n'
 )
 """A ``uv`` whose build fails, but only once the test writes a line to the fifo ``UV_GATE`` names."""
