@@ -40,6 +40,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import tempfile
 import typing
 from collections import Counter
@@ -287,7 +288,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # M5.7 slice (f2): a command binds a v8 project, and its registry keeps provider.cli, so each built-in provider's
     # `read` entry is mounted there. A probe's coverage is unknown, so it exits 1 (exit_codes.py).
     ("freecad", "probe"): (Row(tool="provider.cli", code=1, audit="project"),),
-    # The solver probe builds its environment in the user's cache.
+    # The solver probe builds its environment in the user's cache (`cache/benchhand/`); uv's own cache is the host's,
+    # not the world's (`host_uv_cache`).
     ("solver-calculix", "probe"): (
         Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",)),
     ),
@@ -647,6 +649,17 @@ def _matches(name: str, patterns: Iterable[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
 
 
+@pytest.fixture(scope="session")
+def host_uv_cache() -> str | None:
+    """The folder of the host's uv cache, asked of ``uv`` before any test moves ``HOME``, or ``None`` with no ``uv``.
+    CI's uv setup exports ``UV_CACHE_DIR``, so there the cache lies outside the test's home; on a host without it uv
+    would fill ``<home>/cache/uv`` instead."""
+    if (uv := shutil.which("uv")) is None:
+        return None
+    done = subprocess.run([uv, "cache", "dir"], capture_output=True, text=True, check=True)  # noqa: S603
+    return done.stdout.strip()
+
+
 class TestWriteAllowlist:
     """Each case is one row of one command, in a world of its own."""
 
@@ -665,17 +678,21 @@ class TestWriteAllowlist:
         private_user_state: Path,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        host_uv_cache: str | None,
     ) -> None:
         """Each row, run on a snapshot of the scratch world and the home folder, exits with the code of the row and
         changes no file but those FR-002 lets it write: the audit entry at its place, and what the row lists. The
         host is the one the fix inventory runs on: its home, data folder and ``FREECADCMD`` are the test's own
         (``private_user_state``), and a ``PATH`` with no FreeCAD, so a FreeCAD on the machine doesn't change the
-        outcome of ``setup`` and ``doctor``."""
+        outcome of ``setup`` and ``doctor``. The uv cache is the host's, as in CI, so a build of a provider's environment
+        doesn't write into the test's home."""
         path, row = case
         if row is None:
             _rows(path)
             return
         _controlled_path(tmp_path, monkeypatch)
+        if host_uv_cache is not None:
+            monkeypatch.setenv("UV_CACHE_DIR", host_uv_cache)
         for needed, fixture in (
             (row.one_step, "one_step_setup"),
             (row.stdin, "served_empty"),
