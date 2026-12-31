@@ -515,7 +515,11 @@ def test_the_kernel_is_asked_to_read_a_press_fit_only_one_way_round() -> None:
 
 
 RIBBED_FIT = [
-    {"id": "IF-001", "resolved": True, "ribbed": {"ribs": 2, "tip_diameter_mm": 10.0, "seat_diameter_mm": 11.0}}
+    {
+        "id": "IF-001",
+        "resolved": True,
+        "ribbed": {"ribs": 2, "tip_diameter_mm": 10.0, "seat_diameter_mm": 11.0},
+    }
 ]
 """IF-001 resolved as a ``ribbed_bore`` of 2 ribs (bead bhn-gaqnh)."""
 

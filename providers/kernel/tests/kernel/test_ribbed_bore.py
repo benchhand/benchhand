@@ -421,7 +421,9 @@ def test_a_stop_ledge_joined_to_a_rib_at_another_rib_s_trim_height_explains_noth
     fails. The fifth rib, cut short, ends inside the bearing at its own trim and is still credited."""
     world = World(tmp_path)
     ledge_flank = _flank_patches(_angles()[1] + LEDGE_TURN, z=8.0)[0]
-    scene = _scene(world, _ledged_ring(), _bearing(), _ribbed([*_ribbed()["locator"]["patches"], ledge_flank]))
+    scene = _scene(
+        world, _ledged_ring(), _bearing(), _ribbed([*_ribbed()["locator"]["patches"], ledge_flank])
+    )
 
     result = _judged(world, scene)
 
@@ -442,7 +444,9 @@ def _webbed_ring() -> Any:
     shape = BRepAlgoAPI_Cut(_cylinder(OUTSIDE, 0.0, 10.0), _cylinder(SEAT, -1.0, 11.0)).Shape()
     annulus = BRepAlgoAPI_Cut(_cylinder(SEAT + 0.2, 0.0, 10.0), _cylinder(TIP, -1.0, 11.0)).Shape()
     for (low_y, high_y), (low, high) in (((-0.5, WEB_GAP), (0.0, 4.0)), ((0.0, 0.85), (6.0, 10.0))):
-        box = _prism([(TIP - 1.0, low_y), (SEAT + 1.0, low_y), (SEAT + 1.0, high_y), (TIP - 1.0, high_y)], low, high)
+        box = _prism(
+            [(TIP - 1.0, low_y), (SEAT + 1.0, low_y), (SEAT + 1.0, high_y), (TIP - 1.0, high_y)], low, high
+        )
         shape = BRepAlgoAPI_Fuse(shape, BRepAlgoAPI_Common(box, annulus).Shape()).Shape()
     web = _prism([(26.0, 0.0), (SEAT + 1.0, 0.0), (SEAT + 1.0, WEB_GAP), (26.0, WEB_GAP)], 0.0, 10.0)
     return _unified(BRepAlgoAPI_Fuse(shape, BRepAlgoAPI_Common(web, annulus).Shape()).Shape())
@@ -450,6 +454,7 @@ def _webbed_ring() -> Any:
 
 def _webbed() -> dict[str, Any]:
     """The webbed ring's ``bearing_seat``: each rib's tip and its two flanks witnessed apart, and its seat."""
+
     def plane(x: float, y: float, z: float, side: float) -> dict[str, Any]:
         return _patch("plane", (x, y, z), (0.0, side, 0.0), 0.0, "flank")
 
@@ -457,8 +462,13 @@ def _webbed() -> dict[str, Any]:
         _patch("cylinder", (TIP, 0.0, 2.0), (-1.0, 0.0, 0.0), 0.0, "tip"),
         plane(25.9, -0.5, 2.0, -1.0),
         plane(25.9, WEB_GAP, 2.0, 1.0),
-        _patch("cylinder", (math.sqrt(TIP**2 - 0.16), 0.4, 8.0), (-math.sqrt(1 - 0.16 / TIP**2), -0.4 / TIP, 0.0),
-               0.0, "tip"),  # fmt: skip
+        _patch(
+            "cylinder",
+            (math.sqrt(TIP**2 - 0.16), 0.4, 8.0),
+            (-math.sqrt(1 - 0.16 / TIP**2), -0.4 / TIP, 0.0),
+            0.0,
+            "tip",
+        ),
         plane(25.9, 0.85, 8.0, 1.0),
         plane(25.9, 0.0, 8.0, -1.0),
         _patch("cylinder", (SEAT, 0.0, 5.0), (-1.0, 0.0, 0.0), 180.0, "seat"),
@@ -492,7 +502,9 @@ def test_a_ray_across_a_web_between_two_ribs_keeps_the_wall_limit(tmp_path: Any)
     part = PartFile.model_validate({"title": "Ring", "supply": "make", "material": "petg", "process": "fdm"})
     found = min_feature(Inputs(Part(RING, part), None, machine, {"wall": row}))
     assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "machine")
-    assert found.message.startswith(f"a sampled wall of {row['sampled_min_mm']:g} mm is under the 0.4 mm limit")
+    assert found.message.startswith(
+        f"a sampled wall of {row['sampled_min_mm']:g} mm is under the 0.4 mm limit"
+    )
 
 
 def _unresolved(result: Any) -> str:
@@ -624,7 +636,10 @@ def test_in_a_sweep_the_ribs_stay_intended_as_the_bearing_turns(tmp_path: Any) -
     assert (high["status"], high["reason"]) == ("unknown", "sweep.clearance_unbounded"), high
     assert high["unbounded"]
     (left_out,) = high["left_out"]
-    assert left_out["surfaces"]["hole_diameter_mm"] == {"min": pytest.approx(51.0), "max": pytest.approx(52.0)}
+    assert left_out["surfaces"]["hole_diameter_mm"] == {
+        "min": pytest.approx(51.0),
+        "max": pytest.approx(52.0),
+    }
 
 
 def test_in_a_sweep_a_collision_beside_the_ribs_fails_at_nominal(tmp_path: Any) -> None:

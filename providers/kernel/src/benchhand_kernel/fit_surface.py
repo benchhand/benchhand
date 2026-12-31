@@ -135,7 +135,7 @@ class Ribs:
     groups: tuple[frozenset[int], ...]
     seat_radius: float
     span: tuple[float, float]
-    sections: tuple[RibSection, ...] = ()
+    sections: tuple[RibSection, ...]
 
 
 @dataclass(frozen=True)
@@ -950,7 +950,8 @@ def _caps(cap: Cap, section: RibSection, seat_radius: float) -> bool:
     if not _at_trim(section.trims, point, normal) or _extent(face, section.toward)[0] <= 0.0:
         return False
     if any(
-        _extent(face, outward)[1] > _dot(on, outward) + FOOTPRINT_TOLERANCE_MM for on, outward in section.flanks
+        _extent(face, outward)[1] > _dot(on, outward) + FOOTPRINT_TOLERANCE_MM
+        for on, outward in section.flanks
     ):
         return False
     return _outer_reach(face) <= seat_radius + FOOTPRINT_TOLERANCE_MM

@@ -751,7 +751,10 @@ class _RibSets:
         ribs of one set, across whatever joins them, is no rib ray."""
         index = measure.FaceIndex(shape)
         owners = {
-            face: (name, rib) for name, ribs in self.faces.items() for rib, held in enumerate(ribs) for face in held
+            face: (name, rib)
+            for name, ribs in self.faces.items()
+            for rib, held in enumerate(ribs)
+            for face in held
         }
 
         def owner(face: Any) -> tuple[str, int] | None:
