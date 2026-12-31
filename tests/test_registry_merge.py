@@ -17,9 +17,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from behaviour_inventory_support import load_table
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE, REPO_ROOT
+from release_gate.inventory import load_table
 
 WIRING = "packages/benchhand-core/src/benchhand_core/tools/wiring"
 INVENTORY = "docs/migration/behaviour-inventory"
