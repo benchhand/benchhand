@@ -4,7 +4,7 @@
   "title": "benchhand record.read arguments, provisional",
   "description": "Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read",
   "x-status": "provisional",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -15,6 +15,18 @@
       "description": "The file to read, such as parts/LMP-0001/part.toml",
       "type": "string",
       "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+    },
+    "offset": {
+      "description": "Where the page starts, in bytes of the file's UTF-8 text from its start; 0 when left out. It must start a character: pass a next_offset a page gave",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4194304
+    },
+    "length": {
+      "description": "The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, never more: a length under the bytes of the character at offset is record.read_range, which names the length that holds it. On the MCP surface it holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4194304
     }
   },
   "examples": [
@@ -23,17 +35,25 @@
     },
     {
       "path": "parts/LMP-0001/part.toml"
+    },
+    {
+      "path": "parts/LMP-0001/part.toml",
+      "offset": 17000,
+      "length": 16000
     }
   ],
   "$defs": {
     "RecordReadPayload": {
-      "description": "What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)",
+      "description": "What record.read returns: the file's path as the call named it, the text of the page read as written, the range of bytes it holds with the file's total size and the next page's offset, and the sha256 of the whole file's bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "path",
         "text",
-        "sha256"
+        "sha256",
+        "total_size",
+        "offset",
+        "length"
       ],
       "properties": {
         "path": {
@@ -42,12 +62,36 @@
           "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
         },
         "text": {
-          "description": "The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now",
+          "description": "The page's text, the bytes from offset to offset + length decoded as UTF-8, with its line endings as written: the whole file when the call named no range and it fits the result bound (20,000 bytes by default, spec 008 FR-037)",
           "type": "string"
         },
         "sha256": {
-          "description": "The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it",
+          "description": "The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, with the whole file's text joined from every page, never one page's; a change between pages means the file changed",
           "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "total_size": {
+          "description": "The size of the whole file in bytes",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "offset": {
+          "description": "Where the page starts in the file, in bytes",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "length": {
+          "description": "How many bytes of the file the page holds: the length of text as UTF-8",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "next_offset": {
+          "description": "Where the next page starts, offset + length; absent when the page ends the file",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
         },
         "decision_sha256": {
           "description": "For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval",
@@ -58,7 +102,19 @@
         {
           "path": "benchhand.toml",
           "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
-          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+          "total_size": 42,
+          "offset": 0,
+          "length": 42
+        },
+        {
+          "path": "parts/LMP-0001/part.toml",
+          "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+          "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+          "total_size": 61440,
+          "offset": 0,
+          "length": 30,
+          "next_offset": 30
         }
       ]
     }

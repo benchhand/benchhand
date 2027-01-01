@@ -6,6 +6,8 @@ direction: right
   label: "read  «document»"
   shape: sql_table
   "path": "string" { constraint: "req" }
+  "offset": "integer"
+  "length": "integer"
 }
 "record_read__RecordReadPayload": {
   class: owned
@@ -14,6 +16,10 @@ direction: right
   "path": "string" { constraint: "req" }
   "text": "string" { constraint: "req" }
   "sha256": "sha256" { constraint: "req" }
+  "total_size": "integer" { constraint: "req" }
+  "offset": "integer" { constraint: "req" }
+  "length": "integer" { constraint: "req" }
+  "next_offset": "integer"
   "decision_sha256": "sha256"
 }
 

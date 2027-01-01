@@ -9,9 +9,17 @@ export interface RecordReadInput {
    * The file to read, such as parts/LMP-0001/part.toml
    */
   path: string;
+  /**
+   * Where the page starts, in bytes of the file's UTF-8 text from its start; 0 when left out. It must start a character: pass a next_offset a page gave
+   */
+  offset?: number;
+  /**
+   * The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, never more: a length under the bytes of the character at offset is record.read_range, which names the length that holds it. On the MCP surface it holds no more than fits the result bound
+   */
+  length?: number;
 }
 /**
- * What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)
+ * What record.read returns: the file's path as the call named it, the text of the page read as written, the range of bytes it holds with the file's total size and the next page's offset, and the sha256 of the whole file's bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)
  */
 export interface RecordReadPayload {
   /**
@@ -19,13 +27,29 @@ export interface RecordReadPayload {
    */
   path: string;
   /**
-   * The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now
+   * The page's text, the bytes from offset to offset + length decoded as UTF-8, with its line endings as written: the whole file when the call named no range and it fits the result bound (20,000 bytes by default, spec 008 FR-037)
    */
   text: string;
   /**
-   * The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it
+   * The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, with the whole file's text joined from every page, never one page's; a change between pages means the file changed
    */
   sha256: string;
+  /**
+   * The size of the whole file in bytes
+   */
+  total_size: number;
+  /**
+   * Where the page starts in the file, in bytes
+   */
+  offset: number;
+  /**
+   * How many bytes of the file the page holds: the length of text as UTF-8
+   */
+  length: number;
+  /**
+   * Where the next page starts, offset + length; absent when the page ends the file
+   */
+  next_offset?: number;
   /**
    * For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval
    */

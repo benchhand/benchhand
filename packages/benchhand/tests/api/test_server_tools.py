@@ -86,10 +86,13 @@ class Session:
         )
 
     def handle(self) -> str:
-        """The handle of the rest of a result the server cut: ``record.read`` of a file past the result's bound."""
-        big = self.folder / "notes.txt"
-        big.write_text("a line of a long note\n" * 2000, encoding="utf-8")
-        cut = self.client.call("record.read", {"path": "notes.txt"})
+        """The handle of the rest of a result the server cut: ``record.list`` of a record with more parts than its
+        reply holds. ``record.read`` no longer gives one, since it pages a large file itself (bead bhn-j971k)."""
+        for number in range(300):
+            part = self.folder / "parts" / f"LMP-{2000 + number:04d}"
+            part.mkdir()
+            (part / "part.toml").write_text('pn = "x"\n', encoding="utf-8")
+        cut = self.client.call("record.list", {})
         assert cut["status"] == "ok", cut
         return str(cut["truncated"]["handle"])
 
@@ -345,12 +348,13 @@ CASES: dict[str, Case] = {
         _invalid({"op_id": new_ulid(), "action": "create"}),
     ),
     "result.retrieve": Case(
-        # A string payload can't be split, so the part holds the stand-in finding: the retrieve itself is a valid call.
+        # The listed files arrive as one item too large for a part, so the part holds stand-in findings: the retrieve
+        # itself is a valid call.
         Call(
             lambda s: {"handle": s.handle()},
             "ok",
             ("envelope.part_unshowable",),
-            payload={"tool": "record.read", "whole_status": "ok", "lossy": True},
+            payload={"tool": "record.list", "whole_status": "ok", "lossy": True},
         ),
         Call(_fixed({"handle": "0" * 32}), "refused", ("envelope.handle_unknown",)),
     ),

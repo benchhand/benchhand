@@ -12,6 +12,7 @@ envelope's status and codes, never a message."""
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -126,7 +127,8 @@ def test_a_project_bound_after_start_cuts_a_result_at_its_own_bound(tmp_path: Pa
     client.end_input()
 
     assert read["status"] == "ok"
-    assert read.get("truncated") is not None
+    assert "next_offset" in read["payload"]  # record.read pages its text to the project's bound (bhn-j971k)
+    assert len(json.dumps(read, ensure_ascii=False, separators=(",", ":")).encode()) <= 16384
 
 
 def test_a_project_bound_after_start_rotates_its_audit_at_its_own_size(tmp_path: Path) -> None:

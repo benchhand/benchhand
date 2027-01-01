@@ -9,6 +9,11 @@
         },
         {
           "path": "parts/LMP-0001/part.toml"
+        },
+        {
+          "path": "parts/LMP-0001/part.toml",
+          "offset": 17000,
+          "length": 16000
         }
       ],
       "invalid": [
@@ -43,6 +48,36 @@
             "path": "parts/LMP-0001/part.toml",
             "x-conformance-unknown": true
           }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/path",
+          "instance": {
+            "offset": 17000,
+            "length": 16000
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "path": "parts/LMP-0001/part.toml",
+            "offset": 17000,
+            "length": 16000,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/path",
+          "instance": {
+            "path": 12345,
+            "offset": 17000,
+            "length": 16000
+          }
         }
       ]
     },
@@ -52,7 +87,19 @@
         {
           "path": "benchhand.toml",
           "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
-          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+          "total_size": 42,
+          "offset": 0,
+          "length": 42
+        },
+        {
+          "path": "parts/LMP-0001/part.toml",
+          "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+          "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+          "total_size": 61440,
+          "offset": 0,
+          "length": 30,
+          "next_offset": 30
         }
       ],
       "invalid": [
@@ -62,7 +109,10 @@
           "pointer": "/path",
           "instance": {
             "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
-            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+            "total_size": 42,
+            "offset": 0,
+            "length": 42
           }
         },
         {
@@ -73,6 +123,9 @@
             "path": "benchhand.toml",
             "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
             "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+            "total_size": 42,
+            "offset": 0,
+            "length": 42,
             "x-conformance-unknown": true
           }
         },
@@ -83,7 +136,52 @@
           "instance": {
             "path": 12345,
             "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
-            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+            "total_size": 42,
+            "offset": 0,
+            "length": 42
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/path",
+          "instance": {
+            "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+            "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+            "total_size": 61440,
+            "offset": 0,
+            "length": 30,
+            "next_offset": 30
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "path": "parts/LMP-0001/part.toml",
+            "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+            "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+            "total_size": 61440,
+            "offset": 0,
+            "length": 30,
+            "next_offset": 30,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/path",
+          "instance": {
+            "path": 12345,
+            "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+            "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+            "total_size": 61440,
+            "offset": 0,
+            "length": 30,
+            "next_offset": 30
           }
         }
       ]

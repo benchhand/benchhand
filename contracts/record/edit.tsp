@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `record/edit.schema.json` 0.3.1 changes no shape (bead `bhn-j971k`). The descriptor of `record.edit` and the docs of `start` and `text` said to use the digest returned with the text the edit starts from. Since `record.read` pages a large file and gives the whole file's `sha256` on every page, that would let an agent send an edited first page as the full replacement and remove the pages it never read. They now say to read and join every page before building `text`, which replaces the whole file. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `record/edit.schema.json` 0.3.0 documents two refusals in the description of the `record.edit` tool (bead `bhn-9us1z`): an edit of `benchhand.toml` that changes `[git] tag_prefix` is refused with `git.tag_prefix_invalid` for a prefix that makes a tag name git refuses, and with `git.tag_prefix_conflict` for a prefix that shares a version prefix with a tag that is no version of this project, as a save refuses it, so the caller sees both before it edits. The input and the payload are unchanged. Migration note: none; an edit that sets such a prefix was accepted and its project's next save was refused.
@@ -50,7 +56,7 @@ scalar edit_path extends string;
 const recordEditTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.edit",
   title: "Edit a record file",
-  description: "Replaces the text of one project file that exists, named by its path relative to the project folder, such as benchhand.toml, requirements.toml or parts/LMP-0001/part.toml. start is the sha256 that record.read returned with the text the edit starts from. The new text is checked against the file's contract first, with the rest of the assembly for an assembly file and with the files its [build.inputs] name for benchhand.toml, and an edit that leaves the file invalid, or a value no saved version can hold, is refused with the findings and writes nothing. Takes the project lock, refuses while a restore or another multi-file write is interrupted, and writes through the one-path write: when the file no longer holds the bytes start names, as after an editor's save, the call gives write.conflict and those bytes stay where they are; the bytes the edit replaces are kept under .benchhand/recovered/. A retry whose text is already there succeeds. It edits only a file that exists: create a new file with your own editor. A decision goes through record.write_decision, and a file with no contract, such as spec.md or a part's model.py, through your own editor. An edit of benchhand.toml can't change its [project] id. An edit that changes [git] tag_prefix is refused, with benchhand.toml left as it is, for a prefix that makes a tag name git refuses (git.tag_prefix_invalid, such as one that starts with a dot or holds ..) and for a prefix that shares a version prefix with a tag that is no version of this project (git.tag_prefix_conflict, such as v2 while another project holds v20.1.0), as a save would refuse it.",
+  description: "Replaces the text of one project file that exists, named by its path relative to the project folder, such as benchhand.toml, requirements.toml or parts/LMP-0001/part.toml. start is the sha256 of the whole file that record.read returned, and text replaces the whole file: read every page of the file first (a file past the result bound comes in pages, each with the same sha256), join them into the whole text, and build text from that. Never build text from one page: the bytes of the pages you didn't read are removed from the file. The new text is checked against the file's contract first, with the rest of the assembly for an assembly file and with the files its [build.inputs] name for benchhand.toml, and an edit that leaves the file invalid, or a value no saved version can hold, is refused with the findings and writes nothing. Takes the project lock, refuses while a restore or another multi-file write is interrupted, and writes through the one-path write: when the file no longer holds the bytes start names, as after an editor's save, the call gives write.conflict and those bytes stay where they are; the bytes the edit replaces are kept under .benchhand/recovered/. A retry whose text is already there succeeds. It edits only a file that exists: create a new file with your own editor. A decision goes through record.write_decision, and a file with no contract, such as spec.md or a part's model.py, through your own editor. An edit of benchhand.toml can't change its [project] id. An edit that changes [git] tag_prefix is refused, with benchhand.toml left as it is, for a prefix that makes a tag name git refuses (git.tag_prefix_invalid, such as one that starts with a dot or holds ..) and for a prefix that shares a version prefix with a tag that is no version of this project (git.tag_prefix_conflict, such as v2 while another project holds v20.1.0), as a save would refuse it.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -67,7 +73,7 @@ const recordEditTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.edit (design-v8.7 §5, One-path writes; bead bhn-gp6tx.17). The root carries the recordEditTool descriptor, and the payload is RecordEditPayload. That the path names a project file with a contract, other than a decision, and that the file exists and holds the bytes start names, are tool rules: a call that breaks one is an error, and nothing is written */
 @summary("benchhand record.edit arguments, provisional")
 @id("${ID_PREFIX}record/edit.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("x-tool", recordEditTool)
 @extension("x-tool-payload", RecordEditPayload)
@@ -75,10 +81,10 @@ model RecordEditInput {
   /** The file to edit, such as parts/LMP-0001/part.toml */
   path: edit_path;
 
-  /** The sha256 of the bytes the edit starts from, as record.read returned it */
+  /** The sha256 of the whole file's bytes the edit starts from, as record.read returned it on every page: read and join all the pages before you build text */
   start: Records.Common.sha256;
 
-  /** The file's new text, in full: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands */
+  /** The file's new text, in full, built from every page of the file and never from one page: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands */
   @maxLength(150000)
   text: string;
 }
