@@ -14,9 +14,12 @@ nothing at another folder."""
 from __future__ import annotations
 
 import re
+import shutil
+from collections.abc import Callable
 from pathlib import Path
 
-from benchhand_core.project.open import IDENTITY_CONFLICT, Opened, Refused, open_project
+import pytest
+from benchhand_core.project.open import ENCLOSING_REPO, IDENTITY_CONFLICT, Opened, Refused, open_project
 from git_support import plain_git, snapshot
 
 from .save_support import World, saved, tags, world
@@ -105,3 +108,70 @@ def test_a_folder_that_keeps_its_id_opens_as_it_did(tmp_path: Path) -> None:
     opened = open_project(found.folder, init=True)
 
     assert isinstance(opened, Opened) and (opened.project_id, opened.initialised) == (old, False)
+
+
+def _moved_back_unstaged(found: World) -> Path:
+    """``git mv hw/a hw/b``, then the folder back at ``hw/a`` without restaging: the index still has A's config at
+    ``hw/b``, where nothing lives. The folder to init."""
+    found.git("mv", "hw/a", "hw/b")
+    shutil.move(found.root / "hw" / "b", found.folder)
+    return found.folder
+
+
+def _staged_move(found: World) -> Path:
+    """``git mv hw/a hw/b``, staged and not committed: A's config is in the index at ``hw/b``, where the folder is
+    now, and A's tag and location ref name ``hw/a``. The folder to init."""
+    found.git("mv", "hw/a", "hw/b")
+    return found.root / "hw" / "b"
+
+
+@pytest.mark.parametrize(
+    "move", [_moved_back_unstaged, _staged_move], ids=["stale-index-entry", "staged-move"]
+)
+def test_a_reinit_after_a_staged_move_is_refused_whatever_the_index_says(
+    tmp_path: Path, move: Callable[[World], Path]
+) -> None:
+    """A stale index entry of the folder's own project at another path isn't a live project there, and the staged
+    config at the folder's own path is evidence of the project, with the history the repository holds for it."""
+    found = world(tmp_path, subfolder="hw/a")
+    assert saved(found.save("first")).tag == "v0.1.0"
+    folder = move(found)
+    old = _drop_id(folder)
+    before = snapshot(found.root)
+
+    refused = open_project(folder, init=True, adopt_repository=True)
+
+    assert isinstance(refused, Refused), refused
+    assert refused.finding.code == IDENTITY_CONFLICT
+    assert old in refused.finding.message
+    assert snapshot(found.root) == before
+
+
+def test_a_project_that_lives_on_at_another_folder_is_not_orphaned_by_an_init_here(tmp_path: Path) -> None:
+    """A copy of the folder with its id removed, staged beside the original: the original's config is live at its
+    own folder, so the new project here takes nothing from it."""
+    found = world(tmp_path, subfolder="hw/a")
+    assert saved(found.save("first")).tag == "v0.1.0"
+    shutil.copytree(found.folder, found.root / "hw" / "b")
+    found.git("add", "hw/b")
+    _drop_id(found.root / "hw" / "b")
+
+    opened = open_project(found.root / "hw" / "b", init=True, adopt_repository=True)
+
+    assert isinstance(opened, Opened) and opened.initialised
+
+
+def test_each_refusal_of_a_nested_reinit_keeps_the_confirmation_already_given(tmp_path: Path) -> None:
+    """A folder below the repository's root that lost its id needs both confirmations: the next action of each
+    refusal holds the one given, so the two refusals don't alternate."""
+    found = world(tmp_path, subfolder="hw/a")
+    _drop_id(found.folder)
+    call = {"folder": str(found.folder), "init": True}
+
+    asked = open_project(found.folder, init=True, allow_new_identity=True)
+    assert isinstance(asked, Refused) and asked.finding.code == ENCLOSING_REPO
+    assert asked.next_arguments == {**call, "adopt_repository": True, "allow_new_identity": True}
+
+    asked = open_project(found.folder, init=True, adopt_repository=True)
+    assert isinstance(asked, Refused) and asked.finding.code == IDENTITY_CONFLICT
+    assert asked.next_arguments == {**call, "adopt_repository": True, "allow_new_identity": True}

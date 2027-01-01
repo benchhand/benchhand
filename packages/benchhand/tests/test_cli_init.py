@@ -133,6 +133,36 @@ def test_init_of_a_project_folder_that_lost_its_id_is_refused_until_confirmed(
     assert envelope["payload"]["project_id"] not in (old, None)
 
 
+def test_init_below_a_root_with_a_lost_id_keeps_each_confirmation_the_hints_gave(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A folder that needs both confirmations: each hint's command holds the flags already given, so following the
+    hints ends in the project instead of alternating between the two refusals."""
+    _git_repo(tmp_path)
+    folder = tmp_path / "parts" / "lamp"
+    folder.mkdir(parents=True)
+    _run(["init", "--allow-enclosing-repo", str(folder), "--json"], capsys)
+    config = folder / "benchhand.toml"
+    config.write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")  # the id is gone
+    both = f"benchhand init --allow-enclosing-repo --allow-new-identity {folder.resolve()}"
+
+    code, envelope, err = _run(["init", "--allow-enclosing-repo", str(folder), "--json"], capsys)
+
+    assert (code, _codes(envelope)) == (1, ["project.identity_conflict"])
+    assert both in err  # the identity hint keeps the repository confirmation already given
+
+    code, envelope, err = _run(["init", "--allow-new-identity", str(folder), "--json"], capsys)
+
+    assert (code, _codes(envelope)) == (1, ["git.enclosing_repo"])
+    assert both in err  # the repository hint keeps the identity confirmation already given
+
+    code, envelope, _ = _run(
+        ["init", "--allow-enclosing-repo", "--allow-new-identity", str(folder), "--json"], capsys
+    )
+
+    assert (code, envelope["status"]) == (0, "ok")
+
+
 def _project_id(folder: Path) -> str:
     text = (folder / "benchhand.toml").read_text(encoding="utf-8")
     return next(line.split('"')[1] for line in text.splitlines() if line.startswith("id = "))

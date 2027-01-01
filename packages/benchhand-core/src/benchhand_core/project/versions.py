@@ -87,6 +87,7 @@ __all__ = [
     "read_manifest",
     "saved_versions",
     "semver_core",
+    "tagged_projects",
     "TOMBSTONE_CAP",
     "tombstone_at",
     "tombstone_key_matches",
@@ -292,14 +293,32 @@ def folder_versions(repo: pygit2.Repository, project_path: str) -> dict[str, str
     its tag object, is left out, as every reader leaves it out. Only tag messages are read, each by its header
     first, and a manifest only for a message that records no folder."""
     found: dict[str, str] = {}
-    for name, target in _tag_targets(repo, None):
-        tag = name.removeprefix(TAGS)
-        message = None if "/" in tag else _tag_message(repo, target)
-        if message is None or message.project_id in found or tombstoned(repo, message.project_id, target):
+    for tag, target, message in _tag_messages(repo):
+        if message.project_id in found or tombstoned(repo, message.project_id, target):
             continue
         if _saved_in(repo, target, message, project_path):
             found[message.project_id] = tag
     return found
+
+
+def tagged_projects(repo: pygit2.Repository) -> dict[str, str]:
+    """The projects that have a version tag anywhere in the repository, each with the name of one such tag; a deleted
+    version is left out, as in :func:`folder_versions`. Only the tag messages are read."""
+    found: dict[str, str] = {}
+    for tag, target, message in _tag_messages(repo):
+        if message.project_id not in found and not tombstoned(repo, message.project_id, target):
+            found[message.project_id] = tag
+    return found
+
+
+def _tag_messages(repo: pygit2.Repository) -> Iterator[tuple[str, pygit2.Oid, VersionTagMessage]]:
+    """The short name, the object and the version message of each tag of the repository that has one: a tag with a
+    ``/`` in its name is no version tag."""
+    for name, target in _tag_targets(repo, None):
+        tag = name.removeprefix(TAGS)
+        message = None if "/" in tag else _tag_message(repo, target)
+        if message is not None:
+            yield tag, target, message
 
 
 def _saved_in(
@@ -354,16 +373,20 @@ def _saved_tag(
     return VersionTag(name, manifest.version, target, commit, message, owned=True, folder=folder)
 
 
-def overlapping(repo: pygit2.Repository, tag: str, own: Collection[str]) -> str | None:
+def overlapping(
+    repo: pygit2.Repository, tag: str, own: Collection[str], *, exact: bool = False
+) -> str | None:
     """A tag of the repository, other than ``tag`` and those in ``own``, that shares a version prefix with ``tag``:
     for some split of ``tag`` into a prefix and a semver, the other tag is that prefix and a semver too. Prefixes
     that overlap, such as ``v`` and ``v1`` (``v10.1.0`` is ``v`` and ``10.1.0``), would each read the other
-    project's tags as their own line, so the first such tag is a conflict; None when there is none."""
+    project's tags as their own line, so the first such tag is a conflict; None when there is none. A save is about
+    to make ``tag`` and checks that no tag holds its name, so ``tag`` itself is no conflict; with ``exact``, a tag
+    named ``tag`` that isn't in ``own`` is one, for a caller that judges a name it won't make, a prefix's sample."""
     for cut in range(len(tag)):
         if semver_core(tag[cut:]) is None:
             continue
         for name in _tag_names(repo, tag[:cut]):
-            if name != tag and name not in own:
+            if (exact or name != tag) and name not in own:
                 return name
     return None
 

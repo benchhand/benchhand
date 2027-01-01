@@ -27,8 +27,9 @@ opens of one folder that start before it has an id or a repository settle on one
    ``init`` is refused with ``project.pending_recovery``, so an init never writes a new id over a pending
    recovery. Two such refs are ``project.location_ambiguous``, before any lock. With no id from either, ``init``
    makes one, unless the folder's history holds versions or location refs of another project, which is
-   ``project.identity_conflict`` until ``allow_new_identity`` confirms it (bead bhn-9us1z), and anything else is
-   ``project.not_found``. A project this worktree records in another folder is
+   ``project.identity_conflict`` until ``allow_new_identity`` confirms it (bead bhn-9us1z; it and
+   ``git.enclosing_repo`` keep each confirmation already given in their next action, and report the recovery this
+   open already did), and anything else is ``project.not_found``. A project this worktree records in another folder is
    ``project.moved``, naming both, before any write.
 3. **The repository.** With no repository holding the folder, Open creates one with an unborn ``main`` and sets
    ``[git] branch = "always"``. A repository whose root lies above the folder is adopted only once the user says
@@ -226,10 +227,12 @@ class Opened:
 @dataclass(frozen=True)
 class Refused:
     """An open that stopped, with its finding. ``next_arguments`` is the ``project.open`` call that goes on from
-    here, when one does; with none, nothing a tool call does fixes it."""
+    here, when one does; with none, nothing a tool call does fixes it. ``settled`` are the findings of what the open
+    did before it stopped, such as the recovery of a killed write, so the refusal doesn't hide a write."""
 
     finding: Finding
     next_arguments: Mapping[str, Any] | None = None
+    settled: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -537,8 +540,13 @@ def open_project(  # noqa: PLR0913 - the folder and the user's confirmations, ea
         with hold_folder_lock(folder):
             return _open_examined(
                 folder,
-                _Asked(init=init, new_id=new_id, relocate=relocate, new_identity=allow_new_identity),
-                adopt_repository=adopt_repository,
+                _Asked(
+                    init=init,
+                    new_id=new_id,
+                    relocate=relocate,
+                    new_identity=allow_new_identity,
+                    adopt=adopt_repository,
+                ),
             )
     except StorageBusyError as busy:
         return Refused(busy.finding())
@@ -565,9 +573,10 @@ class _Asked:
     new_id: bool = False
     relocate: bool = False
     new_identity: bool = False
+    adopt: bool = False
 
 
-def _open_examined(folder: Path, asked: _Asked, *, adopt_repository: bool) -> Opened | Refused:
+def _open_examined(folder: Path, asked: _Asked) -> Opened | Refused:
     init = asked.init
     examined = _examine(folder)
     if isinstance(examined, Refused):
@@ -579,14 +588,18 @@ def _open_examined(folder: Path, asked: _Asked, *, adopt_repository: bool) -> Op
     findings = (*examined.warnings, *findings)
     location = _checked(examined, asked)
     if isinstance(location, Refused):
-        return location
-    if (
-        location is None
-        and not adopt_repository
-        and (enclosing := _enclosing(examined, init=init)) is not None
-    ):
-        return enclosing
+        return _settled(location, findings)
+    if location is None and not asked.adopt and (enclosing := _enclosing(examined, asked)) is not None:
+        return _settled(enclosing, findings)
     return _open(examined, asked, findings=findings)
+
+
+def _settled(refused: Refused, findings: tuple[Finding, ...]) -> Refused:
+    """``refused``, for a refusal that asks for a confirmation, with the ``findings`` of the recovery this open
+    already did: the refusal writes no new identity or repository, but a killed write may be settled by now."""
+    if refused.finding.code in (IDENTITY_CONFLICT, ENCLOSING_REPO):
+        return replace(refused, settled=findings)
+    return refused
 
 
 def _recover_unnamed(examined: _Examined, *, init: bool) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
@@ -704,10 +717,10 @@ def _checked_unnamed(examined: _Examined, asked: _Asked) -> str | Refused | None
         return _pending_recovery(displaced)
     if not asked.init:
         return _not_found(examined.folder, settings_present=examined.settings_present)
-    return None if asked.new_identity else _identity_conflict(examined)
+    return None if asked.new_identity else _identity_conflict(examined, asked)
 
 
-def _identity_conflict(examined: _Examined) -> Refused | None:
+def _identity_conflict(examined: _Examined, asked: _Asked) -> Refused | None:
     """``project.identity_conflict`` for an ``init`` that would give a new project id to a folder whose history
     holds versions, tags or location refs of another project (:func:`~benchhand_core.project.prior_identity
     .prior_identities`), so deleting the id from ``benchhand.toml`` and running ``init`` doesn't orphan the old
@@ -721,11 +734,13 @@ def _identity_conflict(examined: _Examined) -> Refused | None:
     named = ", ".join(f"{each} (such as {evidence})" for each, evidence in prior.items())
     message = (
         f"this folder's history holds versions or records of project {named}, and benchhand.toml names no project "
-        "id, so a new id would leave them with no project; nothing was written. Put the recorded id back in "
+        "id, so a new id would leave them with no project; no new identity was written. Put the recorded id back in "
         "benchhand.toml as [project] id to keep the project, or, when the user wants a new project here and "
         "accepts that they stay orphaned, confirm it with allow_new_identity"
     )
-    arguments = {"folder": str(examined.folder), "init": True, "allow_new_identity": True}
+    arguments: dict[str, Any] = {"folder": str(examined.folder), "init": True, "allow_new_identity": True}
+    if asked.adopt:  # a confirmation already given stays in the call that goes on
+        arguments["adopt_repository"] = True
     return Refused(_finding(IDENTITY_CONFLICT, message), arguments)
 
 
@@ -736,7 +751,7 @@ def _pending_work(site: PlanSite) -> bool:
     return read_intent(site) is not None or read_pending(site) is not None or pending_reply(site.folder)
 
 
-def _enclosing(examined: _Examined, *, init: bool) -> Refused | None:
+def _enclosing(examined: _Examined, asked: _Asked) -> Refused | None:
     """``git.enclosing_repo`` when the repository that holds the folder has its root above it, with the call that
     confirms it as the next one (design-v8.7 §1; ADR-0032, decision 5); None for a folder at the root, or with no
     repository yet."""
@@ -756,8 +771,10 @@ def _enclosing(examined: _Examined, *, init: bool) -> Refused | None:
         subject="repository",
     )
     arguments: dict[str, Any] = {"folder": str(examined.folder), "adopt_repository": True}
-    if init:
+    if asked.init:
         arguments["init"] = True
+    if asked.new_identity:  # a confirmation already given stays in the call that goes on
+        arguments["allow_new_identity"] = True
     return Refused(finding, arguments)
 
 
@@ -1219,7 +1236,7 @@ def inspect_project(folder: Path) -> Opened | Refused:
     if isinstance(seen, Refused):
         return seen
     if store is None or seen.worktree_id is None or seen.location is None:
-        if store is not None and (asked := _enclosing(examined, init=False)) is not None:
+        if store is not None and (asked := _enclosing(examined, _Asked())) is not None:
             return asked
         message = "this folder's project isn't opened in this worktree yet"
         return Refused(_finding(NOT_OPENED, message), {"folder": str(folder)})

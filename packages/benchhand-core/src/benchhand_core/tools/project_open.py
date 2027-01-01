@@ -95,13 +95,14 @@ def _session_bound(message: str) -> Envelope:
 
 def _refused(refused: Refused) -> Envelope:
     finding = refused.finding
+    findings = [finding, *refused.settled]
     if refused.next_arguments is None:
-        return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+        return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
     arguments = dict(refused.next_arguments)
     action = _action(arguments, finding.message, needs_user=needs_user(arguments))
     return build(
         ResultParts(
-            status=EnvelopeStatus.refused, findings=[finding], reason=finding.message, next_actions=[action]
+            status=EnvelopeStatus.refused, findings=findings, reason=finding.message, next_actions=[action]
         )
     )
 

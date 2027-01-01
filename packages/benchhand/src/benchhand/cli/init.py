@@ -35,6 +35,8 @@ TOOL = "project.open"
 COMMAND = "init"
 ALLOW_ENCLOSING_REPO = "--allow-enclosing-repo"
 ALLOW_NEW_IDENTITY = "--allow-new-identity"
+_CONFIRMATIONS = {"adopt_repository": ALLOW_ENCLOSING_REPO, "allow_new_identity": ALLOW_NEW_IDENTITY}
+"""The ``project.open`` argument of each confirmation, with the flag that gives it."""
 
 
 def _show(envelope: Envelope) -> str:
@@ -45,11 +47,23 @@ def _show(envelope: Envelope) -> str:
     return f"project {payload['project_id']} in {payload['root']}\n"
 
 
+def _command(envelope: Envelope, folder: Path) -> str:
+    """The ``benchhand init`` command that makes the ``project.open`` call the envelope names as its next action:
+    each confirmation the call holds, those the user already gave and the one asked for, is its flag."""
+    arguments: dict[str, Any] = {}
+    for action in envelope.next_actions or ():
+        if action.tool == TOOL:
+            arguments = dict(action.arguments or {})
+            break
+    flags = [flag for key, flag in _CONFIRMATIONS.items() if arguments.get(key)]
+    return " ".join(["benchhand", COMMAND, *flags, shlex.quote(str(folder))])
+
+
 def _confirm_hint(envelope: Envelope, folder: Path) -> None:
     """For a ``git.enclosing_repo`` refusal, the command that confirms the repository, on stderr in both modes: the
     envelope names the ``project.open`` call, the CLI user runs this. The envelope is printed as built."""
     if any(finding.code == ENCLOSING_REPO for finding in envelope.findings):
-        command = f"benchhand {COMMAND} {ALLOW_ENCLOSING_REPO} {shlex.quote(str(folder))}"
+        command = _command(envelope, folder)
         typer.echo(f"  fix: run `{command}` to keep the project's history in that repository", err=True)
 
 
@@ -57,7 +71,7 @@ def _identity_hint(envelope: Envelope, folder: Path) -> None:
     """For a ``project.identity_conflict`` refusal, the two ways on, on stderr in both modes: keep the recorded id
     in benchhand.toml, or run the command that confirms a new identity."""
     if any(finding.code == IDENTITY_CONFLICT for finding in envelope.findings):
-        command = f"benchhand {COMMAND} {ALLOW_NEW_IDENTITY} {shlex.quote(str(folder))}"
+        command = _command(envelope, folder)
         typer.echo(
             "  fix: put the recorded [project] id back in benchhand.toml to keep the project", err=True
         )

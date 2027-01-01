@@ -13,7 +13,8 @@ reaches here. This adds what the contract can't say, as a save judges it when it
   with a dot or holds ``..``;
 - ``git.tag_prefix_conflict``: a tag of the repository that isn't one of this project's versions shares a version
   prefix with the new one (:func:`~benchhand_core.project.versions.overlapping`), so each project would read the
-  other's tags as its own.
+  other's tags as its own. The sample version's own tag counts, as no save is about to make it: with ``v20.0.0`` of
+  another project held, ``v2`` is refused, though a save's check leaves out the name it makes.
 
 The check runs only for an edit that changes the prefix: a file whose prefix was valid once keeps opening and keeps
 every other edit, and a prefix already held by versions is judged by the save as before. The length cap is the
@@ -25,17 +26,17 @@ import tomllib
 
 import pygit2
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import GitSettings
 
+from benchhand_core.project.named_save import TAG_PREFIX_CONFLICT, TAG_PREFIX_INVALID
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.versions import TAGS, overlapping, project_versions, saved_versions
 from benchhand_core.record.finding import error
 
-__all__ = ["DEFAULT_TAG_PREFIX", "PREFIX_CONFLICT", "PREFIX_INVALID", "prefix_refusal", "tag_prefix_of"]
+__all__ = ["DEFAULT_TAG_PREFIX", "prefix_refusal", "tag_prefix_of"]
 
-DEFAULT_TAG_PREFIX = "v"
-"""The prefix of a project whose ``benchhand.toml`` sets none."""
-PREFIX_INVALID = "git.tag_prefix_invalid"
-PREFIX_CONFLICT = "git.tag_prefix_conflict"
+DEFAULT_TAG_PREFIX = GitSettings().tag_prefix
+"""The prefix of a project whose ``benchhand.toml`` sets none: the config contract's default, as a save reads it."""
 _SAMPLE_VERSION = "0.0.0"
 """A version that stands for any: a prefix is judged by the tag it would make."""
 
@@ -64,22 +65,24 @@ def prefix_refusal(
     saved = saved_versions(repo, project_id, project_path)
     own = {each.name for each in (*saved.tags, *saved.elsewhere, *saved.misnamed)}
     own.update(each.name for each in project_versions(repo, prefix, project_id, project_path).own)
-    clash = overlapping(repo, tag, own)
+    clash = overlapping(
+        repo, tag, own, exact=True
+    )  # no save is about to make the sample, so a tag of it clashes
     return None if clash is None else _conflict(prefix, clash)
 
 
 def _invalid(prefix: str) -> Finding:
     message = (
-        f"the tag prefix {prefix!r} makes a tag name git refuses, so nothing was written; give [git] tag_prefix a "
+        f"the tag prefix {prefix!r} makes a tag name git refuses, so benchhand.toml wasn't changed; give [git] tag_prefix a "
         "value that doesn't start with a dot or hold '..'"
     )
-    return error(PREFIX_INVALID, CONFIG_FILE, message, subject=prefix)
+    return error(TAG_PREFIX_INVALID, CONFIG_FILE, message, subject=prefix)
 
 
 def _conflict(prefix: str, clash: str) -> Finding:
     message = (
         f"the tag {clash} names no version of this project and shares a version prefix with {prefix!r}, so each "
-        "project would read the other's tags as its own versions, and nothing was written; give this project a "
+        "project would read the other's tags as its own versions, and benchhand.toml wasn't changed; give this project a "
         "[git] tag_prefix that no other tag starts with"
     )
-    return error(PREFIX_CONFLICT, CONFIG_FILE, message, subject=clash)
+    return error(TAG_PREFIX_CONFLICT, CONFIG_FILE, message, subject=clash)

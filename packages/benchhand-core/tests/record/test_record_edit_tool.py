@@ -735,6 +735,20 @@ def test_a_tag_prefix_that_overlaps_another_projects_is_refused_at_the_edit(
     assert (b.folder / "benchhand.toml").read_bytes() == before
 
 
+def test_a_tag_prefix_is_refused_for_a_foreign_tag_that_is_exactly_its_first_version(tmp_path: Path) -> None:
+    """``v2`` and a version ``0.0.0`` make ``v20.0.0``, the tag of A's explicit version ``20.0.0`` under ``v``: a
+    save of B would refuse it, so the edit does, though a save never counts the exact name it is about to make."""
+    a, b = two_projects(tmp_path, "w")
+    assert saved(a.save("first", version="20.0.0")).tag == "v20.0.0"
+    before = (b.folder / "benchhand.toml").read_bytes()
+
+    result = _prefix_edit(b.folder, "v2")
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["git.tag_prefix_conflict"])
+    assert result.findings[0].subject == "v20.0.0"
+    assert (b.folder / "benchhand.toml").read_bytes() == before
+
+
 def test_a_tag_prefix_no_other_tag_shares_is_written(tmp_path: Path) -> None:
     a, b = two_projects(tmp_path, "w")
     assert saved(a.save("first")).tag == "v0.1.0"
@@ -756,4 +770,5 @@ def test_a_project_whose_prefix_overlaps_from_before_still_opens_and_takes_other
     result = edit(b.folder, "benchhand.toml", start, text.replace('title = "Bracket"', 'title = "Renamed"'))
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
-    assert 'tag_prefix = "v"' in (b.folder / "benchhand.toml").read_text()
+    written = (b.folder / "benchhand.toml").read_text()
+    assert 'title = "Renamed"' in written and 'tag_prefix = "v"' in written

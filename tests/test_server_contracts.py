@@ -58,8 +58,8 @@ def _pointed(schema: dict[str, Any], pointer: str) -> Any:
 
 
 _REGISTERED = {
-    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.5.0"),
-    "contracts.describe": (DESCRIBE, DESCRIBE_PAYLOAD, "read", READ_HINTS, "0.2.0"),
+    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS),
+    "contracts.describe": (DESCRIBE, DESCRIBE_PAYLOAD, "read", READ_HINTS),
 }
 
 
@@ -67,7 +67,9 @@ _REGISTERED = {
 def test_the_registry_holds_each_tool_as_a_sync_phase_3_tool_with_no_flag(tool: str) -> None:
     """project.open writes from 0.3.0: the worktree id, the location ref and, with init, benchhand.toml
     (design-v8.7 §5 Open); contracts.describe stays a read tool."""
-    input_id, payload_id, access, hints, version = _REGISTERED[tool]
+    input_id, payload_id, access, hints = _REGISTERED[tool]
+    published = _published(f"{tool.replace('.', '-')}.schema.json")
+    version = published["x-version"]  # the bump gate checks the number itself
     entry = _entries()[tool]
     descriptor = entry["descriptor"]
 
