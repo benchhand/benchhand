@@ -97,7 +97,8 @@ Type: object
 | `dry_run` | boolean | yes | True when the change was only reported, and the file is as it was |
 | `registration` | [`Registration`](#registration) | yes | The benchhand entry the file holds after the write, or would hold after it |
 | `previous` | [`Registration`](#registration) | no | The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts |
-| `removed_keys` | array of string | no | The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed `minItems: 1` |
+| `removed_keys` | array of string | no | The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. A project registration also removes cwd, last, from the hosts that have one (not opencode), unless it is the registered folder's absolute path. Absent when none was removed `minItems: 1` |
+| `removed_cwd` | string | no | The value of the cwd that install removed, when it was a text: the folder the host would have started the server in, which isn't the registered one. Absent when no cwd was removed, or its value wasn't a text of at most 4096 characters `minLength: 1`, `maxLength: 4096` |
 | `skill` | [`InstalledSkill`](#installedskill) | no | The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill |
 | `agents` | array of [`InstalledAgent`](#installedagent) | no | The agent profiles written beside the registration, one for each role the flow names. Absent for the hosts that get none: claude-code, claude-desktop and pi `minItems: 1` |
 
@@ -141,6 +142,35 @@ Example:
     "url",
     "headers"
   ]
+}
+```
+
+Example:
+
+```json
+{
+  "harness": "codex",
+  "config_file": "~/projects/workshop/.codex/config.toml",
+  "change": "updated",
+  "dry_run": false,
+  "registration": {
+    "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+    "args": [
+      "mcp"
+    ]
+  },
+  "previous": {
+    "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+    "args": [
+      "mcp",
+      "--project",
+      "/home/user/projects/lamp"
+    ]
+  },
+  "removed_keys": [
+    "cwd"
+  ],
+  "removed_cwd": "/home/user/projects/lamp"
 }
 ```
 

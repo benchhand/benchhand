@@ -90,8 +90,8 @@ def _same(entry: Entry, _existing: Mapping[str, object] | None) -> Entry:
 class Shape:
     """One host's entry: where the servers object lies in the file (``servers``), whether the file is TOML, which
     ``(key, value)`` of an entry turns the server off (``off``), the aliases of a key install writes (``aliases``)
-    and that key (``alias_of``),
-    and the four functions that differ: ``desired`` makes the entry to write, ``settle`` keeps a larger timeout the
+    and that key (``alias_of``), the key that sets the directory the host starts the server in (``cwd``, None for a
+    host that has none), and the four functions that differ: ``desired`` makes the entry to write, ``settle`` keeps a larger timeout the
     user already set, ``command`` reads the program and arguments back, and ``remote`` names the keys that choose a
     transport other than a started command."""
 
@@ -100,6 +100,7 @@ class Shape:
     off: tuple[str, bool] = ("enabled", False)
     aliases: tuple[str, ...] = ()
     alias_of: str | None = None
+    cwd: str | None = "cwd"
     desired: Callable[[Path, Path | None, bool], Entry] = _plain
     settle: Callable[[Entry, Mapping[str, object] | None], Entry] = _same
     command: Callable[[Mapping[str, object]], tuple[str, list[str]] | None] = entry_command
@@ -182,6 +183,7 @@ _SHAPES: Mapping[Harness, Shape] = {
     Harness.opencode: Shape(
         servers=("mcp", "servers"),
         off=("disabled", True),
+        cwd=None,
         desired=_opencode_entry,
         command=_opencode_command,
         remote=_opencode_remote,

@@ -111,14 +111,11 @@ def scope_of(harness: Harness, *, user: bool, project: Path | None) -> Scope:
 
 
 def _folder(project: Path | None) -> str:
-    """The folder a project registration is for, absolute and with links resolved: ``--project`` relative to the
-    working directory, else the working directory. It isn't checked here: ``harness.install`` refuses one that isn't
-    an existing folder. A path that can't be resolved is given as it is, and is refused there too."""
-    named = Path.cwd() if project is None else Path.cwd() / project
-    try:
-        return str(named.resolve())
-    except (OSError, RuntimeError, ValueError):
-        return str(named)
+    """The folder a project registration is for, absolute: ``--project`` relative to the working directory, else the
+    working directory. It is given as the user wrote it, with no ``..`` collapsed and no link followed, because
+    ``harness.install`` checks that it is an existing folder before it canonicalises it: ``removed/../workshop`` is
+    refused when ``removed`` doesn't exist."""
+    return str(Path.cwd() if project is None else Path.cwd() / project)
 
 
 def _show_change(envelope: Envelope) -> str:
@@ -128,6 +125,9 @@ def _show_change(envelope: Envelope) -> str:
     verb = _VERBS[(result.dry_run, result.change.value)]
     started = " ".join([result.registration.command, *result.registration.args])
     text = f"{verb} {result.config_file}: benchhand starts `{started}`\n"
+    if result.removed_keys is not None and "cwd" in result.removed_keys:
+        replaced = result.removed_cwd or "a value install can't show"
+        text += f"{'would remove' if result.dry_run else 'removed'} cwd {replaced}: it isn't the registered folder\n"
     if result.skill is not None:
         text += f"{_VERBS[(result.dry_run, result.skill.change.value)]} {result.skill.file}: the bootstrap skill\n"
     for agent in result.agents or []:

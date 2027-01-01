@@ -142,7 +142,11 @@ class InstallResult(ContractModel):
     """
     removed_keys: Annotated[list[str] | None, Field(min_length=1)] = None
     """
-    The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed
+    The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. A project registration also removes cwd, last, from the hosts that have one (not opencode), unless it is the registered folder's absolute path. Absent when none was removed
+    """
+    removed_cwd: Annotated[str | None, Field(max_length=4096, min_length=1)] = None
+    """
+    The value of the cwd that install removed, when it was a text: the folder the host would have started the server in, which isn't the registered one. Absent when no cwd was removed, or its value wasn't a text of at most 4096 characters
     """
     skill: InstalledSkill | None = None
     """

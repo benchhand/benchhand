@@ -230,6 +230,30 @@
           ]
         },
         {
+          "harness": "codex",
+          "config_file": "~/projects/workshop/.codex/config.toml",
+          "change": "updated",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "previous": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "removed_keys": [
+            "cwd"
+          ],
+          "removed_cwd": "/home/user/projects/lamp"
+        },
+        {
           "harness": "pi",
           "config_file": "~/projects/lamp/.pi/mcp.json",
           "change": "created",
@@ -457,6 +481,93 @@
           "mutation": "remove-property",
           "pointer": "/harness",
           "instance": {
+            "config_file": "~/projects/workshop/.codex/config.toml",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "removed_keys": [
+              "cwd"
+            ],
+            "removed_cwd": "/home/user/projects/lamp"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "harness": "codex",
+            "config_file": "~/projects/workshop/.codex/config.toml",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "removed_keys": [
+              "cwd"
+            ],
+            "removed_cwd": "/home/user/projects/lamp",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "config_file": "~/projects/workshop/.codex/config.toml",
+            "change": "updated",
+            "dry_run": false,
+            "registration": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp"
+              ]
+            },
+            "previous": {
+              "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+              "args": [
+                "mcp",
+                "--project",
+                "/home/user/projects/lamp"
+              ]
+            },
+            "removed_keys": [
+              "cwd"
+            ],
+            "removed_cwd": "/home/user/projects/lamp"
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
             "config_file": "~/projects/lamp/.pi/mcp.json",
             "change": "created",
             "dry_run": false,
@@ -471,7 +582,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -491,7 +602,7 @@
           }
         },
         {
-          "example": 2,
+          "example": 3,
           "mutation": "wrong-type",
           "pointer": "/harness",
           "instance": {
@@ -510,7 +621,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "remove-property",
           "pointer": "/harness",
           "instance": {
@@ -542,7 +653,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -576,7 +687,7 @@
           }
         },
         {
-          "example": 3,
+          "example": 4,
           "mutation": "wrong-type",
           "pointer": "/harness",
           "instance": {
@@ -609,7 +720,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "remove-property",
           "pointer": "/harness",
           "instance": {
@@ -645,7 +756,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -683,7 +794,7 @@
           }
         },
         {
-          "example": 4,
+          "example": 5,
           "mutation": "wrong-type",
           "pointer": "/harness",
           "instance": {
@@ -720,7 +831,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "remove-property",
           "pointer": "/harness",
           "instance": {
@@ -748,7 +859,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -778,7 +889,7 @@
           }
         },
         {
-          "example": 5,
+          "example": 6,
           "mutation": "wrong-type",
           "pointer": "/harness",
           "instance": {

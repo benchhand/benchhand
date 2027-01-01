@@ -82,7 +82,8 @@ Without `--user` or `--project`, every host but Claude Desktop registers the wor
 `install` writes the host's project file in that folder, such as `.mcp.json` for Claude Code or `.pi/mcp.json` for Pi.
 A folder that holds a `benchhand.toml` is registered as `benchhand mcp --project DIR`.
 Any other folder, an empty one or a repository root whose projects sit in subfolders, is registered as plain `benchhand mcp`, and the server binds to the project the agent opens.
-A path that doesn't exist, or isn't a folder, is refused, and nothing is written.
+A path that doesn't exist, or isn't a folder, is refused, and no host file is written.
+If the host entry already had a `cwd` that names another folder, `install` removes it and says which, so the host can't start the server in another project.
 
 For a workshop repository with one project in each subfolder, register the repository root once:
 

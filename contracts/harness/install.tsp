@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.6.0",
       note: """
-        Adds `InstallInput.project` (bead `bhn-ueddc`): the folder a project registration is for, an absolute path to an existing folder, which the command resolves from `--project DIR` or the working directory. `scope: project` now needs it. A project registration is for any existing folder, not only one that holds a `benchhand.toml`: an empty folder, or a repository root whose projects lie in subfolders, takes the host's project file too. A folder that holds a `benchhand.toml` is registered as before, with `--project DIR` in `Registration.args`; any other folder is registered as `mcp` alone (then `--serve` when asked), and the server binds to the project the agent opens. A path that doesn't exist or isn't a folder is refused (`harness.no_project`), with nothing written. An older client that sends no `project` with `scope: project` is refused the same way. Migration note: a client that registers a project sends the new field; every other call is unchanged.
+        Adds `InstallInput.project` (bead `bhn-ueddc`): the folder a project registration is for, an absolute path to an existing folder, which the command resolves from `--project DIR` or the working directory. `scope: project` now needs it. A project registration is for any existing folder, not only one that holds a `benchhand.toml`: an empty folder, or a repository root whose projects lie in subfolders, takes the host's project file too. A folder that holds a `benchhand.toml` is registered as before, with `--project DIR` in `Registration.args`; any other folder is registered as `mcp` alone (then `--serve` when asked), and the server binds to the project the agent opens. A path that doesn't exist or isn't a folder is refused (`harness.no_project`), with nothing written. An older client that sends no `project` with `scope: project` is refused the same way. A project registration also owns the launch settings of the `benchhand` entry it writes: `command` and `args` are replaced as before, and a `cwd` that isn't the registered folder's absolute path is removed, so the host can't start the server in another project (the server binds a project at launch); the removal is named in `removed_keys` and its value in `InstallResult.removed_cwd`. Adds `InstallResult.removed_cwd`. Migration note: a client that registers a project sends the new field; every other call is unchanged.
         """,
     },
     #{
@@ -120,9 +120,14 @@ model InstallResult {
   /** The benchhand entry the file held before, when change is updated and its command and args were a non-empty text and a list of texts */
   previous?: Registration;
 
-  /** The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed */
+  /** The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. A project registration also removes cwd, last, from the hosts that have one (not opencode), unless it is the registered folder's absolute path. Absent when none was removed */
   @minItems(1)
   removed_keys?: string[];
+
+  /** The value of the cwd that install removed, when it was a text: the folder the host would have started the server in, which isn't the registered one. Absent when no cwd was removed, or its value wasn't a text of at most 4096 characters */
+  @minLength(1)
+  @maxLength(4096)
+  removed_cwd?: string;
 
   /** The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill */
   skill?: InstalledSkill;
@@ -231,6 +236,25 @@ union Change {
       args: #["mcp"],
     },
     removed_keys: #["type", "url", "headers"],
+  }
+);
+@@example(
+  InstallResult,
+  #{
+    harness: "codex",
+    config_file: "~/projects/workshop/.codex/config.toml",
+    change: "updated",
+    dry_run: false,
+    registration: #{
+      command: "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+      args: #["mcp"],
+    },
+    previous: #{
+      command: "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+      args: #["mcp", "--project", "/home/user/projects/lamp"],
+    },
+    removed_keys: #["cwd"],
+    removed_cwd: "/home/user/projects/lamp",
   }
 );
 @@example(

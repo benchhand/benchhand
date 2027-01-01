@@ -975,12 +975,18 @@
           "$ref": "#/$defs/harness.install.Registration"
         },
         "removed_keys": {
-          "description": "The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed",
+          "description": "The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. A project registration also removes cwd, last, from the hosts that have one (not opencode), unless it is the registered folder's absolute path. Absent when none was removed",
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "string"
           }
+        },
+        "removed_cwd": {
+          "description": "The value of the cwd that install removed, when it was a text: the folder the host would have started the server in, which isn't the registered one. Absent when no cwd was removed, or its value wasn't a text of at most 4096 characters",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         },
         "skill": {
           "description": "The bootstrap skill written beside the registration. Absent for claude-desktop and pi, which get no skill",
@@ -1026,6 +1032,30 @@
             "url",
             "headers"
           ]
+        },
+        {
+          "harness": "codex",
+          "config_file": "~/projects/workshop/.codex/config.toml",
+          "change": "updated",
+          "dry_run": false,
+          "registration": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp"
+            ]
+          },
+          "previous": {
+            "command": "/home/user/.local/share/uv/tools/benchhand/bin/benchhand",
+            "args": [
+              "mcp",
+              "--project",
+              "/home/user/projects/lamp"
+            ]
+          },
+          "removed_keys": [
+            "cwd"
+          ],
+          "removed_cwd": "/home/user/projects/lamp"
         },
         {
           "harness": "pi",
