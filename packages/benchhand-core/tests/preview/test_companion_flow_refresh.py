@@ -7,14 +7,18 @@ index alone and write only the two flow files."""
 
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
 import pytest
-from companion_flow_support import FIXTURE, SOURCE, refresh
+from companion_flow_support import BIOME, FIXTURE, SOURCE, refresh
 from git_support import git
 
 
+@pytest.mark.skipif(
+    not BIOME.is_file() and os.environ.get("CI") != "true", reason="needs `pnpm install` in ui/ for biome"
+)
 @pytest.mark.enable_socket
 def test_a_refresh_run_with_the_callers_git_index_exported_leaves_that_index_head_and_staged_diff_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
