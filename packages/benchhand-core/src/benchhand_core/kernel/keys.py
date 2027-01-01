@@ -94,6 +94,19 @@ class InputCheck(Protocol):
 
 
 @runtime_checkable
+class ProviderGenerations(Protocol):
+    """How often the host took changed settings that restarted a provider, as ``ProviderHost.provider_generation``
+    serves it. The host takes a valid settings or manifest change live (bead bhn-krsec), so ``check_inputs`` passes
+    after it: a build asks the generation of each provider before its preflight and again before each stage's reuse,
+    so a provider restarted under changed start-time settings while the build runs keeps a later stage from reusing
+    under the key preflight gave at its start."""
+
+    def provider_generation(self, name: str) -> int:
+        """A number that grows each time ``name`` is restarted, or stops being runnable, under changed settings."""
+        ...
+
+
+@runtime_checkable
 class LockCheck(Protocol):
     """The host's lock check, as ``ProviderHost.check_locks`` serves it: the refusal of the first lock of the
     providers named that no longer holds the bytes its manifest's sha256 names, else None. An accessor that serves

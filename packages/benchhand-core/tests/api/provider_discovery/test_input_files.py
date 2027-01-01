@@ -167,7 +167,7 @@ def test_input_files_lists_a_manifest_that_was_read_and_refused_as_invalid_toml(
     with pytest.raises(ProviderFailure) as refused:
         host.open_inputs(report_of(tmp_path, site), ["alpha"])
     assert refused.value.message.startswith(
-        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since discovery read it"
+        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since the host validated it"
     )
 
 
@@ -218,8 +218,7 @@ def test_input_files_a_manifest_changed_on_disk_after_discovery_is_refused_and_t
         host.open_inputs(report_of(tmp_path, site), ["beta"])
     assert refused.value.code == "infra.provider.manifest_changed"
     assert refused.value.message == (
-        "the manifest of beta changed since discovery read it, so the call is refused; "
-        "restart to pick up the change"
+        "the manifest of beta changed since the host validated it, so the call is refused"
     )
 
 
@@ -233,7 +232,7 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     with pytest.raises(ProviderFailure) as refused:
         host.open_inputs(report_of(tmp_path, site), ["alpha"])
     assert refused.value.code == "infra.provider.manifest_changed"
-    assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
+    assert refused.value.message.startswith("a benchhand.toml changed since the host validated it")
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")

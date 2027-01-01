@@ -447,11 +447,13 @@ class ManagedProvider:
         with self._lock:
             process.in_flight -= 1
             self._shut_down_if_idle(process)
+            self._changed.notify_all()  # a retire waits for the last request and lease to end
 
     def lease_ends(self, process: _Process) -> None:
         with self._lock:
             process.leases -= 1
             self._shut_down_if_idle(process)
+            self._changed.notify_all()
 
     def _shut_down_if_idle(self, process: _Process) -> None:
         """A provider that isn't resident goes once no lease is held and no request is in flight (FR-026). A
@@ -488,17 +490,49 @@ class ManagedProvider:
         that is up is stopped on a thread of its own. Joins nothing. Idempotent: the first call sets the close's
         deadline, and says so."""
         with self._lock:
-            if self._closed:
-                return False
-            self._closed = True
-            self._closing.set()  # a start still preparing ends and spawns nothing
-            self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
-            if self._spawned is not None:
-                self._spawned.signal_kill()
-            if self._process is not None:
-                self._stop(self._process)
-            self._scheduler_owed = self._owns_deadlines
+            return self._mark_closed()
+
+    def _mark_closed(self) -> bool:
+        """``begin_close`` with the lock held."""
+        if self._closed:
+            return False
+        self._closed = True
+        self._closing.set()  # a start still preparing ends and spawns nothing
+        self._close_due = time.monotonic() + CLOSE_JOIN_SECONDS
+        if self._spawned is not None:
+            self._spawned.signal_kill()
+        if self._process is not None:
+            self._stop(self._process)
+        self._scheduler_owed = self._owns_deadlines
         return True
+
+    def retire(self, timeout: float) -> bool:
+        """Wait up to ``timeout`` seconds until no start is under way and no lease or request holds the process,
+        then mark the provider closing in the same step, so no lease joins the process in between; the caller then
+        runs ``close``. False, and nothing closed, when the wait ran out. A host's reload retires a provider whose
+        start-time settings changed, and its next lease starts a new one (bead bhn-krsec)."""
+        with self._lock:
+            idle = self._changed.wait_for(self._idle, max(0.0, timeout))
+            if idle:
+                self._mark_closed()
+            return idle
+
+    def _idle(self) -> bool:
+        held = self._process
+        return self._closed or (
+            not self._starting and (held is None or (held.leases == 0 and held.in_flight == 0))
+        )
+
+    @property
+    def retired(self) -> bool:
+        """Whether the provider is closed: by the host's close or by a reload's ``retire``."""
+        with self._lock:
+            return self._closed
+
+    def adopt_policy(self, policy: DeadlinePolicy) -> None:
+        """Take ``policy`` as the deadline policy of the provider's scheduler: each call from now on reads its
+        deadline from it, and a process started from now on its initialize and shutdown timers and queue length."""
+        self._deadlines.policy = policy
 
     def close(self) -> None:
         """The host closes: the provider is shut down whether resident or not (`begin_close`). Then it reaps the

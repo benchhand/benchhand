@@ -16,11 +16,13 @@ link. Two providers that pin one lock each keep their own lock file in the opene
 The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
 and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
-settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
-and so is one that is gone and a configured settings or manifest path that leads to another file now, such as a
-switched link (``target_changed``): the content and identity of each file discovery read. A file that appears at a
-path discovery found empty isn't one of its inputs: the server keeps what discovery found, and a restart picks the new
-file up (owner decision 2026-12-20, bead bhn-tiz66). A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap.
+settings or manifest file whose bytes differ from the ones the host validated is refused with
+``infra.provider.manifest_changed``, and so is one that is gone and a configured settings or manifest path that leads
+to another file now, such as a switched link (``target_changed``): the content and identity of each file discovery
+read. The host runs these checks before it opens anything, and a host with a reload first loads a changed file again
+and takes it when it validates (``ProviderHost.check_inputs``, bead bhn-krsec). A file that appears at a path
+discovery found empty isn't one of its inputs and starts no reload: the host picks it up at the next reload a change
+to a file it read starts (bead bhn-tiz66). A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap.
 The lock's bytes are judged against its sha256 by the build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
@@ -52,11 +54,12 @@ if TYPE_CHECKING:
     from benchhand_core.providers.discovery import DiscoveredProvider, ManifestRead
 
 MANIFEST_CHANGED = "manifest-changed"
-"""The refusal of a settings or manifest file whose bytes differ from the ones discovery validated:
-``infra.provider.manifest_changed``. A restart picks up the change."""
-RESTART_ACTION = "Restart the benchhand server to pick up the change."
-"""The finding's ``action`` for ``infra.provider.manifest_changed``: the server keeps what discovery read until a
-restart."""
+"""The refusal of a call over a settings or manifest file that differs from the one the host validated:
+``infra.provider.manifest_changed``. A host with a reload takes a valid change at the next call
+(``ProviderHost.check_inputs``, bead bhn-krsec), so this refuses a file that changed as a call opened it, one that
+no longer validates, or a restart that didn't finish."""
+RELOAD_ACTION = "Call again: the next call loads the changed file, checks it and takes it when it is valid."
+"""The finding's ``action`` for a file that changed since the host validated it."""
 INPUTS_UNOPENED = "inputs-unopened"
 """The refusal of a lease whose call didn't open the provider's settings and manifest files through the step
 interface: ``infra.provider.inputs_unopened``."""
@@ -194,8 +197,8 @@ class OpenedInputs:
 def _changed(file: InputFile, why: str) -> ProviderFailure:
     return host_failure(
         MANIFEST_CHANGED,
-        f"{file.subject} {why} since discovery read it, so the call is refused; restart to pick up the change",
-        detail={"fix": RESTART_ACTION},
+        f"{file.subject} {why} since the host validated it, so the call is refused",
+        detail={"fix": RELOAD_ACTION},
     )
 
 
@@ -287,9 +290,8 @@ def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure |
         if now != target:
             return host_failure(
                 MANIFEST_CHANGED,
-                f"{subject} leads to another file than the one discovery read, so the call is refused; "
-                "restart to pick up the change",
-                detail={"fix": RESTART_ACTION},
+                f"{subject} leads to another file than the one the host validated, so the call is refused",
+                detail={"fix": RELOAD_ACTION},
             )
     return None
 

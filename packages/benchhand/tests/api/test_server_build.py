@@ -18,6 +18,7 @@ of every part is whole; the process and its command are unchanged."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -35,7 +36,6 @@ from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_core.freecad.locator import FreeCADLocator
-from benchhand_core.project import stage_moves
 from benchhand_core.providers import host as provider_host
 from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
@@ -569,76 +569,107 @@ def test_a_build_after_flow_advance_in_the_same_session_is_not_refused_as_a_chan
     assert (rebuilt["status"], rebuilt["result"]["status"]) == ("succeeded", "ok"), rebuilt
 
 
+def _record_edit(server: Served, lamp: Path, text: str) -> dict[str, Any]:
+    """``record.edit`` of the lamp's ``benchhand.toml`` to ``text``, from the bytes it holds now."""
+    start = hashlib.sha256((lamp / "benchhand.toml").read_bytes()).hexdigest()
+    return server.call("record.edit", {"path": "benchhand.toml", "start": start, "text": text})
+
+
 @pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
-def test_a_provider_manifest_changed_after_flow_advance_still_refuses_the_build(
+def test_a_record_edit_of_the_git_tag_prefix_is_taken_and_the_build_succeeds_with_no_restart(
     world: World, served: list[Served], bound: str
 ) -> None:
-    """Bead bhn-l33a3: taking the stage move's write doesn't take a real provider change. The kernel's manifest is
-    edited after ``flow.advance``, and the build in the same session fails with ``infra.provider.manifest_changed``,
-    as it does with no move.
+    """Bead bhn-krsec, the owner's M5 run: the agent set ``[git] tag_prefix`` with ``record.edit``, as
+    ``git.tag_prefix_conflict`` says, and the next build failed for every part with
+    ``infra.provider.manifest_changed`` until the MCP server was restarted. The host now loads the edited settings
+    again, finds the same providers, deadlines and limits, and takes them live; for the startup host, which reloads
+    through ``load_config``, and for one ``project.open`` made, which reloads the binding's folder.
 
-    Over 1 s: a build job. PR-justified: it pins that the adoption takes only the move's write and no provider
-    input, which the positive test alone can't show, and the nightly run is too late for a break that builds on a
-    changed provider."""
+    Over 1 s: a build job. PR-justified: it is the regression of the M5 run through ``benchhand mcp``'s wiring, and
+    the nightly run is too late for a break that locks every user out of building after a settings edit."""
     _initialised(world, served)
     server = _bound_server(world, served, bound)
-    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
+    text = (
+        (world.lamp / "benchhand.toml")
+        .read_text(encoding="utf-8")
+        .replace("[git]\n", '[git]\ntag_prefix = "lamp-"\n')
+    )
+    assert 'tag_prefix = "lamp-"' in text  # project.open wrote the [git] table
+    edited = _ok(_record_edit(server, world.lamp, text))
+    version = _save(server)
+
+    built = _built(server, version)
+
+    assert edited is not None
+    assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built
+    assert "infra.provider.manifest_changed" not in _codes(built)
+
+
+def test_a_provider_manifest_changed_in_the_session_restarts_the_provider_and_the_build_runs_on_the_new_one(
+    world: World, served: list[Served]
+) -> None:
+    """Bead bhn-krsec: a provider's manifest is a setting fixed when its process starts, so an edit of it restarts
+    the provider, with no restart of the server: the build after the edit succeeds, on the manifest's new version.
+
+    Over 1 s: a build job. PR-justified: it is the one run of a restart-class reload through ``benchhand mcp``'s
+    wiring, and the nightly run is too late for a break that builds on the old manifest or refuses the new one."""
+    _initialised(world, served)
+    server = _bound_server(world, served, "at_start")
     version = _save(server)
     manifest = world.tmp_path / "user-config" / MANIFESTS[0]
     manifest.write_text(_manifest().replace('version = "1.0.0"', 'version = "1.0.1"'), encoding="utf-8")
 
     built = _built(server, version)
 
-    assert built["status"] != "succeeded", built
-    assert "infra.provider.manifest_changed" in _codes(built), built
+    assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built["result"].get(
+        "findings"
+    )
+    used = {each["name"]: each["version"] for each in built["result"]["provenance"]["providers"]}
+    assert used[PROVIDER] == "1.0.1", used
 
 
-@pytest.mark.parametrize("bound", ["by_project_flag", "by_project_open"])
-def test_a_settings_edit_before_flow_advance_is_not_taken_and_the_build_stays_refused(
-    world: World, served: list[Served], bound: str
+def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_is_fixed(
+    world: World, served: list[Served]
 ) -> None:
-    """PR #1611 review r1 (P2): an editor adds a note to the project's ``benchhand.toml``, which changes no setting,
-    after the server started and before ``flow.advance`` reads the file. The move installs its stage on top of those bytes, so
-    the file it started from isn't the one the host read, and the host takes nothing: the build in the same
-    session fails with ``infra.provider.manifest_changed``, as for an edit after the move.
+    """Bead bhn-krsec: a hook deadline is a limit the host enforces, so a ``record.edit`` of it applies live and the
+    build succeeds. An edit that sets it out of range is refused, naming ``benchhand.toml``, and a provider manifest
+    broken in the session fails the build's job with ``infra.provider.manifest_changed``, which names the manifest
+    and the error, and the job's log says so: neither fix says to restart. Once each file is fixed, the next build
+    succeeds in the same session.
 
-    Over 1 s: a build job. PR-justified: it is the one run of the move's start digest against the host's snapshot,
-    which the edit after the move can't reach, and the nightly run is too late for a break that builds on settings
-    the host never read."""
+    Over 1 s: three build jobs. PR-justified: it is the one run of an invalid edit and its repair through
+    ``benchhand mcp``'s wiring, which a user otherwise only recovers from with a restart."""
     _initialised(world, served)
-    server = _bound_server(world, served, bound)
-    with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
-        settings.write("\n# a note an editor added\n")
-    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
+    server = _bound_server(world, served, "by_project_open")
+    settings = world.lamp / "benchhand.toml"
+    original = settings.read_text(encoding="utf-8")
     version = _save(server)
+    _ok(_record_edit(server, world.lamp, original + "\n[providers]\nhook_timeout_s = 120\n"))
+    live = _built(server, version)
+    settings.write_text(original + "\n[providers]\nhook_timeout_s = 0\n", encoding="utf-8")
+    out_of_range = server.call("model.build", {"version": version})
+    settings.write_text(original + "\n[providers]\nhook_timeout_s = 90\n", encoding="utf-8")
+    manifest = world.tmp_path / "user-config" / MANIFESTS[0]
+    manifest.write_text(_manifest().replace('version = "1.0.0"', "version = [1.0.0"), encoding="utf-8")
+    broken = _built(server, version)
+    manifest.write_text(_manifest(), encoding="utf-8")
+    fixed = _built(server, version)
 
-    built = _built(server, version)
-
-    assert built["status"] != "succeeded", built
-    assert "infra.provider.manifest_changed" in _codes(built), built
-
-
-@pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
-def test_a_settings_edit_after_flow_advance_is_not_taken_and_the_build_stays_refused(
-    world: World, served: list[Served], bound: str
-) -> None:
-    """Bead bhn-l33a3: the host takes only the move's own write. An editor that then lists one more provider
-    manifest in the project's ``benchhand.toml`` is a settings change the host never read, so the build in the same
-    session fails with ``infra.provider.manifest_changed``.
-
-    Over 1 s: a build job. PR-justified: it pins that an edit after the move's write isn't taken through the
-    shipped server's wiring, and the nightly run is too late for a break that builds on unread settings."""
-    _initialised(world, served)
-    server = _bound_server(world, served, bound)
-    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
-    version = _save(server)
-    with (world.lamp / "benchhand.toml").open("a", encoding="utf-8") as settings:
-        settings.write("\n[freecad]\naddon_fetch_timeout_s = 5\n")
-
-    built = _built(server, version)
-
-    assert built["status"] != "succeeded", built
-    assert "infra.provider.manifest_changed" in _codes(built), built
+    assert (live["status"], live["result"]["status"]) == ("succeeded", "ok"), live
+    assert out_of_range["status"] != "pending", out_of_range
+    assert [each["path"] for each in out_of_range["findings"] if each["severity"] == "error"] == [
+        "benchhand.toml"
+    ]
+    assert broken["status"] == "failed", broken
+    changed = [
+        each for each in broken["result"]["findings"] if each["code"] == "infra.provider.manifest_changed"
+    ]
+    assert changed, broken
+    assert "no longer validates" in changed[0]["message"], changed[0]
+    assert "restart" not in json.dumps(changed[0]).lower(), changed[0]
+    row = next(each for each in _builds(world.lamp) if each["jobId"] == broken["jobId"])
+    assert "infra.provider.manifest_changed" in Path(row["logPath"]).read_text(encoding="utf-8")
+    assert (fixed["status"], fixed["result"]["status"]) == ("succeeded", "ok"), fixed
 
 
 FAKE_SOLVER = FAKE_KERNEL.with_name("fake_solver_provider.py")
@@ -761,34 +792,3 @@ def test_env_doctor_of_a_server_that_project_open_bound_checks_the_projects_prov
         "provider.manifest.kernel_cadquery",
         "provider.manifest.kernel_build123d",
     } <= ids
-
-
-@pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
-def test_an_editor_save_between_the_moves_write_and_the_hosts_take_is_not_taken(
-    world: World, served: list[Served], bound: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Bead bhn-l33a3: an editor saves ``benchhand.toml`` right after ``flow.advance`` wrote it and before the host
-    is told. The file no longer holds the bytes the move installed, so the host takes nothing, and the build in the
-    same session fails with ``infra.provider.manifest_changed``.
-
-    Over 1 s: a build job. PR-justified: it pins the edit-between-write-and-take window, which only the move's
-    own hook can open, and the nightly run is too late for a break that builds on unread settings."""
-    real_write = stage_moves.write_one_path
-
-    def write_then_edit(folder: Path, write: Any) -> Any:
-        written = real_write(folder, write)
-        with (folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
-            settings.write("\n# a note an editor saved between the write and the take\n")
-        return written
-
-    _initialised(world, served)
-    server = _bound_server(world, served, bound)
-    monkeypatch.setattr(stage_moves, "write_one_path", write_then_edit)
-    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
-    monkeypatch.setattr(stage_moves, "write_one_path", real_write)
-    version = _save(server)
-
-    built = _built(server, version)
-
-    assert built["status"] != "succeeded", built
-    assert "infra.provider.manifest_changed" in _codes(built), built

@@ -10,11 +10,12 @@ and each environment's state as the warmer holds it. None starts a provider, ins
 manifest check validates without starting the provider (FR-019). Only the setup step builds, by running the
 host's warm-up, and only after the user consented to the plan.
 
-Discovery runs once per session, so its inspection can be stale. Each source first runs the host's input check
-(``ProviderHost.check_inputs``), the one a lease runs: once a settings or manifest file discovery read has changed,
-is gone or its path leads to another file, a check fails with ``infra.provider.manifest_changed`` and the restart
-that picks up the change, the plan is refused, and a step neither starts a warm-up nor reports one done. A file that
-appears where discovery found none changes nothing until the restart. Nothing is reloaded.
+Each source first runs the host's input check (``ProviderHost.check_inputs``), the one a call runs before it opens
+its inputs: once a settings or manifest file discovery read has changed, is gone or its path leads to another file,
+the host loads the settings and runs discovery again and takes them when they validate, so the inspection shows the
+change (bead bhn-krsec). A change it can't take, a file that no longer validates or a provider restart that didn't
+finish, fails a check with ``infra.provider.manifest_changed`` and its fix, the plan is refused, and a step neither
+starts a warm-up nor reports one done. A file that appears where discovery found none starts no reload.
 
 - ``provider.manifest.<name>``: ``pass`` for a valid, runnable manifest, ``warn`` for one with a warning,
   ``fail`` for one with an error finding or one a name collision refused, ``skip`` for one ``providers.select``
@@ -123,15 +124,14 @@ _LOCATION_CODES = {
     "settings.provider_not_selectable",
 }
 _CHANGED_REASON = (
-    "A settings or manifest file changed since the host discovered the providers, "
-    "so this session refuses their calls."
+    "A settings or manifest file changed and the host couldn't take it: it no longer validates, or a provider "
+    "restart it needs didn't finish, so this session refuses the providers' calls."
 )
 _CHANGED_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+    "Fix the file the finding names, or let the running calls end, then run benchhand doctor again."
 )
-_RESTART_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
-)
+_RESTART_FIX = "Fix the file the finding names, or let the running calls end, then run benchhand setup again."
+_REPLAN_FIX = "The providers changed since the plan was made: run benchhand setup again for a new plan."
 _GAP_FIX = (
     "The environment of {name} is built when the provider starts, under the FreeCAD found then, so "
     "benchhand doctor --warm builds nothing for it: use {name} in a call, then run benchhand doctor again."
@@ -146,12 +146,12 @@ _LOCK_REASON = (
 )
 _LOCK_FIX = (
     "Restore the original lock the provider's manifest names. If the change is intended, update the lock's sha256 "
-    "in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, then run "
-    "benchhand doctor again."
+    "in the provider's manifest to the new lock's digest, then run benchhand doctor again: it loads the changed "
+    "manifest."
 )
 _LOCK_SETUP_FIX = (
-    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
-    "benchhand setup again."
+    "Restore the lock the provider's manifest names, or update the lock's sha256 in the manifest to the new lock's "
+    "digest, then run benchhand setup again."
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
@@ -700,7 +700,7 @@ class ProviderEnvironmentSource:
             return StepFailed(failure.code, _RESTART_FIX)
         name = self._runnable(step)
         if name is None:
-            return StepFailed(_ENVIRONMENT_FAILED, _RESTART_FIX)
+            return StepFailed(_ENVIRONMENT_FAILED, _REPLAN_FIX)
         if (failure := self._host.check_locks((name,))) is not None:
             return StepFailed(failure.code, _LOCK_SETUP_FIX)
         warmed = self._warm(name, self._wait_s)
@@ -737,7 +737,7 @@ class ProviderEnvironmentSource:
             None,
         )
         if entry is None:
-            return StepFailed(_ENVIRONMENT_FAILED, _RESTART_FIX)
+            return StepFailed(_ENVIRONMENT_FAILED, _REPLAN_FIX)
         state = entry.environment
         if state.availability in _FINISHED:
             built = () if state.key is None else (environments_folder(self._cache) / state.key.digest,)

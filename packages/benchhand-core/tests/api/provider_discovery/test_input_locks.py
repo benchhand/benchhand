@@ -356,7 +356,7 @@ def test_an_unlocked_uv_provider_whose_manifest_or_selection_changed_after_disco
     assert stale.failure is not None
     assert stale.failure.code == "infra.provider.manifest_changed"
     subject = "the manifest of alpha" if edit == "manifest" else "a benchhand.toml"
-    assert stale.failure.message.startswith(f"{subject} changed since discovery read it")
+    assert stale.failure.message.startswith(f"{subject} changed since the host validated it")
     assert outcome.coverage == "unknown"
     assert fake_uv.commands() == []  # nothing built
     assert spawned == []  # nothing started
@@ -413,8 +413,7 @@ def test_a_settings_file_removed_after_discovery_refuses_the_next_call_before_uv
         host.close()
     assert (refused.value.code, refused.value.message) == (
         "infra.provider.manifest_changed",
-        "a benchhand.toml is gone or unreadable since discovery read it, so the call is refused; "
-        "restart to pick up the change",
+        "a benchhand.toml is gone or unreadable since the host validated it, so the call is refused",
     )
     assert fake_uv.commands() == []
     assert spawned == []
@@ -578,8 +577,8 @@ def test_check_inputs_refuses_an_entry_point_manifest_link_switched_after_discov
     assert failure is not None
     assert failure.code == "infra.provider.manifest_changed"
     assert failure.message == (
-        "the provider manifest entry point omega of omega-dist leads to another file than the one discovery "
-        "read, so the call is refused; restart to pick up the change"
+        "the provider manifest entry point omega of omega-dist leads to another file than the one the host "
+        "validated, so the call is refused"
     )
 
 
@@ -759,8 +758,7 @@ def test_a_settings_symlink_retargeted_after_discovery_is_refused_as_manifest_ch
         host.close()
     changed = (
         "infra.provider.manifest_changed",
-        "a benchhand.toml leads to another file than the one discovery read, so the call is refused; "
-        "restart to pick up the change",
+        "a benchhand.toml leads to another file than the one the host validated, so the call is refused",
     )
     assert (refused.value.code, refused.value.message) == changed
     assert lease.failure is not None

@@ -97,6 +97,7 @@ from benchhand_core.kernel.keys import (
     EnvironmentKeys,
     InputCheck,
     LockCheck,
+    ProviderGenerations,
     Runtime,
     eligible,
     lock_unkeyed,
@@ -134,6 +135,7 @@ from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.host import Preflight
+from benchhand_core.providers.reload import restarted_since_start
 from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
 
@@ -228,6 +230,11 @@ class PartReuse:
     locks: LockCheck | None = None
     """The host's lock check, asked before a keyed part is looked up (:meth:`stale_lock`); None for an accessor that
     serves none."""
+    generations: ProviderGenerations | None = None
+    """The host's provider generations, asked before each stage's reuse (:meth:`inputs_changed`); None for an
+    accessor that serves none."""
+    started: Mapping[KernelName, int] = field(default_factory=dict)
+    """The generation of each kernel's provider before its preflight, at the build's start."""
 
     def inputs_changed(self, kernel: KernelName) -> Finding | None:
         """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
@@ -235,7 +242,11 @@ class PartReuse:
         checks the inputs once, at the build's start, so without this an edit made while an earlier stage ran would
         let a later one reuse under the key given before it (bead bhn-fy5lh)."""
         changed = None if self.inputs is None else self.inputs.check_inputs()
-        return None if changed is None else failure_finding(changed, provider_of(kernel), "kernel", "build")
+        name = provider_of(kernel)
+        if changed is None and self.generations is not None:
+            if self.generations.provider_generation(name) != self.started.get(kernel):
+                changed = restarted_since_start(name)
+        return None if changed is None else failure_finding(changed, name, "kernel", "build")
 
     def stale_lock(self, provider: str) -> Finding | None:
         """The ``kernel.reuse_unkeyed`` of ``provider`` when its lock no longer holds the bytes the key the build
@@ -328,8 +339,14 @@ def part_reuse(
     runtimes: dict[KernelName, Runtime] = {}
     environments: dict[KernelName, Preflight] = {}
     findings: list[Finding] = []
+    generations = keys if isinstance(keys, ProviderGenerations) else None
+    if generations is not None and isinstance(keys, InputCheck):
+        keys.check_inputs()  # a change made before the build began is taken now, not counted as one since
+    started: dict[KernelName, int] = {}
     for kernel in sorted(kernels, key=lambda each: each.value):
         name = provider_of(kernel)
+        if generations is not None:  # before the preflight: a restart during it reads as one since the start
+            started[kernel] = generations.provider_generation(name)
         answer = _preflight(keys, name)
         if answer is not None:
             environments[kernel] = answer
@@ -347,7 +364,18 @@ def part_reuse(
         return None, findings
     inputs = keys if isinstance(keys, InputCheck) else None
     locks = keys if isinstance(keys, LockCheck) else None
-    return PartReuse(cache, runtimes, version, environments, solver, inputs=inputs, locks=locks), findings
+    reuse = PartReuse(
+        cache,
+        runtimes,
+        version,
+        environments,
+        solver,
+        inputs=inputs,
+        locks=locks,
+        generations=generations,
+        started=started,
+    )
+    return reuse, findings
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:

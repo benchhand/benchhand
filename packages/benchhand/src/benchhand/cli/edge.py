@@ -830,7 +830,14 @@ def build_edge(
         )
     )
     roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
-    providers = _provider_host(loaded, roots, host, limits, cli_limits)
+    providers = _provider_host(
+        loaded,
+        roots,
+        host,
+        limits,
+        cli_limits,
+        reload=lambda: load_config(paths, limit_paths=REGISTRY.key_paths()),
+    )
     search = _search(loaded, host, providers)
     authorized: set[str] = set()
     jobs_wanted = server or (tuple(command) == DEBUG_CALL and session.binding() is not None)
@@ -965,7 +972,14 @@ def _runtime(
 
     def make_host(root: Path) -> ProviderHost | None:
         bound = limits.bound(root)
-        return _provider_host(bound.loaded, replace(roots, project=root), host, bound.limits, limits.cli)
+        return _provider_host(
+            bound.loaded,
+            replace(roots, project=root),
+            host,
+            bound.limits,
+            limits.cli,
+            reload=lambda: limits.load(root),
+        )
 
     def bound_root() -> Path | None:
         binding = session.binding()
@@ -1043,12 +1057,14 @@ def _core_commands() -> frozenset[str]:
     return CORE_COMMANDS
 
 
-def _provider_host(
+def _provider_host(  # noqa: PLR0913 - the loaded settings, their roots, the host, the limits and the reload
     loaded: LoadedConfig[BenchhandConfig],
     roots: InputRoots,
     host: Host,
     limits: ResolvedLimits,
     cli: Mapping[str, int] | None = None,
+    *,
+    reload: Callable[[], LoadedConfig[BenchhandConfig]] | None = None,
 ) -> ProviderHost | None:
     """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
@@ -1056,7 +1072,8 @@ def _provider_host(
     provider's package, and the host gives the package folders it verified as the ``provider`` root; it reads the
     built-in providers from the host's built-in folder, a folder of the ``package`` root. The host's environment
     builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
-    asked, and starts nothing (FR-074)."""
+    asked, and starts nothing (FR-074). ``reload`` loads the settings again as ``loaded`` was loaded, which the host
+    runs when a settings or manifest file changed, so it takes a valid edit with no restart (bead bhn-krsec)."""
     if roots.project is None:
         return None
     return ProviderHost(
@@ -1069,6 +1086,7 @@ def _provider_host(
         uv_missing=host.uv is None,
         cli_limits=cli,
         cache_refusal=_cache_refusal(host),
+        reload=reload,
     )
 
 
@@ -1255,21 +1273,15 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     except CacheDirRefused:
         return None
 
-    def value(name: str) -> int:
-        return limits.values[name].value
-
     wheelhouse = wheelhouse_root(host.environ)
-    return EnvironmentBuilder(
+    builder = EnvironmentBuilder(
         host.uv,
         cache,
         environ=host.environ,
         wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
-        build_timeout_s=value("providers.build_timeout_s"),
-        lock_wait_s=value("providers.build_lock_wait_s"),
-        download_timeout_s=value("providers.download_timeout_s"),
-        download_max_bytes=value("providers.download_max_bytes"),
-        tail_bytes=value("providers.stderr_tail_bytes"),
     )
+    builder.adopt_limits(limits.values)
+    return builder
 
 
 def _one_shot_session(project: Path | None, given: Path | None, *, on_v8: bool = False) -> OneShotSession:

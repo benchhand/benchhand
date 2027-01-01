@@ -1615,8 +1615,8 @@ def test_doctor_environment_check_does_not_pass_a_built_environment_whose_lock_t
     assert "lock" in (check.reason or "")
     assert check.fix == (
         "Restore the original lock the provider's manifest names. If the change is intended, update the lock's "
-        "sha256 in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, "
-        "then run benchhand doctor again."
+        "sha256 in the provider's manifest to the new lock's digest, then run benchhand doctor again: it loads the "
+        "changed manifest."
     )
     assert facts_of(check)["code"] == refusal.code
     inspect.check_locks = lambda names: None
@@ -1701,9 +1701,7 @@ PROVIDER_CHECKS = (
     "provider.environment.beta",
 )
 CHANGED = "infra.provider.manifest_changed"
-CHANGED_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
-)
+CHANGED_FIX = "Fix the file the finding names, or let the running calls end, then run benchhand doctor again."
 
 
 def edit_manifest(live: Session) -> None:
@@ -1734,7 +1732,7 @@ def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_
     for name in PROVIDER_CHECKS:
         check = checks[name]
         assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
-        assert check.reason and "changed since the host discovered" in check.reason
+        assert check.reason and "and the host couldn't take it" in check.reason
     assert report.status is DoctorStatus.fail
     assert fake_uv.commands() == built
 
@@ -1780,7 +1778,7 @@ def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_m
 
     assert failure is not None
     assert failure.code == CHANGED
-    assert "leads to another file than the one discovery read" in failure.message
+    assert "leads to another file than the one the host validated" in failure.message
     checks = by_id(report)
     for name in PROVIDER_CHECKS:
         assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name

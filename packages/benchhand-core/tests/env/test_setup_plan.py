@@ -1020,9 +1020,7 @@ def test_environment_step_fails_with_a_fix_that_names_the_provider_and_others_st
 # --- r1 P1: an edit after discovery refuses the plan and fails the step, and nothing is built ------------------------
 
 CHANGED = "infra.provider.manifest_changed"
-RESTART_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
-)
+RESTART_FIX = "Fix the file the finding names, or let the running calls end, then run benchhand setup again."
 
 
 def edit_manifest(live: Session) -> None:
@@ -1107,8 +1105,8 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
 # --- PR #1572 r1 P0: a lock changed during the warm-up is never credited, and the next preview plans the build -----
 
 LOCK_SETUP_FIX = (
-    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
-    "benchhand setup again."
+    "Restore the lock the provider's manifest names, or update the lock's sha256 in the manifest to the new lock's "
+    "digest, then run benchhand setup again."
 )
 LOCK_EDITS = pytest.mark.parametrize(
     "edit",
