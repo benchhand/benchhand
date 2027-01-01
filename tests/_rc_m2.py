@@ -762,7 +762,8 @@ def _check_approval(run: M2Run) -> None:
     approval = front.pop("approval")
     assert (front, body) == ({**before, "status": "accepted"}, APPROVED["body"]), data
     stamp = approval.pop("at", "")
-    assert approval == {**APPROVAL, "decision_sha256": digest}, approval
+    # An explicit `by` is recorded as given and says so: `by_source` is `call` (store/approval 0.2.0).
+    assert approval == {**APPROVAL, "by_source": "call", "decision_sha256": digest}, approval
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", stamp), stamp
     assert approved["sha256"] == hashlib.sha256(data).hexdigest()
     reread = run.payload("read.accepted")
