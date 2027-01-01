@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
+from typing import Any
 
 import pytest
+from release_gate import inventory
 from release_gate.inventory import (
     REPO_ROOT,
     TABLE_PATH,
@@ -19,7 +21,9 @@ from release_gate.inventory import (
     check_inventory,
     layout_problems,
     load_beads,
-    load_table,
+    load_shards,
+    merge_shards,
+    report,
     row_file,
 )
 
@@ -32,7 +36,7 @@ WAITING = {
 
 
 def test_a_module_that_waits_for_a_later_slice_keeps_its_row_checked() -> None:
-    table, beads = load_table(), load_beads()
+    table, beads = merge_shards(load_shards(TABLE_PATH)), load_beads()
     assert check_inventory(REPO_ROOT, table, beads) == []
     rows = {row["path"]: row.get("bead") for row in table["module"]}
     assert {path: rows[path] for path in WAITING} == WAITING
@@ -44,7 +48,7 @@ def test_a_module_that_waits_for_a_later_slice_keeps_its_row_checked() -> None:
 
 
 def test_an_entry_that_names_a_missing_test_module_fails() -> None:
-    table = load_table()
+    table = merge_shards(load_shards(TABLE_PATH))
     table["deleted"][0]["tests"] = [*table["deleted"][0].get("tests", []), "packages/none/tests/test_gone.py"]
     assert Problem(
         "deleted.no_such_test", "packages/none/tests/test_gone.py", table["deleted"][0]["slice"]
@@ -68,31 +72,88 @@ def test_a_row_belongs_in_the_file_of_its_test_subpackage(path: str, file: str |
     assert row_file(path) == file
 
 
-def _write_table(folder: Path, name: str, *paths: str) -> None:
-    rows = "".join(f'[[module]]\npath = "{p}"\ndisposition = "keep"\nreason = "r"\n\n' for p in paths)
-    (folder / name).write_text(rows, encoding="utf-8")
+BEADS_FILE = "docs/migration/v8-beads.toml"
+TABLE_FOLDER = "docs/migration/behaviour-inventory"
+MODULE = "tests/test_a.py"
+
+
+def _repo(tmp_path: Path, *, file: str = "tests-root.toml") -> Path:
+    """A repo with one test module in scope and a one-row table in `file`."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / MODULE).write_text("def test_a() -> None:\n    pass\n", encoding="utf-8")
+    (tmp_path / "docs/migration").mkdir(parents=True)
+    (tmp_path / BEADS_FILE).write_text('[[bead]]\nid = "M1.2"\n', encoding="utf-8")
+    folder = tmp_path / TABLE_FOLDER
+    folder.mkdir()
+    row = f'[[module]]\npath = "{MODULE}"\ndisposition = "keep"\nreason = "r"\n'
+    (folder / file).write_text(row, encoding="utf-8")
+    return tmp_path
 
 
 def test_the_committed_rows_are_each_in_the_file_of_their_subpackage() -> None:
-    assert layout_problems(TABLE_PATH) == []
+    assert layout_problems(load_shards(TABLE_PATH)) == []
 
 
-def test_a_row_in_the_wrong_file_is_refused_and_names_the_file_to_move_it_to(tmp_path: Path) -> None:
-    release = "packages/benchhand-core/tests/release/test_gate.py"
-    _write_table(tmp_path, "benchhand-core-release.toml", release)
-    assert layout_problems(tmp_path) == []
-    _write_table(tmp_path, "benchhand-core-kernel.toml", release)
-    assert layout_problems(tmp_path) == [
-        Problem(
-            "row.wrong_file", release, "in benchhand-core-kernel.toml; move it to benchhand-core-release.toml"
-        )
-    ]
+def test_a_table_in_its_file_passes(tmp_path: Path) -> None:
+    code, text = report(_repo(tmp_path))
+    assert (code, text) == (0, "inventory-check: pass: 1 rows cover 1 test modules in scope")
 
 
-def test_a_row_with_no_tests_folder_and_a_stray_deleted_entry_are_refused(tmp_path: Path) -> None:
-    _write_table(tmp_path, "tests-root.toml", "tools/x/test_y.py")
-    (tmp_path / "deleted.toml").write_text('[[deleted]]\nslice = "M5.7a"\nmodules = []\n', encoding="utf-8")
-    (tmp_path / "tests-fuzz.toml").write_text(
-        '[[deleted]]\nslice = "M5.7a"\nmodules = []\n', encoding="utf-8"
+def test_a_table_that_is_one_file_is_incomplete_not_a_pass(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    folder = repo / TABLE_FOLDER
+    table = (folder / "tests-root.toml").read_text(encoding="utf-8")
+    (folder / "tests-root.toml").unlink()
+    folder.rmdir()
+    folder.write_text(table, encoding="utf-8")
+    code, text = report(repo)
+    assert code == 2
+    assert "folder" in text
+
+
+def test_the_only_row_in_the_wrong_file_fails_the_check_and_names_the_file_to_move_it_to(
+    tmp_path: Path,
+) -> None:
+    code, text = report(_repo(tmp_path, file="wrong.toml"))
+    assert code == 1
+    assert f"FAIL row.wrong_file {MODULE} (in wrong.toml; move it to tests-root.toml)" in text.splitlines()
+
+
+def test_a_shard_removed_after_it_is_read_cannot_hide_its_misplaced_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _repo(tmp_path, file="wrong.toml")
+    shard = repo / TABLE_FOLDER / "wrong.toml"
+
+    def read_then_remove(folder: Path) -> dict[str, dict[str, Any]]:
+        shards = load_shards(folder)
+        shard.unlink()
+        return shards
+
+    monkeypatch.setattr(inventory, "load_shards", read_then_remove)
+    code, text = report(repo)
+    assert code == 1
+    assert f"row.wrong_file {MODULE}" in text
+
+
+def test_a_row_with_no_tests_folder_and_a_stray_deleted_entry_fail_the_check(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    folder = repo / TABLE_FOLDER
+    (folder / "tests-root.toml").write_text(
+        f'[[module]]\npath = "{MODULE}"\ndisposition = "keep"\nreason = "r"\n\n'
+        '[[module]]\npath = "tools/x/test_y.py"\ndisposition = "keep"\nreason = "r"\n',
+        encoding="utf-8",
     )
-    assert [p.code for p in layout_problems(tmp_path)] == ["deleted.wrong_file", "row.no_file"]
+    (folder / "tests-fuzz.toml").write_text('[[deleted]]\nslice = "M1.2"\nmodules = []\n', encoding="utf-8")
+    code, text = report(repo)
+    assert code == 1
+    failing = text.splitlines()
+    assert any(line.startswith("FAIL deleted.wrong_file tests-fuzz.toml") for line in failing)
+    assert any(line.startswith("FAIL row.no_file tools/x/test_y.py") for line in failing)
+
+
+def test_a_providers_host_tests_are_not_test_modules_of_the_inventory(tmp_path: Path) -> None:
+    for folder in ("tests", "host_tests"):
+        (tmp_path / "providers/p" / folder).mkdir(parents=True)
+        (tmp_path / "providers/p" / folder / "test_x.py").write_text("", encoding="utf-8")
+    assert inventory.test_modules_under(tmp_path, ["providers"]) == ["providers/p/tests/test_x.py"]

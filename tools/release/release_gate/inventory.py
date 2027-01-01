@@ -73,17 +73,21 @@ IMPORT_SCOPE_ROOTS = ("packages", "providers")
 
 SKIPPED_DIRS = frozenset({".venv", "node_modules", "__pycache__", "site-packages", "dist", "build"})
 
+# A provider's `host_tests/` run only in the qualification and heavy jobs, on a host that has the provider's engine.
+# They are not behaviour-inventory modules, and no table file could hold a row for one (`row_file` needs `tests/`).
+EXCLUDED_TEST_DIRS = frozenset({"host_tests"})
+
 
 def _is_test_module(path: Path) -> bool:
     return path.suffix == ".py" and path.name.startswith("test_")
 
 
 def _walk(root: Path) -> Iterator[Path]:
-    """Every file under `root`, without hidden folders, virtual environments and caches."""
+    """Every file under `root`, without hidden folders, virtual environments, caches and `host_tests/`."""
     if not root.is_dir():
         return
     for child in sorted(root.iterdir()):
-        if child.name in SKIPPED_DIRS or child.name.startswith("."):
+        if child.name in SKIPPED_DIRS or child.name in EXCLUDED_TEST_DIRS or child.name.startswith("."):
             continue
         if child.is_dir():
             yield from _walk(child)
@@ -474,7 +478,7 @@ class DeletionIndex:
 # --- the table and its check ----------------------------------------------------------------------------------------
 
 TABLE_PATH = REPO_ROOT / "docs" / "migration" / "behaviour-inventory"
-"""The table: a folder of `*.toml` files, `load_table` merges them. `row_file` says which file holds a row."""
+"""The table: a folder of `*.toml` files, `load_shards` reads them. `row_file` says which file holds a row."""
 DELETED_FILE = "deleted.toml"
 ROOT_SUBPACKAGE = "root"
 BEADS_PATH = REPO_ROOT / "docs" / "migration" / "v8-beads.toml"
@@ -496,20 +500,32 @@ class Problem:
     detail: str = ""
 
 
-def load_table(path: Path = TABLE_PATH) -> dict[str, Any]:
-    """The table at `path`: one TOML file, or a folder whose `*.toml` files each hold some `[[deleted]]` entries and
-    `[[module]]` rows, merged in file-name order. Any other top-level key is refused, so a misplaced table is not
-    dropped."""
-    if not path.is_dir():
-        with path.open("rb") as handle:
-            return tomllib.load(handle)
-    merged: dict[str, list[Any]] = {"deleted": [], "module": []}
-    for file in sorted(path.glob("*.toml")):
+def load_shards(folder: Path = TABLE_PATH) -> dict[str, dict[str, Any]]:
+    """`file name -> parsed content` of each `*.toml` file of the table folder, in file-name order.
+
+    The table is a folder, so a single file at this path is refused rather than read as a table that has no layout to
+    check. Each file is parsed once; the coverage check and the placement check both read this result, so they can't
+    see two different versions of the table. Any top-level key but `deleted` and `module` is refused, so a misplaced
+    table is not dropped.
+    """
+    if not folder.is_dir():
+        raise ValueError(f"{folder}: the behaviour inventory is a folder of *.toml files, not a file")
+    shards: dict[str, dict[str, Any]] = {}
+    for file in sorted(folder.glob("*.toml")):
         with file.open("rb") as handle:
             part = tomllib.load(handle)
-        for key, entries in part.items():
-            if key not in merged:
+        for key in part:
+            if key not in ("deleted", "module"):
                 raise ValueError(f"{file.name}: `{key}` is not a [[deleted]] or [[module]] table")
+        shards[file.name] = part
+    return shards
+
+
+def merge_shards(shards: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The table the shards make together: their `[[deleted]]` entries and `[[module]]` rows, in file-name order."""
+    merged: dict[str, list[Any]] = {"deleted": [], "module": []}
+    for part in shards.values():
+        for key, entries in part.items():
             merged[key].extend(entries)
     return merged
 
@@ -531,18 +547,16 @@ def row_file(path: str) -> str | None:
     return f"{'-'.join(owner)}-{subpackage}.toml"
 
 
-def layout_problems(folder: Path = TABLE_PATH) -> list[Problem]:
+def layout_problems(shards: dict[str, dict[str, Any]]) -> list[Problem]:
     """Each row that sits in a file other than `row_file`, and each `[[deleted]]` entry outside `deleted.toml`.
 
-    The merged table doesn't know which file a row came from, so this reads the folder again.
+    `shards` is `load_shards`: the merged table doesn't know which file a row came from.
     """
     problems: list[Problem] = []
-    for file in sorted(folder.glob("*.toml")):
-        with file.open("rb") as handle:
-            part = tomllib.load(handle)
-        if file.name != DELETED_FILE and part.get("deleted"):
+    for name, part in shards.items():
+        if name != DELETED_FILE and part.get("deleted"):
             problems.append(
-                Problem("deleted.wrong_file", file.name, f"move its [[deleted]] entries to {DELETED_FILE}")
+                Problem("deleted.wrong_file", name, f"move its [[deleted]] entries to {DELETED_FILE}")
             )
         for row in part.get("module", []):
             path = str(row.get("path", "?"))
@@ -551,13 +565,15 @@ def layout_problems(folder: Path = TABLE_PATH) -> list[Problem]:
                 problems.append(
                     Problem("row.no_file", path, "a row's path needs a `tests/` folder to pick its file")
                 )
-            elif want != file.name:
-                problems.append(Problem("row.wrong_file", path, f"in {file.name}; move it to {want}"))
+            elif want != name:
+                problems.append(Problem("row.wrong_file", path, f"in {name}; move it to {want}"))
     return sorted(problems)
 
 
 def load_beads(path: Path = BEADS_PATH) -> dict[str, Any]:
-    return load_table(path)
+    """The bead map: one TOML file."""
+    with path.open("rb") as handle:
+        return tomllib.load(handle)
 
 
 def deletions(table: dict[str, Any]) -> list[Deletion]:
@@ -695,14 +711,13 @@ def check_inventory(repo: Path, table: dict[str, Any], beads: dict[str, Any]) ->
 
 def report(repo: Path = REPO_ROOT) -> tuple[int, str]:
     """`(exit code, text)` of the check: 0 when the table agrees with the tree, 1 with one `FAIL` row per problem,
-    2 when it can't tell (a table or bead file that doesn't load, or a table with no rows or a tree with no test
-    module in scope), so that an empty input is never a pass."""
+    2 when it can't tell (a table that isn't a folder, a table or bead file that doesn't load, or a table with no
+    rows or a tree with no test module in scope), so that an empty input is never a pass."""
     try:
-        table = load_table(repo / TABLE_PATH.relative_to(REPO_ROOT))
+        shards = load_shards(repo / TABLE_PATH.relative_to(REPO_ROOT))
+        table = merge_shards(shards)
         beads = load_beads(repo / BEADS_PATH.relative_to(REPO_ROOT))
-        problems = sorted(
-            [*check_inventory(repo, table, beads), *layout_problems(repo / TABLE_PATH.relative_to(REPO_ROOT))]
-        )
+        problems = sorted([*check_inventory(repo, table, beads), *layout_problems(shards)])
         scope = derive_scope(repo, make_resolver(repo), DeletionIndex(deletions(table)))
     except (OSError, ValueError, KeyError, SyntaxError) as err:
         return 2, f"inventory-check: incomplete: {type(err).__name__}: {err}"

@@ -7,7 +7,8 @@
 # This directory is the table: the loader merges every `*.toml` file in it. `deleted.toml` holds the `[[deleted]]`
 # entries and this header. Every other file holds the `[[module]]` rows of one area, named `<package>-<folder under
 # tests/>` after the module's path (`benchhand-core-record.toml`; `-root` for a module directly under a tests/ folder),
-# so two changes that add rows in different areas touch different files. A row in another file still counts.
+# so two changes that add rows in different areas touch different files. `task inventory-check` refuses a row in
+# another file (`row.wrong_file`); README.md has the mapping.
 #
 # One row per test module of the v8 migration. `task inventory-check` (tools/release/release_gate/inventory.py) derives the scope from the paths
 # and from each module's imports and fails when this table and the tree disagree. It runs at the release scope
