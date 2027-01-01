@@ -149,19 +149,28 @@ def test_a_foreign_tag_under_the_prefix_stops_the_save(bracket: World) -> None:
     assert tags(bracket.root) == ["v1.0.0"]
 
 
-def test_a_save_with_a_bad_material_succeeds_and_records_the_failure(bracket: World) -> None:
+def test_a_save_with_a_bad_material_is_refused_with_the_failure_and_keeps_a_draft(bracket: World) -> None:
+    """Bead bhn-v9chz: a save whose own ``references`` check fails makes no tag. The refusal names the failed check,
+    the check's error finding follows it, and the capture is kept as a draft."""
     part = bracket.folder / "parts" / "P-0001" / "part.toml"
     part.write_text(part.read_text().replace('material = "petg"', 'material = "unobtainium"'))
-    version = saved(bracket.save())
-    assert {check.check: check.status.value for check in version.checks} == {
-        "schema": "pass",
-        "references": "fail",
-        "assembly_lint": "pass",
-    }
-    repo = pygit2.Repository(str(bracket.root))
-    stored = repo[repo[version.version_commit].peel(pygit2.Tree)[".benchhand/version/checks.json"].id]
-    recorded = {check["check"]: check["status"] for check in json.loads(stored.peel(pygit2.Blob).data)}
-    assert recorded["references"] == "fail"
+    refused = stopped(bracket.save())
+    assert (refused.finding.code, refused.published) == ("save.checks_failed", False)
+    assert "references" in refused.finding.message
+    assert refused.draft is not None
+    errors = [each for each in refused.findings if each.severity.value == "error"]
+    assert errors and all(each.path == "parts/P-0001/part.toml" for each in errors), refused.findings
+    assert tags(bracket.root) == []
+
+
+def test_a_save_after_a_refused_check_fixed_makes_the_version(bracket: World) -> None:
+    part = bracket.folder / "parts" / "P-0001" / "part.toml"
+    text = part.read_text()
+    part.write_text(text.replace('material = "petg"', 'material = "unobtainium"'))
+    assert stopped(bracket.save()).finding.code == "save.checks_failed"
+    part.write_text(text)
+    assert saved(bracket.save()).version == "0.1.0"
+    assert tags(bracket.root) == ["v0.1.0"]
 
 
 def test_saving_again_after_only_a_machine_edit_gives_a_patch(bracket: World) -> None:
@@ -1544,8 +1553,8 @@ def test_a_tracked_submodule_under_a_source_glob_keeps_its_h0_entry(bracket: Wor
 
 
 def test_a_retry_of_a_later_save_gives_the_suggestion_the_save_gave(bracket: World) -> None:
-    """A save after a source edit records reasons that aren't ambiguous, and its notes go in the findings, so the
-    retry's suggestion is the save's."""
+    """A save after a source edit records reasons that aren't ambiguous, so the retry's suggestion and findings
+    are the save's."""
     saved(bracket.save())
     (bracket.folder / "spec.md").write_text("A bracket, changed.\n")
     op_id = new_ulid()
@@ -1553,7 +1562,9 @@ def test_a_retry_of_a_later_save_gives_the_suggestion_the_save_gave(bracket: Wor
     again = saved(bracket.save(op_id=op_id))
     assert (second.version, again.retried) == ("0.1.1", True)
     assert again.suggestion == second.suggestion
-    assert "semver.capability_not_assessed" in codes(second)
+    assert "semver.capability_not_assessed" not in codes(
+        second
+    )  # bead bhn-cx23l: a note that asked for nothing
     assert codes(again) == codes(second)
 
 

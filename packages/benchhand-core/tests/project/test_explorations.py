@@ -50,7 +50,7 @@ from benchhand_core.project.version_diff import WORKING, VersionsDiff, diff_vers
 from git_support import git, plain_git
 
 from .checks.support import edit, findings, orderable_lamp, save_checks
-from .save_support import World, saved, stopped, world
+from .save_support import World, saved, saving_failed_checks, stopped, world
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
@@ -770,7 +770,8 @@ def test_a_linked_exploration_folder_fails_the_first_save_s_checks_and_is_never_
     path = link(bracket.folder, outside)
     listed = _listed(monkeypatch)
 
-    version = saved(bracket.save())
+    with saving_failed_checks():  # as an older benchhand saved it, over its failed checks
+        version = saved(bracket.save())
 
     assert _check_findings(version, "schema") == [("fail", "exploration.folder_linked", path)]
     assert _check_findings(version, "references") == [("unknown", "references.input_invalid", path)]
@@ -784,7 +785,8 @@ def test_a_round_file_with_no_number_is_saved_and_judged_as_the_live_check_judge
     unnumbered = f"{FOLDER}/round-.toml"
     _write(bracket.folder, unnumbered, ROUND_2_TEXT)
 
-    version = saved(bracket.save())
+    with saving_failed_checks():  # as an older benchhand saved it, over its failed checks
+        version = saved(bracket.save())
 
     assert _held(_tree(bracket, version.version_commit), unnumbered) == ROUND_2_TEXT.encode()
     assert ("fail", "exploration.round_number", "EX-001/round-") in _check_findings(version, "schema")
@@ -797,7 +799,8 @@ def test_a_round_whose_number_differs_from_its_name_is_never_credited_by_referen
     bracket = _bracket(tmp_path)
     edit(bracket.folder, ROUND_2, "round = 2", "round = 3.0")
 
-    version = saved(bracket.save())
+    with saving_failed_checks():  # as an older benchhand saved it, over its failed checks
+        version = saved(bracket.save())
 
     schema = next(each for each in version.checks if each.check == "schema")
     references = next(each for each in version.checks if each.check == "references")
@@ -846,7 +849,8 @@ def test_many_sketches_are_saved_and_compared_without_holding_them_at_once(
 
     monkeypatch.setattr(named_save, "project_view", view)
 
-    version = saved(bracket.save())
+    with saving_failed_checks():  # as an older benchhand saved it, over its failed checks
+        version = saved(bracket.save())
     working = read_working(bracket.site(), read_library(bracket.library))
     diffed = diff_versions(
         pygit2.Repository(str(bracket.root)),

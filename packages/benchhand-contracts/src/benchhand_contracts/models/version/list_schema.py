@@ -3,15 +3,15 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field, StringConstraints
 from typing import Annotated
+from pydantic import ConfigDict, Field, StringConstraints
+from benchhand_contracts.base import ContractModel
 from ..store import manifest_schema
 
 
 class VersionListInput(ContractModel):
     """
-    Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload
+    Provisional: the arguments of version.list, the optional cursor and limit of a page (beads bhn-gp6tx.12, bhn-bpgpx). The root carries the versionListTool descriptor, and the payload is VersionListPayload
     """
 
     model_config = ConfigDict(
@@ -19,6 +19,89 @@ class VersionListInput(ContractModel):
         title="benchhand version.list arguments, provisional",
         populate_by_name=True,
     )
+    cursor: Annotated[
+        str | None,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ] = None
+    """
+    The version of the last entry of the page before, a next_cursor it gave: the page starts at the first version after it in semver order. The first page when left out
+    """
+    limit: Annotated[int | None, Field(ge=1, le=10000)] = None
+    """
+    The most versions the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound
+    """
+
+
+class ListedBump(ContractModel):
+    """
+    The bump a save chose, with how many reasons its manifest lists; version.diff gives each
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    suggested: manifest_schema.ManifestBumpLevel
+    chosen: manifest_schema.ManifestBumpLevel
+    reasons: Annotated[int, Field(ge=0, le=2147483647)]
+
+
+class VersionListEntry(ContractModel):
+    """
+    One saved version as version.list lists it, kept small: a ListedVersion with summary, the first line of its message, in place of the message, and a bump that counts its reasons (bead bhn-bpgpx)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[
+        str,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ]
+    """
+    A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+    """
+    tag: Annotated[str, Field(max_length=512, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
+    """
+    A version tag's name without refs/tags/: the tag prefix and the semver, with no / and no control character
+    """
+    tag_object: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    A git object id: 40 lowercase hex digits
+    """
+    version_commit: Annotated[str, Field(pattern="^[0-9a-f]{40}$")]
+    """
+    A git object id: 40 lowercase hex digits
+    """
+    previous: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
+    summary: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    The first line of the message, at most 200 characters
+    """
+    author: manifest_schema.ManifestAuthor
+    created_at: Annotated[
+        str,
+        Field(
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
+        ),
+    ]
+    """
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
+    """
+    bump: ListedBump | None = None
 
 
 class ListedVersion(ContractModel):
@@ -76,14 +159,27 @@ class ListedVersion(ContractModel):
 
 class VersionListPayload(ContractModel):
     """
-    What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first
+    What version.list returns: a page of the project's saved versions in semver order, of at most its newest 10,000, the total of the listing, the next page's cursor, and previous, the mainline version the next save follows, or null before the first
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    versions: Annotated[list[ListedVersion], Field(max_length=10000)]
+    versions: Annotated[list[VersionListEntry], Field(max_length=10000)]
+    total: Annotated[int, Field(ge=0, le=10000)]
+    """
+    How many versions the whole listing holds, on every page: the page's versions are some of them
+    """
+    next_cursor: Annotated[
+        str | None,
+        Field(
+            pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+        ),
+    ] = None
+    """
+    The version of the page's last entry, the cursor of the next page; absent when the page ends the listing
+    """
     previous: (
         Annotated[
             str,

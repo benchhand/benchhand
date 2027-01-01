@@ -51,7 +51,9 @@ ITEMS_LEFT_OUT = "envelope.items_left_out"
 JOB_FOLLOW_UP_TOOL = "jobs.status"
 """The job follow-up call a ``pending`` result lists (FR-006)."""
 
-NOTHING_BLOCKS = "Nothing blocks: no finding is an error."
+NO_ERROR = "No finding is an error."
+"""What the guidance says when its first finding isn't an error. It claims nothing of the payload: a result's own
+checks can still fail there, so it never says that nothing blocks (bead bhn-v9chz)."""
 FIRST_FINDING = {
     Severity.error: "The first finding blocks: {finding}.",
     Severity.warning: "The first warning: {finding}.",
@@ -236,13 +238,13 @@ def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
 def _guidance(
     findings: Sequence[finding_schema.Finding], next_actions: Sequence[EnvelopeNextAction]
 ) -> str | None:
-    """The guidance of an envelope: the first finding, named, with nothing blocks when it isn't an error
+    """The guidance of an envelope: the first finding, named, with no error when it isn't one
     (FR-036), and the chat steps of the first next action that needs the user (FR-013)."""
     sentences: list[str] = []
     if findings:
         first = findings[0]
         if first.severity is not Severity.error:
-            sentences.append(NOTHING_BLOCKS)
+            sentences.append(NO_ERROR)
         sentences += [FIRST_FINDING[first.severity].format(finding=_described(first)), DATA_NOTE]
     user = next((action for action in next_actions if action.needs_user), None)
     if user is not None:

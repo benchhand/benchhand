@@ -36,6 +36,7 @@ _KNOWN = frozenset(
         "fea.solver",
         "viewer.threejs",
         "freecad",
+        "kernel.readback",
         "provider.manifests",
         "provider.names",
     )
@@ -61,6 +62,9 @@ _CODES: Mapping[tuple[str, str], Mapping[str, str]] = {
     ("freecad", "fail"): {"code": "doctor.freecad.fail"},
     ("freecad", "warn"): {"code": "doctor.freecad.warn"},
     ("freecad", "unknown"): {"code": "doctor.freecad.unknown"},
+    ("kernel.readback", "fail"): {"code": "doctor.kernel.readback.fail"},
+    ("kernel.readback", "warn"): {"code": "doctor.kernel.readback.warn"},
+    ("kernel.readback", "unknown"): {"code": "doctor.kernel.readback.unknown"},
     ("provider.manifests", "fail"): {"code": "doctor.provider.manifests.fail"},
     ("provider.manifests", "warn"): {"code": "doctor.provider.manifests.warn"},
     ("provider.manifests", "unknown"): {"code": "doctor.provider.manifests.unknown"},

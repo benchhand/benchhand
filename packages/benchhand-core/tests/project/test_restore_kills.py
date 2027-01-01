@@ -49,7 +49,7 @@ from .restore_support import (
     restoring,
     template,
 )
-from .save_support import saved, stopped, tags, world
+from .save_support import saved, saving_failed_checks, stopped, tags, world
 
 __all__ = ["project", "template"]  # the fixtures
 
@@ -411,9 +411,9 @@ _EXTRA = b"\n[source]\nextra = 5\n"
 def test_killed_after_installing_a_saved_config_with_a_schema_finding_is_inspected_and_aborted(
     tmp_path: Path,
 ) -> None:
-    """A handle opened before the config gained a schema finding saves it; a restore to that version killed once it
-    installed the config leaves a file that ordinary validation refuses, and the intent that accounts for it keeps
-    the project open for its replay, either way."""
+    """A handle opened before the config gained a schema finding saves it, as an older benchhand did; a restore to
+    that version killed once it installed the config leaves a file that ordinary validation refuses, and the intent
+    that accounts for it keeps the project open for its replay, either way."""
     root = tmp_path / "project"  # copy_of puts each copy beside it
     root.mkdir()
     bracket = world(root)
@@ -422,9 +422,10 @@ def test_killed_after_installing_a_saved_config_with_a_schema_finding_is_inspect
     valid = config.read_bytes()
     config.write_bytes(valid + _EXTRA)
     (bracket.folder / B).write_bytes(TB)
-    version = saved(
-        save_version(opened, SaveRequest("a config with a finding", new_ulid(), library=bracket.library))
-    )
+    with saving_failed_checks():  # a version an older benchhand saved over its schema failure
+        version = saved(
+            save_version(opened, SaveRequest("a config with a finding", new_ulid(), library=bracket.library))
+        )
     finding = open_project(bracket.folder)
     assert isinstance(finding, Refused), finding
     config.write_bytes(valid)

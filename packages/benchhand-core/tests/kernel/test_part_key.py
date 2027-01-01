@@ -135,7 +135,7 @@ SOURCE_CHANGES: dict[str, Callable[[Path], object]] = {
     ),
     "a byte of a lib/ helper": lambda s: (s / "lib/lamp_shapes.py").write_bytes(b"BOSS_SIDES = 7\n"),
     "a consumed field of part.toml": lambda s: _edit(
-        s / PART_TOML, 'model = "model.py"', 'model = "model.py"\nkernel = "build123d"'
+        s / PART_TOML, 'model = "model.py"', 'model = "model.py"\nkernel = "cadquery"'
     ),
     "a parameter": lambda s: _edit(s / PART_TOML, "radius = 80.0", "radius = 81.0"),
     "a [hints.fdm] value": lambda s: _edit(

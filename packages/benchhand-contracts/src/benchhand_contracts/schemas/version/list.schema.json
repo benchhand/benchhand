@@ -2,21 +2,38 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/version/list.schema.json",
   "title": "benchhand version.list arguments, provisional",
-  "description": "Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
+  "description": "Provisional: the arguments of version.list, the optional cursor and limit of a page (beads bhn-gp6tx.12, bhn-bpgpx). The root carries the versionListTool descriptor, and the payload is VersionListPayload",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "The version of the last entry of the page before, a next_cursor it gave: the page starts at the first version after it in semver order. The first page when left out",
+      "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+    },
+    "limit": {
+      "description": "The most versions the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 10000
+    }
+  },
   "examples": [
-    {}
+    {},
+    {
+      "cursor": "0.1.0",
+      "limit": 20
+    }
   ],
   "$defs": {
     "VersionListPayload": {
-      "description": "What version.list returns: the project's saved versions in semver order, at most its newest 10,000, and previous, the mainline version the next save follows, or null before the first",
+      "description": "What version.list returns: a page of the project's saved versions in semver order, of at most its newest 10,000, the total of the listing, the next page's cursor, and previous, the mainline version the next save follows, or null before the first",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "versions",
+        "total",
         "previous"
       ],
       "properties": {
@@ -24,8 +41,18 @@
           "type": "array",
           "maxItems": 10000,
           "items": {
-            "$ref": "#/$defs/ListedVersion"
+            "$ref": "#/$defs/VersionListEntry"
           }
+        },
+        "total": {
+          "description": "How many versions the whole listing holds, on every page: the page's versions are some of them",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "next_cursor": {
+          "description": "The version of the page's last entry, the cursor of the next page; absent when the page ends the listing",
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
         },
         "previous": {
           "anyOf": [
@@ -47,7 +74,7 @@
               "tag_object": "1111111111111111111111111111111111111111",
               "version_commit": "2222222222222222222222222222222222222222",
               "previous": null,
-              "message": "The first lamp",
+              "summary": "The first lamp",
               "author": "agent",
               "created_at": "2026-12-23T10:00:00Z"
             },
@@ -57,25 +84,117 @@
               "tag_object": "3333333333333333333333333333333333333333",
               "version_commit": "4444444444444444444444444444444444444444",
               "previous": "0.1.0",
-              "message": "Raise the knuckle radius to 9.5 mm",
+              "summary": "Raise the knuckle radius to 9.5 mm",
               "author": "agent",
               "created_at": "2026-12-23T10:05:00Z",
               "bump": {
                 "suggested": "patch",
                 "chosen": "patch",
-                "reasons": [
-                  {
-                    "code": "semver.parameter_changed",
-                    "bump": "patch",
-                    "subject": "LMP-0004/knuckle_r"
-                  }
-                ]
+                "reasons": 1
               }
             }
           ],
+          "total": 2,
+          "previous": "0.1.1"
+        },
+        {
+          "versions": [
+            {
+              "version": "0.1.0",
+              "tag": "v0.1.0",
+              "tag_object": "1111111111111111111111111111111111111111",
+              "version_commit": "2222222222222222222222222222222222222222",
+              "previous": null,
+              "summary": "The first lamp",
+              "author": "agent",
+              "created_at": "2026-12-23T10:00:00Z"
+            }
+          ],
+          "total": 2,
+          "next_cursor": "0.1.0",
           "previous": "0.1.1"
         }
       ]
+    },
+    "VersionListEntry": {
+      "description": "One saved version as version.list lists it, kept small: a ListedVersion with summary, the first line of its message, in place of the message, and a bump that counts its reasons (bead bhn-bpgpx)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "tag",
+        "tag_object",
+        "version_commit",
+        "previous",
+        "summary",
+        "author",
+        "created_at"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+        },
+        "tag": {
+          "$ref": "../store/pending-save.schema.json#/$defs/TagName"
+        },
+        "tag_object": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "version_commit": {
+          "$ref": "../store/intent.schema.json#/$defs/ObjectId"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "summary": {
+          "description": "The first line of the message, at most 200 characters",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "not": {
+            "pattern": "[\\n\\r]"
+          }
+        },
+        "author": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestAuthor"
+        },
+        "created_at": {
+          "$ref": "../jobs/job.schema.json#/$defs/UtcTimestamp"
+        },
+        "bump": {
+          "$ref": "#/$defs/ListedBump"
+        }
+      }
+    },
+    "ListedBump": {
+      "description": "The bump a save chose, with how many reasons its manifest lists; version.diff gives each",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "suggested",
+        "chosen",
+        "reasons"
+      ],
+      "properties": {
+        "suggested": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestBumpLevel"
+        },
+        "chosen": {
+          "$ref": "../store/manifest.schema.json#/$defs/ManifestBumpLevel"
+        },
+        "reasons": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      }
     },
     "ListedVersion": {
       "description": "One saved version: its name, its tag, the tag object its tag names, which version.delete takes, the version commit, the version it follows on its line, or null for the line's first, and its manifest's message, author, created_at and bump, absent on the line's first version",

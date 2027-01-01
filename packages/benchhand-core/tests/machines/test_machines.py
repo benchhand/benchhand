@@ -255,7 +255,12 @@ def test_machine_new_with_fields_missing_returns_them_and_writes_nothing(
     result = world.call("machine.new", {"process": "fdm", "id": "h2d", "fields": {"nozzle_mm": [0.4]}})
 
     assert result["status"] == "refused"
-    assert _codes(result) == ["machine.field_missing", "machine.field_missing"]
+    assert _codes(result) == [
+        "machine.field_missing",
+        "machine.field_missing",
+        "machine.field_unset",  # bed_max_c and materials, which a check reads (bead bhn-cx23l)
+        "machine.field_unset",
+    ]
     assert result["payload"] == {
         "id": "h2d",
         "process": "fdm",

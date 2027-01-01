@@ -322,6 +322,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/checks`](store/checks.md) |
 | [`store/entities`](store/entities.md) |
 | [`store/features`](store/features.md) |
+| [`store/flow-stage`](store/flow-stage.md) |
 | [`store/gc`](store/gc.md) |
 | [`store/intent`](store/intent.md) |
 | [`store/job-owner`](store/job-owner.md) |

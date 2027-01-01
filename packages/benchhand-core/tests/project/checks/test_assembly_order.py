@@ -14,11 +14,9 @@ rules themselves; these guard that the TOML project reaches them, one result per
 from __future__ import annotations
 
 import copy
-import json
 from pathlib import Path
 from typing import Any
 
-import pygit2
 import pytest
 import tomlkit
 from benchhand_contracts.models.process.check_result_schema import CheckResult
@@ -30,7 +28,7 @@ from benchhand_core.record.rules.steps import sequence as walk
 from benchhand_core.record.rules.steps.build_rules import UNKNOWN_INTERFACE_END
 from repo_support import CHECKOUT
 
-from ..save_support import World, saved, world
+from ..save_support import stopped, tags, world
 from .support import edit, findings
 
 FIXTURES = CHECKOUT / "tests" / "fixtures"
@@ -173,30 +171,24 @@ def test_lamp_fdm_steps_passes_its_product_and_leaves_its_open_retainer_unknown(
     )
 
 
-def _stored(lamp: World, version_commit: str) -> dict[tuple[str, str], dict[str, Any]]:
-    """The check results the version commit stores, by check and subject."""
-    repo = pygit2.Repository(str(lamp.root))
-    tree = repo[version_commit].peel(pygit2.Tree)
-    stored = repo[tree[".benchhand/version/checks.json"].id].peel(pygit2.Blob)
-    return {(each["check"], each["subject"]): each for each in json.loads(stored.data)}
-
-
-def test_a_named_save_whose_interface_end_isnt_a_string_records_it_and_still_publishes(
+def test_a_named_save_whose_interface_end_isnt_a_string_is_refused_with_its_schema_failure_never_a_crash(
     tmp_path: Path,
 ) -> None:
-    """PR-justified: ADR-0032 §9, a representable schema failure still saves; a crash here aborts every named save
-    of a project with such an interface end, so it must not merge. As #1094 holds it for the operations: IF-006's
-    end b names the head in a list. The end names nothing, so whether place_head's interface has the head at an end
-    is unknown, and the version is published with ``schema: fail``, never an exception."""
+    """PR-justified: a crash here aborts every named save of a project with such an interface end, so it must not
+    merge. As #1094 holds it for the operations: IF-006's end b names the head in a list. The end names nothing, so
+    whether place_head's interface has the head at an end is unknown: the checks give ``schema: fail``, never an
+    exception, and the save is refused with that failure and makes no tag (bead bhn-v9chz)."""
     lamp = world(tmp_path, source=FIXTURES / "lamp-fdm-steps")
     edit(lamp.folder, "interfaces.toml", 'b = { occ = "head",', 'b = { occ = ["head"],')
 
-    version = saved(lamp.save())
-    stored = _stored(lamp, str(version.version_commit))
-    assert stored[("schema", "project")]["status"] == "fail"
-    place = stored[("assembly_order", "place_head")]
-    assert (place["status"], stored[("assembly_order", PRODUCT)]["status"]) == ("unknown", "pass")
-    messages = [each["message"] for each in place["report"]["findings"]]
+    refused = stopped(lamp.save())
+    assert (refused.finding.code, refused.published) == ("save.checks_failed", False)
+    assert tags(lamp.root) == []
+    results = {(each.check, each.subject): each for each in check_project(lamp.folder)}
+    assert results[("schema", "project")].status.value == "fail"
+    place = results[("assembly_order", "place_head")]
+    assert (place.status.value, results[("assembly_order", PRODUCT)].status.value) == ("unknown", "pass")
+    messages = [each["message"] for each in (place.report or {})["findings"]]
     assert any(UNKNOWN_INTERFACE_END in message for message in messages), messages
 
 

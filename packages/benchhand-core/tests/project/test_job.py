@@ -263,6 +263,10 @@ def test_each_part_is_dispatched_on_its_own_kernel(tmp_path: Path) -> None:
     source = _source(
         tmp_path, "LMP-0008", 'model = "model.py"\n', 'model = "model.py"\nkernel = "build123d"\n'
     )
+    model = source / "parts" / "LMP-0008" / "model.py"
+    model.write_text(
+        model.read_text().replace("import cadquery as cq", "import build123d as cq")
+    )  # a model of its kernel (bead bhn-l7ke0)
 
     stages = part_stages(source, _inputs(source), tmp_path / "out").stages
 

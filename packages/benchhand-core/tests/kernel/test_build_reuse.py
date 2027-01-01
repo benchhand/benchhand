@@ -55,7 +55,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifact
 from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, host_failure
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution
 from benchhand_core.providers.environments.lock import parse_resolved_set
-from project.save_support import World, saved, world
+from project.save_support import World, saved, saving_failed_checks, world
 from repo_support import CHECKOUT
 
 from kernel.test_build_job import FakeKernel, artifact
@@ -698,6 +698,7 @@ def _mixed(tmp_path: Path) -> World:
         'model = "model.py"',
         'model = "model.py"\nkernel = "build123d"',
     )
+    _edit(project.folder / "parts/LMP-0003/model.py", "import cadquery as cq", "import build123d as cq")
     _edit(project.folder / "parts/LMP-0004/part.toml", 'model = "model.py"\n', MANUFACTURED)
     return project
 
@@ -1155,7 +1156,8 @@ def test_a_part_with_no_key_gets_no_credit_for_an_unlisted_read_file_over_the_re
     one the reader refuses to read is not absence, so it earns no credit."""
     project = _lamp(tmp_path)
     (project.folder / "materials.toml").unlink()
-    done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        done, _ = _build(project, _save(project, "0.1.0"), Accessor(keys={}))
     source = done.job.folder / "source"
     assert not (source / "materials.toml").exists()
     largest = max(path.stat().st_size for path in source.rglob("*") if path.is_file())

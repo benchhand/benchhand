@@ -62,6 +62,7 @@ from .doctor import DoctorService
 from .findings import doctor_findings
 from .freecad_check import FreeCADCheck
 from .providers import Places, ProviderView, provider_checks, provider_names
+from .readback import KernelReadbackCheck, ReadbackHost
 
 __all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
 
@@ -176,6 +177,12 @@ def _providers(
     return provider_checks(host, reserved, places), provider_names(host.inspect())
 
 
+def _readback(host: DoctorProviders | None) -> tuple[CheckSource, ...]:
+    """The ``kernel.readback`` source over a host that resolves a provider's distributions (``ProviderHost``), or
+    none (bead bhn-pc07o)."""
+    return (KernelReadbackCheck(host),) if isinstance(host, ReadbackHost) else ()
+
+
 def _host_of(
     call: CallState, providers: DoctorProviders | None, hosts: Callable[[Path], DoctorProviders | None] | None
 ) -> DoctorProviders | None:
@@ -210,6 +217,7 @@ def env_doctor_body(
         host = _host_of(call, providers, hosts)
         watched = None if host is None else _Watched(host)
         provider_sources, names = _providers(watched, reserved, places)
+        provider_sources = (*provider_sources, *_readback(host))
         # a project bound after start: its binding's own load, the findings and the files its limits came from
         config = ConfigCheck(
             in_force.findings(inputs.config_findings),

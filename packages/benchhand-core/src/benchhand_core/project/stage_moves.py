@@ -21,6 +21,9 @@ past its cap (``record.too_large``), before anything is written.
   ``<W>/head`` moved from D to T. ``--resume`` and ``--abort`` finish a killed one. A retry of its ``op_id``
   returns the stored reply, the decision and the stage included, before anything else is read.
 
+Each move that ran records the stage it set in ``.benchhand/flow-stage.json``
+(:mod:`~benchhand_core.project.stage_record`), so a stage edited by hand later is told from it (bead bhn-b6st8).
+
 A move that wrote ``benchhand.toml`` tells ``written`` the folder and the write while it still holds the store lock,
 as ``project.open`` tells its own, so a server's provider host that read the file takes the moves' bytes in the
 order they were written and its providers' calls in the same session aren't refused as changed settings (bead
@@ -83,6 +86,7 @@ from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.restore import process_umask
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.slots import PathOutsideError, observe_below, path_outside
+from benchhand_core.project.stage_record import record_stage
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError
 
@@ -138,7 +142,7 @@ def _settled(call: DecisionSite, run: Callable[[], Moved], written: SettingsWrit
             settled = settle_pending(call.site)
             if isinstance(settled, Finding):
                 return _refused(settled)
-            moved = run()
+            moved = _recorded(call, run())
             if moved.written is not None and written is not None:
                 written(call.opened.folder, moved.written)
     except StorageBusyError as busy:
@@ -149,6 +153,16 @@ def _settled(call: DecisionSite, run: Callable[[], Moved], written: SettingsWrit
         return _refused(error(SYNC_FAILED, CONFIG_FILE, _UNSYNCED, subject=failed.ref))
     pending = (*recovered, *settled)
     return replace(moved, findings=(*pending, *moved.findings)) if pending else moved
+
+
+def _recorded(call: DecisionSite, moved: Moved) -> Moved:
+    """``moved``, with the stage it set recorded as the last move's, under the store lock still held, so a later
+    edit of ``[flow] stage`` by hand is told from it (bead bhn-b6st8); a refusal records nothing."""
+    stage = None if moved.payload is None else moved.payload.get("stage")
+    if not isinstance(stage, str):
+        return moved
+    unrecorded = record_stage(call.folder, stage)
+    return moved if unrecorded is None else replace(moved, findings=(*moved.findings, unrecorded))
 
 
 @dataclass(frozen=True)

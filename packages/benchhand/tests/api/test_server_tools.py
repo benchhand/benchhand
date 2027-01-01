@@ -256,6 +256,7 @@ CASES: dict[str, Case] = {
             _fixed({"process": "fdm", "id": "h2d", "fields": H2D}),
             "ok",
             payload={"id": "h2d", "process": "fdm", "written": True, "missing": []},
+            codes=("machine.field_unset",),  # H2D names no materials (bead bhn-cx23l)
         ),
         Call(
             _after(Session.machine, {"process": "fdm", "id": "h2d", "fields": H2D}),

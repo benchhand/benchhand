@@ -370,7 +370,7 @@ from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
 from benchhand_core.process.fdm.plates import plate_roles
-from benchhand_core.process.fdm.readback import PRINT_READBACK, held, print_roles
+from benchhand_core.process.fdm.readback import PRINT_READBACK, READBACK_ORACLE_MISSING, held, print_roles
 from benchhand_core.process.plugin import Part, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import DispatchPlan, planned_outputs
@@ -470,6 +470,11 @@ DOCUMENTS_SKIPPED = "build.documents_skipped"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
+READBACK_UNAVAILABLE = "build.readback_unavailable"
+_READBACK_ACTION = (
+    "Run benchhand doctor and follow its kernel readback check, then build the version again; the readback results "
+    "stay unknown until then"
+)
 DONE = frozenset({"built", "reused"})
 """The states of a part this build has the outputs of: built by its kernel, or reused from a part-cache entry."""
 _STORED_STATUSES = frozenset({"converged", "not_converged"})
@@ -2621,7 +2626,7 @@ def _finish(
     results = _late_withdrawn(job, built, (matched.results, present), _late_change(stopped, before, built))
     if isinstance(results, Finding):
         return results
-    findings = [*built.findings, *_missing(results)]
+    findings = [*built.findings, *_missing(results), *_readback_unavailable(results)]
     rows = tuple(built.rows[pn] for pn in _ordered(built.rows, order))
     errors = _errors(built, order, stopped)
     failed = (
@@ -3729,3 +3734,17 @@ def _missing(results: Sequence[CheckResult]) -> list[Finding]:
             message = f"the build has no {', '.join(str(role) for role in missing)}"[:_MESSAGE_MAX]
             found.append(warning(OUTPUT_MISSING, CHECKS_FILE, message, subject="project"))
     return found
+
+
+def _readback_unavailable(results: Sequence[CheckResult]) -> list[Finding]:
+    """One warning naming each part and plate whose readback couldn't run, because the kernel environment lacks the
+    libraries that read print files back (bead bhn-pc07o): the results stay ``unknown`` with
+    ``readback.oracle_missing``, and the build says so beside them, never ``succeeded`` with no finding."""
+    subjects = sorted({each.subject for each in results if each.reason == READBACK_ORACLE_MISSING})
+    if not subjects:
+        return []
+    message = (
+        "the kernel environment has no lib3mf (py-lib3mf on Linux arm64) or trimesh, or lib3mf doesn't load, so "
+        f"the print files of {', '.join(subjects)} weren't read back and their readback is unknown"
+    )[:_MESSAGE_MAX]
+    return [warning(READBACK_UNAVAILABLE, CHECKS_FILE, message, subject="project", action=_READBACK_ACTION)]
