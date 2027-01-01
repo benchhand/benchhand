@@ -639,7 +639,9 @@ def _credited(server: Server, job_id: str) -> bool:
     be either a whole success or ``build.evidence_missing``."""
     status = server.call("jobs.status", {"job_id": job_id})
     result = server.call("jobs.result", {"job_id": job_id})
-    answers = [(status["status"], _codes(status)), (result["status"], _codes(result))]
+    # a credited build's result also reads its checks (bhn-69j78), which say nothing of its credit
+    read = [code for code in _codes(result) if code not in ("build.checks_counted", "build.check_failed")]
+    answers = [(status["status"], _codes(status)), (result["status"], read)]
     if answers == [("ok", []), ("ok", [])]:
         assert status["payload"]["status"] == "succeeded"
         assert result["payload"]["result"]["payload"]["job_id"] == job_id

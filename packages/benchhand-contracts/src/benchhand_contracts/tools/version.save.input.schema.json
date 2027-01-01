@@ -31,6 +31,10 @@
       "description": "The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold",
       "maxLength": 32,
       "$ref": "#/$defs/store.manifest.ManifestSemver"
+    },
+    "dry_run": {
+      "description": "Check without saving: run the save's capture, record findings, machines, save checks and suggestion, and make no version, draft or stored reply, so the op_id stays free. The payload is VersionSaveChecked",
+      "type": "boolean"
     }
   },
   "examples": [

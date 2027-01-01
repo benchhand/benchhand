@@ -295,13 +295,14 @@ def _refuse_request(request: KernelExportInput) -> None:
 
 def _refuse_plates(request: KernelExportInput, pns: set[str]) -> None:
     """``Refusal`` unless each plate has its own name, one destination of each format, and items that are parts of
-    the request, each part on one plate once."""
+    the request. A part's items may repeat, on one plate or several: each is a copy of it, as the BOM counts them
+    (bead bhn-tbmso), while the part is defined once, in ``parts`` and ``geometry``."""
     plates = request.plates or []
     names = [each.name for each in plates]
-    items = [item.pn for each in plates for item in each.items]
-    if len(set(names)) != len(names) or len(set(items)) != len(items) or not set(items) <= pns:
+    items = {item.pn for each in plates for item in each.items}
+    if len(set(names)) != len(names) or not items <= pns:
         raise Refusal(
-            EXPORT_FAILED, "the request's plates don't each name their own parts of the request once"
+            EXPORT_FAILED, "the request's plates don't each have their own name and parts of the request"
         )
     if any(sorted(out.format.value for out in each.outputs) != ["3mf", "step"] for each in plates):
         raise Refusal(EXPORT_FAILED, "a plate's outputs aren't one 3MF and one STEP")

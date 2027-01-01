@@ -5,7 +5,9 @@
 """The call site of spec 008's cut (FR-063, research R17). The chain calls ``cut`` after the outbound provenance
 step and before the outbound audit, policy and validation steps. On the MCP surface ``cut`` calls spec 008's
 ``bound`` with the bound less ``CHAIN_RESERVE_BYTES``: it orders the findings, refreshes the guidance, and cuts the
-result when it is over. A result whose kept parts don't fit is sent as the fallback (``fallback.py``). The cut
+result when it is over. A result whose kept parts don't fit is sent as the fallback (``fallback.py``), and so is
+one whose cut part would leave out an error to keep the payload's unmarked fields: the payload goes before an error
+(bead bhn-x46xh). After a fallback the first retrieved part starts past the errors it shows. The cut
 can't raise into the transport: when it fails, the result is the error ``chain.result.cut_failed``. On the command
 line, where nothing is cut, ``cut`` calls the builder's ``refresh_guidance()`` itself (spec 008 FR-036; spec 011
 FR-028, FR-063), so the findings present at this point set the order and the guidance. The debug surface prints the
@@ -56,6 +58,7 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallContext, CallSta
 from benchhand_core.record.finding import Severity
 
 if TYPE_CHECKING:
+    from benchhand_core.envelope.bounded import Bounded
     from benchhand_core.envelope.store import ResultStore
 
 REFRESHING_SURFACES = frozenset({Surface.mcp, Surface.cli})
@@ -83,11 +86,56 @@ def bound(
     if not _meets_contract(envelope):
         return envelope  # outbound validation reports it
     cut = bounded.bound(envelope, context, budget, store=store, tool=tool)
-    if cut.fit is not bounded.Fit.does_not_fit:
+    if cut.fit is bounded.Fit.whole:
         return cut.envelope
-    if cut.truncated is None:
-        raise ValueError("spec 008's cut gave no truncation for a result that doesn't fit")
-    return fallback(cut.envelope, cut.truncated, budget, left=cut.envelope.findings)
+    if cut.truncated is None or cut.handle is None:
+        raise ValueError("spec 008's cut gave no truncation for a result it cut")
+    if cut.fit is bounded.Fit.cut:
+        whole = _crowded_whole(context, store, cut)
+        if whole is None:
+            return cut.envelope
+        try:
+            sent = fallback(whole, _everything(whole, cut.truncated), budget, left=whole.findings)
+        except ValueError:  # the fallback doesn't fit: the cut part, which does, stands
+            return cut.envelope
+    else:
+        sent = fallback(cut.envelope, cut.truncated, budget, left=cut.envelope.findings)
+    _start_after(context, store, cut.handle, sent)
+    return sent
+
+
+def _crowded_whole(context: CallContext, store: ResultStore | None, cut: Bounded) -> Envelope | None:
+    """The saved whole of the cut part ``cut`` when the part leaves out an error while it keeps the payload's
+    unmarked fields, else None. The payload goes before an error (bead bhn-x46xh), so such a result is sent as the
+    fallback, which keeps no payload and shows the leading errors that fit."""
+    from benchhand_core.envelope.bounded import process_store  # noqa: PLC0415
+    from benchhand_core.envelope.store import PartFound, RetrieveHandle  # noqa: PLC0415
+
+    truncated = cut.truncated
+    if cut.envelope.payload is None or truncated is None or truncated.left_out.findings.error == 0:
+        return None
+    held = process_store() if store is None else store
+    found = held.lookup(context, RetrieveHandle(str(truncated.handle)))
+    return found.whole if isinstance(found, PartFound) else None
+
+
+def _everything(whole: Envelope, truncated: EnvelopeTruncation) -> EnvelopeTruncation:
+    """The truncation of a fallback for ``whole``: every finding and the whole payload left out."""
+    from benchhand_core.envelope.bounded import left_out_after  # noqa: PLC0415
+    from benchhand_core.envelope.store import Cursor  # noqa: PLC0415
+
+    return EnvelopeTruncation(left_out=left_out_after(whole, Cursor()), handle=truncated.handle)
+
+
+def _start_after(context: CallContext, store: ResultStore | None, handle: str, sent: Envelope) -> None:
+    """Start the first retrieved part after a fallback at the saved metadata, then past the whole's errors the
+    fallback ``sent`` shows, so no retrieve call returns them twice (FR-054; bead bhn-x46xh)."""
+    from benchhand_core.envelope.bounded import process_store  # noqa: PLC0415
+    from benchhand_core.envelope.store import Cursor, RetrieveHandle  # noqa: PLC0415
+    from benchhand_core.middleware.fallback import shown_of  # noqa: PLC0415
+
+    held = process_store() if store is None else store
+    held.set_cursor(context, RetrieveHandle(str(handle)), Cursor(position=shown_of(sent), metadata=(0, 0)))
 
 
 def marks_later(call: CallState, *, send: bool) -> bool:
@@ -367,7 +415,6 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     saved: list[finding_schema.Finding] = []
     if isinstance(found, PartFound):
         left = left_out_after(found.whole, Cursor())
-        held.set_cursor(call.context, handle, Cursor(metadata=(0, 0)))
         saved = list(found.whole.findings)
     else:  # no saved whole answers the handle, which says so: the counts are the part's own, and no code is named
         left = EnvelopeLeftOut(
@@ -375,6 +422,8 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
         )
     truncation = EnvelopeTruncation(left_out=left, handle=truncated.handle)
     sent = fallback(envelope, truncation, budget, later, left=saved)
+    if isinstance(found, PartFound):
+        _start_after(call.context, held, handle, sent)
     if len(later) > sum(bool(item.after_cut) for item in sent.findings):
         # a finding the chain added is in no part, so nothing of the result was served whole
         held.mark_lossy(call.context, handle, dropped=True)

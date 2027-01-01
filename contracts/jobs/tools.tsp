@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.3",
+      note: """
+        `jobs/tools.schema.json` moves from 0.2.2 to 0.2.3 (bead `bhn-69j78`). The description of `jobs.result` says what its reply holds for a `model/build` job that succeeded and whose evidence holds: the job's `succeeded` status means only that the build ran to its end, so the envelope's verdict is the one the build's checks give (`fail` with a failing check, `unknown` with a `warn` or `unknown` one, `pass` when every judged check passes), with a `build.check_failed` error for each failing check, the first 50, and one `build.checks_counted` information finding that counts them by status. No input or payload changes. Migration note: a consumer that read `succeeded` as a clean build reads the envelope's verdict and findings.
+        """,
+    },
+    #{
       version: "0.2.2",
       note: """
         `jobs/tools.schema.json` moves from 0.2.1 to 0.2.2 (bead `bhn-frwtm`). The description of `JobStartInput` says that the 0.3.0 server ships `jobs.start` off and registers no job kind for it, so a call answers `jobs.unknown_kind`, and that its two examples are schema-only. No input or payload changes and no field or constraint changes. Migration note: none.
@@ -83,7 +89,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.result",
   title: "Job result",
-  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. A build job's succeeded status says only that the build ran to its end: for a build, the verdict is its checks' (fail with any failing check), each failing check, up to the first 50, is an error finding, and one information finding counts the checks by status, the failures past the 50 included.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -112,7 +118,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
 @id("${ID_PREFIX}jobs/tools.schema.json")
-@extension("x-version", "0.2.2")
+@extension("x-version", "0.2.3")
 @extension("x-status", "provisional")
 model JobIdInput {
   job_id: Jobs.Job.JobId;

@@ -405,7 +405,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
-        "version": "0.2.2"
+        "version": "0.2.3"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
@@ -418,7 +418,7 @@
       "descriptor": {
         "name": "jobs.result",
         "title": "Job result",
-        "description": "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists.",
+        "description": "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. A build job's succeeded status says only that the build ran to its end: for a build, the verdict is its checks' (fail with any failing check), each failing check, up to the first 50, is an error finding, and one information finding counts the checks by status, the failures past the 50 included.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -433,11 +433,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
-        "version": "0.2.2"
+        "version": "0.2.3"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResult",
-        "version": "0.2.2"
+        "version": "0.2.3"
       },
       "input_schema": "jobs.result.input.schema.json",
       "output_schema": "jobs.result.output.schema.json"
@@ -463,7 +463,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
-        "version": "0.2.2"
+        "version": "0.2.3"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
@@ -491,7 +491,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-        "version": "0.2.2"
+        "version": "0.2.3"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
@@ -976,7 +976,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.37.0"
+        "version": "2.38.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -1004,7 +1004,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.37.0"
+        "version": "2.38.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"
@@ -1710,7 +1710,7 @@
       "descriptor": {
         "name": "version.save",
         "title": "Save a version",
-        "description": "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+        "description": "Saves the open project as a named version, or with dry_run checks it without saving: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs. With dry_run true it runs the same capture, record findings, machines, save checks and suggestion, and stops before the tag: no version, draft or stored reply is made, the op_id stays free, and the payload says which version and tag a save would take now.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
