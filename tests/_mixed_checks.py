@@ -15,8 +15,7 @@ release view offers for a waiver, and holds each part to a named outcome:
   ``fdm.*`` row or pair.
 
 A result that names no machine (``bend.tooling_missing``, ``machine.missing``), a check of the other process, or a
-missing one gives no credit: the status and reason of each row is compared, never only its presence.
-``tests/test_mixed_checks.py`` feeds it synthetic results."""
+missing one gives no credit: the status and reason of each row is compared, never only its presence."""
 
 from __future__ import annotations
 
