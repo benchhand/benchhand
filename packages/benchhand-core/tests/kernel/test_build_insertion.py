@@ -20,11 +20,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tomlkit
 from benchhand_contracts import violations
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.provider.protocol_schema import KernelToolReachInput
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.reach_stage import KernelReach
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release.checks import ReleaseFacts, release_checks
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
@@ -83,8 +86,9 @@ def test_the_fixed_lamp_sweeps_each_inserted_part_in_its_own_build_and_passes(
     """One request, in its own folder, that holds one reach per travelling occurrence: the bench steps sweep past
     the sub-build's own parts only, so the existing upper link is no obstacle of the bushing on the bench; the main
     build's base bushing meets it. The head unit travels as one, its three members each a reach whose unit is the
-    whole unit, past the base and its bushing, and the upper link it goes into is its receiver. Every step passes on
-    the kernel's clear reply."""
+    whole unit, past the base and its bushing, and the upper link it goes into, its receiver, which is an obstacle of
+    every step as well (PR #1778 review r1, P1). The lamp's interfaces state no region, so no reach carries a fit.
+    Every step passes on the kernel's clear reply."""
     kernel = FakeKernel(build_records=_record)
 
     done, results = _build(full, kernel)
@@ -100,23 +104,41 @@ def test_the_fixed_lamp_sweeps_each_inserted_part_in_its_own_build_and_passes(
         "heat_set_base_bushing#0": (
             "base-bushing",
             ["base-bushing"],
-            ["upper-link"],
+            ["base", "upper-link"],
             "base",
             [0.0, 0.0, -1.0],
         ),
-        "heat_set_head_bushing#0": ("head-bushing", ["head-bushing"], [], "head", [0.0, -1.0, 0.0]),
+        "heat_set_head_bushing#0": ("head-bushing", ["head-bushing"], ["head"], "head", [0.0, -1.0, 0.0]),
         "heat_set_socket_insert#0": (
             "head-insert",
             ["head-insert"],
-            ["head-bushing"],
+            ["head", "head-bushing"],
             "head",
             [0.0, 0.0, 1.0],
         ),
-        "place_head#0": ("head", head, ["base", "base-bushing"], "upper-link", [0.0, 0.0, -1.0]),
-        "place_head#1": ("head-bushing", head, ["base", "base-bushing"], "upper-link", [0.0, 0.0, -1.0]),
-        "place_head#2": ("head-insert", head, ["base", "base-bushing"], "upper-link", [0.0, 0.0, -1.0]),
+        "place_head#0": (
+            "head",
+            head,
+            ["base", "base-bushing", "upper-link"],
+            "upper-link",
+            [0.0, 0.0, -1.0],
+        ),
+        "place_head#1": (
+            "head-bushing",
+            head,
+            ["base", "base-bushing", "upper-link"],
+            "upper-link",
+            [0.0, 0.0, -1.0],
+        ),
+        "place_head#2": (
+            "head-insert",
+            head,
+            ["base", "base-bushing", "upper-link"],
+            "upper-link",
+            [0.0, 0.0, -1.0],
+        ),
     }
-    assert all(each["unit_travels"] is True for each in asked["reaches"])
+    assert all(each["unit_travels"] is True and "fits" not in each for each in asked["reaches"])
     assert {each["id"]: each["envelope"]["pn"] for each in asked["reaches"]}["place_head#1"] == "LMP-0009"
     # Every part sits at the zero pose, so the swept box is the 20 mm cube: its diagonal plus 1 mm.
     assert [each["reach_mm"] for each in asked["reaches"]] == [pytest.approx(math.sqrt(3) * 20 + 1)] * len(
@@ -164,7 +186,7 @@ def test_the_bushing_pressed_in_after_the_head_is_seated_fails_naming_the_upper_
     done, results = _build(blocked, kernel)
 
     reaches = {each["id"]: each for each in _asked(kernel, done)["reaches"]}
-    assert reaches["heat_set_head_bushing#0"]["in_place"] == ["base", "base-bushing", "upper-link"]
+    assert reaches["heat_set_head_bushing#0"]["in_place"] == ["base", "base-bushing", "head", "upper-link"]
     found = results["heat_set_head_bushing"]
     assert (found["status"], found["reason"]) == ("fail", "insertion.blocked")
     assert "head-bushing meets upper-link 2.1 mm along its approach" in found["message"]
@@ -207,3 +229,59 @@ def test_a_reply_that_gives_nothing_leaves_every_step_not_run(full: tuple[World,
         ("unknown", "insertion.not_run")
     }
     assert "gave no insertion path: no reach-insertion" in results["place_head"]["message"]
+
+
+_SPLIT = ("place_head", "heat_set_head_bushing")
+
+
+@pytest.fixture(scope="module")
+def split(tmp_path_factory: pytest.TempPathFactory) -> tuple[World, str]:
+    """lamp-fdm-steps with the check listed, the place of the head and the blocked bushing step after it moved into
+    ``assembly/arm.toml``, which the sequence reads before the root: the root keeps the other steps, which pass."""
+    found = world(tmp_path_factory.mktemp("split"), source=FIXTURES / "lamp-fdm-steps")
+    flow = found.folder / "flow.toml"
+    flow.write_text(flow.read_text().replace('  "joint_sweep",\n', f'  "joint_sweep",\n  "{CHECK}",\n', 1))
+    root = found.folder / "assembly.toml"
+    document = tomlkit.parse(root.read_text())
+    steps = document["operation"]
+    moved = [each for each in steps if each["id"] in _SPLIT]
+    document["operation"] = [each for each in steps if each["id"] not in _SPLIT]
+    root.write_text(tomlkit.dumps(document))
+    (found.folder / "assembly").mkdir()
+    (found.folder / "assembly" / "arm.toml").write_text(tomlkit.dumps({"operation": moved}))
+    return found, saved(found.save("the lamp, split")).version
+
+
+def test_a_blocked_step_in_a_sub_build_file_is_swept_and_fails_the_release(split: tuple[World, str]) -> None:
+    """The expected set and the sweep read the same multi-file sequence (PR #1778 review r1, P1; the merged model
+    already held the sub-build file's steps, so this guards the cross-file path rather than a failure seen): the
+    bushing's step,
+    declared in ``assembly/arm.toml``, is expected and swept, its ``insertion.blocked`` is in the build's results and
+    its receipt, and the release's ``build_checks`` fails on it, though every root step passes."""
+    kernel = FakeKernel(build_records=_record, reached=_collides)
+
+    done, results = _build(split, kernel)
+
+    assert "heat_set_head_bushing#0" in {each["id"] for each in _asked(kernel, done)["reaches"]}
+    found = results["heat_set_head_bushing"]
+    assert (found["status"], found["reason"]) == ("fail", "insertion.blocked")
+    assert results["heat_set_base_bushing"]["status"] == "pass"
+    receipt = json.loads((done.job.folder / "receipt.json").read_bytes())
+    expected = [(row["check"], row["subject"]) for row in receipt["expected"]]
+    assert (CHECK, "heat_set_head_bushing") in expected
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    facts = ReleaseFacts(
+        save_results=[],
+        build_results=[CheckResult.model_validate(each) for each in checks],
+        expected=expected,
+        requirements=None,
+        parts={},
+        flow=None,
+        machines={},
+        snapshots={},
+    )
+    [gate] = [each for each in release_checks(facts) if each.check.value == "build_checks"]
+    assert gate.status.value == "fail"
+    assert (CHECK, "heat_set_head_bushing", "fail") in {
+        (pair.check, pair.subject, getattr(pair.status, "value", pair.status)) for pair in gate.covers
+    }

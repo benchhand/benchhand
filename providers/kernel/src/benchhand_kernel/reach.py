@@ -20,8 +20,16 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
   and boxed once for the whole request (``sweep.Scene``).
 - **A part's own path.** A reach with ``unit_travels`` (schema 2.36.0, bead bhn-i1lhf) is the insertion path of the
   part itself: its envelope is the geometry of an occurrence of ``unit``, and the whole unit travels with it, so no
-  occurrence of the unit is an obstacle at any pose, and the engagement band doesn't apply. Its obstacles are
-  ``in_place`` less the unit; a reach with none is clear over its whole travel.
+  occurrence of the unit is an obstacle at any pose. Its obstacles are ``in_place`` less the unit; a reach with none
+  is clear over its whole travel. The receiver, ``receiving``, is one of them when the host lists it, and takes the
+  engagement band in the unit's place, so a part seated against it leaves it. Its ``fits`` are the step's intended
+  engagement regions: a component of the base's overlap with an obstacle that lies inside every region of a fit that
+  pairs them is intended, at every sample, and the pair is certified between samples on each region's remainder, as
+  ``joint_sweep`` reads a fit region (``sweep.fitted_pair``); a sample on a region's boundary leaves the reach
+  ``unknown``. So a press-fitted pin backs out of its bore clear, while one pressed through the bore's closed wall
+  meets the wall outside the region. A receiver the part overlaps at its installed pose where no fit explains it,
+  one sample charged to the budget (``ReachSide.seated``), can't be told from a wall: it is left out of the walk and
+  unbounded over the whole travel, never clear.
 - **Backing out.** The envelope travels from the engaged pose against ``approach`` for ``reach_mm``: a prismatic
   motion whose every point moves 1 mm per mm. The walk is M3.11's (``sweep.Side``): a sample at the engaged pose and
   every 1 mm from it, the end itself last, each with the exact overlap of the envelope and each obstacle whose box it
@@ -191,6 +199,14 @@ class ReachSide(sweep.Side):
             self._left = self.sample(self.band, unit, sweep.Outcome()) is None
         return self._left
 
+    def seated(self, pair: sweep.Pair) -> bool:
+        """Whether, at the installed pose, the envelope meets the receiver of ``pair`` only where a fit of the pair
+        explains it: one sample, charged to the budget, of the pair the band otherwise leaves out there. An overlap
+        no fit explains, or one on a region's boundary, can't be told from a wall the part is pressed through."""
+        self.budget.charge()
+        found = sweep.Outcome()
+        return sweep.Side.sample(self, 0.0, [pair], found) is None and not found.boundaries
+
 
 def _envelope_key(reach: KernelReach) -> str:
     envelope = reach.envelope
@@ -238,7 +254,14 @@ def _admit(request: KernelToolReachInput) -> dict[str, Sequence[float]]:
 
 
 def _check(reach: KernelReach, known: Mapping[str, Any]) -> None:
-    named = [reach.base, reach.receiving, *reach.unit, *reach.in_place]
+    fits = reach.fits or []
+    named = [
+        reach.base,
+        reach.receiving,
+        *reach.unit,
+        *reach.in_place,
+        *(end for fit in fits for end in (fit.a, fit.b)),
+    ]
     missing = next((each for each in named if each not in known), None)
     if missing is not None:
         raise ReachError(
@@ -246,6 +269,32 @@ def _check(reach: KernelReach, known: Mapping[str, Any]) -> None:
         )
     if reach.base not in reach.unit:
         raise ReachError(f"the reach {reach.id} has its base {reach.base} outside its unit")
+    if fits and not reach.unit_travels:
+        raise ReachError(f"the reach {reach.id} carries fits, which only a part's own insertion path may")
+    stray = next((fit.id for fit in fits if reach.base not in (fit.a, fit.b) or fit.a == fit.b), None)
+    if stray is not None:
+        raise ReachError(
+            f"the fit {stray} of the reach {reach.id} doesn't pair its base with another occurrence"
+        )
+
+
+def _fits(reach: KernelReach, path: str, other: str) -> tuple[sweep.Fit, ...]:
+    """The fits of ``reach`` that pair its base with ``other`` and state a region, each with the base's end moved
+    onto the envelope at ``path``, which stands where the base does: a region of the base's end is then read in the
+    envelope's frame as it travels. A fit with no region explains nothing and bounds nothing, so it is left out."""
+    found = []
+    for fit in reach.fits or []:
+        if {fit.a, fit.b} != {reach.base, other}:
+            continue
+        a, b = (path if end == reach.base else end for end in (fit.a, fit.b))
+        regions = tuple(
+            (end, sweep.Region(tuple(box.min), tuple(box.max)))  # type: ignore[arg-type]
+            for end, box in ((a, fit.a_region), (b, fit.b_region))
+            if box is not None
+        )
+        if regions:
+            found.append(sweep.Fit(fit.model_copy(update={"a": a, "b": b}), regions))
+    return tuple(found)
 
 
 def _direction(reach: KernelReach, scene: sweep.Scene) -> tuple[float, float, float]:
@@ -321,7 +370,7 @@ def _subject(record: dict[str, Any], found: Tally, exhausted: bool, travel: floa
         }
     if exhausted:
         return {**record, "status": "unknown", "reason": BUDGET_EXCEEDED}
-    if found.gaps or found.certified != travel or not _whole(record["intervals"], travel):
+    if found.gaps or found.boundaries or found.certified != travel or not _whole(record["intervals"], travel):
         return {**record, "status": "unknown", "reason": UNBOUNDED}
     return {**record, "status": "pass", "measured": travel}
 
@@ -333,10 +382,30 @@ def _whole(intervals: Sequence[Mapping[str, Any]], travel: float) -> bool:
 
 def _obstacle_key(reach: KernelReach) -> frozenset[str]:
     """What the reach's envelope may not meet: ``in_place`` and the unit, or for a part's own insertion path, whose
-    unit travels with the envelope, ``in_place`` less the unit."""
+    unit travels with the envelope, ``in_place`` less the unit, its receiver among them when the host lists it."""
     if reach.unit_travels:
         return frozenset(reach.in_place) - frozenset(reach.unit)
     return frozenset(reach.in_place) | frozenset(reach.unit)
+
+
+def _band(reach: KernelReach, obstacles: Sequence[str]) -> frozenset[str]:
+    """The occurrences the engagement band lets the envelope meet: a tool's unit, or for a part's own insertion path
+    the receiver it ends engaged in, when it is an obstacle."""
+    if not reach.unit_travels:
+        return frozenset(reach.unit)
+    return frozenset({reach.receiving}) & frozenset(obstacles)
+
+
+def _unseated(side: ReachSide, reach: KernelReach, band: frozenset[str]) -> list[sweep.Pair]:
+    """The receivers of a part's own insertion path that the part meets at its installed pose where no fit explains
+    it, taken out of the walk: it can't tell that overlap from a wall, so the caller leaves each unbounded over the
+    whole travel, never clear."""
+    if not reach.unit_travels:
+        return []
+    unseated = [each for each in side.pairs if each.other in band and not side.seated(each)]
+    for each in unseated:
+        side.pairs.remove(each)
+    return unseated
 
 
 @dataclass
@@ -366,15 +435,25 @@ class _Request:
         low, high = measure.bounds_of(self.scene.at_nominal(path))
         direction = _direction(reach, self.scene)
         joint = sweep.Joint(reach.id, False, (0.0, 0.0, 0.0), 0.0, 0.0, reach.reach_mm)
-        pairs = [sweep.Pair(path, other) for other in self.obstacles(reach)]
+        obstacles = self.obstacles(reach)
+        pairs = [
+            sweep.fitted_pair(self.scene, path, other, _fits(reach, path, other), ()) for other in obstacles
+        ]
         model = Backout(reach.id, path, engaged, direction)
+        band = _band(reach, obstacles)
         run = sweep.Run(self.scene, model, joint, frozenset({path}), pairs, self.fcl)
-        side = ReachSide(run, self.budget, frozenset() if reach.unit_travels else frozenset(reach.unit))
+        side = ReachSide(run, self.budget, band)
         found, exhausted = Tally(), False
         try:
+            unseated = _unseated(side, reach, band)
             side.walk(found)
         except Exhausted:
             exhausted = True
+        else:
+            if found.hit is None and unseated:
+                found.cleared.clear()
+                found.certified = 0.0
+                found.gaps.extend(sweep.Gap(path, each.other, 0.0, reach.reach_mm) for each in unseated)
         record = {
             "id": reach.id,
             "base_placement": list(self.scene.nominal[reach.base]),

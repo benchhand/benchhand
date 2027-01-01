@@ -121,6 +121,11 @@ class Record:
     parts: Parts
     assembly: AssemblyFile | None
     interfaces: Mapping[str, ProjectInterface] | None = None
+    insertions: tuple[str, ...] | None = None
+    """The subject of each step of the whole sequence, sub-build files' too, whose kind installs a part, as the
+    build's insertion plan reads them, by the subject each step's result takes
+    (:func:`benchhand_core.project.checks.order.installing_subjects`); None reads the merged ``assembly``'s steps by
+    id."""
 
 
 def part_of(record: Record, occ: str) -> str | None:
@@ -403,6 +408,8 @@ def insertion_subjects(assembly: AssemblyFile | None) -> list[str]:
 
 
 def _insertion_subjects(record: Record) -> list[str]:
+    if record.insertions is not None:
+        return list(record.insertions)
     return insertion_subjects(record.assembly)
 
 

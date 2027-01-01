@@ -121,6 +121,8 @@ class Reach:
     envelope_pn: str
     travels: bool = False
     """Whether the unit travels with the envelope, a part's own insertion path: no occurrence of it is an obstacle."""
+    fits: tuple[Mapping[str, Any], ...] = ()
+    """A part's own insertion path's intended engagement regions, its step's interface as ``KernelReachFit`` rows."""
 
 
 @dataclass(frozen=True)
@@ -198,7 +200,9 @@ def _row(ident: str, each: Reach) -> dict[str, Any]:
         "reach_mm": each.reach_mm,
         "envelope": {"pn": each.envelope_pn},
     }
-    return {**row, "unit_travels": True} if each.travels else row
+    if not each.travels:
+        return row
+    return {**row, "unit_travels": True, **({"fits": [dict(fit) for fit in each.fits]} if each.fits else {})}
 
 
 def ask(

@@ -732,7 +732,9 @@ def _remainder(scene: Scene, path: str, region: Region) -> Piece:
     return Piece(path, left)
 
 
-def _pair(scene: Scene, moving: str, other: str, named: tuple[Fit, ...], surfaced: tuple[Fit, ...]) -> Pair:
+def fitted_pair(
+    scene: Scene, moving: str, other: str, named: tuple[Fit, ...], surfaced: tuple[Fit, ...]
+) -> Pair:
     """The pair with a bound for each fit whose regions cut: each region's remainder against the whole of the other
     occurrence. A fit whose cut fails gives no bound and stays out of ``applied``. ``surfaced`` are the press fits
     that name the pair, which bound nothing."""
@@ -755,7 +757,7 @@ def _pairs(
         for other in sorted(set(scene.nominal) - moving):
             named = tuple(each for each in fits if each.names(path, other))
             pressed = tuple(each for each in surfaced if each.names(path, other))
-            pairs.append(_pair(scene, path, other, named, pressed))
+            pairs.append(fitted_pair(scene, path, other, named, pressed))
     return pairs
 
 

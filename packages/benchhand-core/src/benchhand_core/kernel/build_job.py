@@ -221,7 +221,6 @@ from benchhand_core.checks.expected import (
     ExpectedSet,
     Record,
     expected_set,
-    insertion_subjects,
     made_parts,
     reach_subjects,
 )
@@ -385,6 +384,7 @@ from benchhand_core.project.assembly import (
 )
 from benchhand_core.project.checks.insertion_plan import insertion_plan
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
+from benchhand_core.project.checks.order import installing_subjects
 from benchhand_core.project.checks.reach_plan import reach_plan
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.job import (
@@ -2315,7 +2315,7 @@ def _insertions(
     plan = insertion_plan(built.pinned)
     given = {} if isinstance(plan, str) else {each.step: each for each in plan}
     gap = plan if isinstance(plan, str) else "the project's steps give it no insertion to sweep"
-    declared = set(insertion_subjects(built.pinned.assembly.model))
+    declared = set(installing_subjects(built.pinned.assembly))
     steps = [
         given.get(pair.subject)
         or reaching.StepReach(pair.subject, (reaching.Doubt("its part", inserting.NOT_RUN, gap),))
@@ -3542,7 +3542,12 @@ def _record(loaded: LoadedProject) -> tuple[Record, Any, Mapping[str, ProjectInt
     interference requests read."""
     parts = {pn: each.model for pn, each in loaded.parts.items() if each.model is not None}
     model = loaded.interfaces.model
-    record = Record(parts, loaded.assembly.model, model.root if model is not None else None)
+    record = Record(
+        parts,
+        loaded.assembly.model,
+        model.root if model is not None else None,
+        tuple(installing_subjects(loaded.assembly)),
+    )
     return record, loaded.flow.model, model.root if model is not None else {}
 
 

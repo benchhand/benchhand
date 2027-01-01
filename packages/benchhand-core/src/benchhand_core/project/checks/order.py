@@ -79,6 +79,7 @@ from benchhand_core.project.load import Loaded
 from benchhand_core.record.finding import pointer
 from benchhand_core.record.rules.assembly import ASSEMBLY, TOO_LARGE, Inventory, Occurrence, too_large
 from benchhand_core.record.rules.steps.model import (
+    INSTALLING,
     PRODUCT_ORDER,
     AssemblyOperation,
     AssemblyState,
@@ -260,6 +261,19 @@ def _holders(assembly: Loaded[Any]) -> dict[str, str]:
             for key in table:
                 holders.setdefault(str(key), path)
     return holders
+
+
+def installing_subjects(assembly: Loaded[Any]) -> list[str]:
+    """The subject of each step of the whole sequence, the root file's and each sub-build file's, whose kind installs
+    a part, in the order of the sequence: what ``assembly.insertion_access`` expects a result of and what its plan
+    sweeps (:mod:`benchhand_core.project.checks.insertion_plan`), from the one reading (PR #1778 review r1, P1). A
+    subject given twice is given twice, which the expected set marks ambiguous."""
+    entries, _ = _entries(_documents(assembly))
+    return [
+        place.subject
+        for place, entry in entries
+        if isinstance(entry, Mapping) and entry.get("kind") in INSTALLING
+    ]
 
 
 def _entries(documents: Mapping[str, Mapping[str, Any]]) -> tuple[list[tuple[_Place, Any]], list[str]]:

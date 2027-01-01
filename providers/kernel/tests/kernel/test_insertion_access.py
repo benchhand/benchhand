@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_inspect import IDENTITY, World
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+from test_inspect import IDENTITY, World, box
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "lamp-fdm-cq"
 NAMES = {"LMP-0003": "upper-link", "LMP-0004": "head", "LMP-0009": "head-bushing", "LMP-0010": "head-insert"}
@@ -64,9 +67,10 @@ def _insertion(
 
 
 BUSHING_SEATED_HEAD = _insertion(
-    "bushing-after-head", "head-bushing", "LMP-0009", ["upper-link"], [0.0, -1.0, 0.0]
+    "bushing-after-head", "head-bushing", "LMP-0009", ["head", "upper-link"], [0.0, -1.0, 0.0]
 )
 BUSHING_ON_BENCH = _insertion("bushing-on-bench", "head-bushing", "LMP-0009", [], [0.0, -1.0, 0.0])
+BUSHING_INTO_HEAD = _insertion("bushing-into-head", "head-bushing", "LMP-0009", ["head"], [0.0, -1.0, 0.0])
 INSERT_SEATED_HEAD = _insertion(
     "insert-after-head", "head-insert", "LMP-0010", ["upper-link"], [0.0, 0.0, 1.0]
 )
@@ -76,7 +80,9 @@ INSERT_SEATED_HEAD = _insertion(
 def lamp_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
     """Each reach's subject, by id, from one request."""
     world = World(tmp_path_factory.mktemp("insertion"))
-    values = world.values(_request(world, [BUSHING_SEATED_HEAD, BUSHING_ON_BENCH, INSERT_SEATED_HEAD]))
+    values = world.values(
+        _request(world, [BUSHING_SEATED_HEAD, BUSHING_ON_BENCH, BUSHING_INTO_HEAD, INSERT_SEATED_HEAD])
+    )
     return {each["id"]: each for each in values["reaches"]}
 
 
@@ -95,12 +101,26 @@ def test_the_bushing_pressed_in_after_the_head_is_seated_meets_the_clevis_cheek(
 
 
 def test_the_bushing_pressed_in_on_the_bench_goes_in_clear(lamp_run: dict[str, dict[str, Any]]) -> None:
-    """The fixed order: the head on the bench, nothing else in place, and the bushing is clear over its whole
-    travel, though its knurl meets the head's seat, the receiver, at the installed pose."""
+    """The fixed order with the receiver left out: the head on the bench, nothing else in place, and the bushing is
+    clear over its whole travel."""
     found = lamp_run["bushing-on-bench"]
     assert (found["status"], found["measured"]) == ("pass", TRAVEL_MM)
     assert [(each["from"], each["to"], each["status"]) for each in found["intervals"]] == [
         (0.0, TRAVEL_MM, "clear")
+    ]
+
+
+def test_a_receiver_met_at_the_installed_pose_with_no_fit_region_is_never_clear(
+    lamp_run: dict[str, dict[str, Any]],
+) -> None:
+    """The bushing's knurl meets the head's seat at the installed pose, and the step states no region that explains
+    it: that overlap can't be told from a wall the bushing is pressed through, so the head is unbounded over the
+    whole travel and the reach is unknown, never a pass (PR #1778 review r1, P1)."""
+    found = lamp_run["bushing-into-head"]
+    assert (found["status"], found["reason"]) == ("unknown", "reach.clearance_unbounded")
+    unbounded = [each for each in found["intervals"] if each["status"] == "unbounded"]
+    assert [(each["from"], each["to"], each["obstacles"]) for each in unbounded] == [
+        (0.0, TRAVEL_MM, ["head"])
     ]
 
 
@@ -134,3 +154,91 @@ def test_a_travelling_unit_carries_every_member_past_the_in_place_obstacles(tmp_
     assert found["unit-head-bushing"]["status"] == "fail"
     assert found["unit-head-bushing"]["collision"]["obstacle"] == "upper-link"
     assert found["unit-head-insert"]["status"] == "pass"
+
+
+# A blind bore and an interference-fit pin, real solids built here: the block is 20 mm on a side from z 0, its bore
+# of diameter 6 open at the top and 12 mm deep, so its closed end is the 8 mm wall below z 8. The pin, of diameter 6.2,
+# holds the bore 0.1 mm deep over its radius from z 10 to the top, and stands 2 mm proud.
+BLOCK, PIN = "BLK-0001", "PIN-0001"
+BORE_TRAVEL_MM = 40.0
+FIT_REGION = {"min": [-3.6, -3.6, 8.5], "max": [3.6, 3.6, 22.5]}
+"""The intended engagement region, in the block's frame: the bore, its wall 0.5 mm past the pin, from above the
+closed end up past the block's top."""
+
+
+def _blind_bore(world: World) -> list[dict[str, Any]]:
+    block = BRepAlgoAPI_Cut(
+        box((-10, -10, 0), (20, 20, 20)),
+        BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 8), gp_Dir(0, 0, 1)), 3.0, 13.0).Shape(),
+    ).Shape()
+    pin = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, 10), gp_Dir(0, 0, 1)), 3.1, 12.0).Shape()
+    return [world.part(BLOCK, block), world.part(PIN, pin)]
+
+
+def _pressed(ident: str, approach: list[float], fits: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "base": "pin",
+        "unit": ["pin"],
+        "in_place": ["block"],
+        "receiving": "block",
+        "approach": approach,
+        "reach_mm": BORE_TRAVEL_MM,
+        "envelope": {"pn": PIN},
+        "unit_travels": True,
+        **({"fits": fits} if fits else {}),
+    }
+
+
+@pytest.fixture(scope="module")
+def bore_run(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict[str, Any]]:
+    """The same pin pressed into the same blind bore from its open side and from its closed side, with the step's
+    fit region, and from its open side with none: each reach's subject, by id, from one request."""
+    world = World(tmp_path_factory.mktemp("bore"))
+    fit = [{"id": "IF-001", "a": "block", "b": "pin", "a_region": FIT_REGION}]
+    request = {
+        "operation": "tool_reach",
+        "geometry": _blind_bore(world),
+        "occurrences": [
+            {"occurrence": "block", "pn": BLOCK, "placement": IDENTITY},
+            {"occurrence": "pin", "pn": PIN, "placement": IDENTITY},
+        ],
+        "reaches": [
+            _pressed("open", [0.0, 0.0, -1.0], fit),
+            _pressed("closed", [0.0, 0.0, 1.0], fit),
+            _pressed("open-no-fit", [0.0, 0.0, -1.0], []),
+        ],
+    }
+    return {each["id"]: each for each in world.values(request)["reaches"]}
+
+
+def test_a_press_fit_pin_goes_into_its_blind_bore_from_the_open_side(
+    bore_run: dict[str, dict[str, Any]],
+) -> None:
+    """The receiver is an obstacle, and the pin's overlap with it lies inside the step's fit region at every pose,
+    so the pin backs out clear over its whole travel (PR #1778 review r1, P1)."""
+    found = bore_run["open"]
+    assert (found["status"], found["measured"]) == ("pass", BORE_TRAVEL_MM)
+
+
+def test_a_press_fit_pin_pushed_through_the_closed_end_meets_the_receiver(
+    bore_run: dict[str, dict[str, Any]],
+) -> None:
+    """From the closed side the pin has to cross the block's wall below the bore: outside the fit region, so the
+    block, the receiver, is the obstacle it meets, a little past where the bore ends below the pin (PR #1778 review
+    r1, P1)."""
+    found = bore_run["closed"]
+    assert (found["status"], found["reason"], found["collision"]["obstacle"]) == (
+        "fail",
+        "reach.collision",
+        "block",
+    )
+    assert 0 < found["collision"]["pose"] < 3, found["collision"]
+    assert found["collision"]["overlap_mm3"] > 0
+
+
+def test_a_press_fit_with_no_region_is_unknown_not_a_pass(bore_run: dict[str, dict[str, Any]]) -> None:
+    """The same open approach with no fit region: the overlap at the installed pose could be the fit or a wall, so
+    the reach is unknown."""
+    found = bore_run["open-no-fit"]
+    assert (found["status"], found["reason"]) == ("unknown", "reach.clearance_unbounded")

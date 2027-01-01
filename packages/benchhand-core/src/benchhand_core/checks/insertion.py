@@ -11,12 +11,16 @@ in the kernel: the kernel's ``tool_reach``, judged by :mod:`benchhand_core.check
 travels with it is no obstacle (provider protocol 2.36.0). A step that installs a sub-build's unit sweeps each
 occurrence of the unit, the unit travelling together.
 
-- **Obstacles.** The occurrences in place at the step's state in its own build, less what travels and the step's
-  ``into``, the receiver the part ends engaged in. A bench sub-build is assembled away from the product, so the
-  existing parts, which stand where the product goes, are no obstacle of its steps. A main-build step meets them.
-- **Travel.** From the installed pose back against ``direction``, as far as the diagonal of the box that holds
-  the travelling part and every obstacle at the installed pose, plus 1 mm: at that distance the part's box is past
-  every obstacle's, so a clear sweep is a clear path from outside.
+- **Obstacles.** The occurrences in place at the step's state in its own build, less what travels. The step's
+  ``into``, the receiver the part ends engaged in, is one of them: the kernel lets the part meet it only where the
+  step's ``interface`` states a fit region that explains the overlap, the intended engagement region, and over the
+  engagement tolerance at the seat. An overlap with it at the installed pose that no region explains can't be told
+  from a wall the part is pressed through, so the step is ``unknown``, never ``pass`` (PR #1778 review r1). A bench
+  sub-build is assembled away from the product, so the existing parts, which stand where the product goes, are no
+  obstacle of its steps. A main-build step meets them.
+- **Travel.** From the installed pose back against ``direction``, as far as the diagonal of the box that holds the
+  travelling part and every obstacle, its receiver among them, at the installed pose, plus 1 mm: at that distance
+  the part's box is past every obstacle's, so a clear sweep is a clear path from outside.
 - **Status.** ``pass`` when every travelling occurrence is certified clear over the whole travel. ``fail`` with
   ``insertion.blocked`` naming the obstacle and the distance from the installed pose. ``unknown`` with
   ``insertion.direction_missing`` for a step with no ``direction``, ``insertion.unassessed`` for one whose
@@ -25,8 +29,8 @@ occurrence of the unit, the unit travelling together.
   kernel couldn't certify a stretch, ``insertion.not_run`` when the kernel wasn't asked or gave no usable reply,
   and ``insertion.reply_inconsistent`` for a reply that contradicts the request. Never ``pass`` on what isn't swept.
 
-Not judged: the receiver itself, which the part engages at the end of its travel (a heat-set insert meets its
-bore), and a declared multi-leg ``path``, which is ``unknown``."""
+Not judged: a declared multi-leg ``path``, which is ``unknown``, and a press fit that states its mating surfaces
+and no region, whose overlap with the receiver no interval between samples bounds: such a step is ``unknown``."""
 
 from __future__ import annotations
 
