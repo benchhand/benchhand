@@ -43,7 +43,8 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -58,6 +59,7 @@ from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.finalise import FinishedJob
+    from benchhand_core.providers.residency import ProviderUse
 
 FinalisePass = Callable[[CallState], Envelope]
 """The chain's outbound steps and commit, without the cut, on a call that already has its envelope."""
@@ -123,7 +125,7 @@ class ChainResultFinaliser:
         call.report = self._held_report()
         if self._matches(finished):
             call.arguments = copy.deepcopy(dict(finished.arguments))
-            call.envelope = _envelope_of(finished, success_report=self._success_report)
+            call.envelope = _envelope_of(finished, success_report=self._success_report, uses=call.report.uses)
         else:
             message = (
                 f"The job {finished.job_id} is not the job this call of {self._descriptor.name} started."
@@ -150,27 +152,31 @@ class ChainResultFinaliser:
         return report
 
 
-def _envelope_of(finished: FinishedJob, *, success_report: bool) -> Envelope:
+def _envelope_of(
+    finished: FinishedJob, *, success_report: bool, uses: Sequence[ProviderUse] = ()
+) -> Envelope:
     """The envelope the builder makes of the job's output, or the refusal of FR-062 that the output gives. With
-    ``success_report``, a succeeded job's output is a success report."""
+    ``success_report``, a succeeded job's output is a success report. ``uses`` are the providers the job reported
+    using (``ToolReport.used``): its ``warm`` and ``warm_reason`` say which of them started cold, or that none
+    ran (spec 008, FR-003; bead bhn-qbxte)."""
     status = finished.status.value
     if finished.output is None:
         message = f"The job {finished.job_id} ended {status} with no output."
         return _refused(codes.JOB_OUTPUT_INVALID, message)
     payload = _payload_of(finished.output)
     if finished.status is not JobStatus.succeeded:
-        return _failed(finished, payload)
+        return _failed(finished, payload, uses)
     parts = None if isinstance(payload, _NotPayload) else _succeeded(payload, success_report=success_report)
     if parts is not None:
         try:
-            return build(parts)
+            return build(replace(parts, provider_uses=tuple(uses)))
         except ValueError:
             pass  # a ContractRefusal: the output isn't a payload the envelope can hold
     message = f"The job {finished.job_id} wrote output that isn't one JSON value the tool's result can hold."
     return _refused(codes.JOB_OUTPUT_INVALID, message)
 
 
-def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
+def _failed(finished: FinishedJob, output: JsonValue | _NotPayload, uses: Sequence[ProviderUse]) -> Envelope:
     """The ``error`` envelope of a failed or cancelled job with output. A failure report keeps the job's findings
     and payload, with ``chain.job.not_succeeded`` added after them for the builder to sort by severity; any other
     output isn't used."""
@@ -185,7 +191,14 @@ def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
     )
     last = codes.chain_finding(codes.JOB_NOT_SUCCEEDED, Severity.error, codes.JOB_SUBJECT, message)
     try:
-        return build(ResultParts(status=EnvelopeStatus.error, findings=[*reported, last], payload=detail))
+        return build(
+            ResultParts(
+                status=EnvelopeStatus.error,
+                findings=[*reported, last],
+                payload=detail,
+                provider_uses=tuple(uses),
+            )
+        )
     except ValueError:
         pass  # a ContractRefusal: the report doesn't fit the envelope
     message = f"The job {finished.job_id} ended {status}, so its output is not used."

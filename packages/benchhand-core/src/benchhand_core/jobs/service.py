@@ -16,9 +16,10 @@ A job's log and, by default, the output file its worker writes are under `.bench
 R9). Nothing is written under `.benchhand/runs/`, the old per-job folder: when it exists, the start report names it
 with the action to delete it, and it is never read or deleted (FR-002, research R17).
 
-The service has no threads. `status`, `list_jobs`, `cancel`, `report_progress` and `reap` notice jobs that ended,
-reap the work and write the final status. The host calls `reap` periodically so ended jobs do not wait for the
-next question about them.
+The service holds no thread of its own. `status`, `list_jobs`, `cancel`, `report_progress` and `reap` notice jobs
+that ended, reap the work and write the final status. A host that calls `watch_exits` gets a watcher thread per job
+(watch.py): once the job's work exits, the host's callback reaps that job with `reap_job` on the thread that owns the
+service, so a job ends, and its `finishedAt` is written, when its work does, not at the next question about it.
 
 The service runs each job's work through the `JobWork` protocol (work.py) and names no process type. This service
 signals only the work it started and still holds; no process id read from a row is ever signalled, since the id
@@ -120,6 +121,7 @@ from benchhand_core.jobs.specs import (  # noqa: F401 - re-exported after the sp
     _UnconfirmedStart,
     _with_process,
 )
+from benchhand_core.jobs.watch import ExitCallback, watch
 from benchhand_core.jobs.work import BoundedLog, JobWork, WaitTimedOut, WorkLaunch, WorkLauncher
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.storage.atomic import make_dirs, write_atomic
@@ -275,6 +277,7 @@ class JobService:
         self._reserved: list[_UnconfirmedStart] = []  # late-confirmed launches, run once the lock is let go
         self._launching: set[str] = set()  # jobs whose launch is reserved or under way, outside the lock
         self._launch_ended = threading.Condition(self._lock)
+        self._on_exit: ExitCallback | None = None  # what ends a job as its work exits (`watch_exits`)
         identity = process_identity(os.getpid())
         if identity is None:
             raise Unsupported("this process has no identity")
@@ -502,6 +505,7 @@ class JobService:
                 output=job.output,
                 log=BoundedLog(log, self._log_max_bytes),
                 grace_seconds=self.grace_seconds,
+                log_path=Path(entry.log_path),
             )
             launched.append(launcher(launch))
 
@@ -518,10 +522,30 @@ class JobService:
                     job.entry, status=JobStatus.running, process=work.identity, started_at=_now()
                 )
                 self._record(job, running)
+                self._watch(job, work)
                 return
             except BaseException as raised:  # noqa: BLE001 - the launch fails, below
                 error = raised
         self._launch_failed(job, error)
+
+    def watch_exits(self, on_exit: ExitCallback) -> None:
+        """Have each job launched from here on watched: once its work exits, ``on_exit`` gets its id, and reaps it
+        with ``reap_job`` on the thread that owns this service, so the job ends when its work does, not at the next
+        call about it (watch.py; bead bhn-0tql2)."""
+        self._on_exit = on_exit
+
+    def reap_job(self, job_id: str) -> JobHandle | None:
+        """Finish the job ``job_id`` when its work exited, as ``reap`` does for every job: its handle, or None
+        when it isn't a job of this service whose work is over."""
+        with self._locked():
+            self._catch_up()
+            return self._reap_job(job_id)
+
+    def _watch(self, job: _Job, work: JobWork) -> None:
+        """Start the watcher of a job that now runs ``work``, when a host asked for one (``watch_exits``)."""
+        on_exit = self._on_exit
+        if on_exit is not None:
+            watch(job.entry.job_id, work, lambda: job.work is work, on_exit)
 
     def _launch_failed(self, job: _Job, error: BaseException) -> NoReturn:
         """Stop the work the launch left, if any, record the job failed and raise. The caller holds the lock."""

@@ -177,7 +177,7 @@ class HostLink:
             outcome = _within_budget(call, pending)
         self._host.record_uses(call.context.call_id, pending.uses)
         for use in pending.uses:
-            call.report.provider(use.name)
+            call.report.used(use)
         return KernelReply(outcome, name, tuple(pending.uses))
 
 

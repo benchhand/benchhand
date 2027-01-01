@@ -118,6 +118,17 @@ class ProviderFailure(Exception):
         return f"{self.code}: {self.message}{where}"
 
 
+DISPLACED_BY = "displaced_by"
+"""The ``detail`` key of a ``provider-exited`` failure whose request ran fine until the host killed its provider
+for another request's timeout or cancel (FR-023): its value is that request's id (bead bhn-y8hlu)."""
+
+
+def displaced(failure: ProviderFailure) -> bool:
+    """Whether ``failure`` ended a request only because the host killed its provider for another request: the
+    request's own work never failed, so its caller may send it again."""
+    return DISPLACED_BY in (failure.detail or {})
+
+
 def host_failure(diagnostic: str, message: str, **fields: Any) -> ProviderFailure:
     """A start or transport failure: `infra.provider.<name>` (FR-065)."""
     return ProviderFailure(diagnostic, finding_code(diagnostic, infra=True), message, **fields)

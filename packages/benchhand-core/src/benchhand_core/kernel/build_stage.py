@@ -31,6 +31,8 @@ which the build's receipt lists. Nothing here writes into the job directory."""
 
 from __future__ import annotations
 
+import logging
+import shutil
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -50,6 +52,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.process import KILL_SECONDS
+from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
@@ -57,6 +60,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
+from benchhand_core.providers.diagnostics import displaced
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.kernel_parameters import (
@@ -81,6 +85,8 @@ __all__ = [
     "provider_of",
     "stage_outcome",
 ]
+
+log = logging.getLogger("benchhand.kernel")
 
 REPLY_INVALID = "kernel.reply_invalid"
 STEP_ROLE = "step"
@@ -149,6 +155,8 @@ class HostPartsKernel:
         self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
         self._launch_keys: dict[str, str | None] = {}
         self._launches = threading.Lock()
+        self.stages: StageClock | None = None
+        """Where each request's time, and each provider start's, go (bead bhn-u5t3d); None times nothing."""
 
     def launched(self) -> Mapping[str, tuple[LaunchedEnvironment | None, ...]]:
         """Each provider a request of this kernel was dispatched to, by name, with each distinct environment the
@@ -198,13 +206,35 @@ class HostPartsKernel:
         """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
         has them; None, with nothing sent, when it gives none. A call the lease completed without dispatching it,
         as for a provider that doesn't declare ``method``, gives its failure, so a caller tells a request that
-        wasn't sent from a reply (``PendingCall.dispatched``)."""
+        wasn't sent from a reply (``PendingCall.dispatched``).
+
+        A request that failed only because the host killed its shared provider for another job's cancel or
+        timeout (``displaced``, FR-023) is sent once more, on a fresh process, into its emptied ``out_dir``, unless
+        this job was cancelled meanwhile: one job's cancel never fails another's work (bead bhn-y8hlu)."""
+        outcome = self._send_once(name, out_dir, sendable, hook)
+        failure = outcome.failure if isinstance(outcome, HookOutcome) else outcome
+        if failure is None or not displaced(failure) or self._cancelled() or not _emptied(out_dir):
+            return outcome
+        log.warning(
+            "a %s request of %s was displaced by another request's stop; it is sent again", hook, name
+        )
+        return self._send_once(name, out_dir, sendable, hook)
+
+    def _send_once(
+        self,
+        name: str,
+        out_dir: Path,
+        sendable: Callable[[frozenset[str]], Mapping[str, Any] | None],
+        hook: str,
+    ) -> HookOutcome | ProviderFailure | None:
         with self._launches:
             self._launch_keys.pop(name, None)
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
             return failure
+        clock = self.stages
+        leased = None if clock is None else clock.since_start()
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
             return lease.failure
@@ -217,12 +247,15 @@ class HostPartsKernel:
                 "outDir": str(out_dir),
                 "input": dict(stage),
             }
+            sent = None if clock is None else clock.since_start()
             pending = lease.call(hook, params)
             outcome = self._wait(pending)
+        if clock is not None and leased is not None and sent is not None:
+            _timed(clock, (name, hook), (leased, sent), pending.uses)
         self._uses.update((use.name, use) for use in pending.uses)
         self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
-            self._report.provider(use.name)
+            self._report.used(use)
         if pending.dispatched:
             self._record_launch(name, pending.uses)
         if not pending.dispatched and outcome.failure is not None:
@@ -246,6 +279,35 @@ class HostPartsKernel:
                 if self._cancelled():
                     pending.cancel()
                     return pending.result(None)
+
+
+def _emptied(out_dir: Path) -> bool:
+    """Whether ``out_dir``, a request's own output folder in the job's directory, is now empty: what a displaced
+    request wrote there is removed, a link as a link, so its second send starts where its first did."""
+    try:
+        for child in out_dir.iterdir():
+            if child.is_dir() and not child.is_symlink():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _timed(
+    clock: StageClock, asked: tuple[str, str], at: tuple[float, float], uses: Sequence[ProviderUse]
+) -> None:
+    """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
+    provider process started for it (its import of the kernel included), and ``request``, from the send to the
+    reply, on ``<provider> <hook>``."""
+    name, hook = asked
+    leased, sent = at
+    if any(use.name == name and use.started for use in uses):
+        clock.add("provider_start", name, leased, sent - leased)
+    clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent)
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:

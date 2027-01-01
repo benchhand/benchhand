@@ -17,7 +17,8 @@ the versions an open queues.
   released, it calls ``model.build`` through the edge's chain for each queued version, under a key of the version,
   so the build is a call like any other, with its own audit entry and finaliser, and an open that finds the same
   version queued again replays the job that build started rather than starting another one while it is queued,
-  running or succeeded.
+  running or succeeded. It gives the job of each version it started or followed, which ``project.open`` reports, so the
+  agent sees the builds an open starts by itself (bead bhn-2folh).
 
 :class:`ServerRuntime` holds the three and closes them when the server ends."""
 
@@ -94,8 +95,21 @@ class SessionJobs:
             if found is not None:
                 return found
             root = binding.root
+            started: list[JobThread] = []
+
+            def reap_on_exit(job_id: str) -> None:
+                if started:
+                    started[0].post(lambda service: service.reap_job(job_id))
+
+            def opened() -> JobService:
+                service = self._open_service(root)
+                # each job ends on the job thread as its work does (bhn-0tql2)
+                service.watch_exits(reap_on_exit)
+                return service
+
             try:
-                thread = JobThread.start(lambda: self._open_service(root))
+                thread = JobThread.start(opened)
+                started.append(thread)
             except Exception as failure:  # noqa: BLE001 - any failure to open leaves the run without jobs
                 log.warning("the job service of the bound project didn't open: %s", type(failure).__name__)
                 raise JobServiceUnavailable("the job service of the bound project didn't open") from None
@@ -231,11 +245,12 @@ class ChainBuilds:
     chain: Chain | None = None
     roots_of: Callable[[Path], tuple[Path, ...]] | None = None
 
-    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> dict[str, str]:
         chain, roots_of = self.chain, self.roots_of
         if chain is None or roots_of is None:
-            return
+            return {}
         provider_roots = roots_of(root)
+        started: dict[str, str] = {}
         for version, commit in versions.items():
             arguments: dict[str, Any] = {
                 "version": version,
@@ -245,9 +260,13 @@ class ChainBuilds:
                 context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots
             )
             try:
-                chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
+                envelope = chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
             except Exception as failure:  # noqa: BLE001 - a build that can't start stays queued for the next open
                 log.warning("the queued build of %s didn't start: %s", version, type(failure).__name__)
+                continue
+            if envelope.job is not None:  # the job that builds it, started here or followed (bead bhn-2folh)
+                started[version] = envelope.job.job_id
+        return started
 
 
 @dataclass

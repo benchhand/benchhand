@@ -9,13 +9,26 @@ direction: right
   "init": "boolean"
   "adopt_repository": "boolean"
 }
-"server_project_open__ProjectOpenPayload": {
-  class: owned
-  label: "ProjectOpenPayload  «type»"
-  shape: sql_table
-  "root": "project_folder"
-  "source": "binding_source = option|root|working_directory|project_open"
-  "project_id": "string"
-  "read_only": "boolean" { constraint: "req" }
+"aggregate__server_project_open__ProjectOpenPayload": {
+  class: aggregate
+  label: "ProjectOpenPayload"
+  "server_project_open__ProjectOpenPayload": {
+    class: owned
+    label: "ProjectOpenPayload  «type»"
+    shape: sql_table
+    "root": "project_folder"
+    "source": "binding_source = option|root|working_directory|project_open"
+    "project_id": "string"
+    "read_only": "boolean" { constraint: "req" }
+    "builds": "ProjectOpenBuild[1..1000]"
+  }
+  "server_project_open__ProjectOpenBuild": {
+    class: owned
+    label: "ProjectOpenBuild  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+  }
 }
 
+"aggregate__server_project_open__ProjectOpenPayload"."server_project_open__ProjectOpenPayload"."builds" -> "aggregate__server_project_open__ProjectOpenPayload"."server_project_open__ProjectOpenBuild": "builds [0..1000]" { class: composition }

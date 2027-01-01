@@ -80,13 +80,16 @@ class JobWork(Protocol):
 @dataclass(frozen=True)
 class WorkLaunch:
     """What the service gives a launcher: the job's id, the folder it runs from, the file it writes its result
-    to, the log to write its output to and the grace period of a stop."""
+    to, the log to write its output to, the grace period of a stop and the log's path."""
 
     job_id: str
     cwd: Path
     output: Path
     log: BoundedLog
     grace_seconds: float
+    log_path: Path | None = None
+    """Where `log` writes: work that outlives its launcher, such as a thread's, appends to it itself, at most
+    `log.max_bytes` in all, since `log` is closed once the launcher returns (bead bhn-u5t3d)."""
 
 
 WorkLauncher = Callable[[WorkLaunch], JobWork]

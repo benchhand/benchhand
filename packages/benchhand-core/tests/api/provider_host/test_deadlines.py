@@ -25,6 +25,7 @@ from benchhand_core.providers import (
     ProviderFailure,
     SettingsRefused,
 )
+from benchhand_core.providers.diagnostics import DISPLACED_BY
 from deadline_support import load_policy
 from job_support import running, wait_until
 
@@ -383,6 +384,9 @@ def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provide
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
     displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
+    # bead bhn-y8hlu: the displaced request says it was displaced, and by which request, so its caller sends it
+    # again; the timed-out one doesn't
+    assert (displaced.detail, DISPLACED_BY in (own.detail or {})) == ({DISPLACED_BY: 3}, False)
 
 
 def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_time(

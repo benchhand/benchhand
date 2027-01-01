@@ -24,7 +24,8 @@ refused.
 
 An open that succeeds hands the versions it queued (``Opened.queued``, design-v8.7 §5 Open step 5) to the run's
 ``QueuedBuilds`` once the open returned, so after the project lock is released: the server starts a ``model.build``
-job of each. A run of one command dispatches nothing.
+job of each, and the payload's ``builds`` names the job of each, so the agent follows it rather than build the
+version again (bead bhn-2folh). A run of one command dispatches nothing.
 
 A session that binds after start reads the folder's settings as its binding's snapshot (``settle``, spec 014,
 FR-040, FR-056) twice under the hold: before the open's first write, so a folder whose settings can't be applied is
@@ -43,7 +44,7 @@ never enforced: a write tool isn't refused for it."""
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -111,18 +112,27 @@ def needs_user(arguments: dict[str, object]) -> bool:
     return bool(arguments.get("init") or arguments.get("adopt_repository"))
 
 
-def _payload(binding: ProjectBinding | None, opened: Opened | None, *, read_only: bool) -> Envelope:
+def _payload(
+    binding: ProjectBinding | None,
+    opened: Opened | None,
+    *,
+    read_only: bool,
+    builds: Mapping[str, str] | None = None,
+) -> Envelope:
+    """The open's ``ok`` envelope; ``builds`` is the job of each version whose build the open started by itself, or
+    follows, so the agent sees them (bead bhn-2folh)."""
     if binding is None or opened is None:
         payload = ProjectOpenPayload(read_only=read_only)
     else:
-        payload = ProjectOpenPayload.model_validate(
-            {
-                "root": str(binding.root),
-                "source": binding.source,
-                "project_id": opened.project_id,
-                "read_only": read_only,
-            }
-        )
+        fields: dict[str, object] = {
+            "root": str(binding.root),
+            "source": binding.source,
+            "project_id": opened.project_id,
+            "read_only": read_only,
+        }
+        if builds:
+            fields["builds"] = [{"version": version, "job_id": job_id} for version, job_id in builds.items()]
+        payload = ProjectOpenPayload.model_validate(fields)
     findings = [] if opened is None else list(opened.findings)
     return build(
         ResultParts(
@@ -180,21 +190,22 @@ def project_open_body(
             return held
         opened, binding = held
         call.refused_folder = None  # the open admitted its folder, a provisional root included
-        _after_open(call, opened, runner, written)
-        return _payload(binding, opened, read_only=read_only)
+        started = _after_open(call, opened, runner, written)
+        return _payload(binding, opened, read_only=read_only, builds=started)
 
     return body
 
 
 def _after_open(
     call: CallState, opened: Opened, runner: QueuedBuilds, settings_written: SettingsWritten
-) -> None:
+) -> Mapping[str, str]:
     """What follows an open that succeeded: the run is told when it wrote ``benchhand.toml``, then the versions it
-    queued go to ``runner``."""
+    queued go to ``runner``. Gives the job that builds each version the runner started or followed."""
     if opened.settings_write is not None:
         settings_written(opened.folder, opened.settings_write)
-    if opened.queued:
-        runner.dispatch(call.context, opened.folder, opened.queued_commits)
+    if not opened.queued:
+        return {}
+    return runner.dispatch(call.context, opened.folder, opened.queued_commits)
 
 
 def _unwatched(_folder: Path, _write: SettingsWrite) -> None:

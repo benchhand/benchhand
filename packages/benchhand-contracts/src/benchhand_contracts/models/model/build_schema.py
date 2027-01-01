@@ -10,6 +10,27 @@ from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
 
 
+class BuildStageName(Enum):
+    """
+    A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)
+    """
+
+    parts = "parts"
+    kernel = "kernel"
+    part = "part"
+    provider_start = "provider_start"
+    request = "request"
+    process = "process"
+    plates = "plates"
+    assemble = "assemble"
+    checks = "checks"
+    fea = "fea"
+    export = "export"
+    drawings = "drawings"
+    finish = "finish"
+    attach = "attach"
+
+
 class BuildAttachOutcome(Enum):
     """
     What became of a build of every part at its attach
@@ -77,6 +98,30 @@ class BuildInput(ContractModel):
     ] = None
     """
     The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
+    """
+
+
+class BuildStage(ContractModel):
+    """
+    One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: BuildStageName
+    detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    What the stage ran on: a provider, a part number, or a provider and its hook
+    """
+    offset_s: Annotated[float, Field(ge=0.0)]
+    """
+    Seconds from the build's start to the stage's
+    """
+    seconds: Annotated[float, Field(ge=0.0)]
+    """
+    How long the stage took, in seconds
     """
 
 
@@ -182,4 +227,8 @@ class BuildPayload(ContractModel):
     attach: BuildAttach | None = None
     """
     Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped
+    """
+    stages: Annotated[list[BuildStage] | None, Field(max_length=10000)] = None
+    """
+    Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages
     """

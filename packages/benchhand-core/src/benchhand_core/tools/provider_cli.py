@@ -252,7 +252,7 @@ def _called(host: ProviderHost, lease: ProviderLease, call: CallState, request: 
         kept = _removal_failure(out_dir, request.provider)
     host.record_uses(call.context.call_id, pending.uses)
     for use in pending.uses:
-        call.report.provider(use.name)
+        call.report.used(use)
     return _of_outcome(outcome, request.provider, pending.uses, kept)
 
 

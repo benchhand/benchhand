@@ -15,7 +15,8 @@ raises ``JobServiceShuttingDown``, the ``shutting-down`` outcome. The operation 
 cleanup, after the grace: the service's close is the last item the thread takes.
 
 The thread holds no tool body: it runs whatever operation it is given, and the ``jobs.*`` bodies are bound in
-``benchhand_core.tools.wiring``."""
+``benchhand_core.tools.wiring``. ``post`` queues an operation nobody waits for, such as the reap a job's exit watcher
+asks for, so the job ends on this thread as its work does (bead bhn-0tql2)."""
 
 from __future__ import annotations
 
@@ -87,6 +88,17 @@ class JobThread:
             self._queue.append(queued)
             self._changed.notify()
         return queued.answer.result()
+
+    def post(self, operation: Callable[[JobService], object], /) -> None:
+        """Queue ``operation`` without waiting for it, from any thread, the job thread's own included: what it
+        answers or raises is dropped. Once the queue closed nothing is queued. A job's exit watcher posts the reap of
+        that job (bead bhn-0tql2)."""
+        queued = _Operation(operation)
+        with self._changed:
+            if self._intake_closed:
+                return
+            self._queue.append(queued)
+            self._changed.notify()
 
     def stop_intake(self) -> None:
         """Close the queue, at the first end signal, without waiting; a later call changes nothing. Each operation

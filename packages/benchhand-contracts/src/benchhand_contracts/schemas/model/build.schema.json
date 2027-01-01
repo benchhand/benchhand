@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -89,6 +89,14 @@
         "attach": {
           "description": "Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped",
           "$ref": "#/$defs/BuildAttach"
+        },
+        "stages": {
+          "description": "Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages",
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/BuildStage"
+          }
         }
       },
       "examples": [
@@ -142,7 +150,105 @@
             }
           ],
           "assembly": "not_run"
+        },
+        {
+          "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.4.0",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            }
+          ],
+          "assembly": "built",
+          "stages": [
+            {
+              "stage": "provider_start",
+              "detail": "kernel-cadquery",
+              "offset_s": 0.012,
+              "seconds": 2.104
+            },
+            {
+              "stage": "part",
+              "detail": "LMP-0001",
+              "offset_s": 0.012,
+              "seconds": 3.75
+            },
+            {
+              "stage": "request",
+              "detail": "kernel-cadquery kernel/build",
+              "offset_s": 2.116,
+              "seconds": 7.2
+            },
+            {
+              "stage": "kernel",
+              "detail": "kernel-cadquery",
+              "offset_s": 0.012,
+              "seconds": 9.304
+            },
+            {
+              "stage": "parts",
+              "offset_s": 0.01,
+              "seconds": 9.31
+            },
+            {
+              "stage": "process",
+              "offset_s": 9.32,
+              "seconds": 63.1
+            }
+          ]
         }
+      ]
+    },
+    "BuildStage": {
+      "description": "One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "offset_s",
+        "seconds"
+      ],
+      "properties": {
+        "stage": {
+          "$ref": "#/$defs/BuildStageName"
+        },
+        "detail": {
+          "description": "What the stage ran on: a provider, a part number, or a provider and its hook",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "offset_s": {
+          "description": "Seconds from the build's start to the stage's",
+          "type": "number",
+          "minimum": 0
+        },
+        "seconds": {
+          "description": "How long the stage took, in seconds",
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "BuildStageName": {
+      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)",
+      "enum": [
+        "parts",
+        "kernel",
+        "part",
+        "provider_start",
+        "request",
+        "process",
+        "plates",
+        "assemble",
+        "checks",
+        "fea",
+        "export",
+        "drawings",
+        "finish",
+        "attach"
       ]
     },
     "BuildAttach": {

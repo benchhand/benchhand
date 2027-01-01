@@ -36,6 +36,7 @@ from benchhand_core.providers.connection_waiters import (
     log,
 )
 from benchhand_core.providers.diagnostics import (
+    DISPLACED_BY,
     INTERNAL_ERROR,
     PROVIDER_EXITED,
     ProviderFailure,
@@ -180,6 +181,7 @@ def _grace_over(self: Connection, waiter: _Waiter, request_id: int) -> None:
         PROVIDER_EXITED,
         f"the provider was killed: request {request_id} didn't stop within {timers.CANCEL_GRACE_SECONDS:g} s "
         "of its cancel",
+        detail={DISPLACED_BY: request_id},
     )
     _, settles = self._end_owing(displaced, kill=True, settle=True)
     outcome.stderr_tail = self._stderr_tail()

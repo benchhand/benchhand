@@ -138,6 +138,54 @@
             }
           ],
           "assembly": "not_run"
+        },
+        {
+          "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.4.0",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "state": "built"
+            }
+          ],
+          "assembly": "built",
+          "stages": [
+            {
+              "stage": "provider_start",
+              "detail": "kernel-cadquery",
+              "offset_s": 0.012,
+              "seconds": 2.104
+            },
+            {
+              "stage": "part",
+              "detail": "LMP-0001",
+              "offset_s": 0.012,
+              "seconds": 3.75
+            },
+            {
+              "stage": "request",
+              "detail": "kernel-cadquery kernel/build",
+              "offset_s": 2.116,
+              "seconds": 7.2
+            },
+            {
+              "stage": "kernel",
+              "detail": "kernel-cadquery",
+              "offset_s": 0.012,
+              "seconds": 9.304
+            },
+            {
+              "stage": "parts",
+              "offset_s": 0.01,
+              "seconds": 9.31
+            },
+            {
+              "stage": "process",
+              "offset_s": 9.32,
+              "seconds": 63.1
+            }
+          ]
         }
       ],
       "invalid": [
@@ -322,6 +370,165 @@
               }
             ],
             "assembly": "not_run"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/job_id",
+          "instance": {
+            "version": "0.4.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "provider_start",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 2.104
+              },
+              {
+                "stage": "part",
+                "detail": "LMP-0001",
+                "offset_s": 0.012,
+                "seconds": 3.75
+              },
+              {
+                "stage": "request",
+                "detail": "kernel-cadquery kernel/build",
+                "offset_s": 2.116,
+                "seconds": 7.2
+              },
+              {
+                "stage": "kernel",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 9.304
+              },
+              {
+                "stage": "parts",
+                "offset_s": 0.01,
+                "seconds": 9.31
+              },
+              {
+                "stage": "process",
+                "offset_s": 9.32,
+                "seconds": 63.1
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "job_id": "01JDQ5A1B2C3D4E5F6G7H8J9K0",
+            "version": "0.4.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "provider_start",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 2.104
+              },
+              {
+                "stage": "part",
+                "detail": "LMP-0001",
+                "offset_s": 0.012,
+                "seconds": 3.75
+              },
+              {
+                "stage": "request",
+                "detail": "kernel-cadquery kernel/build",
+                "offset_s": 2.116,
+                "seconds": 7.2
+              },
+              {
+                "stage": "kernel",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 9.304
+              },
+              {
+                "stage": "parts",
+                "offset_s": 0.01,
+                "seconds": 9.31
+              },
+              {
+                "stage": "process",
+                "offset_s": 9.32,
+                "seconds": 63.1
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/job_id",
+          "instance": {
+            "job_id": 12345,
+            "version": "0.4.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "provider_start",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 2.104
+              },
+              {
+                "stage": "part",
+                "detail": "LMP-0001",
+                "offset_s": 0.012,
+                "seconds": 3.75
+              },
+              {
+                "stage": "request",
+                "detail": "kernel-cadquery kernel/build",
+                "offset_s": 2.116,
+                "seconds": 7.2
+              },
+              {
+                "stage": "kernel",
+                "detail": "kernel-cadquery",
+                "offset_s": 0.012,
+                "seconds": 9.304
+              },
+              {
+                "stage": "parts",
+                "offset_s": 0.01,
+                "seconds": 9.31
+              },
+              {
+                "stage": "process",
+                "offset_s": 9.32,
+                "seconds": 63.1
+              }
+            ]
           }
         }
       ]

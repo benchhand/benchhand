@@ -10,7 +10,11 @@ Provisional: the arguments of project.open, which opens the session's project an
 
 ![Diagram 1 of server/project-open, project-open: the table below lists its relationships](project-open/project-open.svg)
 
-Diagram 1 has no relationships.
+Relationships in diagram 1:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| ProjectOpenPayload | composition via `builds` | ProjectOpenBuild | 0..1000 |
 
 ## Types
 
@@ -32,6 +36,16 @@ The session's project: its folder, what set it and its id, all absent when no pr
 | `source` | `binding_source = option\|root\|working_directory\|project_open` | no |  |
 | `project_id` | `string` | no | The project id from benchhand.toml, a ULID; absent when no project is bound |
 | `read_only` | `boolean` | yes | Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) |
+| `builds` | `ProjectOpenBuild[1..1000]` | no | The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5); absent when it queued none |
+
+### `ProjectOpenBuild`
+
+A version's build job an open started by itself: the version and the job, which jobs.status follows
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `ManifestSemver` | yes |  |
+| `job_id` | `JobId` | yes |  |
 
 ## Enums
 

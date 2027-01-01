@@ -95,6 +95,7 @@ __all__ = [
     "materialise_version",
     "open_job",
     "open_job_folder",
+    "version_commit",
     "publish_in_job",
     "saved_commit",
     "replace_in_job",
@@ -489,6 +490,17 @@ def saved_commit(opened: Opened, version: str) -> str | Finding:
         return site
     tag = _version_tag(site.store.repo, opened, version)
     return tag if isinstance(tag, Finding) else str(tag[0])
+
+
+def version_commit(opened: Opened, version: str) -> str | None:
+    """The commit of this project's saved version ``version``, by its name or its tag's, as ``open_job`` resolves
+    it; None when the project's repository can't be reached or saved no such version, which ``open_job`` then
+    refuses with its own finding."""
+    site = handle_site(opened)
+    if isinstance(site, Finding):
+        return None
+    tag = _version_tag(site.store.repo, opened, version)
+    return None if isinstance(tag, Finding) else str(tag[0])
 
 
 def _version_tag(
