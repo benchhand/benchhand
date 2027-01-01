@@ -141,7 +141,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `extra` | array of [`ProjectGlob`](#projectglob) | no | Globs of more files a version captures, beyond the authored files, lib/** and assets/** `uniqueItems: true` |
+| `extra` | array of [`ProjectGlob`](#projectglob) | no | Globs of more files a version captures, beyond the authored files, lib/**, assets/** and docs/**. A save warns, with save.documents_left_out, about a file below the project folder that looks like a document and that neither they nor these globs take `uniqueItems: true` |
 | `no_redistribute` | array of [`ProjectGlob`](#projectglob) | no | Globs of source that is committed but left out of the handover zip `uniqueItems: true` |
 
 No other properties are allowed.

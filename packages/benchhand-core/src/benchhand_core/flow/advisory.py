@@ -92,6 +92,7 @@ __all__ = [
     "Condition",
     "FlowFacts",
     "conditions",
+    "project_flow",
     "read_facts",
     "stage_ids",
     "transition_to",
@@ -290,6 +291,11 @@ def _drop_invalid(activation: dict[str, Any], unknown: dict[str, str]) -> None:
                 del activation[name]
             else:
                 activation[name] = stand_in
+
+
+def project_flow(folder: Path) -> LoadedFlow | list[Finding]:
+    """The flow of the project in ``folder``, as :func:`read_facts` loads it, or the loader's findings."""
+    return _flow(folder)
 
 
 def _flow(folder: Path) -> LoadedFlow | list[Finding]:

@@ -16,6 +16,7 @@ CODES: Mapping[str, str] = {
     "release.approver_unconfirmed": "a release approval names no by and doesn't echo the approver release.prepare returned, or echoes one that differs from the name now in force, so nothing is written and the user confirms the current name again",
     "release.blocked": "a release check pair fails, or a waivable pair has no waiver, so the release can't be approved",
     "release.exports_unusable": "the project's exports/ folder is a link or can't be written, so no zip is written through it and nothing is tagged",
+    "release.findings_open": "a reviewer finding the version's decisions record has no disposition, or is accepted as a risk with no acceptance of the user's, so the release can't be prepared or approved",
     "release.interrupted": "an approved release has a pending ref and no release tag yet, so its zip isn't composed; the next step is release.compose",
     "release.missing_output": "a planned zip entry isn't in the kept build, its large files or the version's tree with the bytes the approval planned, so the release isn't composed",
     "release.no_project": "a release tool call names no open project, so there is no version to prepare or approve",

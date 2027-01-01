@@ -14,8 +14,9 @@ bead bhn-gp6tx.4).
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
   ``explorations/*/exploration.toml`` and ``round-*.toml``, ``assembly/*.toml``, each part's ``part.toml``,
   ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files, and each sketch a captured round names that
-  the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
-  ``[source] extra`` globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
+  the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``docs/**`` (the project's documents, such as a
+  print guide or its pictures; bead bhn-lnuka), ``explorations/**`` (its other files) and the ``[source] extra``
+  globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
   and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/``, ``exports/``,
   a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never source.
 - **Ignore rules [INV-10].** A named path is captured whatever the repository's ignore rules say, and each one a
@@ -164,7 +165,7 @@ _TEXT_GLOBS = (
     "parts/*/part.toml",
     "rules/*.cel.toml",
 )
-_SOURCE_GLOBS = ("lib/**", "assets/**", "explorations/**")
+_SOURCE_GLOBS = ("lib/**", "assets/**", "docs/**", "explorations/**")
 _NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
 _SEARCH = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC

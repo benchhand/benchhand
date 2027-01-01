@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `record/write-decision.schema.json` 0.5.0 adds the optional `findings` and `dispositions` arguments, the lists `project/decision` 0.4.0 adds to a decision's front matter (bead `bhn-q0dy6`): the critique records each reviewer finding's id, and the reconcile each finding's disposition, so `release.prepare` can refuse a release while a finding has none, or has an accepted risk the user didn't accept. Like `supersedes` and `affects`, each replaces the list the decision has, and an empty list removes it; an update may name either alone. A write that records findings before the flow's critique stage, or dispositions before its reconcile stage, warns with `project.stage_behind` and writes all the same. The change is additive, so the minor version goes up. Both lists are bounded (100 items, an id of at most 40 ASCII characters), so a schema-valid call still fits the chain's default argument bound. Migration note: none, because a 0.4.0 call names neither.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `record/write-decision.schema.json` 0.4.0 lowers the bound of `body` from 1,048,576 to 150,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`), and a body near the old bound passed the schema and was refused before the tool ran. The bound is the one that holds for every schema-valid call: sent as UTF-8 JSON that escapes only what JSON requires, a character takes at most 6 bytes (a control character's `\\u` escape), so the longest body, title, slug and lists, with the call's other arguments and keys, fit the default argument bound. A caller that escapes non-ASCII characters as `\\u` pairs can still pass the schema and be refused by the chain, which names its bound. Migration note: a caller that sent a body of more than 150,000 characters now fails the schema; it keeps a longer text in a file of the record that the decision names.
@@ -44,7 +50,7 @@ namespace Records.WriteDecision;
 const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.write_decision",
   title: "Write or update a decision",
-  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes or affects. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
+  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings or dispositions. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -58,10 +64,10 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
+/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("${ID_PREFIX}record/write-decision.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -76,6 +82,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
       #{ required: #["status"] },
       #{ required: #["supersedes"] },
       #{ required: #["affects"] },
+      #{ required: #["findings"] },
+      #{ required: #["dispositions"] },
       #{ required: #["slug"] }
     ],
   }
@@ -118,6 +126,15 @@ model RecordWriteDecisionArguments {
   @uniqueItems
   @maxItems(100)
   affects?: Project.Decision.ProjectDecisionAffects[];
+
+  /** The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them */
+  @uniqueItems
+  @maxItems(100)
+  findings?: Project.Decision.ProjectFindingId[];
+
+  /** The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance */
+  @maxItems(100)
+  dispositions?: Project.Decision.ProjectDisposition[];
 
   /** The file name's slug, lowercase letters and digits joined by - */
   @pattern("^[a-z0-9]+(-[a-z0-9]+)*$")

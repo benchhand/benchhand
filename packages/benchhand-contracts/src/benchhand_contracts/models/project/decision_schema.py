@@ -9,6 +9,16 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
+class ProjectDispositionKind(Enum):
+    """
+    How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
+    """
+
+    resolved = "resolved"
+    declined = "declined"
+    accepted_risk = "accepted_risk"
+
+
 class ProjectNonblankText(RootModel[str]):
     root: Annotated[
         str,
@@ -57,6 +67,26 @@ class ProjectApprovalChannel(Enum):
 
     chat = "chat"
     app = "app"
+
+
+class ProjectDisposition(ContractModel):
+    """
+    A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    finding: Annotated[str, Field(max_length=40, pattern="^[A-Za-z0-9][A-Za-z0-9._-]*$")]
+    """
+    The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+    """
+    disposition: ProjectDispositionKind
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one
+    """
 
 
 class ProjectDecisionApproval(ContractModel):
@@ -150,5 +180,17 @@ class DecisionFile(ContractModel):
     ] = None
     """
     What it affects: part numbers, requirement ids, or flow for a loop back, at most 100
+    """
+    findings: Annotated[
+        list[Annotated[str, StringConstraints(max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")]]
+        | None,
+        Field(max_length=100),
+    ] = None
+    """
+    The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6)
+    """
+    dispositions: Annotated[list[ProjectDisposition] | None, Field(max_length=100)] = None
+    """
+    The dispositions it records, one for each finding it answers, at most 100
     """
     approval: ProjectDecisionApproval | None = None

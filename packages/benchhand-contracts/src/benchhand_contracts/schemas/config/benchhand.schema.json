@@ -195,7 +195,7 @@
       "additionalProperties": false,
       "properties": {
         "extra": {
-          "description": "Globs of more files a version captures, beyond the authored files, lib/** and assets/**",
+          "description": "Globs of more files a version captures, beyond the authored files, lib/**, assets/** and docs/**. A save warns, with save.documents_left_out, about a file below the project folder that looks like a document and that neither they nor these globs take",
           "type": "array",
           "uniqueItems": true,
           "items": {

@@ -14,7 +14,17 @@ direction: right
     "date": "string" { constraint: "req" }
     "supersedes": "ProjectDecisionId[0..100]"
     "affects": "ProjectDecisionAffects[0..100]"
+    "findings": "ProjectFindingId[0..100]"
+    "dispositions": "ProjectDisposition[0..100]"
     "approval": "ProjectDecisionApproval"
+  }
+  "project_decision__ProjectDisposition": {
+    class: owned
+    label: "ProjectDisposition  «type»"
+    shape: sql_table
+    "finding": "ProjectFindingId" { constraint: "req" }
+    "disposition": "ProjectDispositionKind = resolved|declined|accepted_risk" { constraint: "req" }
+    "decision": "ProjectDecisionId"
   }
   "project_decision__ProjectDecisionApproval": {
     class: owned
@@ -30,4 +40,5 @@ direction: right
   }
 }
 
+"aggregate__project_decision"."project_decision"."dispositions" -> "aggregate__project_decision"."project_decision__ProjectDisposition": "dispositions [0..100]" { class: composition }
 "aggregate__project_decision"."project_decision"."approval" -> "aggregate__project_decision"."project_decision__ProjectDecisionApproval": "approval [0..1]" { class: composition }

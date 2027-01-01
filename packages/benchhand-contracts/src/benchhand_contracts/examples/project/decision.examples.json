@@ -12,6 +12,27 @@
           "affects": [
             "LMP-0004"
           ]
+        },
+        {
+          "id": "DR-007",
+          "title": "Dispositions of the mechanical review",
+          "status": "proposed",
+          "date": "2027-01-01",
+          "dispositions": [
+            {
+              "finding": "M0100-02",
+              "disposition": "resolved"
+            },
+            {
+              "finding": "M0100-03",
+              "disposition": "declined"
+            },
+            {
+              "finding": "M0100-01",
+              "disposition": "accepted_risk",
+              "decision": "DR-008"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -54,6 +75,84 @@
             "date": "2026-12-22",
             "affects": [
               "LMP-0004"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "title": "Dispositions of the mechanical review",
+            "status": "proposed",
+            "date": "2027-01-01",
+            "dispositions": [
+              {
+                "finding": "M0100-02",
+                "disposition": "resolved"
+              },
+              {
+                "finding": "M0100-03",
+                "disposition": "declined"
+              },
+              {
+                "finding": "M0100-01",
+                "disposition": "accepted_risk",
+                "decision": "DR-008"
+              }
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-007",
+            "title": "Dispositions of the mechanical review",
+            "status": "proposed",
+            "date": "2027-01-01",
+            "dispositions": [
+              {
+                "finding": "M0100-02",
+                "disposition": "resolved"
+              },
+              {
+                "finding": "M0100-03",
+                "disposition": "declined"
+              },
+              {
+                "finding": "M0100-01",
+                "disposition": "accepted_risk",
+                "decision": "DR-008"
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "title": "Dispositions of the mechanical review",
+            "status": "proposed",
+            "date": "2027-01-01",
+            "dispositions": [
+              {
+                "finding": "M0100-02",
+                "disposition": "resolved"
+              },
+              {
+                "finding": "M0100-03",
+                "disposition": "declined"
+              },
+              {
+                "finding": "M0100-01",
+                "disposition": "accepted_risk",
+                "decision": "DR-008"
+              }
             ]
           }
         }

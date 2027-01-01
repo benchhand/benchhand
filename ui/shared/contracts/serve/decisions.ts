@@ -85,7 +85,50 @@ export interface DecisionFile {
    * via the `definition` "ProjectDecisionAffects".
    */
   affects?: string[];
+  /**
+   * The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6)
+   *
+   * @maxItems 100
+   *
+   * Items: The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectFindingId".
+   */
+  findings?: string[];
+  /**
+   * The dispositions it records, one for each finding it answers, at most 100
+   *
+   * @maxItems 100
+   */
+  dispositions?: ProjectDisposition[];
   approval?: ProjectDecisionApproval;
+}
+/**
+ * A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+ *
+ * This interface was referenced by `DecisionFile`'s JSON-Schema
+ * via the `definition` "ProjectDisposition".
+ */
+export interface ProjectDisposition {
+  /**
+   * The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectFindingId".
+   */
+  finding: string;
+  /**
+   * How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectDispositionKind".
+   */
+  disposition: "resolved" | "declined" | "accepted_risk";
+  /**
+   * A decision id, DR- and three digits
+   */
+  decision?: string;
 }
 /**
  * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]

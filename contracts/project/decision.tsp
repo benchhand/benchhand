@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `project/decision.schema.json` 0.4.0 adds two optional lists, the critique's findings and the reconcile's dispositions, so a release can tell a finding that no disposition answers (bead `bhn-q0dy6`). `findings` names the reviewer findings a decision records, by the ids the reviewer gave them (`ProjectFindingId`: a letter or digit, then letters, digits, `.`, `_` or `-`, at most 40 characters), at most 100 and each once. `dispositions` holds at most 100 `ProjectDisposition` tables: `finding`, the id it answers; `disposition`, `resolved`, `declined` or `accepted_risk`; and, for an accepted risk, the optional `decision`, the accepted decision that holds the user's acceptance when it isn't this one. The decision digest an approval binds covers both lists, as it covers `affects`. That an accepted risk counts only with the user's approval, of this decision or of the one it names, is the reader's rule (`release.prepare`), not the schema's. Both are optional, so a decision of 0.3.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds either list. Migration note: none for an upgrade.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `project/decision.schema.json` 0.3.0 adds the optional `by_source` to `approval`: where `by` came from, `call` (the approval call named it), `config` (the user's `[user] name` in `benchhand.toml`) or `git` (git's `user.name` for the repository), as `record.approve_decision` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so an `approval` written before this version still validates, and a reader of this version accepts an earlier record. The object is closed, so a reader of an earlier version doesn't ignore it: a decision whose `[approval]` has `by_source` fails its contract there, reads as `proposed` with `decision.approval_missing`, and can't be built on as accepted or rejected until the decision is approved again with that reader. Migration note: none for an upgrade; after a downgrade, approve again each decision approved by this version. `docs/release/upgrade-notes.md` has the three consequences together.
@@ -42,7 +48,7 @@ namespace Project.Decision;
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
 @id("${ID_PREFIX}project/decision.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model DecisionFile {
   id: ProjectDecisionId;
@@ -69,7 +75,37 @@ model DecisionFile {
   @maxItems(100)
   affects?: ProjectDecisionAffects[];
 
+  /** The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6) */
+  @uniqueItems
+  @maxItems(100)
+  findings?: ProjectFindingId[];
+
+  /** The dispositions it records, one for each finding it answers, at most 100 */
+  @maxItems(100)
+  dispositions?: ProjectDisposition[];
+
   approval?: ProjectDecisionApproval;
+}
+
+/** The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters */
+@pattern("^[A-Za-z0-9][A-Za-z0-9._-]*$")
+@maxLength(40)
+scalar ProjectFindingId extends string;
+
+/** A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names */
+model ProjectDisposition {
+  finding: ProjectFindingId;
+  disposition: ProjectDispositionKind;
+
+  /** For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one */
+  decision?: ProjectDecisionId;
+}
+
+/** How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk) */
+union ProjectDispositionKind {
+  "resolved",
+  "declined",
+  "accepted_risk",
 }
 
 /** Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike */
@@ -149,5 +185,20 @@ union ProjectApprovalChannel {
     status: "proposed",
     date: "2026-12-22",
     affects: #["LMP-0004"],
+  }
+);
+
+@@example(
+  DecisionFile,
+  #{
+    id: "DR-007",
+    title: "Dispositions of the mechanical review",
+    status: "proposed",
+    date: "2027-01-01",
+    dispositions: #[
+      #{ finding: "M0100-02", disposition: "resolved" },
+      #{ finding: "M0100-03", disposition: "declined" },
+      #{ finding: "M0100-01", disposition: "accepted_risk", decision: "DR-008" }
+    ],
   }
 );

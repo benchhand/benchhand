@@ -14,7 +14,7 @@ The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a
 
 1. Give each reviewer a self-contained brief. It names the unit id, the version, the requirements, the parts and the routes to review, and the absolute paths of the record files and the results. A reviewer asks the user nothing, changes nothing and delegates nothing.
 2. Read each final report when it arrives. A report that says background work is still running is partial: wait for its final report.
-3. Write each reviewer's verdict, findings and evidence as a proposed decision with `record.write_decision`, its body the report as the reviewer returned it and `affects` the parts and requirements it names. Do not edit or merge them. A verdict is the reviewer's, and the lead maps no severity to one itself.
+3. Write each reviewer's verdict, findings and evidence as a proposed decision with `record.write_decision`, its body the report as the reviewer returned it, `affects` the parts and requirements it names, and `findings` the id the reviewer gave each finding. The release is refused while one of them has no disposition. Do not edit or merge them. A verdict is the reviewer's, and the lead maps no severity to one itself.
 4. Separate the untested checks from the findings. Missing required evidence is untested. It is never a pass.
 5. When both verdicts are in, call `flow.advance` to move to the next stage. The move only warns, so the lead holds it back until both are in.
 6. Reconcile each finding in the next stage. The lead owns the dispositions and the edits. A reviewer proposes, and the lead decides.

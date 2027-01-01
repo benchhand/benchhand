@@ -13,7 +13,9 @@ nothing; beside the view it names the approver ``release.approve`` records for a
 whole may be approved, else ``release.view_unserved``. ``release.compose`` writes the zip and the release tag
 (:func:`~benchhand_core.release.compose.compose`); a failed signing is ``error`` with ``release.compose`` as the next
 step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each runs at any flow stage: no release check reads the stage or a
-flow condition (design-v8.7 §5 Flow graph, O3). A refusal of the release, such as ``release.stale``,
+flow condition (design-v8.7 §5 Flow graph, O3). A ``release.prepare`` at a stage before the flow's ``release`` stage
+is ``ok`` with the warning ``project.stage_behind`` and a ``flow.advance`` next action, since the flow record is
+behind the work (:mod:`~benchhand_core.project.stage_behind`; bead bhn-i7kb7). A refusal of the release, such as ``release.stale``,
 ``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
 lock or a failed sync is ``error``. A compose that an ENOSPC, an EIO or a failed sync stopped is ``error`` with the
 payload ``ReleaseComposeStopped``, whose ``publication`` says whether the release tag is in place: ``published``, ``not_published``, or ``unknown`` when libgit2 couldn't read it. ``release.withdraw`` deletes a pending release
@@ -38,6 +40,7 @@ from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolB
 from benchhand_core.middleware.step import Surface
 from benchhand_core.project.approver import Approver, resolve_approver
 from benchhand_core.project.open import Opened, handle_site, inspect_project
+from benchhand_core.project.stage_behind import RELEASE, stage_behind
 from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
 from benchhand_core.release.approve import Approval, Approved, Serving, approve
@@ -102,8 +105,14 @@ def _failed(findings: Sequence[Finding], tool: str) -> Envelope:
     )
 
 
-def _ok(payload: dict[str, Any], findings: Sequence[Finding] = ()) -> Envelope:
-    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=list(findings)))
+def _ok(
+    payload: dict[str, Any], findings: Sequence[Finding] = (), actions: Sequence[EnvelopeNextAction] = ()
+) -> Envelope:
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.ok, payload=payload, findings=list(findings), next_actions=list(actions)
+        )
+    )
 
 
 def _approver(opened: Opened, configured_by: str | None) -> dict[str, str] | None:
@@ -138,7 +147,11 @@ def release_prepare_body(configured_by: str | None = None) -> ToolBody:
         prepared = prepare(opened, arguments.version)
         if isinstance(prepared, Finding):
             return _failed([prepared], "release.prepare")
-        return _ok(_prepared(prepared, _approver(opened, configured_by)))
+        payload = _prepared(prepared, _approver(opened, configured_by))
+        behind = stage_behind(opened.folder, opened.stage, RELEASE, "a release's gate view and its approval")
+        if behind is None:
+            return _ok(payload)
+        return _ok(payload, [behind.finding], [behind.action])
 
     return body
 
