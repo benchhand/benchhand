@@ -405,7 +405,10 @@ def test_a_0_6_mm_floor_at_a_0_2_mm_layer_adds_no_fail_and_reads_the_wall_rule(t
     two nozzles stands. A skin never passes a wall."""
     found = judged(tmp_path, skinned(0.6, 0.6))
     assert statuses(found) == ("warn", "machine", None)
-    assert found.message == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    assert (
+        found.message
+        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    )
 
 
 def test_a_calibrated_min_skin_layers_of_4_fails_the_0_6_mm_floor_with_the_calibrated_basis(
@@ -426,7 +429,10 @@ def test_a_skin_short_of_three_layers_by_any_amount_fails(tmp_path: Path) -> Non
 def test_a_skin_with_enough_layers_adds_nothing_to_the_wall_rule(tmp_path: Path) -> None:
     found = judged(tmp_path, skinned(0.4, 20.0, unskinned=0.4, across=50))
     assert statuses(found) == ("warn", "machine", None)
-    assert found.message == "a wall measures 0.4 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    assert (
+        found.message
+        == "a wall measures 0.4 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    )
 
 
 def test_a_thin_upright_wall_beside_a_passing_floor_is_judged_as_a_wall(tmp_path: Path) -> None:
@@ -453,7 +459,9 @@ def test_a_thin_wall_beside_a_passing_skin_is_still_judged_as_a_wall(tmp_path: P
 def test_a_skin_without_a_layer_height_is_counted_in_the_machine_s_largest_layer(tmp_path: Path) -> None:
     found = one(tmp_path, part_file(), measured(wall=skinned(0.6, 0.6)))["fdm.min_feature"]
     assert statuses(found) == ("fail", "generic", None)
-    assert "0.6 mm, 2 layers of the machine's largest layer of 0.3 mm, fewer than the 3 layers" in found.message
+    assert (
+        "0.6 mm, 2 layers of the machine's largest layer of 0.3 mm, fewer than the 3 layers" in found.message
+    )
 
 
 def test_a_skin_with_no_layer_height_anywhere_adds_nothing_to_the_wall_rule(tmp_path: Path) -> None:
@@ -970,7 +978,9 @@ def test_a_declared_rib_over_three_quarters_of_the_nozzle_is_held_to_the_rib_lim
 def test_a_declared_rib_under_the_rib_limit_still_fails_with_basis_generic(tmp_path: Path) -> None:
     found = judged(tmp_path, ribbed(0.29, 0.29, 2.4))
     assert statuses(found) == ("fail", "generic", None)
-    assert found.message.startswith("a crush rib measures 0.29 mm, under the 0.3 mm the machine prints as a rib")
+    assert found.message.startswith(
+        "a crush rib measures 0.29 mm, under the 0.3 mm the machine prints as a rib"
+    )
 
 
 def test_a_calibrated_min_rib_mm_replaces_the_rib_default_with_basis_calibrated(tmp_path: Path) -> None:

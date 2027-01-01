@@ -47,7 +47,9 @@ def _converged(displacement_mm: float) -> AnalysisReport:
     )
 
 
-def _requirement(limit: dict[str, Any], subject: str = SUBJECT, quantity: str = "displacement") -> RequirementsFile:
+def _requirement(
+    limit: dict[str, Any], subject: str = SUBJECT, quantity: str = "displacement"
+) -> RequirementsFile:
     return RequirementsFile.model_validate(
         {
             "REQ-001": {
@@ -74,7 +76,11 @@ def _stiffness(displacement_mm: float, requirements: RequirementsFile | None) ->
         # No requirement at all: the owner's walkthrough case, which read pass.
         (2.0, None, ("unknown", "limit.missing", False)),
         # A requirement of displacement verified by another load case bounds nothing here.
-        (2.0, _requirement({"max": 5, "unit": "mm"}, subject="BEAM-0001/side"), ("unknown", "limit.missing", False)),
+        (
+            2.0,
+            _requirement({"max": 5, "unit": "mm"}, subject="BEAM-0001/side"),
+            ("unknown", "limit.missing", False),
+        ),
         # A limit in a unit that isn't a length can't bound a displacement.
         (2.0, _requirement({"max": 5, "unit": "kg"}), ("unknown", "limit.missing", False)),
         (2.0, _requirement({"max": 5, "unit": "mm"}), ("pass", None, True)),
@@ -90,8 +96,17 @@ def test_stiffness_passes_only_within_a_requirement_limit(
 
 
 def test_a_stored_stiffness_pass_with_no_limit_reads_unknown_and_one_with_a_limit_stays() -> None:
-    unjudged = {"milestone": "build", "check": "fea.stiffness", "subject": SUBJECT, "status": "pass", "message": "m"}
-    judged = {**unjudged, "limit": {"quantity": "displacement", "comparison": "at_most", "value": 5, "unit": "mm"}}
+    unjudged = {
+        "milestone": "build",
+        "check": "fea.stiffness",
+        "subject": SUBJECT,
+        "status": "pass",
+        "message": "m",
+    }
+    judged = {
+        **unjudged,
+        "limit": {"quantity": "displacement", "comparison": "at_most", "value": 5, "unit": "mm"},
+    }
 
     withheld, kept = withhold_legacy_pass([unjudged, judged])
 
@@ -100,7 +115,13 @@ def test_a_stored_stiffness_pass_with_no_limit_reads_unknown_and_one_with_a_limi
 
 
 def test_a_stored_strength_pass_still_reads_unknown() -> None:
-    row = {"milestone": "build", "check": "fea.strength", "subject": SUBJECT, "status": "pass", "message": "m"}
+    row = {
+        "milestone": "build",
+        "check": "fea.strength",
+        "subject": SUBJECT,
+        "status": "pass",
+        "message": "m",
+    }
 
     (withheld,) = withhold_legacy_pass([row])
 

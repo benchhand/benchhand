@@ -469,7 +469,9 @@ def test_a_whole_part_strength_pass_an_older_build_published_reads_as_unknown_ne
     assert [(each["severity"], each["subject"], "action" in each) for each in regional] == [
         ("info", "BEAM-0001/tip", False)
     ]
-    assert regional[0]["message"].startswith("the analysis judges strength only away from the held and loaded faces")
+    assert regional[0]["message"].startswith(
+        "the analysis judges strength only away from the held and loaded faces"
+    )
     opened = open_project(server.folder)
     assert isinstance(opened, Opened), opened
     assert server.service is not None
