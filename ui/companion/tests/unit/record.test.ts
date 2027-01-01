@@ -236,19 +236,19 @@ describe("resultMarks", () => {
     ({ milestone: "build", check: "c", subject, status, message: "m" }) as CheckResult;
   const parts = new Set(["A-0001", "A-0002", "A-0003"]);
 
+  const marksOf = (results: CheckResult[], occurrences?: Map<string, string>) =>
+    [...record.resultMarks(results, parts, occurrences).marks].sort();
+
   it("marks a part by its worst status in its own word: fail, then not verified, then warning, then pass", () => {
-    const marks = record.resultMarks(
-      [
-        result("A-0001", "pass"),
-        result("A-0002", "unknown"),
-        result("A-0002", "fail"),
-        result("A-0003", "warn"),
-        result("A-0003", "pass"),
-        result("A-0003", "unknown"),
-      ],
-      parts,
-    );
-    expect([...marks].sort()).toEqual([
+    const marks = marksOf([
+      result("A-0001", "pass"),
+      result("A-0002", "unknown"),
+      result("A-0002", "fail"),
+      result("A-0003", "warn"),
+      result("A-0003", "pass"),
+      result("A-0003", "unknown"),
+    ]);
+    expect(marks).toEqual([
       ["A-0001", "pass"],
       ["A-0002", "fail"],
       ["A-0003", "unknown"],
@@ -256,19 +256,57 @@ describe("resultMarks", () => {
   });
 
   it("keeps a warning apart from a result not verified, and marks nothing for a part whose checks don't apply", () => {
-    const marks = record.resultMarks(
-      [result("A-0001", "warn"), result("A-0001", "pass"), result("A-0002", "not_applicable")],
-      parts,
-    );
-    expect([...marks]).toEqual([["A-0001", "warn"]]);
+    const marks = marksOf([result("A-0001", "warn"), result("A-0001", "pass"), result("A-0002", "not_applicable")]);
+    expect(marks).toEqual([["A-0001", "warn"]]);
   });
 
-  it("never lets a later doubt soften a failure, and ignores a subject that is no part of the version", () => {
-    const marks = record.resultMarks(
-      [result("A-0001", "fail"), result("A-0001", "unknown"), result("X", "fail")],
+  it("never lets a later doubt soften a failure", () => {
+    expect(marksOf([result("A-0001", "fail"), result("A-0001", "unknown")])).toEqual([["A-0001", "fail"]]);
+  });
+
+  it("marks a part by the load cases filed under it: a pass on the part and a failed load case is a failure", () => {
+    // fea.strength and fea.stiffness name `<PN>/<case>` (checks/expected.py `load_case_subject`).
+    const marks = marksOf([result("A-0001", "pass"), result("A-0001/drop", "fail"), result("A-0002/drop", "warn")]);
+    expect(marks).toEqual([
+      ["A-0001", "fail"],
+      ["A-0002", "warn"],
+    ]);
+  });
+
+  it("marks both parts of a failing pair by their occurrences, so neither shows passed", () => {
+    // Interference names `<instance path>+<instance path>` (checks/interference.py `subject_of`); the GLB's
+    // occurrence marks place each path on its part.
+    const occurrences = new Map([
+      ["a-0001", "A-0001"],
+      ["arm/a-0002", "A-0002"],
+    ]);
+    const marks = marksOf(
+      [result("A-0001", "pass"), result("A-0002", "pass"), result("a-0001+arm/a-0002", "fail")],
+      occurrences,
+    );
+    expect(marks).toEqual([
+      ["A-0001", "fail"],
+      ["A-0002", "fail"],
+    ]);
+  });
+
+  it("shows no part passed while a result that is no pass names no part it can place", () => {
+    // A joint side, a held joint, a reach step and a pair of paths the model doesn't hold name no part.
+    for (const subject of ["hinge/low", "open/hinge", "step-2", "project", "x+y"]) {
+      const out = record.resultMarks(
+        [result("A-0001", "pass"), result("A-0002", "warn"), result(subject, "unknown")],
+        parts,
+      );
+      expect([...out.marks], subject).toEqual([["A-0002", "warn"]]);
+      expect(out.unplaced, subject).toBe(1);
+    }
+    // Only passes and results that don't apply leave the passes standing.
+    const clean = record.resultMarks(
+      [result("A-0001", "pass"), result("hinge/low", "pass"), result("step-2", "not_applicable")],
       parts,
     );
-    expect([...marks]).toEqual([["A-0001", "fail"]]);
+    expect([...clean.marks]).toEqual([["A-0001", "pass"]]);
+    expect(clean.unplaced).toBe(0);
   });
 });
 

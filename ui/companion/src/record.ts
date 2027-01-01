@@ -232,15 +232,48 @@ export type ResultMark = "fail" | "unknown" | "warn" | "pass";
 /** The order of the marks, worst first: the same order a version's tally takes (status.ts `countsStatus`). */
 const MARK_RANK: Record<ResultMark, number> = { fail: 0, unknown: 1, warn: 2, pass: 3 };
 
+/** What a version's check results say of its parts on the Checks tab: each part's mark, and how many results that
+ * are no pass name no part the page can place. */
+export interface ResultMarks {
+  marks: Map<string, ResultMark>;
+  /** Results, not a pass and not `not_applicable`, whose subject names no part: a joint, a sweep side, a held joint,
+   * a reach step, the project, or a pair the model can't place. While any does, no part shows `pass`. */
+  unplaced: number;
+}
+
+/** The parts a result's subject names: the part itself (`<PN>`), the part of a load case (`<PN>/<case>`), or both parts
+ * of a pair of instance paths (`<path>+<path>`, placed by `occurrences`, instance path -> PN). Empty for a subject that
+ * names no part. */
+function subjectParts(subject: string, parts: ReadonlySet<string>, occurrences: ReadonlyMap<string, string>): string[] {
+  if (parts.has(subject)) return [subject];
+  const slash = subject.indexOf("/");
+  if (slash > 0 && parts.has(subject.slice(0, slash))) return [subject.slice(0, slash)];
+  const ends = subject.split("+");
+  if (ends.length !== 2) return [];
+  const pns = ends.flatMap((path) => occurrences.get(path) ?? []);
+  return pns.length === 2 ? [...new Set(pns)] : [];
+}
+
 /** Part number -> the worst status of a check that names it, in its own word: a failure over a result not verified,
- * that over a warning, and that over a pass. Only a result whose subject is a part of the version marks one, and a
- * `not_applicable` result marks nothing. */
-export function resultMarks(results: readonly CheckResult[], parts: ReadonlySet<string>): Map<string, ResultMark> {
-  const out = new Map<string, ResultMark>();
+ * that over a warning, and that over a pass. A result names a part by its part number, by a load case of it, or as one
+ * of a pair's two instances; a `not_applicable` result marks nothing. A result that is no pass and names no part the
+ * page can place leaves every part without a `pass`: that part's checks may not all have passed. */
+export function resultMarks(
+  results: readonly CheckResult[],
+  parts: ReadonlySet<string>,
+  occurrences: ReadonlyMap<string, string> = new Map(),
+): ResultMarks {
+  const marks = new Map<string, ResultMark>();
+  let unplaced = 0;
   for (const r of results) {
-    if (!parts.has(r.subject) || r.status === "not_applicable") continue;
-    const was = out.get(r.subject);
-    if (!was || MARK_RANK[r.status] < MARK_RANK[was]) out.set(r.subject, r.status);
+    if (r.status === "not_applicable") continue;
+    const named = subjectParts(r.subject, parts, occurrences);
+    if (!named.length && r.status !== "pass") unplaced += 1;
+    for (const pn of named) {
+      const was = marks.get(pn);
+      if (!was || MARK_RANK[r.status] < MARK_RANK[was]) marks.set(pn, r.status);
+    }
   }
-  return out;
+  if (unplaced) for (const [pn, mark] of marks) if (mark === "pass") marks.delete(pn);
+  return { marks, unplaced };
 }

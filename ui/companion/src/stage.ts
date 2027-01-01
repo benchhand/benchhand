@@ -79,6 +79,8 @@ export class View {
   edges = new Map<string, THREE.Object3D[]>();
   /** Each part's role, from its occurrence mark. */
   roles = new Map<string, string>();
+  /** Each occurrence's instance path -> its part, from its occurrence mark: a pair result names its two paths. */
+  occurrences = new Map<string, string>();
 
   constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string) {
     this.container = container;
@@ -118,7 +120,11 @@ export class View {
     this.parts = new Map();
     this.edges = new Map();
     this.roles = new Map();
+    this.occurrences = new Map();
     this.root.traverse((o) => {
+      const mark = (o.userData as { benchhand?: { kind?: unknown; pn?: unknown; occurrence?: unknown } }).benchhand;
+      if (mark?.kind === "occurrence" && typeof mark.pn === "string" && typeof mark.occurrence === "string")
+        this.occurrences.set(mark.occurrence, mark.pn);
       const pn = partOf(o);
       if (o instanceof THREE.Line || o instanceof THREE.Points) {
         if (pn) this.edges.set(pn, [...(this.edges.get(pn) ?? []), o]);
@@ -187,6 +193,26 @@ const ORBIT_STEP = Math.PI / 24;
 const PAN_STEP = 0.05;
 const ZOOM_STEP = 0.85;
 
+/** Modifier keys OrbitControls reads to swap a drag's action: Shift, Ctrl or Cmd turns a pan into a turn and back. */
+const SWAP_KEYS: ReadonlySet<PropertyKey> = new Set(["ctrlKey", "metaKey", "shiftKey"]);
+
+/** Keep each button to its own action whatever key is held: the left drag always turns and the right always pans.
+ * OrbitControls swaps them under Shift, Ctrl or Cmd; its mouse-down handler sees the press with those keys up. */
+function holdButtons(controls: OrbitControls): void {
+  const inner = controls as unknown as { _onMouseDown: (e: PointerEvent) => void };
+  const own = inner._onMouseDown;
+  inner._onMouseDown = (e) =>
+    own(
+      new Proxy(e, {
+        get: (target, key) => {
+          if (SWAP_KEYS.has(key)) return false;
+          const value: unknown = Reflect.get(target, key);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    );
+}
+
 /** One or two views over one camera and one set of orbit controls. */
 export class Stage {
   host: HTMLElement;
@@ -238,6 +264,7 @@ export class Stage {
       c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
       c.enableZoom = true;
       c.enablePan = true;
+      holdButtons(c);
       return c;
     });
   }

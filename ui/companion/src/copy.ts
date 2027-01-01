@@ -39,8 +39,6 @@ export const copy = {
     /** The short names the band's strip shows on a phone, where five full ones don't fit across. */
     short: { brief: "Brief", design: "Design", develop: "Develop", issue: "Issue", make: "Make" },
     current: "Current stage",
-    done: "Done",
-    noStage: "No stages in this flow",
     openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
   },
 
@@ -238,6 +236,10 @@ export const copy = {
       warn: "Warning",
       pass: "All checks passed",
       select: "Selected",
+      withheld: "No check colors: the record couldn't be read again, so its checks aren't shown as current.",
+      unplaced: (n: number) =>
+        `No part shows all checks passed: ${n} ${n === 1 ? "check that didn't pass names" : "checks that didn't pass name"} no single part. See the Checks tab.`,
+      noBaseChecks: "The compared build's checks couldn't be read, so its pane shows no check colors.",
     },
     change: { added: "added", removed: "removed" },
     volume: (kind: "added" | "removed", mm3: string) => `${kind === "added" ? "Added" : "Removed"} ${mm3}`,

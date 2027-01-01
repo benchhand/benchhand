@@ -72,8 +72,9 @@ export function stackAt(view: View, clientX: number, clientY: number): string[] 
     new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1),
     view.camera,
   );
-  // The overlay adds the compared version's removed meshes straight to the scene, beside the root.
-  const roots = view.root ? [view.root, ...view.scene.children.filter((o) => o instanceof THREE.Mesh)] : [];
+  // The overlay adds the compared version's removed parts to the scene, each under its own occurrence node, beside the
+  // root.
+  const roots = view.root ? [view.root, ...view.scene.children.filter((o) => o !== view.root && partOf(o))] : [];
   return partsAlong(ray, roots, context().reference, isHidden);
 }
 

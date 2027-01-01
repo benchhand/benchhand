@@ -660,7 +660,12 @@ function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SV
     const x = e.right ? ox + r.width - EDGE - e.w : ox + EDGE;
     e.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(oy + (e.top ?? 0))}px)`;
     e.el.classList.toggle("right", !!e.right);
-    marks.push(...marksFor(e, ox, oy, x, e.a));
+    // A label whose place the pane can't hold runs past its bottom, under the clip: it leaves the tab order and the
+    // screen, and its part is still in the Parts foldout. Its place, not where it is easing through, decides.
+    const past = e.want + e.h > r.height;
+    if (e.el.inert !== past) e.el.inert = past;
+    e.el.classList.toggle("is-past", past);
+    if (!past) marks.push(...marksFor(e, ox, oy, x, e.a));
     memory.set(`${pi}:${e.pn}`, {
       right: e.right,
       wasRight: e.wasRight,

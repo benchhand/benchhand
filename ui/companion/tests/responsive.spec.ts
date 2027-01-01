@@ -185,7 +185,8 @@ test("on a phone the band names the phases in one short word each, and its full 
     .locator("ol.phases > li")
     // biome-ignore lint/performance/useDomNodeTextContent: the words on screen are the subject, hidden text left out
     .evaluateAll((els) => els.map((el) => (el as HTMLElement).innerText.trim()));
-  expect(strip).toEqual(["Brief", "Design", "Develop", "Issue", "Make"]);
+  // The shipped flow has no Make and test stage, and that phase has no page: it is left out.
+  expect(strip).toEqual(["Brief", "Design", "Develop", "Issue"]);
   await expect(page.getByRole("button", { name: "Develop and verify" })).toBeVisible();
 });
 

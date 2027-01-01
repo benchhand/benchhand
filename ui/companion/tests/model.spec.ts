@@ -9,7 +9,7 @@
 // each part's faces and edge lines.
 
 import { expect, type Page, test } from "@playwright/test";
-import { type Site, startSite } from "./site";
+import { fixture, type Site, startSite } from "./site";
 
 let latch: Site;
 let lamp: Site;
@@ -19,6 +19,19 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await Promise.all([latch.close(), lamp.close()]);
 });
+test.afterEach(() => {
+  latch.reset();
+  lamp.reset();
+});
+
+/** A version's check results with `extra` added, as `/api/checks/<version>` answers them. */
+async function checksWith(version: string, extra: { subject: string; status: string }[]) {
+  const body = (await fixture(`checks/${version}`)) as { checks: { checks: Record<string, unknown>[] } };
+  body.checks.checks.push(
+    ...extra.map((r) => ({ milestone: "build", check: "fea.strength", message: `${r.subject} ${r.status}`, ...r })),
+  );
+  return { body: JSON.stringify(body) };
+}
 
 /** Open `query` on `site` and wait for every pane's model. */
 async function open(page: Page, site: Site, query: string, panes = 1): Promise<void> {
@@ -40,9 +53,11 @@ interface Painted {
   box: { left: number; top: number; width: number; height: number };
 }
 
-/** The painted pixels of the first canvas that `keep` accepts (by default every opaque one), or null for none. */
-function painted(page: Page, keep: "any" | "select" = "any"): Promise<Painted | null> {
+/** The painted pixels of the first canvas that `keep` accepts (by default every opaque one; `seen` takes a
+ * see-through one too), or null for none. */
+function painted(page: Page, keep: "any" | "select" | "seen" = "any"): Promise<Painted | null> {
   return page.evaluate((keep) => {
+    const least = keep === "seen" ? 1 : 255;
     const canvas = document.querySelector<HTMLCanvasElement>("#views canvas");
     if (!canvas?.width || !canvas.height) return null;
     const copy = document.createElement("canvas");
@@ -56,7 +71,7 @@ function painted(page: Page, keep: "any" | "select" = "any"): Promise<Painted | 
     for (let y = 0; y < height; y += 2) {
       for (let x = 0; x < width; x += 2) {
         const i = (y * width + x) * 4;
-        if ((data[i + 3] ?? 0) < 255) continue;
+        if ((data[i + 3] ?? 0) < least) continue;
         // The selection colour is a saturated blue: far more blue than red, whatever the light.
         if (keep === "select" && (data[i + 2] ?? 0) - (data[i] ?? 0) < 90) continue;
         n += 1;
@@ -69,7 +84,7 @@ function painted(page: Page, keep: "any" | "select" = "any"): Promise<Painted | 
     let on: [number, number, number] = [cx, cy, Number.POSITIVE_INFINITY];
     for (let y = 0; y < height; y += 2) {
       for (let x = 0; x < width; x += 2) {
-        if ((data[(y * width + x) * 4 + 3] ?? 0) < 255) continue;
+        if ((data[(y * width + x) * 4 + 3] ?? 0) < least) continue;
         const d = (x - cx) ** 2 + (y - cy) ** 2;
         if (d < on[2]) on = [x, y, d];
       }
@@ -95,7 +110,7 @@ async function selected(page: Page): Promise<string[]> {
     .evaluateAll((els) => els.map((el) => el.closest("li")?.getAttribute("data-pn") ?? ""));
 }
 
-const paintOf = (page: Page) => page.locator("#views canvas").first().getAttribute("data-paint");
+const paintOf = (page: Page, pane = 0) => page.locator("#views canvas").nth(pane).getAttribute("data-paint");
 const legendKinds = (page: Page) =>
   page
     .locator("#legend .swatch")
@@ -128,6 +143,18 @@ test("a right-drag pans the model and opens no menu, a left-drag turns it, the w
   expect(await page.evaluate(() => (window as unknown as { menus: boolean[] }).menus)).toEqual([true]);
   await expect(page.getByRole("menu")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+  // With Shift held the right drag still pans: OrbitControls would turn instead.
+  const shifted = panned ?? before;
+  await page.keyboard.down("Shift");
+  await page.mouse.move(shifted.x, shifted.y);
+  await page.mouse.down({ button: "right" });
+  await page.mouse.move(shifted.x, shifted.y + 100, { steps: 8 });
+  await page.mouse.up({ button: "right" });
+  await page.keyboard.up("Shift");
+  await settle(page);
+  const again = await painted(page);
+  expect((again?.y ?? 0) - shifted.y).toBeGreaterThan(50);
+  expect(Math.abs((again?.x ?? 0) - shifted.x)).toBeLessThan(20);
 
   // The wheel zooms in: framed again, the model grows on screen.
   await page.locator('[data-key="fit"]').click();
@@ -243,6 +270,16 @@ test("comparing the newest version with the first shows every part, each in its 
     });
   });
   expect(mismatched).toEqual([]);
+  // The legend follows the paint on screen: with both changed parts selected nothing is drawn as changed, and the
+  // legend names the selection and not Changed.
+  await page.locator("#parts-fold-toggle").click();
+  await page.locator('[data-key="fold-pick:DLT-0002"]').click();
+  await page.locator('[data-key="fold-pick:DLT-0003"]').click({ modifiers: ["Shift"] });
+  await expect.poll(() => paintOf(page)).toContain("DLT-0002:selected DLT-0003:selected");
+  expect(await legendKinds(page)).toContain("select");
+  expect(await legendKinds(page)).not.toContain("changed");
+  await page.locator('[data-key="fold:clear"]').click();
+  await page.locator("#parts-fold-toggle").click();
   // An unchanged part is drawn: with every other part hidden, DLT-0001 alone still paints pixels.
   await page.locator("#parts-fold-toggle").click();
   await page.locator('[data-key="fold:hide-all"]').click();
@@ -269,6 +306,104 @@ test("the Checks tab paints each part by the worst status of its checks, a warni
   // Each check row says its own status and, when it has one, its reason.
   const row = page.locator('#panel-body li.check[data-subject="DLT-0003"]').filter({ hasText: "Not verified" });
   await expect(row.first().locator(".check-reason")).toContainText("Reason");
+});
+
+test("a failed load case or a failed pair paints its parts failed, and a failure that names no part leaves none passed", async ({
+  page,
+}) => {
+  // Review of PR #1814: DLT-0001 and DLT-0002 pass every check filed under their part numbers, but a load case of
+  // DLT-0001 (`<PN>/<case>`) and the pair of DLT-0002 and DLT-0004's occurrences (`<path>+<path>`) fail.
+  latch.override(
+    "checks/0.6.0",
+    await checksWith("0.6.0", [
+      { subject: "DLT-0001/drop", status: "fail" },
+      { subject: "dlt-0002+dlt-0004", status: "fail" },
+    ]),
+  );
+  await open(page, latch, "version=0.6.0&compare=none&tab=checks");
+  await expect
+    .poll(() => paintOf(page))
+    .toBe("DLT-0001:fail DLT-0002:fail DLT-0003:unknown DLT-0004:fail DLT-0102:own DLT-0901:own");
+  await expect(page.locator("#legend")).not.toContainText("All checks passed");
+  // A joint side that failed names no part: no part shows passed, and the legend says why.
+  latch.override("checks/0.6.0", await checksWith("0.6.0", [{ subject: "hinge/low", status: "fail" }]));
+  await open(page, latch, "version=0.6.0&compare=none&tab=checks");
+  await expect
+    .poll(() => paintOf(page))
+    .toBe("DLT-0001:own DLT-0002:own DLT-0003:unknown DLT-0004:warn DLT-0102:own DLT-0901:own");
+  await expect(page.locator("#legend")).not.toContainText("All checks passed");
+  await expect(page.locator("#legend .legend-note")).toContainText("1 check that didn't pass names no single part");
+});
+
+test("side by side on Checks paints each pane from its own build's checks, and a failed refresh withdraws them", async ({
+  page,
+}) => {
+  // Review of PR #1814: DLT-0001 fails in 0.2.0's build and passes in 0.6.0's. The compared pane (the first) must not
+  // take 0.6.0's pass.
+  const failed = JSON.parse((await checksWith("0.2.0", [{ subject: "DLT-0001", status: "fail" }])).body) as Record<
+    string,
+    unknown
+  >;
+  latch.override("checks/0.2.0", { body: JSON.stringify(failed) });
+  await open(page, latch, "version=0.6.0&compare=0.2.0&mode=side&tab=checks", 2);
+  await expect.poll(async () => (await paintOf(page, 0))?.split(" ")).toContain("DLT-0001:fail");
+  await expect.poll(async () => (await paintOf(page, 1))?.split(" ")).toContain("DLT-0001:pass");
+  expect(await legendKinds(page)).toEqual(expect.arrayContaining(["fail", "pass"]));
+  // The record can't be read again: the Checks tab withholds its tally, and the model its check colours.
+  await expect.poll(() => latch.streams()).toBeGreaterThan(0);
+  latch.override("versions", { status: 500, body: '{"status":500,"findings":[]}' });
+  latch.emit({ type: "version.saved", version: "0.6.0" });
+  await expect.poll(() => paintOf(page, 1)).not.toContain(":pass");
+  expect(await paintOf(page, 0)).not.toContain(":fail");
+  expect(await legendKinds(page)).not.toContain("pass");
+  await expect(page.locator("#legend .legend-note")).toContainText("No check colors");
+});
+
+test("in overlay a removed part stands where it was, and a click on it picks it", async ({ page }) => {
+  // Review of PR #1814: 0.6.0 removes DLT-0101, placed at (-34, 8, 20) mm; DLT-0001 sits at the origin. The removed
+  // part is in no list of 0.6.0's parts, so Hide all leaves it alone, drawn see-through.
+  await open(page, latch, "version=0.6.0&compare=0.2.0&mode=overlay");
+  await page.locator("#parts-fold-toggle").click();
+  await page.locator('[data-key="fold:hide-all"]').click();
+  await settle(page);
+  const removed = await painted(page, "seen");
+  if (!removed) throw new Error("the removed part painted nothing");
+  await page.locator('[data-key="fold-vis:DLT-0001"]').click();
+  await settle(page);
+  const origin = await painted(page);
+  if (!origin) throw new Error("DLT-0001 painted nothing");
+  expect(Math.hypot(removed.x - origin.x, removed.y - origin.y)).toBeGreaterThan(40);
+  await page.locator('[data-key="fold-vis:DLT-0001"]').click();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(removed.on.x, removed.on.y);
+  await expect.poll(() => paintOf(page)).toContain("DLT-0101:selected");
+});
+
+test("on a short pane no label sits under the clip where the keyboard could reach it", async ({ page }) => {
+  // Review of PR #1814: labels that run past the pane's bottom were still tab stops. Their parts stay in the foldout.
+  await page.setViewportSize({ width: 1440, height: 420 });
+  await open(page, latch, "version=0.6.0&compare=none");
+  await expect(page.locator("#callouts .callout").first()).toBeVisible();
+  await page.waitForTimeout(600); // the labels ease into place
+  const hidden = await page.evaluate(() => {
+    const pane = document.querySelector("#views .view")?.getBoundingClientRect();
+    if (!pane) return ["no pane"];
+    return [...document.querySelectorAll<HTMLElement>("#callouts button")].flatMap((b) => {
+      if (b.closest("[inert]") || getComputedStyle(b).visibility === "hidden") return [];
+      const r = b.getBoundingClientRect();
+      return r.bottom > pane.bottom + 1 ? [b.closest<HTMLElement>(".callout")?.dataset.pn ?? "?"] : [];
+    });
+  });
+  expect(hidden).toEqual([]);
+  expect(await page.locator("#callouts .callout:not([inert])").count()).toBeGreaterThan(0);
+});
+
+test("a direct link to the Parts tab says which part has no geometry once the model shows", async ({ page }) => {
+  // Review of PR #1814: the note's listener was added after the first model had shown, so a cold link missed it.
+  await open(page, lamp, "version=0.2.0&compare=none&tab=parts");
+  await expect(page.locator('#panel-body li.part-row[data-pn="LMP-0003"] .part-note')).toHaveText(
+    "No geometry in this model",
+  );
 });
 
 test("the parts foldout lists every part, says which has no geometry and which is a stand-in, and selects, hides and shows them", async ({

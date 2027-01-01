@@ -4,8 +4,9 @@
 
 // The band at the top of every screen: the project, the stage the flow is at, how many conditions out of it are unmet
 // with a popover of each and its next action, the live status and the Follow latest toggle, and below them the flow's
-// one timeline: the five phases as groups, each with its stages inside as steps, in flow order, the ones before the
-// current stage marked done (design-v8.8-m6 §M6.2, O31 (b)). Always on screen. A condition is advice (O3): an unmet
+// one timeline: the phases that hold a stage as groups, each with its stages inside as steps, in flow order, the
+// current one marked (design-v8.8-m6 §M6.2, O31 (b)). The record holds no history of the stages the flow passed, and a
+// flow may skip a stage, so no step is marked done. Always on screen. A condition is advice (O3): an unmet
 // one closes nothing, and the band never says the next stage is blocked. A phase with a page of its own is the link
 // to it; a step is not a control, so it is drawn as a point on the line, never as a button.
 
@@ -150,16 +151,8 @@ const phaseTitle = (phase: Phase) =>
 /** The phases with a page of their own, and the page each opens. */
 const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design", develop: "develop" };
 
-/** A step's place against the current stage: done before it, the current one, or still to come. */
-function stepState(flow: RecordModel["flow"], id: string): "done" | "current" | "next" {
-  const at = flow.stages.findIndex((s) => s.id === flow.current);
-  const here = flow.stages.findIndex((s) => s.id === id);
-  if (here === at) return "current";
-  return at >= 0 && here < at ? "done" : "next";
-}
-
-/** The flow's timeline: the five phases, each with the stages of the flow that belong to it in flow order as its
- * steps, the current one marked. */
+/** The flow's timeline: the phases that hold a stage of the flow, each with its stages in flow order as its steps, the
+ * current one marked. A phase with no stage in this flow is left out, unless it has a page of its own to open. */
 function phases() {
   const { flow } = model();
   const at = currentStage(flow);
@@ -170,32 +163,34 @@ function phases() {
     h(
       "ol.phases",
       { "aria-label": p.label },
-      phasesOf(flow).map(({ phase, stages }) => {
-        const title = p.titles[phase];
-        const page = PAGE_OF[phase];
-        const here = at?.phase === phase;
-        return h(
-          `li.phase${here ? ".is-current" : ""}`,
-          { "data-phase": phase, "aria-current": here ? "step" : null },
-          page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
-          stages.length
-            ? h(
-                "ol.phase-stages",
-                {},
-                stages.map((s) => {
-                  const where = stepState(flow, s.id);
-                  return h(
-                    `li.phase-stage.is-${where}`,
-                    { "data-stage": s.id, "aria-current": where === "current" ? "step" : null },
-                    h("span.step-dot", { "aria-hidden": "true" }),
-                    h("span.step-title", {}, s.title),
-                    where === "next" ? null : h("span.visually-hidden", {}, ` · ${p[where]}`),
-                  );
-                }),
-              )
-            : h("p.muted.phase-empty", {}, p.noStage),
-        );
-      }),
+      phasesOf(flow)
+        .filter(({ phase, stages }) => stages.length > 0 || PAGE_OF[phase])
+        .map(({ phase, stages }) => {
+          const title = p.titles[phase];
+          const page = PAGE_OF[phase];
+          const here = at?.phase === phase;
+          return h(
+            `li.phase${here ? ".is-current" : ""}`,
+            { "data-phase": phase, "aria-current": here ? "step" : null },
+            page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
+            stages.length
+              ? h(
+                  "ol.phase-stages",
+                  {},
+                  stages.map((s) => {
+                    const current = s.id === flow.current;
+                    return h(
+                      `li.phase-stage${current ? ".is-current" : ""}`,
+                      { "data-stage": s.id, "aria-current": current ? "step" : null },
+                      h("span.step-dot", { "aria-hidden": "true" }),
+                      h("span.step-title", {}, s.title),
+                      current ? h("span.visually-hidden", {}, ` · ${p.current}`) : null,
+                    );
+                  }),
+                )
+              : null,
+          );
+        }),
     ),
   );
 }
