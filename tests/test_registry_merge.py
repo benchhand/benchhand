@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE, REPO_ROOT
-from release_gate.inventory import load_table
+from release_gate.inventory import load_shards, merge_shards
 
 WIRING = "packages/benchhand-core/src/benchhand_core/tools/wiring"
 INVENTORY = "docs/migration/behaviour-inventory"
@@ -122,7 +122,7 @@ def test_two_changes_that_add_a_tool_a_capability_and_an_inventory_row_in_differ
     catalogue = load_catalogue(repository / CATALOGUE_FILE)
     assert {"added-in-providers", "added-in-selection"} <= {item["id"] for item in catalogue.capabilities}
     assert {"added.providers", "added.selection"} <= {item["name"] for item in catalogue.tools}
-    paths = {row["path"] for row in load_table(repository / INVENTORY)["module"]}
+    paths = {row["path"] for row in merge_shards(load_shards(repository / INVENTORY))["module"]}
     assert {
         "packages/benchhand-core/tests/flow/test_added.py",
         "packages/benchhand-core/tests/record/test_added.py",
