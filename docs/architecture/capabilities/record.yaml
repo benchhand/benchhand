@@ -138,7 +138,6 @@ capabilities:
     owner:
       - packages/benchhand-core
     contracts:
-      - record/evidence-assessment.schema.json
       - record/manufacturing-evidence.schema.json
       - record/manufacturing-guideline.schema.json
       - record/bundle-manifest.schema.json
@@ -906,7 +905,7 @@ tools:
     capability: evidence-assessment
     access: read
     input: validation/tools.schema.json#/$defs/EvidenceAssessInput
-    output: record/evidence-assessment.schema.json
+    output: not yet defined
     envelope: sync-or-job
     gate: none
     phase: 3
@@ -914,9 +913,9 @@ tools:
     source:
       kind: contract
       ref: contracts/validation/tools.tsp#EvidenceAssessInput
-    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7);
-      validation/tools 0.3.0 drops its descriptor. A v8 version's checks
-      are its build's.
+    note: v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and bead
+      bhn-p1tp1 removed its record/evidence-assessment payload contract.
+      A v8 version's checks are its build's.
     replaces:
       - evidence.py check
   - name: evidence.digest

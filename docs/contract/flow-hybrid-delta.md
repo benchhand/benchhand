@@ -130,6 +130,8 @@ This file already holds the lead's dispositions of producer findings, each bound
 
 ### `contracts/record/evidence-assessment.tsp`: 1.0.0 to 1.1.0, minor
 
+Amended 2026-12-31 (bead `bhn-p1tp1`): `record/evidence-assessment` is removed. No tool returned an `EvidenceAssessment` and no code read one ([archived history](versions/record/evidence-assessment.md)).
+
 - `accepted_not_verified?: {bundle, obligation}[]`: the rows the assessment let through on an accepted unknown, so the freeze's evidence digest covers them and the view lists them.
 - `missing_checks?: string[]`: the expected checks absent on the version.
 

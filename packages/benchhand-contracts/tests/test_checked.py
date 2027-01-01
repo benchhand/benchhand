@@ -139,7 +139,6 @@ def test_every_wrapper_is_checked_hides_its_input_and_revalidates() -> None:
         "Finding",
         "ProvenanceStamp",
         "ProviderManifest",
-        "SealIntent",
         "VerificationRow",
     }
     for wrapper in WRAPPERS:

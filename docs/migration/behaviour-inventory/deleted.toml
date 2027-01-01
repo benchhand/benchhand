@@ -51,24 +51,25 @@ tests = [
   "packages/benchhand-core/tests/topopt/test_tool.py",
 ]
 
+# M5.7h named 13 modules. Bead bhn-p1tp1 reconciled each with what ships, and none is left to delete:
+#
+#   Removed (D23; archived under docs/contract/versions/record/): seal_intent, evidence_assessment and their generated
+#   models seal_intent_schema and evidence_assessment_schema. Nothing shipped referenced either contract.
+#
+#   Kept, because a shipped tool or module still references the contract:
+#     verification_row, models.record.verification_row_schema: benchhand-core's record model (record/model.py,
+#       record/documents.py) builds design/verification.csv from the VerificationRow wrapper.
+#     models.record.selection_assessment_schema, models.selection: the payload and input of the registered tool
+#       selection.assess (tools/registry.json), a stub that lists and runs nowhere.
+#     models.record.change_impact_schema, models.flow.impact_schema: the payload and input of the registered tool
+#       flow.impact, a stub likewise.
+#     models.flow.gate_state_schema: the `open_gates` of flow/guide's GuidePayload, the payload of the served flow.guide.
+#     models.record.manufacturing_evidence_schema, models.record.bundle_manifest_schema: `$ref`ed by flow/flow and
+#       flow/activation, which the flow loader keeps (O3 (c)), and by change-impact.
 [[deleted]]
 slice = "M5.7h"
 source = "the seal, evidence, provenance and flow contracts (section 13 packages/benchhand-contracts); the cel, rules and flow/flow, flow/rules and flow/activation contracts stay under O3 (c)"
-modules = [
-  "benchhand_contracts.seal_intent",
-  "benchhand_contracts.evidence_assessment",
-  "benchhand_contracts.verification_row",
-  "benchhand_contracts.models.record.seal_intent_schema",
-  "benchhand_contracts.models.record.evidence_assessment_schema",
-  "benchhand_contracts.models.record.verification_row_schema",
-  "benchhand_contracts.models.record.manufacturing_evidence_schema",
-  "benchhand_contracts.models.record.bundle_manifest_schema",
-  "benchhand_contracts.models.record.selection_assessment_schema",
-  "benchhand_contracts.models.record.change_impact_schema",
-  "benchhand_contracts.models.selection",
-  "benchhand_contracts.models.flow.gate_state_schema",
-  "benchhand_contracts.models.flow.impact_schema",
-]
+modules = []
 tests = [
   "packages/benchhand-core/tests/api/test_guide_bound.py",
   "packages/benchhand-core/tests/api/test_release_view_bound.py",

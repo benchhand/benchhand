@@ -41,11 +41,6 @@ direction: right
   label: "edit"
   link: "./record/edit/edit.svg"
 }
-"record/evidence-assessment": {
-  class: overview_document
-  label: "evidence-assessment"
-  link: "./record/evidence-assessment/evidence-assessment.svg"
-}
 "record/interfaces": {
   class: overview_document
   label: "interfaces"
@@ -111,11 +106,6 @@ direction: right
   label: "requirements"
   link: "./record/requirements/requirements.svg"
 }
-"record/seal-intent": {
-  class: overview_document
-  label: "seal-intent"
-  link: "./record/seal-intent/seal-intent.svg"
-}
 "record/selection-assessment": {
   class: overview_document
   label: "selection-assessment"
@@ -170,8 +160,6 @@ direction: right
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
 "record/edit" -> "record/common": "2 refs" { class: reference }
-"record/evidence-assessment" -> "record/bundle-manifest": "2 refs" { class: reference }
-"record/evidence-assessment" -> "record/common": "17 refs" { class: reference }
 "record/interfaces" -> "record/assembly": "1 ref" { class: reference }
 "record/interfaces" -> "record/common": "44 refs" { class: reference }
 "record/interfaces" -> "record/drawing": "5 refs" { class: reference }
@@ -197,8 +185,6 @@ direction: right
 "record/read" -> "record/common": "2 refs" { class: reference }
 "record/requirements" -> "record/assembly": "2 refs" { class: reference }
 "record/requirements" -> "record/common": "29 refs" { class: reference }
-"record/seal-intent" -> "record/bundle-manifest": "1 ref" { class: reference }
-"record/seal-intent" -> "record/common": "4 refs" { class: reference }
 "record/selection-assessment" -> "record/common": "22 refs" { class: reference }
 "record/trial" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/trial" -> "record/common": "10 refs" { class: reference }
