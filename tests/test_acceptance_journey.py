@@ -94,6 +94,8 @@ LOWERED_MCP = (
     "main(sys.argv[2:])\n"
 )
 """The installed ``benchhand`` with only the large-file threshold lowered, run by the venv's own Python."""
+READBACK = "fdm.print_readback"
+"""The check whose LMP-0001 row the lamp journey reads back."""
 BRACKET_BRIEF = (
     "# Bracket\n\n"
     "A 2 mm DC01 bracket for the shop's press brake `brake-a`: a 40 mm wide base, 30 mm deep, with two 90 degree\n"
@@ -568,6 +570,29 @@ def _drawn(source: Path) -> list[str]:
     )
 
 
+def _assert_print_readback(lamp: Journey) -> None:
+    """bhn-g0han: the build read the weighted base's print files back on this host, Linux arm64 included, where the
+    kernel's py-lib3mf reads them: exactly one ``fdm.print_readback`` row of LMP-0001, ``pass`` with no reason, that
+    the receipt expected and the release needs no waiver for. LMP-0004's is the one the readback's reach can't judge
+    at the fixture's shade wall (``readback.not_compared``, bhn-iradr), and the only ``fdm.print_readback`` the
+    release waives."""
+    job = lamp.folder / ".benchhand" / "tmp" / f"job-{lamp.replies['build']['job']['jobId']}"
+    rows = [
+        each for each in json.loads((job / "checks.json").read_bytes())["checks"] if each["check"] == READBACK
+    ]
+    base = [(each["status"], each.get("reason")) for each in rows if each["subject"] == "LMP-0001"]
+    assert base == [("pass", None)], rows
+    expected = json.loads((job / "receipt.json").read_bytes())["expected"]
+    assert [each["subject"] for each in expected if each["check"] == READBACK].count("LMP-0001") == 1
+    waivable = lamp.payload("prepare")["view"]["waivable"]
+    waived = {
+        (pair["subject"], pair["status"], tuple(pair["reasons"]))
+        for pair in waivable
+        if pair["check"] == READBACK
+    }
+    assert waived == {("LMP-0004", "unknown", ("readback.not_compared",))}, waived
+
+
 def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it(
     full: FullLamp,
 ) -> None:
@@ -581,6 +606,7 @@ def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_
     lamp = full.journey
     assert lamp.payload("prepare")["view"]["failed"] == []
     assert lamp.replies["approve"]["status"] == "ok", lamp.replies["approve"]
+    _assert_print_readback(lamp)
     composed = lamp.payload("compose")
     assert composed["zip"].startswith("exports/lamp-fdm-full-v0.1.0-"), composed
     drawn = _drawn(LAMP_FDM_FULL)

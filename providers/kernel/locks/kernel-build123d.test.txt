@@ -531,7 +531,9 @@ pure-eval==0.2.4 \
     # via stack-data
 py-lib3mf==2.5.0 ; platform_machine == 'aarch64' and sys_platform == 'linux' \
     --hash=sha256:5c55ecae456769c8fca2bbaf98f2352794638435020e31162df0ba421d241d6d
-    # via build123d
+    # via
+    #   build123d
+    #   kernel-build123d-lock
 pycparser==3.12 ; implementation_name != 'PyPy' \
     --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e \
     --hash=sha256:f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6

@@ -34,7 +34,6 @@ import hashlib
 import json
 import math
 import os
-import platform
 import shutil
 import stat
 import subprocess
@@ -714,13 +713,8 @@ def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_v
     fits = {each["subject"]: each["status"] for each in checks if each["check"] == "fdm.fits_build_volume"}
     assert fits == dict.fromkeys(LAMP_MADE, "pass")
     readback = {each["subject"]: each for each in checks if each["check"] == "fdm.print_readback"}
-    # lib3mf has no Linux arm64 wheel, so the readback there is unknown, never a pass.
-    arm64 = sys.platform == "linux" and platform.machine() == "aarch64"
-    read = (
-        dict.fromkeys(LAMP_MADE, ("unknown", "readback.oracle_missing"))
-        if arm64
-        else {"LMP-0001": ("pass", None), "LMP-0004": ("unknown", "readback.not_compared")}
-    )
+    # lib3mf has no Linux arm64 wheel, and py-lib3mf reads the files there, so every host reads them back (bhn-g0han).
+    read = {"LMP-0001": ("pass", None), "LMP-0004": ("unknown", "readback.not_compared")}
     assert {pn: (each["status"], each.get("reason")) for pn, each in readback.items()} == read
     assert {pn: sorted(each["report"]["files"]) for pn, each in readback.items()} == dict.fromkeys(
         LAMP_MADE, ["3mf", "stl"]

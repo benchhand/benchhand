@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.35.1",
+      note: """
+        `provider/protocol.schema.json` 2.35.1 changes two descriptions only (bead `bhn-g0han`): the print-file and plate readback results say that lib3mf comes from the official `lib3mf` wheel or, on Linux arm64, from `py-lib3mf`. No key, type or bound changes.
+        Migration note: none.
+        """,
+    },
+    #{
       version: "2.35.0",
       note: """
         `provider/protocol.schema.json` 2.35.0 lets the `features` select of a `step_query` write a `ribbed_bore` (`store/features` 0.3.0; bead `bhn-2ehl1`, design note bhn-7m48k sections 1 and 3). `KernelStepChosenFeature` gains the optional `ribs`, `tip`, `seat` and `flank`, and its `faces` becomes optional: a `ribbed_bore` names the faces of each region of the hole, `tip`, `seat`, `flank` and optionally `lead_in`, each by `face_list`'s index, and its rib count `ribs`. The kernel writes each face as a patch with its region and the count as `ribs`, and holds the table to what a build holds a `ribbed_bore` to (`kernel.features_invalid`'s checks), so a table it writes is one `recordFeatures` accepts and a press fit reads by its rib set. A `ribbed_bore` without `ribs`, `tip`, `seat` or `flank`, or with `faces`, a bore, shaft or plane_face with the fields of a `ribbed_bore` or without `faces`, a face named in two regions, a face of a kind its region can't take and a count the faces don't make are refused with `kernel.query_invalid`, naming the feature and why: what the schema can't say is the kernel's to refuse. The wire protocol stays 1.
@@ -364,7 +371,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.35.0")
+@extension("x-version", "2.35.1")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

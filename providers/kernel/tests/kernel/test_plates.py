@@ -27,11 +27,6 @@ from benchhand_kernel import plate_readback, rotation, step, threemf
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pnt
 from provider_driver import provider
-from test_print_readback import LINUX_ARM64
-
-pytestmark = pytest.mark.skipif(
-    LINUX_ARM64, reason="Linux arm64 has no lib3mf: a plate's readback is unknown"
-)
 
 TALL, FLAT = "TST-0001", "TST-0002"
 TURNED = {"axis": [1, 0, 0], "deg": 90}

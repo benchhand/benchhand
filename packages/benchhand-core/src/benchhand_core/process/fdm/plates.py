@@ -179,7 +179,8 @@ def _plate_step(pn: str, plate: str, readback: Mapping[str, Any] | None) -> Step
         return Step(CheckResultStatus.pass_, f"the plate {plate} reads back as laid out")
     if readback.get("reason") == READBACK_ORACLE_MISSING:
         return unknown(
-            f"the kernel host has no lib3mf to read the plate {plate} back", READBACK_ORACLE_MISSING
+            f"the kernel environment has no lib3mf (py-lib3mf on Linux arm64) to read the plate {plate} back",
+            READBACK_ORACLE_MISSING,
         )
     return unknown(f"the plate {plate} reads back {readback.get('status')}", READBACK_MISSING)
 

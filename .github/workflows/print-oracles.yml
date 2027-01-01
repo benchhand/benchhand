@@ -11,8 +11,8 @@ name: print-oracles
 # ci.yml's heavy tier runs the build123d suite on Linux x86-64; this workflow builds the same locked environment on
 # the two arm64 hosts and runs the environment smoke test and the readback suite in it:
 # - macOS arm64: the official lib3mf must load and every readback case must pass, so the job fails without it;
-# - Linux arm64: lib3mf has no wheel, and build123d installs py-lib3mf, whose `lib3mf` module has another interface.
-#   The export must still write both files, with the readback unknown with `readback.oracle_missing`.
+# - Linux arm64: lib3mf has no wheel, and build123d installs py-lib3mf, the same `Lib3MF` binding over the same
+#   library. The readback reads the files with it, and every readback case must pass there too (bhn-g0han).
 #
 # It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. It runs
 # on the nightly run and on a dispatch, never on a pull request, a merge-queue entry or a candidate tag:

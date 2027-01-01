@@ -12,8 +12,7 @@ and builds it as a job into its job directory; it saves 0.1.1 after a change to 
 the parts from the part cache; and it saves 0.1.2 after LMP-0004's `shade_wall` goes from 2.4 to 3.0 mm, whose
 build misses for LMP-0004, and for LMP-0001 on a host without gmsh and ccx. Each build's receipt, `checks.json` and outputs, the print-file readback, the joint
 sweep and the static analysis are asserted on their payloads and files, and `flow.guide` after each. A provider this
-host lacks gives its documented outcome, never a skip: lib3mf on Linux arm64 (`readback.oracle_missing`), gmsh and
-ccx (`fea.solver_missing`). The M3 gate itself runs the same flow on the owner's gate-test record, in
+host lacks gives its documented outcome, never a skip: gmsh and ccx (`fea.solver_missing`). The M3 gate itself runs the same flow on the owner's gate-test record, in
 tests/test_gate_m3.py.
 """
 
@@ -23,7 +22,7 @@ from pathlib import Path
 
 import pytest
 from _rc_candidate import build_candidate
-from _rc_m3 import Consumed, check_m3, lib3mf_missing, run_m3, solver_on_path
+from _rc_m3 import Consumed, check_m3, run_m3, solver_on_path
 from _rc_wheels import ROOT, UV
 
 LAMP_FDM_FEA = ROOT / "tests" / "fixtures" / "lamp-fdm-fea"
@@ -66,14 +65,13 @@ def test_the_installed_server_builds_a_saved_lamp_reuses_its_parts_and_misses_an
         }
         assert sorted(build.results("fea.strength")) == ["LMP-0001/head"]
     assert c.rows()["LMP-0004"]["source"] == "built"
-    missing = ("unknown", "readback.oracle_missing")
-    built_a = missing if lib3mf_missing() else ("unknown", "readback.not_compared")
+    built_a = ("unknown", "readback.not_compared")
     # Build B reuses build A's part, so its row is A's (#1473); build C rebuilds it at 3.0 mm and its readback passes.
     head = [build.results("fdm.print_readback")["LMP-0004"] for build in (a, b, c)]
     assert [(row["status"], row.get("reason")) for row in head] == [
         built_a,
         built_a,
-        missing if lib3mf_missing() else ("pass", None),
+        ("pass", None),
     ]
     reused = {"LMP-0003", "LMP-0008", "LMP-0009", "LMP-0010"} | (
         {"LMP-0001"} if solver_on_path(run.env) else set()
