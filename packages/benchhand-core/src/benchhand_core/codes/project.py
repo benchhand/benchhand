@@ -14,6 +14,7 @@ CODES: Mapping[str, str] = {
     "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
     "project.changed": "benchhand.toml's project id isn't the one the project was opened with, changed while an open waited for its lock or since a handle opened it, so nothing more was written",
     "project.folder_missing": "the project folder doesn't exist or isn't a folder",
+    "project.identity_conflict": "project.open with init was called on a folder whose history holds versions, tags or location refs of another project id, so a new id would orphan them and nothing is written; keep the recorded id in benchhand.toml, or confirm the new identity with allow_new_identity",
     "project.location_ambiguous": "benchhand.toml is missing or names no project id, and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
     "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",
     "project.moved": "this worktree's project lives in another folder, so the one opened is a copy, and nothing is written",

@@ -25,8 +25,10 @@ checked, then written:
    is checked against the project as it is, a bounded view of it: an assembly file with the rest of the assembly,
    whose files share one namespace of ids and one byte budget, and a ``benchhand.toml`` whose ``[build.inputs]``
    name a new path with that path, which must be a file of the project that capture's own rules make source
-   (:meth:`~benchhand_core.project.capture.SourceRules.named`), so no ``.DS_Store``. A finding the edit causes
-   refuses it. The write runs both checks again as its ``recheck``, once its plan is staged and the path classified
+   (:meth:`~benchhand_core.project.capture.SourceRules.named`), so no ``.DS_Store``. An edit that changes ``[git]
+   tag_prefix`` is also refused for a prefix that makes a tag name git refuses (``git.tag_prefix_invalid``) or
+   shares a version prefix with a tag of another project (``git.tag_prefix_conflict``), as a save would, before
+   anything is committed (bead bhn-9us1z). A finding the edit causes refuses it. The write runs both checks again as its ``recheck``, once its plan is staged and the path classified
    and before anything moves, so a checkout or a save of another assembly file in between refuses the edit too.
 4. *The write.* The one-path write (:func:`~benchhand_core.project.onepath.write_one_path`) replaces only a file
    that exists: it installs the new bytes when the file holds ``start``, keeps those bytes in a slot under
@@ -68,6 +70,7 @@ from benchhand_core.project.onepath import CONFLICT, OnePathResult, OnePathWrite
 from benchhand_core.project.open import CHANGED, Opened, inspect_project
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite
+from benchhand_core.project.prefix_check import prefix_refusal, tag_prefix_of
 from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_bytes
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE
@@ -271,7 +274,23 @@ def _refusals(opened: Opened, store: Store, write: OnePathWrite) -> list[Finding
     save reads beside it."""
     if (refusal := _admitted(opened, store)) is not None:
         return [refusal]
+    if (refusal := _prefix_overlap(opened, store, write)) is not None:
+        return [refusal]
     return _with_project(opened.folder, write.path, write.goal)
+
+
+def _prefix_overlap(opened: Opened, store: Store, write: OnePathWrite) -> Finding | None:
+    """For a ``benchhand.toml`` whose edit changes ``[git] tag_prefix``, the refusal of the new prefix
+    (:func:`~benchhand_core.project.prefix_check.prefix_refusal`): an invalid one, or one that overlaps another
+    project's tags, so the save's own refusal comes before anything is committed. An edit that leaves the prefix
+    as it is, whatever it was, is never refused for it."""
+    if write.path != CONFIG_FILE:
+        return None
+    now = read_bytes(opened.folder, CONFIG_FILE)
+    prefix = tag_prefix_of(write.goal)
+    if prefix == tag_prefix_of(None if isinstance(now, Refused) else now):
+        return None
+    return prefix_refusal(store.repo, opened.project_id, opened.project_path, prefix)
 
 
 def _written(opened: Opened, write: OnePathWrite) -> Envelope:

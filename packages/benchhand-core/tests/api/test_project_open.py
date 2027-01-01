@@ -41,6 +41,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.project.open import Opened, open_project
 from git_support import git, lamp, plain_git, repository, snapshot
+from project.save_support import saved, world
 from repo_support import CHECKOUT
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
@@ -497,6 +498,40 @@ def test_a_first_open_below_the_repository_s_root_asks_the_user_and_the_confirme
 
     assert adopted["status"] == "ok"
     assert session.bound == ProjectBinding(folder.resolve(), "project_open")
+
+
+def test_a_reinit_of_a_versioned_folder_asks_the_user_and_the_confirmed_call_binds(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    """Bead bhn-9us1z: deleting the project id and running init must not give a folder with versions a new one
+    silently; the refusal names the id to keep, and ``allow_new_identity`` is the user's call."""
+    found = world(tmp_path)
+    assert saved(found.save("first")).tag == "v0.1.0"
+    config = found.folder / "benchhand.toml"
+    old = found.open().project_id
+    config.write_text(config.read_text().replace(f'id = "{old}"\n', ""))
+    session = ServerSession()
+    chain = chain_for(session)
+    before = snapshot(tmp_path)
+
+    asked = _sent(_call(chain, "project.open", {"folder": str(found.folder), "init": True}))
+
+    assert (asked["status"], [finding["code"] for finding in asked["findings"]]) == (
+        "refused",
+        ["project.identity_conflict"],
+    )
+    assert old in asked["findings"][0]["message"]
+    confirm = {"folder": str(found.folder), "init": True, "allow_new_identity": True}
+    assert [(action["arguments"], action["needs_user"]) for action in asked["next_actions"]] == [
+        (confirm, True)
+    ]
+    assert session.bound is None
+    assert snapshot(tmp_path) == before
+
+    confirmed = _sent(_call(chain, "project.open", confirm))
+
+    assert confirmed["status"] == "ok" and confirmed["payload"]["project_id"] != old
+    assert session.bound == ProjectBinding(found.folder.resolve(), "project_open")
 
 
 def test_the_guide_of_a_bound_folder_below_an_unadopted_root_names_the_confirming_call(

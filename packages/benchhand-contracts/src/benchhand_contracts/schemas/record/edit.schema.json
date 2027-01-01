@@ -4,7 +4,7 @@
   "title": "benchhand record.edit arguments, provisional",
   "description": "Provisional: the arguments of record.edit (design-v8.7 §5, One-path writes; bead bhn-gp6tx.17). The root carries the recordEditTool descriptor, and the payload is RecordEditPayload. That the path names a project file with a contract, other than a decision, and that the file exists and holds the bytes start names, are tool rules: a call that breaks one is an error, and nothing is written",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
