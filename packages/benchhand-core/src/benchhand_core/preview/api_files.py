@@ -17,6 +17,7 @@ submodule, which are neither listed nor served. A file over
 from __future__ import annotations
 
 import mimetypes
+import os
 import re
 import subprocess
 from collections.abc import Iterator
@@ -26,9 +27,11 @@ from typing import Final
 import pygit2
 from benchhand_contracts.models.serve.files_schema import ServeFiles
 
+from benchhand_core.env.probe import resolve_program
 from benchhand_core.preview.api_reply import NOT_FOUND, READ_FAILED, ApiError, Reply, json_reply
 from benchhand_core.preview.api_saved import Saved
 from benchhand_core.project.committed import FILE_MODES
+from benchhand_core.project.system_git import git_environment
 from benchhand_core.project.versions import object_header
 
 __all__ = ["FILE_MAX_BYTES", "MOST_FILES", "file_bytes", "listing", "served_file", "served_segment"]
@@ -114,32 +117,65 @@ def file_bytes(saved: Saved, segments: tuple[str, ...]) -> Reply:
     entry = _served_blob(saved, segments)
     if entry is None:
         raise _absent(saved, path)
-    size = object_header(saved.store.repo, entry.id)[1]
+    size = _blob_size(saved.store.repo, entry.id)
+    if size is None:
+        message = f"version {saved.version}'s {path} can't be read from the repository"
+        raise ApiError.api_refusal(HTTPStatus.INTERNAL_SERVER_ERROR, READ_FAILED, message, path[:200] or None)
     if size > FILE_MAX_BYTES:
         message = f"{path} holds {size} bytes, over the {FILE_MAX_BYTES} the file route gives"
         raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path)
     kind = mimetypes.guess_type(path, strict=True)[0] or _OCTETS
-    chunks = _blob_chunks(saved.store.repo, entry.id)
+    # libgit2 read the header of the very blob the tree names: an empty one has nothing to fetch or fail
+    if size == 0:
+        return Reply(HTTPStatus.OK, b"", kind)
+    chunks = _blob_chunks(saved.store.repo, entry.id, size)
     return Reply(HTTPStatus.OK, b"", kind, stream=chunks, length=size)
 
 
-def _blob_chunks(repo: pygit2.Repository, oid: pygit2.Oid) -> Iterator[bytes]:
-    """The bytes of blob ``oid`` in reads of at most :data:`CHUNK_BYTES`, from ``git cat-file``, so the file is never
-    held whole. Nothing starts until the first chunk is asked for, and the child is ended when the reader is closed,
-    however far it got. A child that fails or ends short raises, so the connection breaks and a truncated file is
-    never taken for a whole one."""
-    command = ["git", "--git-dir", repo.path, "cat-file", "blob", str(oid)]
-    with subprocess.Popen(  # noqa: S603 - a fixed program and argument list, never a shell
-        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+def _blob_size(repo: pygit2.Repository, oid: pygit2.Oid) -> int | None:
+    """The size of blob ``oid`` from its header, or None when the repository gives no header for a blob of that id."""
+    kind, size = object_header(repo, oid)
+    return size if kind == pygit2.enums.ObjectType.BLOB else None
+
+
+def _blob_chunks(repo: pygit2.Repository, oid: pygit2.Oid, size: int) -> Iterator[bytes]:
+    """The ``size`` bytes of blob ``oid`` in reads of at most :data:`CHUNK_BYTES` from ``git cat-file``, so this
+    process never holds the file whole (pygit2's ``BlobIO`` loads the whole blob, so it can't give that). Git runs
+    with replacement refs off, so it gives the blob the tree names, and in the environment the system runner uses.
+    Nothing starts until the first chunk is asked for, and the child is ended when the reader is closed, however far
+    it got. The last read is held back until git has ended with status 0 and given exactly ``size`` bytes: the
+    answer's length is already sent, so a client takes the body as whole only when that last read arrives. Any
+    other end raises, the connection breaks and a wrong or short file is never taken for a whole one."""
+    program = resolve_program("git", os.environ)
+    if program is None:
+        raise OSError("git is not installed")
+    command = [program, "--no-replace-objects", f"--git-dir={repo.path}", "cat-file", "blob", str(oid)]
+    with subprocess.Popen(  # noqa: S603 - a resolved program and a fixed argument list, never a shell
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env=git_environment(os.environ),
+        bufsize=0,
     ) as child:
         try:
             stdout = child.stdout
             if stdout is None:  # pragma: no cover - PIPE always gives one
                 raise OSError("git cat-file gave no output pipe")
+            held = b""
+            given = 0
             while chunk := stdout.read(CHUNK_BYTES):
-                yield chunk
+                given += len(chunk)
+                if given > size:
+                    raise OSError(f"git cat-file of {oid} gave more than its {size} bytes")
+                if held:
+                    yield held
+                held = chunk
+            if given != size:
+                raise OSError(f"git cat-file of {oid} gave {given} of its {size} bytes")
             if child.wait() != 0:
                 raise OSError(f"git cat-file of {oid} failed")
+            yield held
         finally:
             child.kill()
 
@@ -148,7 +184,8 @@ def served_file(saved: Saved, path: str) -> bool:
     """Whether ``GET /api/files/<V>/<path>`` gives the bytes of ``path``: a regular, visible file of the version's
     tree within the route's cap, what a link to it may promise."""
     entry = _served_blob(saved, tuple(path.split("/")))
-    return entry is not None and object_header(saved.store.repo, entry.id)[1] <= FILE_MAX_BYTES
+    size = None if entry is None else _blob_size(saved.store.repo, entry.id)
+    return size is not None and size <= FILE_MAX_BYTES
 
 
 def _served_blob(saved: Saved, segments: tuple[str, ...]) -> pygit2.Blob | None:

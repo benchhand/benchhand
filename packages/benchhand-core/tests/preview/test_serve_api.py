@@ -550,6 +550,23 @@ def test_a_link_or_a_hidden_entry_in_a_version_s_tree_is_neither_listed_nor_serv
     assert b"".join(api_files.file_bytes(doctored, ("notes", "C:notes.md")).stream or ()) == b"below"
 
 
+def test_an_empty_file_in_a_version_s_tree_is_given_whole_without_starting_git(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A save never commits an empty file, but a hand-made commit can hold one. Its header says blob of no bytes, so the
+    route answers it whole from the header, and starts no git child whose failure could come after the answer."""
+    version = open_saved(KeptBuilds(lamp.project.open()), "0.3.0")
+    repo = version.store.repo
+    builder = repo.TreeBuilder(version.tree)
+    builder.insert("empty.md", repo.create_blob(b""), pygit2.GIT_FILEMODE_BLOB)
+    doctored = dataclasses.replace(version, tree=repo[builder.write()].peel(pygit2.Tree))
+    monkeypatch.setenv("PATH", "")
+
+    reply = api_files.file_bytes(doctored, ("empty.md",))
+
+    assert (reply.status, reply.body, reply.stream, reply.content_length) == (200, b"", None, 0)
+
+
 def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: pytest.MonkeyPatch) -> None:
     """A tree past the entry budget is refused before one entry of the folder that passes it is looked at, and one
     past the file cap is refused at the first file over it, never after the rest of its folder (PR #1439 r1, P2)."""
