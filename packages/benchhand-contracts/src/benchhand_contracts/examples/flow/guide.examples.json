@@ -17,6 +17,9 @@
         },
         {
           "overview": true
+        },
+        {
+          "topic": "requirements"
         }
       ],
       "invalid": [
@@ -105,6 +108,23 @@
           "instance": {
             "overview": "not-a-boolean"
           }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "topic": "requirements",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/topic",
+          "instance": {
+            "topic": 12345
+          }
         }
       ]
     },
@@ -150,7 +170,18 @@
       "schema_id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuideOverviewPayload",
       "valid": [
         {
-          "overview": "# benchhand map\n\nStages: ground -> intent."
+          "overview": "# benchhand map\n\nStages: ground -> intent.",
+          "stage": "ground",
+          "topics": [
+            {
+              "topic": "ground",
+              "summary": "Record the use case."
+            },
+            {
+              "topic": "requirements",
+              "summary": "before you write requirements.toml"
+            }
+          ]
         }
       ],
       "invalid": [
@@ -158,7 +189,19 @@
           "example": 0,
           "mutation": "remove-property",
           "pointer": "/overview",
-          "instance": {}
+          "instance": {
+            "stage": "ground",
+            "topics": [
+              {
+                "topic": "ground",
+                "summary": "Record the use case."
+              },
+              {
+                "topic": "requirements",
+                "summary": "before you write requirements.toml"
+              }
+            ]
+          }
         },
         {
           "example": 0,
@@ -166,6 +209,17 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "overview": "# benchhand map\n\nStages: ground -> intent.",
+            "stage": "ground",
+            "topics": [
+              {
+                "topic": "ground",
+                "summary": "Record the use case."
+              },
+              {
+                "topic": "requirements",
+                "summary": "before you write requirements.toml"
+              }
+            ],
             "x-conformance-unknown": true
           }
         },
@@ -174,7 +228,94 @@
           "mutation": "wrong-type",
           "pointer": "/overview",
           "instance": {
-            "overview": 12345
+            "overview": 12345,
+            "stage": "ground",
+            "topics": [
+              {
+                "topic": "ground",
+                "summary": "Record the use case."
+              },
+              {
+                "topic": "requirements",
+                "summary": "before you write requirements.toml"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuideTopicEntry",
+      "valid": [
+        {
+          "topic": "paging",
+          "summary": "when a reply comes back in part"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/topic",
+          "instance": {
+            "summary": "when a reply comes back in part"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "topic": "paging",
+            "summary": "when a reply comes back in part",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/topic",
+          "instance": {
+            "topic": 12345,
+            "summary": "when a reply comes back in part"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuideTopicPayload",
+      "valid": [
+        {
+          "topic": "requirements",
+          "text": "# Requirements\n\nBind each requirement a check measures."
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/topic",
+          "instance": {
+            "text": "# Requirements\n\nBind each requirement a check measures."
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "topic": "requirements",
+            "text": "# Requirements\n\nBind each requirement a check measures.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/topic",
+          "instance": {
+            "topic": 12345,
+            "text": "# Requirements\n\nBind each requirement a check measures."
           }
         }
       ]

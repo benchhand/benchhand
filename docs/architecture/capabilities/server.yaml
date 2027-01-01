@@ -442,6 +442,23 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/doctor.py#doctor
+  - name: prime
+    capability: guide-service
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/prime.py#prime
+    phase: 5
+    mcp:
+      - flow.guide
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/prime.py#prime
+    note: Prints what flow.guide gives an MCP client, for a host that reads no
+      server instructions (bead bhn-ve3j8). With no topic, the agent map and the
+      guide of the stage the project is at; with a topic, that topic; with
+      --list, the topics.
   - name: doctor --warm
     descriptor: env.warm
     capability: env-doctor

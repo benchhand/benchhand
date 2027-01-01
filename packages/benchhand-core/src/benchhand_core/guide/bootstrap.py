@@ -47,7 +47,8 @@ _SKILL_DESCRIPTION = (
 )
 _SKILL_POINTER = (
     "`flow.guide` is the one source of guidance. It names the stage the project is in, the next action, the open "
-    "gates and the tools to use.\n\nThis file holds none of that guidance. It only points you at the call."
+    "gates and the tools to use. Without the benchhand tools in this session, `benchhand prime` in the project's "
+    "folder prints the same guidance.\n\nThis file holds none of that guidance. It only points you at the call."
 )
 
 

@@ -28,7 +28,10 @@ the project is. The stage named as the current one gets the live guide.
 
 The live guide also lists ``transitions``, the stages ``flow.advance`` may move to (bhn-6p7we). A request with
 ``compact`` leaves out the steps and the tools and says so (bhn-ymorx). A request with ``overview`` gets the agent
-map of :mod:`~benchhand_core.guide.overview` instead, whatever else it names (bhn-4nv94). Every fragment is rendered
+map of :mod:`~benchhand_core.guide.overview` instead, whatever else it names (bhn-4nv94), with the topics and the
+stage the open project is at, read from the source once. A
+request with a ``topic`` gets that topic's text of :mod:`~benchhand_core.guide.topics`, whatever it names besides
+``overview``, or ``guide.topic_unknown`` with the overview as the next action (bhn-ve3j8). Every fragment is rendered
 with its made parts filled in: its contract examples, its shipped example files and the kernel facts
 (:mod:`~benchhand_core.guide.generated`).
 
@@ -44,7 +47,6 @@ from __future__ import annotations
 
 import errno
 import json
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -61,6 +63,8 @@ from benchhand_contracts.models.flow.guide_schema import (
     GuideProjectPayload,
     GuideRequest,
     GuideTool,
+    GuideTopicEntry,
+    GuideTopicPayload,
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
@@ -70,9 +74,9 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
 from benchhand_core.flow.loader import read_stages
 from benchhand_core.guide.fragments import SHIPPED_FLOW, FragmentInvalid, GuidePackage, GuideReader
-from benchhand_core.guide.generated import fill
 from benchhand_core.guide.overview import overview
 from benchhand_core.guide.tools import relevant_tools
+from benchhand_core.guide.topics import lead_goal, render, topic_list, topic_text
 from benchhand_core.record.finding import Finding, Severity
 
 __all__ = [
@@ -80,6 +84,7 @@ __all__ = [
     "LEAD",
     "OPEN_PROJECT",
     "ROLE_UNKNOWN",
+    "TOPIC_UNKNOWN",
     "UNIT_AMBIGUOUS",
     "UNIT_NOTHING_OPEN",
     "UNIT_UNKNOWN",
@@ -112,6 +117,8 @@ OPEN_PROJECT = "guides/open-project.md"
 """The fragment rendered with no open project (FR-020)."""
 ROLE_UNKNOWN = "guide.role_unknown"
 """A role that the flow doesn't name (FR-015)."""
+TOPIC_UNKNOWN = "guide.topic_unknown"
+"""A topic that the guide doesn't hold (bead bhn-ve3j8)."""
 UNIT_UNKNOWN = "guide.unit_unknown"
 """A unit that the record doesn't hold (FR-016)."""
 UNIT_AMBIGUOUS = "guide.unit_ambiguous"
@@ -119,14 +126,13 @@ UNIT_AMBIGUOUS = "guide.unit_ambiguous"
 UNIT_NOTHING_OPEN = "guide.unit_nothing_open"
 """No open gate and no next action concerns the unit's item (FR-016)."""
 
-_GOAL = "Goal: "
-_REUSE_HEADER = re.compile(r"\A\s*<!--.*?-->\s*", re.DOTALL)
-_HEADING = re.compile(r"#{1,6}\s")
 _FLOW_SUBJECT = "shipped flow"
 _FLOW_UNREADABLE = "The shipped flow could not be read ({errno})."
 _FLOW_INVALID = "The shipped flow is not valid TOML of the flow contract's stages."
-_NO_GOAL = "A lead guide fragment holds no paragraph after its opening heading to give the stage's goal."
 _ROLE_MESSAGE = "The flow names no such role."
+_TOPIC_MESSAGE = "The guide holds no such topic."
+_TOPIC_REASON = "The guide holds no such topic; the overview lists every topic."
+_TOPIC_AGAIN = "read the overview, which lists the topics"
 _ROLE_REASON = "The flow names no such role; call the guide as the lead."
 _ROLE_AGAIN = "call the guide as the lead"
 _UNIT_UNKNOWN_MESSAGE = "The record holds no item of this name."
@@ -261,7 +267,9 @@ def guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) -
 
 def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) -> Envelope:
     if request.overview:
-        return _ok(GuideOverviewPayload(overview=overview(reader)), (), ())
+        return _overview(source, reader)
+    if request.topic is not None:
+        return _topic(request.topic, reader)
     stages = _stages(reader)
     role = request.role or LEAD
     if role not in _roles(stages):
@@ -270,6 +278,31 @@ def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) 
     if isinstance(state, NoProject):
         return _without_project(request, reader, stages, role, state)
     return _with_project(request, reader, stages, role, state)
+
+
+def _overview(source: FlowStateSource, reader: GuideReader) -> Envelope:
+    """The agent map, the topics, and the stage the open project is at, whose topic is its guide."""
+    text = overview(reader)
+    topics = [GuideTopicEntry(topic=each.topic, summary=each.summary) for each in topic_list(reader)]
+    state = source.read()
+    stage = state.stage if isinstance(state, FlowState) else None
+    return _ok(GuideOverviewPayload(overview=text, stage=stage, topics=topics), (), ())
+
+
+def _topic(topic: str, reader: GuideReader) -> Envelope:
+    """The text of ``topic``, or ``guide.topic_unknown`` with the overview, which lists the topics, as the next
+    action (bead bhn-ve3j8)."""
+    text = topic_text(reader, topic)
+    if text is not None:
+        return _ok(GuideTopicPayload(topic=topic, text=text), (), ())
+    finding = Finding(code=TOPIC_UNKNOWN, severity=Severity.error, subject=topic, message=_TOPIC_MESSAGE)
+    action = EnvelopeNextAction(
+        tool=FLOW_GUIDE, arguments={"overview": True}, reason=_TOPIC_AGAIN, needs_user=False
+    )
+    parts = ResultParts(
+        status=EnvelopeStatus.refused, findings=[finding], reason=_TOPIC_REASON, next_actions=[action]
+    )
+    return build(parts)
 
 
 def _without_project(
@@ -401,7 +434,7 @@ def _no_project(reader: GuideReader, stages: _Stages, role: str, state: NoProjec
 
 
 def _ok(
-    payload: GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload,
+    payload: GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload | GuideTopicPayload,
     findings: Sequence[Finding],
     next_actions: Sequence[EnvelopeNextAction],
 ) -> Envelope:
@@ -481,28 +514,13 @@ def _reference(stages: _Stages, stage: Stage | None, role: str) -> str:
 
 
 def _render(reader: GuideReader, fragment: str) -> str:
-    """The Markdown of ``fragment`` with its made parts filled in (:func:`~benchhand_core.guide.generated.fill`),
-    without a whole file's REUSE comment header."""
-    return fill(reader, _REUSE_HEADER.sub("", reader.fragment(fragment), count=1))
+    """The Markdown of ``fragment`` with its made parts filled in (:func:`~benchhand_core.guide.topics.render`)."""
+    return render(reader, fragment)
 
 
 def _goal(lead: str) -> str:
-    """The first paragraph after the opening heading of a lead fragment, of any level, without its ``Goal:``
-    label (research R15). A whole file opens with its title, and a section with its own heading."""
-    lines = lead.splitlines()
-    first = next((index for index, line in enumerate(lines) if line.strip()), len(lines))
-    if first < len(lines) and _HEADING.match(lines[first]):
-        lines = lines[first + 1 :]
-    paragraph: list[str] = []
-    for line in lines:
-        if line.strip():
-            paragraph.append(line.strip())
-        elif paragraph:
-            break
-    goal = " ".join(paragraph).removeprefix(_GOAL).strip()
-    if not goal:
-        raise FragmentInvalid("guide fragment", _NO_GOAL)
-    return goal
+    """The goal of a lead fragment (:func:`~benchhand_core.guide.topics.lead_goal`)."""
+    return lead_goal(lead)
 
 
 def _open_gates(gates: Sequence[GateConcern]) -> list[GateState]:

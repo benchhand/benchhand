@@ -34,7 +34,8 @@ DESCRIPTION = (
     " or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a"
     " role and the tools its guide lists, with no open gates and no next action. compact leaves out the steps"
     " and the tools once you have read them. overview returns the agent map instead: the stages in order, their"
-    " transitions, what each tool family is for and where the examples are. A role must be an agent profile"
+    " transitions, what each tool family is for, where the examples are and the topics. topic returns one topic"
+    " to read before a task, such as requirements, fits or a stage's id. A role must be an agent profile"
     " that the flow names, and a unit an item of the record. Without an open project and with no stage, returns"
     " the steps to open or start one."
 )
@@ -106,7 +107,7 @@ def test_the_flow_guide_descriptor_passes_spec_011s_descriptor_check() -> None:
         entry["payload"]["id"],
     )
 
-    assert list(input_schema["properties"]) == ["role", "unit", "stage", "compact", "overview"]
+    assert list(input_schema["properties"]) == ["role", "unit", "stage", "compact", "overview", "topic"]
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
 
 

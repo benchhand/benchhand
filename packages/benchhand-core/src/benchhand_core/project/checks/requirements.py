@@ -6,34 +6,71 @@
 
 Every check declares the quantities it establishes, each a scalar or a predicate. The table below is the set that
 §2 names. A check of a plugin's own that isn't in it establishes a quantity nobody has declared here, so a pair
-that names it is ``unknown``, never a pass and never a mismatch."""
+that names it is ``unknown``, never a pass and never a mismatch.
+
+Each check of :data:`MEASURES` also declares the form of the subject it takes and the words a requirement's text
+names its quantity with. A requirement with no ``verified_by`` that a check could measure warns with
+``requirement.unbound`` (bead bhn-mkq8o): its ``quantity`` is one a check establishes, or, with no ``quantity``, its
+text names one, by a word of the table or by a value in a unit whose dimension only one measured quantity has, such
+as ``50 g``, in a text that names no load (the 0.8 kg head an arm supports is a load, not a mass to bound). A length
+or an angle alone says nothing: a shelf's thickness in mm is measured by no check. The
+warning's action names each check and the subject it takes. The guides list the same table
+(:func:`measured_lines`)."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJointType
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
 from benchhand_contracts.quantity import unit_entry
 
-from benchhand_core.checks.expected import SWEEP_SIDES, hold_subject
+from benchhand_core.checks.expected import SWEEP_SIDES, hold_subject, load_case_subject, sweep_subject
 from benchhand_core.checks.mass import mass_is_upper_bound
 from benchhand_core.process.fdm.infill import INFILL_CHECK
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
 from benchhand_core.project.load import REQUIREMENTS_FILE
 from benchhand_core.record.finding import FindingFields, pointer
 
-# The quantity each check establishes.
-ESTABLISHES = {
-    "mass_target": "mass",
-    "no_interference": "interference",
-    "fdm.fits_build_volume": "print_volume",
-    "joint_sweep": "travel",
-    "fea.strength": "safety_factor",
-    "fea.stiffness": "displacement",
-    "motion.hold": "drift",
+
+@dataclass(frozen=True)
+class Measure:
+    """What a check measures: the ``quantity`` it establishes, the form of the ``subject`` it takes, and the
+    ``terms``, lower-case words or phrases a requirement's text names that quantity with."""
+
+    quantity: str
+    subject: str
+    terms: tuple[str, ...]
+
+
+_PART = "<PN>"
+# The checks that measure a quantity, with the subject each takes and the words that name the quantity.
+MEASURES = {
+    "mass_target": Measure("mass", _PART, ("mass", "weighs", "weigh")),
+    "no_interference": Measure(
+        "interference",
+        "<a>+<b>",
+        ("interference", "interfere", "interferes", "collide", "collides", "collision", "clash", "clashes"),
+    ),
+    "fdm.fits_build_volume": Measure("print_volume", _PART, ("build volume", "print volume", "build plate")),
+    "joint_sweep": Measure(
+        "travel", sweep_subject("<joint>", f"<{'|'.join(SWEEP_SIDES)}>"), ("range of motion", "travel")
+    ),
+    "fea.strength": Measure("safety_factor", load_case_subject(_PART, "<case>"), ("safety factor",)),
+    "fea.stiffness": Measure(
+        "displacement",
+        load_case_subject(_PART, "<case>"),
+        ("deflection", "deflect", "deflects", "displacement", "sag", "sags"),
+    ),
+    "motion.hold": Measure(
+        "drift", hold_subject("<case>", "<joint>"), ("drift", "drifts", "droop", "droops", "holding")
+    ),
 }
+# The quantity each check establishes.
+ESTABLISHES = {check: measure.quantity for check, measure in MEASURES.items()}
 # The checks that establish no quantity.
 ESTABLISHES_NOTHING = frozenset(
     {"readback", "features_present", "drawing.sheet", "cad.document", "sheet.unfold"}
@@ -55,6 +92,11 @@ SCALAR_DIMENSIONS = {
 TRAVEL_DIMENSIONS = {ProjectJointType.revolute: "plane_angle", ProjectJointType.prismatic: "length"}
 # A check whose scalar is an upper bound for a part that models infill below 100 %: the nominal solid mass.
 UPPER_BOUND_CHECKS = frozenset({"mass_target"})
+# A value and its unit in a requirement's text, such as ``50 g`` or ``0.8kg``.
+_VALUE_UNIT = re.compile(r"\d(?:[\d.,]*\d)?\s*(?P<unit>[A-Za-z_]+)\b")
+# Words that make a value in a requirement's text a load rather than the quantity it bounds, as the mass of a head
+# that an arm supports is.
+_LOAD = re.compile(r"\b(?:supports?|carry|carries|bears?|loads?|loaded|holds?)\b")
 
 
 def requirement_issues(
@@ -66,7 +108,72 @@ def requirement_issues(
     for req_id, requirement in requirements.root.items():
         found.extend(_pair_issues(req_id, requirement))
         found.extend(_limit_issues(req_id, requirement, parts, assembly))
+        found.extend(_unbound_issues(req_id, requirement))
     return found
+
+
+def measured_lines() -> str:
+    """The checks that measure a quantity, one Markdown list line each: the check, the quantity and the subject."""
+    return "\n".join(
+        f"- `{check}` measures `{measure.quantity}`, on `{measure.subject}`"
+        for check, measure in MEASURES.items()
+    )
+
+
+def measuring_checks(requirement: ProjectRequirement) -> list[str]:
+    """The checks that could measure ``requirement``, in table order: those that establish its ``quantity``, or, with
+    no ``quantity``, those whose quantity its text names. A ``quantity`` no check establishes names none."""
+    if requirement.quantity is not None:
+        return [check for check, measure in MEASURES.items() if measure.quantity == requirement.quantity]
+    named = _named_quantities(requirement.text)
+    return [check for check, measure in MEASURES.items() if measure.quantity in named]
+
+
+def _named_quantities(text: str) -> set[str]:
+    """The measured quantities ``text`` names: by a word of :data:`MEASURES`, or, in a text that names no load, by a
+    value in a unit whose dimension only one measured scalar quantity has."""
+    lowered = text.lower()
+    named = {
+        measure.quantity
+        for measure in MEASURES.values()
+        if any(re.search(rf"\b{re.escape(term)}\b", lowered) for term in measure.terms)
+    }
+    if _LOAD.search(lowered):
+        return named
+    for match in _VALUE_UNIT.finditer(text):
+        entry = unit_entry(match["unit"])
+        having = [
+            q
+            for q, dimensions in SCALAR_DIMENSIONS.items()
+            if entry is not None and entry.dimension in dimensions
+        ]
+        if len(having) == 1:
+            named.add(having[0])
+    return named
+
+
+def _unbound_issues(req_id: str, requirement: ProjectRequirement) -> list[Issue]:
+    """``requirement.unbound`` for a requirement with no ``verified_by`` that a check could measure, with an action
+    that names each such check and the subject it takes."""
+    if requirement.verified_by:
+        return []
+    checks = measuring_checks(requirement)
+    if not checks:
+        return []
+    how = "quantity" if requirement.quantity is not None else "text"
+    quantities = sorted({MEASURES[check].quantity for check in checks})
+    message = (
+        f"{req_id}: its {how} names {', '.join(quantities)}, which {', '.join(checks)} measures, and it has no "
+        "verified_by, so no check credits it"
+    )
+    pairs = " or ".join(f'{{ check = "{check}", subject = "{MEASURES[check].subject}" }}' for check in checks)
+    action = (
+        f"add verified_by = [{pairs}] to {req_id} in {REQUIREMENTS_FILE}; when no check measures what it asks, set "
+        "its quantity to what it bounds"
+    )
+    fields = _at(req_id)
+    fields["action"] = action
+    return [issue(WARN, "requirement.unbound", REQUIREMENTS_FILE, message, **fields)]
 
 
 def _at(req_id: str, *steps: str | int) -> FindingFields:

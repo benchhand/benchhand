@@ -7,6 +7,8 @@ export declare const validate: ValidateFunction;
 export declare const validateGuideTool: ValidateFunction;
 export declare const validateGuidePayload: ValidateFunction;
 export declare const validateGuideOverviewPayload: ValidateFunction;
+export declare const validateGuideTopicEntry: ValidateFunction;
+export declare const validateGuideTopicPayload: ValidateFunction;
 export declare const validateGuideProjectPayload: ValidateFunction;
 export declare const validateGuideCondition: ValidateFunction;
 export declare const validateGuideNoProjectPayload: ValidateFunction;

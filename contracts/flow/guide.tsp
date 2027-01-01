@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.8.0",
+      note: """
+        `flow/guide.schema.json` 0.8.0 adds topics (bead `bhn-ve3j8`). `GuideRequest` gains `topic`, a lower-case name of at most 64 characters: every stage of the shipped flow, whose topic is its lead guide, and the cross-cutting topics, such as `requirements`, `fits` and `paging`. A request with a topic gets the new `GuideTopicPayload`, the topic's Markdown `text`, whatever it names besides `overview`; the service refuses a name that is no topic with `guide.topic_unknown`. `topic` holds no enum, because the topics are data in the guide files, as `role` holds none. `GuideOverviewPayload` gains the required `topics`, each a `GuideTopicEntry` with its `topic` and a `summary` of when to read it, so the map lists the topics and `benchhand prime --list` prints them from the same call, and an optional `stage`, the stage the open project is at, whose topic `benchhand prime` prints after the map. A consumer that validates an overview reply against 0.7.0's closed `GuideOverviewPayload` refuses the new `topics`, so the minor version goes up. Migration note: a consumer of the overview accepts `topics`.
+        """,
+    },
+    #{
       version: "0.7.0",
       note: """
         `flow/guide.schema.json` 0.7.0 answers the rc.11 design walkthrough (beads `bhn-6p7we`, `bhn-ymorx` and `bhn-4nv94`). `GuideProjectPayload` gains `transitions`, for live guidance the stages `flow.advance` may move to from the stage the project is at, in flow order, so an agent never guesses a `to`. `GuideRequest` gains `compact` and `overview`. With `compact` the payload leaves out `steps` and `tools`, which the agent has read already, and says so with `compact: true`; `steps` and `tools` are therefore optional, present on every reply without `compact`. With `overview` the payload is the new `GuideOverviewPayload`: one `overview`, the agent map of the stages, their transitions, the tool families and where the examples are, made from the shipped flow and the tool registry; `overview` wins over every other argument, which it ignores. A consumer that reads `steps` or `tools` unconditionally breaks only on a reply to a request that set `compact`, so the change is breaking for 0.x in that one case and the minor version goes up. Migration note: a consumer that sets `compact` reads `steps` and `tools` as optional.
@@ -73,7 +79,7 @@ namespace Flow.Guide;
 const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
   name: "flow.guide",
   title: "Guide for the current stage",
-  description: "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, the stages flow.advance may move to, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. compact leaves out the steps and the tools once you have read them. overview returns the agent map instead: the stages in order, their transitions, what each tool family is for and where the examples are. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one.",
+  description: "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, the stages flow.advance may move to, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. compact leaves out the steps and the tools once you have read them. overview returns the agent map instead: the stages in order, their transitions, what each tool family is for, where the examples are and the topics. topic returns one topic to read before a task, such as requirements, fits or a stage's id. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -85,7 +91,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("${ID_PREFIX}flow/guide.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -104,8 +110,14 @@ model GuideRequest {
   /** Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there */
   compact?: true;
 
-  /** Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores */
+  /** Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, where the examples are, and the topics. It wins over every other argument, which it ignores */
   overview?: true;
+
+  /** A topic to read before one kind of task: a stage's id, whose topic is its lead guide, or a cross-cutting topic such as requirements, parts, drawings, fits, fea, motion, plates, companion or paging. The overview lists every topic. It wins over every argument but overview, which it ignores. The service refuses a name that is no topic */
+  @minLength(1)
+  @maxLength(64)
+  @pattern("^[a-z][a-z0-9_-]*$")
+  topic?: string;
 }
 
 /** A tool of the guide, with its note */
@@ -117,12 +129,13 @@ model GuideTool {
   note: string;
 }
 
-/** The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt) */
+/** The payload of flow.guide: the agent map for overview, else a topic's text for topic, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt) */
 @oneOf
 union GuidePayload {
   project: GuideProjectPayload,
   noProject: GuideNoProjectPayload,
   overview: GuideOverviewPayload,
+  topic: GuideTopicPayload,
 }
 
 /** The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed */
@@ -130,6 +143,39 @@ model GuideOverviewPayload {
   /** The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read */
   @minLength(1)
   overview: string;
+
+  /** The stage the open project is at, whose topic is that stage's guide. Absent with no project open */
+  stage?: Records.Common.stage;
+
+  /** Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics */
+  @minItems(1)
+  topics: GuideTopicEntry[];
+}
+
+/** One topic as the overview lists it. The object is closed */
+model GuideTopicEntry {
+  /** The topic's name, which flow.guide takes as topic */
+  @minLength(1)
+  @maxLength(64)
+  @pattern("^[a-z][a-z0-9_-]*$")
+  topic: string;
+
+  /** When to read it: the stage's goal, or the task it comes before */
+  @minLength(1)
+  summary: string;
+}
+
+/** The text of one topic, which a request with topic gets (bead bhn-ve3j8): guide fragments with their made parts filled in from the contracts and the check table, so it can't go stale. The object is closed */
+model GuideTopicPayload {
+  /** The topic asked for */
+  @minLength(1)
+  @maxLength(64)
+  @pattern("^[a-z][a-z0-9_-]*$")
+  topic: string;
+
+  /** The topic's Markdown */
+  @minLength(1)
+  text: string;
 }
 
 /** The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed */
@@ -237,9 +283,28 @@ model GuideNoProjectPayload {
 @@example(GuideRequest, #{ stage: Records.Common.stage.layout });
 @@example(GuideRequest, #{ compact: true });
 @@example(GuideRequest, #{ overview: true });
+@@example(GuideRequest, #{ topic: "requirements" });
 @@example(
   GuideOverviewPayload,
-  #{ overview: "# benchhand map\n\nStages: ground -> intent." }
+  #{
+    overview: "# benchhand map\n\nStages: ground -> intent.",
+    stage: Records.Common.stage.ground,
+    topics: #[
+      #{ topic: "ground", summary: "Record the use case." },
+      #{ topic: "requirements", summary: "before you write requirements.toml" }
+    ],
+  }
+);
+@@example(
+  GuideTopicEntry,
+  #{ topic: "paging", summary: "when a reply comes back in part" }
+);
+@@example(
+  GuideTopicPayload,
+  #{
+    topic: "requirements",
+    text: "# Requirements\n\nBind each requirement a check measures.",
+  }
 );
 @@example(
   GuideTool,

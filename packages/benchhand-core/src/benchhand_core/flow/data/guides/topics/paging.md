@@ -1,0 +1,19 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+
+SPDX-License-Identifier: MPL-2.0
+-->
+
+# Paging
+
+Goal: Read a reply that came back in part, and keep long work readable.
+
+## A reply in part
+
+- A reply larger than the result bound comes back in part. It carries a `truncated` handle and a `result.retrieve` next action.
+- Call `result.retrieve` with that handle to read the next part, in the result's order, and go on while a part comes back with a handle of its own. A handle lasts until the server session ends. Never read the package source or the store's files instead.
+- Read only what the task needs: a `record.read` of one file, or `flow.guide` with `compact` once you have read a stage's steps, keeps a reply under the bound.
+
+## Long work
+
+A build or an analysis runs as a job. Its reply is `pending` with the job's handle: follow it with `jobs.status` until it ends, then read its result with `jobs.result`. Its result may come back in part too.

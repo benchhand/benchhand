@@ -31,6 +31,18 @@ An arrow names the stages `flow.advance` may move to. Move on with `flow.advance
 - `version`: save, list, compare, restore and verify versions of the project.
 - `write`: finish a write that was interrupted.
 
+## Topics
+
+Read a topic before the task it names: call `flow.guide` with that `topic`, or run `benchhand prime <topic>` where no MCP server is connected. A stage's topic is its lead guide.
+
+{{topics}}
+
+## Checks that measure
+
+Bind a requirement a check measures with `verified_by`, a `{ check, subject }` pair: the `requirements` topic says how. These checks measure a quantity, on the subject shown:
+
+{{checks}}
+
 ## Examples
 
 Each stage guide shows its file shapes, made from the contracts. The parts guide for `cad-part-designer` holds a minimal `part.toml` and `model.py` that build: call `flow.guide` with `stage` `parts` and that `role`. `sdk.describe` gives the signatures of the part SDK.
