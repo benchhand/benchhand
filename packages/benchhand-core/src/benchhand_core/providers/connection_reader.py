@@ -41,6 +41,7 @@ from benchhand_core.providers.diagnostics import (
     PROVIDER_EXITED,
     PROVIDER_PROTOCOL_VIOLATION,
     ProviderFailure,
+    displaced,
     host_failure,
     provider_failure,
 )
@@ -303,8 +304,14 @@ def _end_owing(
     asked, adds the stderr tail (after the provider's end, `settle` waits a moment for the reader to deliver
     what it wrote last) and takes the pending requests and the waiters. A kill of a process that had ended
     already only cleans up: the end stays the provider's own, a crash. The first reason, and what fails each
-    of them, for the caller to run once it holds no lock."""
+    of them, for the caller to run once it holds no lock. A kill marked as displacing the other requests
+    (``displaced``) of a process the supervisor saw exit by itself first is no displacement: they fail as on a crash,
+    unmarked, so their callers don't send them again (bead bhn-y8hlu)."""
     exited = kill and self._exited()
+    if exited and displaced(failure):
+        failure = host_failure(
+            PROVIDER_EXITED, "the provider exited by itself while the host was stopping one of its requests"
+        )
     with self._lock:
         existing = self._terminal
         if existing is None:

@@ -17,7 +17,8 @@ the versions an open queues.
   released, it calls ``model.build`` through the edge's chain for each queued version, under a key of the version,
   so the build is a call like any other, with its own audit entry and finaliser, and an open that finds the same
   version queued again replays the job that build started rather than starting another one while it is queued,
-  running or succeeded.
+  running or succeeded. It gives the job of each version it started or followed, which ``project.open`` reports, so the
+  agent sees the builds an open starts by itself (bead bhn-2folh).
 
 :class:`ServerRuntime` holds the three and closes them when the server ends."""
 
@@ -51,6 +52,10 @@ if TYPE_CHECKING:
 __all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "SessionHosts", "SessionJobs"]
 
 log = logging.getLogger("benchhand.server")
+
+CATCH_UP_S = (0.5, 1.0, 2.0, 4.0, 8.0)
+"""The waits before each catch-up of a final row a busy journal deferred after a watcher's reap (bead bhn-0tql2):
+after the last, the next call about any job writes it, as it did before the watcher."""
 
 BUILD_TOOL = "model.build"
 BUILD_KEY_PREFIX = "open-attach:"
@@ -94,8 +99,21 @@ class SessionJobs:
             if found is not None:
                 return found
             root = binding.root
+            started: list[JobThread] = []
+
+            def reap_on_exit(job_id: str) -> None:
+                if started:
+                    started[0].post(_reaper(started[0], job_id))
+
+            def opened() -> JobService:
+                service = self._open_service(root)
+                # each job ends on the job thread as its work does (bhn-0tql2)
+                service.watch_exits(reap_on_exit)
+                return service
+
             try:
-                thread = JobThread.start(lambda: self._open_service(root))
+                thread = JobThread.start(opened)
+                started.append(thread)
             except Exception as failure:  # noqa: BLE001 - any failure to open leaves the run without jobs
                 log.warning("the job service of the bound project didn't open: %s", type(failure).__name__)
                 raise JobServiceUnavailable("the job service of the bound project didn't open") from None
@@ -231,11 +249,12 @@ class ChainBuilds:
     chain: Chain | None = None
     roots_of: Callable[[Path], tuple[Path, ...]] | None = None
 
-    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> dict[str, str]:
         chain, roots_of = self.chain, self.roots_of
         if chain is None or roots_of is None:
-            return
+            return {}
         provider_roots = roots_of(root)
+        started: dict[str, str] = {}
         for version, commit in versions.items():
             arguments: dict[str, Any] = {
                 "version": version,
@@ -245,9 +264,13 @@ class ChainBuilds:
                 context, call_id=uuid.uuid4().hex, project_root=root, provider_roots=provider_roots
             )
             try:
-                chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
+                envelope = chain.call(BUILD_TOOL, json.dumps(arguments).encode(), call)
             except Exception as failure:  # noqa: BLE001 - a build that can't start stays queued for the next open
                 log.warning("the queued build of %s didn't start: %s", version, type(failure).__name__)
+                continue
+            if envelope.job is not None:  # the job that builds it, started here or followed (bead bhn-2folh)
+                started[version] = envelope.job.job_id
+        return started
 
 
 @dataclass
@@ -263,3 +286,23 @@ class ServerRuntime:
             self.jobs.close()
         finally:
             self.hosts.close()
+
+
+def _reaper(thread: JobThread, job_id: str) -> Callable[[JobService], None]:
+    """The operation that reaps the job ``job_id`` once its watcher saw its work exit, on ``thread``. A journal too
+    busy to take the final row defers it (``JobService.catch_up``); the operation then posts catch-ups after each
+    wait of ``CATCH_UP_S`` until it is written. The row's ``finishedAt`` is the reap's time, within one watcher wait
+    of the work's exit, or the catch-up's once the row was deferred, never the work's own exit time."""
+
+    def caught_up(attempt: int) -> Callable[[JobService], None]:
+        def run(service: JobService) -> None:
+            if not service.catch_up() and attempt < len(CATCH_UP_S):
+                thread.post_after(CATCH_UP_S[attempt], caught_up(attempt + 1))
+
+        return run
+
+    def reap(service: JobService) -> None:
+        service.reap_job(job_id)
+        caught_up(0)(service)
+
+    return reap

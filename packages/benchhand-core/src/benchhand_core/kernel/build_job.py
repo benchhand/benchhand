@@ -369,6 +369,7 @@ from benchhand_core.kernel.sheet_stage import (
     uncredited,
     uncredited_limit,
 )
+from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
@@ -432,7 +433,7 @@ from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.providers.host import Preflight
-from benchhand_core.record.finding import error, warning
+from benchhand_core.record.finding import Severity, error, warning
 from benchhand_core.report.build import ReportSource
 
 __all__ = [
@@ -475,6 +476,7 @@ DOCUMENTS_SKIPPED = "build.documents_skipped"
 _PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 """A part number, as the kernel protocol's ``KernelPartNumber`` has it."""
 _MESSAGE_MAX = 4000
+FEA_SKIPPED = "build.fea_skipped"
 DONE = frozenset({"built", "reused"})
 """The states of a part this build has the outputs of: built by its kernel, or reused from a part-cache entry."""
 _STORED_STATUSES = frozenset({"converged", "not_converged"})
@@ -747,6 +749,9 @@ class BuildCall:
     drift: Drift | None = None
     sheets: Sheets | None = None
     plates: Plates | None = None
+    stages: StageClock = field(default_factory=StageClock)
+    """Where each stage's start and end go (:mod:`~benchhand_core.kernel.stage_times`): with none given, they are
+    kept and written nowhere."""
 
 
 def build_version(
@@ -825,33 +830,72 @@ def _build_admitted(
     order = list(call.parts) if call.parts is not None else None
     if not built.rows and not planned.stages:
         return planned.findings[0] if planned.findings else _nothing_to_build(call.version)
+    clock = call.stages  # each stage's start and end, in the job's log and its payload (bead bhn-u5t3d)
+    with clock.stage("parts"):
+        _run_stages(kernel, planned, refused, (call, built))
+    expected, swept = _after_parts(
+        (kernel, solver), (call, built), (record, flow, interfaces), (planned, materials, plan)
+    )
+    plan = _without_withdrawn_sheets(plan, built)
+    _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
+    with clock.stage("finish"):
+        return _finish(call, built, (expected, plan, swept), (record, order))
+
+
+def _after_parts(
+    ports: tuple[BuildKernel, Solver | None],
+    over: tuple[BuildCall, _Rows],
+    recorded: tuple[Record, Any, Mapping[str, ProjectInterface]],
+    planned_of: tuple[PartStages, Mapping[str, Any], tuple[PlannedOutput, ...]],
+) -> tuple[ExpectedSet, Sequence[CheckResult]]:
+    """Every stage after the parts, each timed on the call's clock: the process plugins, the plates, the assembly,
+    the checks, the static analysis, the FreeCAD document and the sheets. Gives the expected set and the sweep's
+    results."""
+    kernel, solver = ports
+    call, built = over
+    record, flow, interfaces = recorded
+    planned, materials, plan = planned_of
+    clock = call.stages
+    with clock.stage("process"):
+        _processes(
+            call,
+            built,
+            (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
+            (planned, materials),
+        )
+        _launched_exporter(built)
+        _store_printed(built)
+    with clock.stage("plates"):
+        _plates(call, built, record)
+    with clock.stage("assemble"):
+        _assemble(kernel, built, call)
+    with clock.stage("checks"):
+        expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
+        expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
+        expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
+    with clock.stage("fea"):
+        if solver is not None:
+            _analysed(solver, built, (record, call, plan))
+        _hinted(call, built, record)
+    with clock.stage("export"):
+        if call.document is not None:
+            _document(call.document, built, call)
+    with clock.stage("drawings"):
+        _draw_sheets(call, built)
+    return expected, swept
+
+
+def _run_stages(
+    kernel: PartsKernel, planned: PartStages, refused: bool, over: tuple[BuildCall, _Rows]
+) -> None:
+    """Send each kernel's ``parts`` stage in the kernels' order, or mark its parts ``not_run`` once the request was
+    refused or the job cancelled."""
+    call, built = over
     for name, stage in sorted(planned.stages.items(), key=lambda item: item[0].value):
         if refused or call.cancelled():
             built.stop((each.pn for each in stage.parts if each.pn not in built.rows), "not_run")
             continue
-        _run_stage(kernel, name, stage, built)
-    _processes(
-        call,
-        built,
-        (record, DispatchPlan(expected_set(built.checks, record, flow), plan)),
-        (planned, materials),
-    )
-    _launched_exporter(built)
-    _store_printed(built)
-    _plates(call, built, record)
-    _assemble(kernel, built, call)
-    expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
-    expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
-    expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
-    if solver is not None:
-        _analyse(solver, built, record, call)
-    _hinted(call, built, record)
-    if call.document is not None:
-        _document(call.document, built, call)
-    _draw_sheets(call, built)
-    plan = _without_withdrawn_sheets(plan, built)
-    _evict_stored(built)  # after every store: a part with load cases is stored once its solves have run
-    return _finish(call, built, (expected, plan, swept), (record, order))
+        _run_stage(kernel, name, stage, built, call.stages)
 
 
 def _keyed_plugins(
@@ -1122,6 +1166,35 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
     _store_solved(built, record, {} if changed else done.reports, again)
 
 
+def _analysed(solver: Solver, built: _Rows, over: tuple[Record, BuildCall, Sequence[PlannedOutput]]) -> None:
+    """:func:`_analyse`, unless a stage before it failed in a way no later stage mends (:func:`_doomed`): the
+    build then fails whatever the solves give, so none runs, the FEA checks read ``check.not_built``, and the
+    warning ``build.fea_skipped`` says why (bead bhn-nzo1t)."""
+    record, call, plan = over
+    doomed = _doomed(call, built, plan)
+    if doomed is None:
+        _analyse(solver, built, record, call)
+        return
+    message = f"no load case was solved: {doomed}, so this build fails whatever the solves give; fix it and build again"
+    built.findings.append(warning(FEA_SKIPPED, FEA_OUT, message[:_MESSAGE_MAX], subject=call.version))
+
+
+def _doomed(call: BuildCall, built: _Rows, plan: Sequence[PlannedOutput]) -> str | None:
+    """Why the build fails whatever its later stages give, or None: a part that didn't build, an assembly that
+    failed (its error fails the build), or, for a build of every part, a process stage that failed and left a
+    process output the plan needs unpublished, such as a print file whose export the provider never answered."""
+    failed = sorted(pn for pn, row in built.rows.items() if row["state"] not in DONE)
+    if failed:
+        return f"the part {failed[0]} didn't build"
+    if built.assembly_error is not None:
+        return f"the assembly failed with {built.assembly_error.code}"
+    if call.parts is not None or not any(each.severity is Severity.error for each in built.process.findings):
+        return None
+    published = dict(built.process.published) | built.printed
+    missing = [each.role for each in plan if each.process is not None and each.role not in published]
+    return None if not missing else f"the process stage failed and left {missing[0]} unmade"
+
+
 def _solver_ran(built: _Rows, reports: Mapping[tuple[str, str], AnalysisReport]) -> None:
     """Record the solver among the providers that ran once it gave a level of a part solved here, and the runtime
     key its reused solves are bound to once a reused part's solves are judged."""
@@ -1345,9 +1418,11 @@ def _request_refused(planned: PartStages, call: BuildCall, built: _Rows) -> bool
     return refused
 
 
-def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInput, built: _Rows) -> None:
+def _run_stage(
+    kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInput, built: _Rows, clock: StageClock
+) -> None:
     """Ask ``name``'s provider for the planned ``stage``, sent as planned once its fresh output folder is made, and
-    record each part."""
+    record each part, with the stage's time and each part's own on ``clock``."""
     pns = [each.pn for each in stage.parts]
     out_dir = _stage_folder(built.job, name, pns)
     if isinstance(out_dir, Finding):
@@ -1360,7 +1435,7 @@ def _run_stage(kernel: PartsKernel, name: KernelName, stage: KernelBuildPartsInp
         for each in missed:
             _cross(f"dispatched({each.pn})")
         asked = stage.model_copy(update={"parts": missed, "workers": min(stage.workers, len(missed))})
-        _ask_stage(kernel, name, (out_dir, asked), built, documents)
+        _ask_stage(kernel, name, (out_dir, asked), (built, clock), documents)
     for (
         hit
     ) in hits.values():  # after the stage, whose outDir the host refuses to find any file in it didn't list
@@ -1767,12 +1842,16 @@ def _ask_stage(
     kernel: PartsKernel,
     name: KernelName,
     asked: tuple[Path, KernelBuildPartsInput],
-    built: _Rows,
+    timed: tuple[_Rows, StageClock],
     documents: Mapping[str, _Staged],
 ) -> None:
     out_dir, stage = asked
+    built, clock = timed
     pns = [each.pn for each in stage.parts]
-    reply = kernel.build_parts(name, out_dir, stage)
+    begun = clock.since_start()
+    with clock.stage("kernel", provider_of(name)):
+        reply = kernel.build_parts(name, out_dir, stage)
+    _part_times(reply, begun, clock)
     for pn, refused in reply.refused.items():
         built.fail(pn, refused.code, refused.message, refused.action)
     pns = [pn for pn in pns if pn not in reply.refused]
@@ -1800,6 +1879,16 @@ def _ask_stage(
             _analysis_inputs(pn, outcome.files.get(pn, {}), built)
             if built.rows.get(pn, {}).get("state") == "built":
                 _record_built(pn, outcome, documents.get(pn), built)
+
+
+def _part_times(reply: KernelParts, begun: float, clock: StageClock) -> None:
+    """Keep each part's own build time, the seconds its kernel provider reports for it, as the stage ``part``,
+    placed at the start of its kernel's request: the provider doesn't say when within it the part ran."""
+    if reply.output is None:
+        return
+    for row in reply.output.parts:
+        if row.seconds is not None:
+            clock.add("part", row.pn, begun, row.seconds)
 
 
 def _fail_part(pn: str, failure: Finding, built: _Rows) -> None:

@@ -15,10 +15,13 @@ raises ``JobServiceShuttingDown``, the ``shutting-down`` outcome. The operation 
 cleanup, after the grace: the service's close is the last item the thread takes.
 
 The thread holds no tool body: it runs whatever operation it is given, and the ``jobs.*`` bodies are bound in
-``benchhand_core.tools.wiring``."""
+``benchhand_core.tools.wiring``. ``post`` queues an operation nobody waits for, such as the reap a job's exit watcher
+asks for, so the job ends on this thread as its work does (bead bhn-0tql2); what one raises is logged, by its type.
+``post_after`` queues one after a delay, as a catch-up of a final row a busy journal deferred."""
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import deque
 from collections.abc import Callable
@@ -33,11 +36,15 @@ if TYPE_CHECKING:
 
 THREAD_NAME = "benchhand-jobs"
 
+log = logging.getLogger("benchhand.server")
+
 
 @dataclass(frozen=True)
 class _Operation:
     run: Callable[[JobService], Any]
     answer: Future[Any] = field(default_factory=Future)
+    posted: bool = False
+    """Whether nobody waits for the answer (``post``): what it raises is logged instead."""
 
 
 class JobThread:
@@ -88,6 +95,27 @@ class JobThread:
             self._changed.notify()
         return queued.answer.result()
 
+    def post(self, operation: Callable[[JobService], object], /) -> None:
+        """Queue ``operation`` without waiting for it, from any thread, the job thread's own included: what it
+        answers or raises is dropped. Once the queue closed nothing is queued. A job's exit watcher posts the reap of
+        that job (bead bhn-0tql2). What it raises is logged, by its type, never its message."""
+        queued = _Operation(operation, posted=True)
+        with self._changed:
+            if self._intake_closed:
+                return
+            self._queue.append(queued)
+            self._changed.notify()
+
+    def post_after(self, delay_s: float, operation: Callable[[JobService], object], /) -> None:
+        """``post`` ``operation`` once ``delay_s`` seconds have passed, on a timer thread that holds nothing; nothing is
+        queued once the queue closed by then."""
+        timer = threading.Timer(delay_s, self.post, (operation,))
+        timer.daemon = True
+        try:
+            timer.start()
+        except RuntimeError:  # no thread to be had, as the interpreter shuts down: the next call catches up
+            log.warning("a job operation wasn't queued for later: no thread could wait for it")
+
     def stop_intake(self) -> None:
         """Close the queue, at the first end signal, without waiting; a later call changes nothing. Each operation
         not yet started is refused with ``JobServiceShuttingDown``, and so is every later one. The service stays
@@ -129,6 +157,8 @@ class JobThread:
             try:
                 answer = operation.run(service)
             except BaseException as error:
+                if operation.posted:
+                    log.warning("a job operation nobody waits for failed: %s", type(error).__name__)
                 operation.answer.set_exception(error)
             else:
                 operation.answer.set_result(answer)

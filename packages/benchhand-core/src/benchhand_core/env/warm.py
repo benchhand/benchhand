@@ -57,7 +57,7 @@ def _warmed(host: ProviderHost, call: CallState) -> Envelope:
     covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
     uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
     for use in uses:
-        call.report.provider(use.name)
+        call.report.used(use)
     host.record_uses(call.context.call_id, uses)
     payload = _report(runnable_environments(host), start).model_dump(
         mode="json", by_alias=True, exclude_none=True

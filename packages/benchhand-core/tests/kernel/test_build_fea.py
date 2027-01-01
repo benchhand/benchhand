@@ -764,6 +764,9 @@ def test_a_hit_refused_as_it_is_published_credits_none_of_its_cached_solves(
         return build_job.error("build.path_refused", "parts", "refused", subject=placed.pn)
 
     monkeypatch.setattr(build_job, "stage_reused", refused)
+    # A build with a failed part skips its FEA (``build.fea_skipped``, bead bhn-nzo1t), so no solve would run; run the
+    # analysis anyway, as this test guards the credit the analysis gives a refused hit, not the skip.
+    monkeypatch.setattr(build_job, "_doomed", lambda *_: None)
     real_solver_ran = build_job._solver_ran
 
     def solver_ran(built: Any, reports: Any) -> None:

@@ -145,7 +145,7 @@ class Served:
         return job_id
 
 
-def _in_process(self: Any, work: Any, job_id: str) -> BuildDone | Any:
+def _in_process(self: Any, work: Any, job_id: str, _clock: Any = None) -> BuildDone | Any:
     """The build job's work on the stand-in kernel, in place of the provider host's: the in-process kernel of
     ``kernel/test_attach.py``, with a launch record and the FDM plugin, so a build of every part is whole, its job
     succeeds and it attaches (design-v8.7 §5 Attach)."""

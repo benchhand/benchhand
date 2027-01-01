@@ -135,7 +135,7 @@ class _Hooks:
         self._uses.update((use.name, use) for use in pending.uses)
         self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
         for use in pending.uses:
-            self._report.provider(use.name)
+            self._report.used(use)
         if outcome.failure is not None:
             raise _failed(outcome.failure, provider, hook)
         return outcome

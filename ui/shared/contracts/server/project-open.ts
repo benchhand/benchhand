@@ -48,4 +48,21 @@ export interface ProjectOpenPayload {
    * Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029)
    */
   read_only: boolean;
+  /**
+   * The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5), at most 1,000; a version whose start was refused, as at the job service's capacity, or past the bound isn't named and stays queued for the next open; absent when none started
+   *
+   * @minItems 1
+   * @maxItems 1000
+   */
+  builds?: [ProjectOpenBuild, ...ProjectOpenBuild[]];
+}
+/**
+ * A version's build job an open started by itself: the version and the job, which jobs.status follows
+ */
+export interface ProjectOpenBuild {
+  /**
+   * A semver 2.0.0 version without build metadata, which semver precedence ignores: a variant's version carries its pre-release suffix, <core>-<variant>.N
+   */
+  version: string;
+  job_id: string;
 }
