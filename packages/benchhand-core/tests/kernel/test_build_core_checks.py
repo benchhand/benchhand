@@ -660,7 +660,7 @@ def test_a_reused_part_is_judged_from_its_entry_s_record_and_the_built_part_from
         "LMP-0004": ("pass", None),
     }
     masses = _results(done, "mass_target")
-    assert _outcome(masses["LMP-0001"]) == ("pass", None)
+    assert _outcome(masses["LMP-0001"]) == ("unknown", "mass.upper_bound")  # an infilled print: bhn-b8h6v
     assert masses["LMP-0001"]["measured"]["value"] == pytest.approx(317.5)
     assert _outcome(masses["LMP-0004"]) == ("fail", None)
     assert masses["LMP-0004"]["measured"]["value"] == pytest.approx(1.524)  # 1,200 mm³ at 1.27 g/cm³

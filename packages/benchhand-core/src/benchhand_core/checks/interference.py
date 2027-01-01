@@ -402,12 +402,12 @@ def _inconsistency(pair: Pair) -> str | None:
     total = math.fsum(each.volume_mm3 for each in pair.components)
     if not math.isclose(total, pair.overlap_mm3, rel_tol=VOLUME_REL_TOLERANCE):
         return (
-            f"The kernel gives {pair.a} and {pair.b} an overlap of {pair.overlap_mm3:g} mm³, but "
+            f"The CAD kernel gives {pair.a} and {pair.b} an overlap of {pair.overlap_mm3:g} mm³, but "
             f"{len(pair.components)} component(s) of {total:g} mm³ together"
         )
     for index, each in enumerate(pair.components):
         if any(low > high for low, high in zip(each.bbox.min, each.bbox.max, strict=True)):
-            return f"The kernel gives {pair.a} and {pair.b} a component {index} whose box's minimum exceeds its maximum"
+            return f"The CAD kernel gives {pair.a} and {pair.b} a component {index} whose box's minimum exceeds its maximum"
     return None
 
 
@@ -452,11 +452,11 @@ def _unknown_message(pair: Pair, boundary: bool) -> str:
     if boundary:
         return (
             f"{pair.a} and {pair.b} overlap where a component's box reaches a fit region's face within "
-            f"{REGION_TOLERANCE_MM:g} mm, the rounding of the kernel's bounds, so it can't be told inside the region."
+            f"{REGION_TOLERANCE_MM:g} mm, so whether it lies inside the region can't be told. Enlarge the region."
         )
     return (
         f"{pair.a} and {pair.b} overlap, and a fit interface that names them states no region, so the overlap "
-        "can't be told from a collision."
+        "can't be told from a collision. Give the fit a region."
     )
 
 
@@ -718,7 +718,9 @@ def interference_results(
         measured = found.get(frozenset((one, other)), [])
         if len(measured) != 1:
             why = (
-                "the kernel's reply holds " + ("no row" if not measured else "more than one row") + " for it"
+                "the CAD kernel's answer holds "
+                + ("no row" if not measured else "more than one row")
+                + " for it"
             )
             results.extend(not_run([f"{one}+{other}"], why))
             continue
@@ -749,12 +751,14 @@ def _measured(row: ReplyPair) -> _Measured:
     component's readings. An id that the row gives two different readings makes them all unjudged."""
     fits = _by_id([(each.id, each.resolved) for each in row.fits or []])
     if isinstance(fits, str):
-        return _Measured(problem=f"The kernel gives {row.a} and {row.b} two contradictory readings of {fits}")
+        return _Measured(
+            problem=f"The CAD kernel gives {row.a} and {row.b} two contradictory readings of {fits}"
+        )
     readings, ribs = [], []
     for index, component in enumerate(row.components):
         read = _by_id([(each.id, (each.located, each.depth_mm)) for each in component.surfaces or []])
         if isinstance(read, str):
-            message = f"The kernel gives {row.a} and {row.b} two contradictory readings of {read} at component {index}"
+            message = f"The CAD kernel gives {row.a} and {row.b} two contradictory readings of {read} at component {index}"
             return _Measured(problem=message)
         readings.append(read)
         ribs.append(

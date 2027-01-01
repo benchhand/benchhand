@@ -321,7 +321,10 @@ def _travel(value: float, unit: str) -> CheckResultMeasured:
 
 
 def _inconsistent(subject: SweepSubject, problem: str) -> CheckResult:
-    message = f"the kernel's sweep of {_subject_of(subject)} contradicts the record: {problem}, so nothing is credited"
+    message = (
+        f"the sweep of {_subject_of(subject)} doesn't match the project's joints ({problem}), so nothing is "
+        "credited. Build again"
+    )
     return _record(
         subject, _Verdict(CheckResultStatus.unknown, REPLY_INCONSISTENT, {"problem": problem}), message
     )
@@ -330,7 +333,7 @@ def _inconsistent(subject: SweepSubject, problem: str) -> CheckResult:
 def _fixed(joint: ProjectJoint, subject: KernelSweepFixed) -> CheckResult:
     if joint.type is not ProjectJointType.fixed:
         return _inconsistent(
-            subject, f"{subject.joint} is a {joint.type.value} joint, and the kernel left it out as fixed"
+            subject, f"{subject.joint} is a {joint.type.value} joint, and the CAD kernel left it out as fixed"
         )
     message = f"{subject.joint} is a fixed joint, so it has no travel to sweep"
     return _record(subject, _Verdict(CheckResultStatus.not_applicable, JOINT_FIXED), message)
@@ -340,9 +343,9 @@ def _contradiction(joint: ProjectJoint, subject: _Swept, sent: frozenset[str]) -
     """What a swept ``subject`` says that the record's ``joint`` or the request's fit rows ``sent`` contradict, else
     None."""
     if joint.type is ProjectJointType.fixed:
-        return f"{subject.joint} is a fixed joint, and the kernel swept it"
+        return f"{subject.joint} is a fixed joint, and the CAD kernel swept it"
     if subject.unit.value != _UNITS[joint.type]:
-        return f"{subject.joint} is a {joint.type.value} joint, and the kernel reports its travel in {subject.unit.value}"
+        return f"{subject.joint} is a {joint.type.value} joint, and the CAD kernel reports its travel in {subject.unit.value}"
     stray = next((each for each in subject.left_out if _row(each) not in sent), None)
     if stray is not None:
         return f"it leaves out the fit {stray.id} of {stray.a} and {stray.b} other than the request gave it"
@@ -391,9 +394,7 @@ def _run(subject: _Swept) -> dict[str, Any]:
 
 def _passed(subject: KernelSweepPass) -> CheckResult:
     unit = subject.unit.value
-    message = (
-        f"{_subject_of(subject)} swept {subject.measured:.12g} {unit} from nominal with no unintended overlap"
-    )
+    message = f"{_subject_of(subject)} moves {subject.measured:.12g} {unit} from its nominal pose with no parts colliding"
     verdict = _Verdict(CheckResultStatus.pass_, None, _run(subject), _travel(subject.measured, unit))
     return _record(subject, verdict, message)
 
@@ -401,8 +402,8 @@ def _passed(subject: KernelSweepPass) -> CheckResult:
 def _failed(subject: KernelSweepFail) -> CheckResult:
     unit, collision = subject.unit.value, subject.collision
     message = (
-        f"{_subject_of(subject)} meets {collision.b} at {collision.pose:.12g} {unit}, where {collision.a} overlaps it, "
-        f"and is clear to {subject.measured:.12g} {unit}"
+        f"{_subject_of(subject)} collides at {collision.pose:.12g} {unit}, where {collision.a} meets {collision.b}; "
+        f"it is clear up to {subject.measured:.12g} {unit}"
     )
     report = {
         **_run(subject),
@@ -431,13 +432,15 @@ def _unknown(subject: KernelSweepBoundary | KernelSweepUnknown) -> CheckResult:
             for each in subject.boundary
         ]
         message = (
-            f"{_subject_of(subject)} has an overlap of {first.a} and {first.b} on the boundary of the region of "
-            f"{first.interface} at {first.pose:.12g} {unit}, so it is neither intended nor a collision"
+            f"{_subject_of(subject)} has an overlap of {first.a} and {first.b} at the edge of the fit region of "
+            f"{first.interface} at {first.pose:.12g} {unit}, so whether the fit explains it can't be told. Enlarge "
+            "the region, or move the parts apart"
         )
         return _record(subject, _Verdict(CheckResultStatus.unknown, FIT_BOUNDARY, report), message)
     first_gap = subject.unbounded[0]
     message = (
-        f"{_subject_of(subject)} has {len(subject.unbounded)} intervals no clearance bound covers, the first of "
-        f"{first_gap.a} and {first_gap.b} from {first_gap.from_:.12g} to {first_gap.to:.12g} {unit}, so its travel isn't certified"
+        f"{_subject_of(subject)} isn't shown clear over {len(subject.unbounded)} stretch(es) of its travel, the "
+        f"first between {first_gap.a} and {first_gap.b} from {first_gap.from_:.12g} to {first_gap.to:.12g} {unit}, "
+        "where the clearance couldn't be measured closely enough"
     )
     return _record(subject, _Verdict(CheckResultStatus.unknown, CLEARANCE_UNBOUNDED, report), message)

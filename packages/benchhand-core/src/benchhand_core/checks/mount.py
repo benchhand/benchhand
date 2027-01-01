@@ -224,17 +224,18 @@ def mount_results(
     for mount in mounts:
         row = rows.get(mount.joint)
         if mount.joint not in rows:
-            found.append(_unmeasured(mount, "the kernel's reply has no measurement of it"))
+            found.append(_unmeasured(mount, "the CAD kernel's answer has no measurement of it. Build again"))
         elif row is None:
-            found.append(_unmeasured(mount, "the kernel's reply measures it twice"))
+            found.append(_unmeasured(mount, "the CAD kernel's answer measures it twice. Build again"))
         elif not (_named(row.parent, mount.parent, placed) and _named(row.child, mount.child, placed)):
             found.append(
                 _unmeasured(
-                    mount, "the kernel's measurement names another occurrence or part, or no finite distance"
+                    mount,
+                    "the CAD kernel's measurement names another occurrence or part, or no finite distance",
                 )
             )
         elif not _at_point(row, mount, placed):
-            found.append(_unmeasured(mount, "the kernel's measurement is of another point"))
+            found.append(_unmeasured(mount, "the CAD kernel's measurement is of another point"))
         else:
             found.append(_judged(mount, row))
     return found
