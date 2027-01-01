@@ -585,3 +585,40 @@ def test_a_refit_over_a_handle_no_saved_whole_answers_counts_what_the_part_showe
     assert sent.truncated.left_out.findings.model_dump() == {"error": 300, "warning": 5, "info": 2}
     assert [item for item in sent.findings if not item.after_cut and not item.synthetic] == []
     assert retrieve(ctx, sent_handle(sent), store=store).status is EnvelopeStatus.refused
+
+
+def test_a_refit_of_a_retrieved_part_keeps_the_part_in_place_so_paging_neither_repeats_nor_skips(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-f19yb: a ``result.retrieve`` reply that a later step pushes over the bound is cut again into the
+    fallback over the handle it names. The fallback shows none of the part's findings, so that handle starts again
+    where the retrieved part started, not at the saved whole's start: the findings of the parts before it are not
+    served a second time, and the part's own are served by the next retrieve. The findings the pages show, joined,
+    are the whole's, each once."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
+    first = bound(failing_check(), ctx, room, store=store, tool=TOOL).envelope
+    second = retrieve(ctx, sent_handle(first), store=store, budget=room)
+    assert (
+        second.truncated is not None
+    )  # not the last part, so a refit cuts it again rather than saving it anew
+    step = CallState(descriptor=tool_descriptor("result.retrieve"), context=ctx)
+    step.arguments = {"handle": sent_handle(first)}
+    later = [
+        finding(n, Severity.warning, "w" * 400).model_copy(update={"after_cut": True}) for n in range(60)
+    ]
+    step.envelope = second.model_copy(update={"findings": [*second.findings, *later]})
+    assert size(step.envelope) > MINIMUM_BOUND
+
+    bounding.refit(step, MINIMUM_BOUND, store)
+
+    refit = step.envelope
+    assert refit is not None
+    assert size(refit) <= MINIMUM_BOUND
+    assert sent_handle(refit) == sent_handle(second)
+    rest = retrieved_parts(store, ctx, sent_handle(refit))
+    pages = [first, refit, *rest]
+    shown = [
+        wire(item) for page in pages for item in page.findings if not item.synthetic and not item.after_cut
+    ]
+    assert shown == [wire(item) for item in saved_whole(store, ctx, sent_handle(first)).findings]
