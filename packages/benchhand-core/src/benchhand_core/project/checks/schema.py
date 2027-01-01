@@ -19,6 +19,7 @@ from benchhand_core.project.checks.explorations import exploration_schema_issues
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue
 from benchhand_core.project.load import Loaded, part_file
+from benchhand_core.project.write_limits import record_overruns
 from benchhand_core.record.finding import pointer
 
 
@@ -29,8 +30,17 @@ def schema_issues(project: LoadedProject) -> list[Issue]:
         found.extend(_parameter_issues(pn, part))
         found.extend(_load_case_issues(pn, part))
     found.extend(_mount_issues(project.assembly))
+    found.extend(_overrun_issues(project))
     found.extend(exploration_schema_issues(project))
     return found
+
+
+def _overrun_issues(project: LoadedProject) -> Iterator[Issue]:
+    """A value the record reads that no build output holds: an id, a title, a material or machine id or a part's
+    request past its bound (``write_limits``). The record loads it, so the project opens and ``record.edit`` can fix
+    it; the check names the field, the limit and the size, and the build refuses it the same way."""
+    for each, subject in record_overruns(project):
+        yield Issue(FAIL, each.as_finding(subject))
 
 
 def _parameter_issues(pn: str, part: Loaded[Any]) -> Iterator[Issue]:

@@ -15,6 +15,7 @@ CODES: Mapping[str, str] = {
     "record.error": "a record document can't be read or written, with no more specific code",
     "record.list_capped": "record.list reached a bound of the call, more files than its payload holds, more folder entries than its walk looks at or more bytes than it reads, so it lists the files it reached and names what it left out",
     "record.missing": "a required record file is missing",
+    "record.over_limit": "a record value is longer or more numerous than a build output holds, such as an id past 64 characters: the record reads it, and the save check and record.edit refuse it, naming the field, the limit and the size; the build stops at it with build.request_invalid, which names the same",
     "record.path_outside": (
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),

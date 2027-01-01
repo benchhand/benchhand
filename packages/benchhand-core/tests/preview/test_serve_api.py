@@ -579,6 +579,54 @@ def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: p
     assert len(visited) < len(version.tree)
 
 
+def test_a_file_of_the_cap_is_served_through_the_route_and_one_byte_more_is_not_found(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the cap the route gives every byte of a file, and past it answers ``serve.not_found`` naming the cap, though
+    the listing still shows the file (bead bhn-uj4xf). The cap is set to the size of ``spec.md`` and one less, so the
+    file stays small; the route's real cap is the companion's fetch cap for a file, which the zip download never
+    passes."""
+    route = "/api/files/0.3.0/spec.md"
+    size = len(lamp.get(route).body)
+    assert size > 1
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", size)
+    at_cap = lamp.get(route)
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", size - 1)
+    past_cap = lamp.get(route)
+    listed = {each["path"]: each["size"] for each in lamp.ok("/api/files/0.3.0")["files"]}
+
+    assert (at_cap.status, len(at_cap.body)) == (200, size)
+    assert past_cap.status == 404
+    assert past_cap.json()["findings"][0]["code"] == "serve.not_found"
+    assert str(size - 1) in past_cap.json()["findings"][0]["message"]
+    assert listed["spec.md"] == size
+
+
+def test_the_route_serves_a_file_past_64_mib_with_the_default_cap(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cap is the route's own: a blob the store reports at 64 MiB and one byte is served and listed, and is not
+    found once the cap is below it (bead bhn-uj4xf). The size is the storage boundary's; the bytes stay small."""
+    route = "/api/files/0.3.0/spec.md"
+    expected = lamp.get(route).body
+    header = api_files.object_header
+    big = 64 * 1024 * 1024 + 1
+
+    def reported(repo: Any, oid: Any, **kwargs: Any) -> Any:
+        kind, size = header(repo, oid, **kwargs)
+        return (kind, big) if size == len(expected) else (kind, size)
+
+    monkeypatch.setattr(api_files, "object_header", reported)
+    served = lamp.get(route)
+    listed = {each["path"]: each["size"] for each in lamp.ok("/api/files/0.3.0")["files"]}
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", big - 1)
+    refused = lamp.get(route)
+
+    assert (served.status, served.body) == (200, expected)
+    assert listed["spec.md"] == big
+    assert refused.status == 404
+
+
 def test_the_bom_of_a_report_from_before_steps_is_still_read(
     lamp: Lamp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
