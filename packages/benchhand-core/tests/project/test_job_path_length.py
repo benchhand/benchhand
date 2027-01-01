@@ -1,3 +1,7 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
 """A build names the files it gives a provider by an absolute path that the host opens by name (``KernelAbsPath``
 and ``PATH_MAX``; bead bhn-6qaif). A job folder deep enough that it, with the longest path below it that a request
 names (a part's or ``lib/``'s file, or an input), or the 512 bytes a job reserves for its outputs, passes the host's
