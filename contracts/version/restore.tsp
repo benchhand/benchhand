@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `version/restore.schema.json` 0.3.0 makes `op_id` optional on `version.restore` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.2",
       note: """
         `version/restore.schema.json` version `0.2.2` changes only what the descriptor says (the owner's decision of 2026-12-24; bead `bhn-y0fx9`): a restore that stopped with its write plan kept is finished by the tool `write.replay`, which an agent may now call in either direction, as well as by `benchhand replay --resume` or `benchhand replay --abort`, and the description names the tool where it said that only the user finished it, with direction resume, and abort only when the user asked to go back or a resume is refused. The shape is unchanged. Migration note: none.
@@ -67,7 +73,7 @@ const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now */
 @summary("benchhand version.restore arguments, provisional")
 @id("${ID_PREFIX}version/restore.schema.json")
-@extension("x-version", "0.2.2")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionRestoreTool)
 @extension("x-tool-payload", VersionRestorePayload)
@@ -76,8 +82,8 @@ model VersionRestoreInput {
   @maxLength(256)
   version: Store.Manifest.ManifestSemver;
 
-  /** A ULID you make now for each new call; a retry with the same op_id returns the first reply */
-  op_id: Version.Save.OperationId;
+  /** The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports */
+  op_id?: Version.Save.OperationId;
 }
 
 /** What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted */

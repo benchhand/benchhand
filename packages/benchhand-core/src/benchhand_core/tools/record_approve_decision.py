@@ -23,9 +23,12 @@ from benchhand_contracts.models.record.approve_decision_schema import (
 
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.decision_write import Approval, Written, approve_decision
+from benchhand_core.project.served_digests import ServedDigests
+from benchhand_core.record.finding import error
+from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.record_write_decision import answer, decision_site
 
-__all__ = ["TOOL", "record_approve_decision_body"]
+__all__ = ["TOOL", "UNREAD", "record_approve_decision_body"]
 
 TOOL = "record.approve_decision"
 _AGAIN = (
@@ -33,22 +36,36 @@ _AGAIN = (
 )
 
 
+UNREAD = "decision.unread"
+_UNREAD = (
+    "record.read hasn't returned this decision_sha256 in this session, so the user can't have read this decision "
+    "through it; call record.read on the decision's file, show the user what it returned, and record their answer "
+    "with the decision_sha256 of that read"
+)
+
+
 def record_approve_decision_body(
-    session: ProjectSession | None = None, configured_by: str | None = None
+    session: ProjectSession | None = None,
+    configured_by: str | None = None,
+    served: ServedDigests | None = None,
 ) -> ToolBody:
     """The body of ``record.approve_decision``; a session's folder that holds another project or worktree than
     ``session`` bound is ``project.stale_open``. ``configured_by`` is the user's configured name, which a call
-    that omits ``by`` takes before git's ``user.name``."""
+    that omits ``by`` takes before git's ``user.name``. A server's ``served`` holds the digests its ``record.read``
+    returned: an approval of another digest is ``decision.unread`` and writes nothing (bead bhn-dkzc5)."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, Arguments):
             raise TypeError("record.approve_decision runs only on its validated arguments")
+        if served is not None and not served.served(arguments.decision_sha256):
+            unread = error(UNREAD, arguments.id, _UNREAD)
+            return answer(Written(None, (unread,)), TOOL, _AGAIN)
         site = decision_site(call.context.project_root, session)
         if isinstance(site, Finding):
             return answer(Written(None, (site,)), TOOL, _AGAIN)
         approval = Approval(
-            op_id=arguments.op_id,
+            op_id=op_id_of(arguments),
             decision_id=arguments.id,
             decision_sha256=arguments.decision_sha256,
             status=arguments.status.value,

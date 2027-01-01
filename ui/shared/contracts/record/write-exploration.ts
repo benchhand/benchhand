@@ -745,9 +745,9 @@ export type RecordWriteExplorationAction = "create" | "add_round" | "update_roun
 
 export interface RecordWriteExplorationArguments1 {
   /**
-   * The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none
+   * The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports
    */
-  op_id: string;
+  op_id?: string;
   /**
    * create writes a new exploration, add_round its next round, update_round its latest round
    */

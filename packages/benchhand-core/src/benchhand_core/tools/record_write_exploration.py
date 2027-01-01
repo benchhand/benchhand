@@ -38,6 +38,7 @@ from benchhand_core.project.exploration_write import (
     create_exploration,
     update_round,
 )
+from benchhand_core.tools.op_ids import op_id_of
 from benchhand_core.tools.record_write_decision import answer, decision_site
 
 __all__ = ["TOOL", "record_write_exploration_body"]
@@ -58,17 +59,19 @@ def _write(site: DecisionSite, arguments: Arguments, today: datetime.date) -> Wr
     if arguments.action is Action.create:
         if arguments.title is None:
             raise TypeError("a new exploration has the title its contract requires")
-        new = NewExploration(arguments.op_id, arguments.title, arguments.question, arguments.scale)
+        new = NewExploration(op_id_of(arguments), arguments.title, arguments.question, arguments.scale)
         return create_exploration(site, new)
     content = _round(arguments)
     exploration = arguments.exploration or ""
     sketches = arguments.sketches or ()
     if arguments.action is Action.add_round:
         fates = arguments.fates or ()
-        return add_round(site, NewRound(arguments.op_id, exploration, content, today, fates, sketches))
+        return add_round(site, NewRound(op_id_of(arguments), exploration, content, today, fates, sketches))
     if arguments.number is None or arguments.sha256 is None:
         raise TypeError("a round update has the number and sha256 its contract requires")
-    change = RoundChange(arguments.op_id, exploration, arguments.number, arguments.sha256, content, sketches)
+    change = RoundChange(
+        op_id_of(arguments), exploration, arguments.number, arguments.sha256, content, sketches
+    )
     return update_round(site, change)
 
 

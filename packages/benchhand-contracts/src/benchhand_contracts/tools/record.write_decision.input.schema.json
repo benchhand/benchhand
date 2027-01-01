@@ -1,22 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.write_decision.input.schema.json",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "title": "benchhand record.write_decision arguments, provisional",
   "description": "Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "op_id"
-  ],
   "properties": {
     "op_id": {
-      "description": "The call's id, a ULID: a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports",
       "$ref": "#/$defs/store.one-path-plan.OpUlid"
     },
     "decision_id": {

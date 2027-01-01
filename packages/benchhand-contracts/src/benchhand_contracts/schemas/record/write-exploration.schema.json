@@ -4,16 +4,15 @@
   "title": "benchhand record.write_exploration arguments, provisional",
   "description": "Provisional: the arguments of record.write_exploration (bead bhn-bn3w.9.28). op_id is the call's id: a retry with it of a write that completed returns the first reply, and a refused call stores none. action create needs title and takes question and scale; add_round needs exploration and round and takes fates and sketches; update_round needs exploration, round, number and sha256 and takes sketches. Each action refuses the arguments only another action takes. The payload is RecordWriteExplorationPayload",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "op_id",
     "action"
   ],
   "properties": {
     "op_id": {
-      "description": "The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none",
+      "description": "The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports",
       "$ref": "../store/one-path-plan.schema.json#/$defs/OpUlid"
     },
     "action": {

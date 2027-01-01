@@ -24,7 +24,7 @@ Types of other contracts, drawn as stubs: [`store/result`](../store/result.md).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | `OpUlid` | yes | The call's id, a ULID: a retry with the same op_id returns the first reply |
+| `op_id` | `OpUlid` | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
 | `stage` | `FlowName` | yes | The stage to go back to |
 | `reason` | `string` | yes | Why, one line. A reason of only spaces is refused with flow.reason_missing |
 

@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `version/save.schema.json` 0.4.0 makes `op_id` optional on `version.save` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `version/save.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (bead `bhn-if30t`; bead `bhn-bj34o`). The `version` argument is bounded to 32 characters, from 256. A saved version's name reaches a sheet's `revision` (`kernel/inspect`'s `KernelSheetTitle`, at most 32) and the FreeCAD document's version name (at most 64), and its tag, with the prefix, is at most 250 bytes, so a longer name saved a version that no build could carry or no tag could hold. Migration note: a caller that chose a version of 33 to 256 characters is refused at `/version` with `chain.validation.argument_invalid`, where `save.version_order` or `save.write_failed` refused it before; no tool made such a version that a build could use. Choose a shorter one, or leave `version` out for the suggestion, which is never longer than 32.
@@ -62,7 +68,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
 @id("${ID_PREFIX}version/save.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)
 @extension("x-tool-payload", VersionSavePayload)
@@ -73,8 +79,8 @@ model VersionSaveInput {
   @pattern("[^ \\t\\n\\r]")
   message: string;
 
-  /** A ULID you make for each new save; a retry with the same op_id returns the first reply */
-  op_id: OperationId;
+  /** The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports */
+  op_id?: OperationId;
 
   /** The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold */
   @maxLength(32)

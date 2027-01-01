@@ -44,6 +44,7 @@ from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, To
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import DECISIONS_DIR, parse_decision
 from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_resolved
+from benchhand_core.project.served_digests import ServedDigests
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 
@@ -143,8 +144,9 @@ def _error(findings: list[Finding]) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
 
 
-def record_read_body() -> ToolBody:
-    """The body of ``record.read``."""
+def record_read_body(served: ServedDigests | None = None) -> ToolBody:
+    """The body of ``record.read``; a server's ``served`` remembers the decision digests it returns, which
+    ``record.approve_decision`` asks for (bead bhn-dkzc5)."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -165,9 +167,10 @@ def record_read_body() -> ToolBody:
             return _error([text])
         _report(call, top, file, text)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        payload = RecordReadPayload(
-            path=path, text=text, sha256=digest, decision_sha256=_decision_sha256(path, text)
-        )
+        decision_digest = _decision_sha256(path, text)
+        if served is not None and decision_digest is not None:
+            served.serve(decision_digest)
+        payload = RecordReadPayload(path=path, text=text, sha256=digest, decision_sha256=decision_digest)
         return build(
             ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json", exclude_none=True))
         )

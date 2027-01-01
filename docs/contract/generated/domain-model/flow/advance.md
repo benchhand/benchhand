@@ -24,7 +24,7 @@ Types of other contracts, drawn as stubs: [`flow/guide`](guide.md).
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | `OpUlid` | yes | The call's id, a ULID |
+| `op_id` | `OpUlid` | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
 | `to` | `FlowName` | yes | The stage to move to |
 
 ### `FlowAdvancePayload`

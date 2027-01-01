@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `flow/advance.schema.json` 0.2.0 makes `op_id` optional on `flow.advance` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `flow/advance.schema.json` (version `0.1.0`) is provisional and new (design-v8.7 §5 Flow graph; M3.8; bead `bhn-ni4ib.38`). Its root, `FlowAdvanceArguments`, holds the arguments of `flow.advance`: `op_id`, a ULID, and `to`, a stage id. It carries the `flowAdvanceTool` descriptor: access `write`, stage-gate class `none`, mode `sync`, phase 3, the v8 layout, and not read-only, not destructive, not idempotent, closed-world annotations. The payload, `FlowAdvancePayload`, holds `from`, the stage the call started at, `stage`, the stage it moved to, and `conditions`, each condition of the transition it took as `flow/guide`'s `GuideCondition`. The move is a one-path write of `benchhand.toml`. Migration note: none, because the contract is new.
@@ -50,13 +56,13 @@ const flowAdvanceTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.advance. op_id is the call's id, a ULID; to is the stage to move to, which a transition out of the current stage must name. The object is closed. The payload is FlowAdvancePayload */
 @summary("benchhand flow.advance arguments, provisional")
 @id("${ID_PREFIX}flow/advance.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowAdvanceTool)
 @extension("x-tool-payload", FlowAdvancePayload)
 model FlowAdvanceArguments {
-  /** The call's id, a ULID */
-  op_id: Store.OnePathPlan.OpUlid;
+  /** The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports */
+  op_id?: Store.OnePathPlan.OpUlid;
 
   /** The stage to move to */
   to: global.Project.Flow.FlowName;

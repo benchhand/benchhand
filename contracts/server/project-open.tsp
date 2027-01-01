@@ -13,6 +13,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `server/project-open.schema.json` 0.5.0 closes two ways `project.open` let an agent go wrong in the owner's rc.11 walkthrough (beads `bhn-2dij7`, `bhn-4qttp`). First, a call with no `folder` in a session with no bound project is now refused with `project.not_bound` and a next action that needs the user, where it answered `ok` with a payload that held no `root`: an open that opened nothing read as one that worked. The tool's description and the input's `folder` description say so. The payload keeps its optional `root`, `source` and `project_id`, so no payload that was valid stops being valid. Second, the input gains `init_confirmation`, an optional string: the token that confirms an `init` which would create a project. In a server's session an `init` in a folder that holds no project is refused with `project.init_unconfirmed` unless it carries the token that a refusal of `project.open` gave for that folder, in its next action's arguments, which also needs the user. A run of one command, such as `benchhand init`, takes none. A new optional field is additive, so the minor version goes up. Migration note: a 0.4.0 caller that called `project.open` with no folder and no bound project now gets a refusal, and one that called it with `init` in a folder with no project gets the refusal first and calls again with the token.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `server/project-open.schema.json` 0.4.0 adds the ask-once step before Open adopts an enclosing repository (design-v8.7 §1; ADR-0032, decision 5; bead `bhn-qod5g`). The input gains `adopt_repository`, an optional boolean: the user's confirmation that the git repository whose root lies above the folder holds the project. The first open of such a folder in a worktree without it is refused with `git.enclosing_repo`, which names the repository's root, and writes nothing. The open with it records `<W>/location`, and that ref is the recorded answer: a later open in the same worktree doesn't ask again, while another worktree or clone asks once for itself. A new optional field is additive, so the minor version goes up. Migration note: a 0.3.0 call stays valid; a 0.3.0 caller that opens a folder below its repository's root for the first time in a worktree now gets `git.enclosing_repo`, with the call that adds `adopt_repository` as its next action.
@@ -38,7 +44,7 @@ namespace Server.ProjectOpen;
 const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
   name: "project.open",
   title: "Open a project",
-  description: "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. When the repository's root lies above the folder, the first open in a worktree asks the user once: it refuses with a finding that names the root until a call with `adopt_repository` true confirms that repository, and the location it then records is the answer. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
+  description: "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, and with none bound it is refused with `project.not_bound`, which asks the user for the folder. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml; a server's session needs the user's yes first: the call is refused with `project.init_unconfirmed` unless it carries `init_confirmation`, which only that refusal gives. When the repository's root lies above the folder, the first open in a worktree asks the user once: it refuses with a finding that names the root until a call with `adopt_repository` true confirms that repository, and the location it then records is the answer. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -52,15 +58,15 @@ const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
+/** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project, or is refused when none is bound; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
 @summary("project.open arguments, provisional")
 @id("${ID_PREFIX}server/project-open.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ProjectOpenTool)
 @extension("x-tool-payload", ProjectOpenPayload)
 model ProjectOpenInput {
-  /** The folder to bind the session to, an absolute path; absent opens the bound project */
+  /** The folder to bind the session to, an absolute path; absent opens the bound project, and is refused when none is bound */
   folder?: project_folder;
 
   /** Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout */
@@ -68,20 +74,24 @@ model ProjectOpenInput {
 
   /** The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing */
   adopt_repository?: boolean;
+
+  /** The confirmation of an init that creates a project, which a server's session needs: the token that the refusal `project.init_unconfirmed` or `project.not_found` gave for this folder, in its next action's arguments. The user's yes comes before the call that carries it. A run of one command takes none */
+  @pattern("^[0-9a-f]{32}$")
+  init_confirmation?: string;
 }
 
-/** The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
+/** The session's project: its folder, what set it and its id, all present in every payload a 0.5.0 server gives, since a call with no bound project is refused, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
 @extension(
   "dependentRequired",
   #{ root: #["source", "project_id"], source: #["root"], project_id: #["root"] }
 )
 model ProjectOpenPayload {
-  /** The bound project's folder, resolved; absent when no project is bound */
+  /** The bound project's folder, resolved; absent only from the payload of a server before 0.5.0 with no project bound */
   root?: project_folder;
 
   source?: binding_source;
 
-  /** The project id from benchhand.toml, a ULID; absent when no project is bound */
+  /** The project id from benchhand.toml, a ULID; absent only from the payload of a server before 0.5.0 with no project bound */
   @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
   project_id?: string;
 

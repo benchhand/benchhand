@@ -198,6 +198,10 @@ export interface Envelope1 {
   guidance?: string;
   job?: JobHandle;
   provenance?: ProvenanceStamp;
+  /**
+   * The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`; a retry with it returns the first reply
+   */
+  op_id?: string;
   truncated?: EnvelopeTruncation;
 }
 /**

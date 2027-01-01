@@ -13,9 +13,9 @@
         {
           "example": 0,
           "mutation": "remove-property",
-          "pointer": "/op_id",
+          "pointer": "/to",
           "instance": {
-            "to": "concept"
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX"
           }
         },
         {

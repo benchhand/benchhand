@@ -6,9 +6,9 @@
  */
 export interface FlowLoopBackArguments {
   /**
-   * The call's id, a ULID: a retry with the same op_id returns the first reply
+   * The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports
    */
-  op_id: string;
+  op_id?: string;
   /**
    * The stage to go back to
    */

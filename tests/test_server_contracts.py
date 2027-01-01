@@ -58,7 +58,7 @@ def _pointed(schema: dict[str, Any], pointer: str) -> Any:
 
 
 _REGISTERED = {
-    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.4.0"),
+    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.5.0"),
     "contracts.describe": (DESCRIBE, DESCRIBE_PAYLOAD, "read", READ_HINTS, "0.2.0"),
 }
 

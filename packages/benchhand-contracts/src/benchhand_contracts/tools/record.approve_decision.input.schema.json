@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.approve_decision.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand record.approve_decision arguments, provisional",
   "description": "Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload",
@@ -12,7 +12,6 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "op_id",
     "id",
     "decision_sha256",
     "status",
@@ -21,7 +20,7 @@
   ],
   "properties": {
     "op_id": {
-      "description": "The call's id, a ULID: a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports",
       "$ref": "#/$defs/store.one-path-plan.OpUlid"
     },
     "id": {

@@ -1024,7 +1024,7 @@ def test_config_lists_no_fact_when_a_higher_layer_restores_the_default(tmp_path:
 
 def test_fea_without_a_project_is_skipped() -> None:
     check = only(FeaSolverCheck(None))
-    assert (check.status, check.owner) == (S, "solver-provider")
+    assert (check.status, check.owner, check.required) == (S, "solver-provider", False)
     assert check.reason
 
 
@@ -1034,10 +1034,9 @@ def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path
     project.mkdir()
     (project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
     check = only(FeaSolverCheck(project))
-    assert (check.status, check.reason) == (
-        S,
-        "The project's files have no FEA setting yet, so no profile enables FEA.",
-    )
+    assert (check.status, check.required) == (S, False)
+    assert check.reason is not None
+    assert "a pass doesn't say a strength simulation can run" in check.reason
 
 
 # git

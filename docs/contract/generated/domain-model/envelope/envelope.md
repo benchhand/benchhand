@@ -64,6 +64,7 @@ In diagram 1.
 | `guidance` | `string` | no | Text for the agent: what the result means and how to go on |
 | `job` | `JobHandle` | no | The job that carries a long call's work, for a pending result |
 | `provenance` | `provenance` | no | What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead |
+| `op_id` | `string` | no | The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`; a retry with it returns the first reply |
 | `truncated` | `EnvelopeTruncation` | no | Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039) |
 
 ### `EnvelopeTruncation`

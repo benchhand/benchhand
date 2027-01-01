@@ -18,7 +18,7 @@ Diagram 1 has no relationships.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | `OpUlid` | yes | The call's id, a ULID: a retry with the same op_id returns the first reply |
+| `op_id` | `OpUlid` | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
 | `id` | `ProjectDecisionId` | yes | The decision approved |
 | `decision_sha256` | `string` | yes | The digest of the decision's content that the user approved, as record.read returned it |
 | `status` | `ProjectApprovedStatus = accepted\|rejected` | yes | The status the user chose |

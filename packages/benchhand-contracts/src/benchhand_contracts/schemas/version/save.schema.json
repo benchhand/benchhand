@@ -4,12 +4,11 @@
   "title": "benchhand version.save arguments, provisional",
   "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "message",
-    "op_id"
+    "message"
   ],
   "properties": {
     "message": {
@@ -20,7 +19,7 @@
       "pattern": "[^ \\t\\n\\r]"
     },
     "op_id": {
-      "description": "A ULID you make for each new save; a retry with the same op_id returns the first reply",
+      "description": "The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports",
       "$ref": "#/$defs/OperationId"
     },
     "version": {

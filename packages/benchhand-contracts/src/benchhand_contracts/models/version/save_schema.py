@@ -39,9 +39,9 @@ class VersionSaveInput(ContractModel):
     """
     What the version holds, in a line or a few: it goes into the manifest and the version commit's message
     """
-    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
+    op_id: Annotated[str | None, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")] = None
     """
-    A ULID you make for each new save; a retry with the same op_id returns the first reply
+    The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports
     """
     version: Annotated[
         str | None,

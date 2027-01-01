@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/server/project-open.schema.json",
   "title": "project.open arguments, provisional",
-  "description": "Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload",
+  "description": "Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project, or is refused when none is bound; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "folder": {
-      "description": "The folder to bind the session to, an absolute path; absent opens the bound project",
+      "description": "The folder to bind the session to, an absolute path; absent opens the bound project, and is refused when none is bound",
       "$ref": "#/$defs/project_folder"
     },
     "init": {
@@ -19,6 +19,11 @@
     "adopt_repository": {
       "description": "The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing",
       "type": "boolean"
+    },
+    "init_confirmation": {
+      "description": "The confirmation of an init that creates a project, which a server's session needs: the token that the refusal `project.init_unconfirmed` or `project.not_found` gave for this folder, in its next action's arguments. The user's yes comes before the call that carries it. A run of one command takes none",
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
     }
   },
   "examples": [
@@ -38,7 +43,7 @@
   ],
   "$defs": {
     "ProjectOpenPayload": {
-      "description": "The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule",
+      "description": "The session's project: its folder, what set it and its id, all present in every payload a 0.5.0 server gives, since a call with no bound project is refused, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -46,14 +51,14 @@
       ],
       "properties": {
         "root": {
-          "description": "The bound project's folder, resolved; absent when no project is bound",
+          "description": "The bound project's folder, resolved; absent only from the payload of a server before 0.5.0 with no project bound",
           "$ref": "#/$defs/project_folder"
         },
         "source": {
           "$ref": "#/$defs/binding_source"
         },
         "project_id": {
-          "description": "The project id from benchhand.toml, a ULID; absent when no project is bound",
+          "description": "The project id from benchhand.toml, a ULID; absent only from the payload of a server before 0.5.0 with no project bound",
           "type": "string",
           "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
         },

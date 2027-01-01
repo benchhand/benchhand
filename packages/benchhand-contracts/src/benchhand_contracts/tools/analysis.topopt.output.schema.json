@@ -4,7 +4,7 @@
   "x-version": "0.1.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
-    "version": "0.9.4"
+    "version": "0.10.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload",
@@ -80,6 +80,11 @@
     "provenance": {
       "description": "What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead",
       "$ref": "#/$defs/tool.provenance"
+    },
+    "op_id": {
+      "description": "The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`; a retry with it returns the first reply",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
     },
     "truncated": {
       "description": "Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)",

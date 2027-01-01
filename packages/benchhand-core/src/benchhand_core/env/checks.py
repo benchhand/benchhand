@@ -421,20 +421,29 @@ def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
 
 # --- fea.solver ----------------------------------------------------------------------------------------------
 
-_FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
-_FEA_V8 = "The project's files have no FEA setting yet, so no profile enables FEA."
+_FEA_NO_PROJECT = (
+    "The doctor doesn't assess the FEA solver, and no project is open, so no profile enables FEA: a pass doesn't "
+    "say a strength simulation can run."
+)
+_FEA_V8 = (
+    "The doctor doesn't assess the FEA solver: the project's files have no FEA setting yet, so a pass doesn't say "
+    "a strength simulation can run."
+)
 
 
 class FeaSolverCheck:
-    """``fea.solver`` (owner ``solver-provider``): passive, and it reads nothing. ``skip`` with no project, and on a
-    project, whose files hold no FEA setting until the solver beads (design-v8.7 §6; bead bhn-yxm1r.7). The old
+    """``fea.solver`` (owner ``solver-provider``): passive, and it reads nothing. It always skips, with no project and
+    on a project, whose files hold no FEA setting until the solver beads (design-v8.7 §6; bead bhn-yxm1r.7). It assesses
+    nothing, so it isn't required: a required check that skips counts toward ``pass``, and a report that passed on
+    a check that looked at nothing read as "FEA is ready" (bead bhn-izxe2). Its reason says that a pass doesn't cover
+    FEA. The old
     layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with that layout (M5.7 slice (f2)): a
     folder that holds it is refused before any check runs."""
 
     id = "fea.solver"
     title = "FEA solver"
     owner = "solver-provider"
-    required = True
+    required = False
     probe: Probe | None = None
 
     def __init__(self, project_root: Path | None) -> None:

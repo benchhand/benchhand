@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `record/write-exploration.schema.json` 0.2.0 makes `op_id` optional on `record.write_exploration` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `record/write-exploration.schema.json` (version `0.1.0`) is provisional and new. Its root, `RecordWriteExplorationArguments`, holds the arguments of `record.write_exploration` (bead `bhn-bn3w.9.28`, M6.10b): `op_id` and `action` are required. `action` `create` needs `title` and takes `question` and `scale`; `add_round` needs `exploration` and `round`, and takes `fates` and `sketches`; `update_round` needs `exploration`, `round`, `number` and `sha256`, and takes `sketches`. Each action refuses the arguments of the others. `round` is a round file without its `round` and `date`, which the tool sets. A fate is `carried`, `dropped` (with a `reason`), `merged` (with `into` and a `reason`) or `chosen`. A sketch import names a concept of the round and a project file to copy. The payload is `Store.Result.ExplorationReply`, and the descriptor sets `v8_layout`. Migration note: none, because the contract is new.
@@ -50,7 +56,7 @@ const recordWriteExplorationTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.write_exploration (bead bhn-bn3w.9.28). op_id is the call's id: a retry with it of a write that completed returns the first reply, and a refused call stores none. action create needs title and takes question and scale; add_round needs exploration and round and takes fates and sketches; update_round needs exploration, round, number and sha256 and takes sketches. Each action refuses the arguments only another action takes. The payload is RecordWriteExplorationPayload */
 @summary("benchhand record.write_exploration arguments, provisional")
 @id("${ID_PREFIX}record/write-exploration.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteExplorationTool)
 @extension("x-tool-payload", RecordWriteExplorationPayload)
@@ -105,8 +111,8 @@ const recordWriteExplorationTool: Tool.Descriptor.ToolDescriptor = #{
   ]
 )
 model RecordWriteExplorationArguments {
-  /** The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none */
-  op_id: Store.OnePathPlan.OpUlid;
+  /** The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports */
+  op_id?: Store.OnePathPlan.OpUlid;
 
   /** create writes a new exploration, add_round its next round, update_round its latest round */
   action: RecordWriteExplorationAction;

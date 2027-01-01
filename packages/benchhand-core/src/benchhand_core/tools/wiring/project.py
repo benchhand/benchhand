@@ -11,7 +11,7 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
-from benchhand_core.tools.project_open import project_open_body
+from benchhand_core.tools.project_open import NewBinding, project_open_body
 from benchhand_core.tools.wiring.shared import built_factory, placeholder
 
 
@@ -25,7 +25,9 @@ def _project_open(inputs: RunInputs) -> ToolBody:
     client = getattr(inputs, "client", None)
     written = getattr(inputs, "settings_written", None)
     settle = getattr(inputs, "settle_binding", None)
-    return built_factory(lambda: project_open_body(inputs.session, builds, client, written, settle))(inputs)
+    gate = getattr(inputs, "init_gate", None)
+    binding = None if settle is None and gate is None else NewBinding(settle, gate)
+    return built_factory(lambda: project_open_body(inputs.session, builds, client, written, binding))(inputs)
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
