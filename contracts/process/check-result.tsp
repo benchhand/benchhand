@@ -18,6 +18,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `process/check-result.schema.json` 0.3.1 changes one example's text only (bead `bhn-b8h6v`): the `fdm.min_feature` example's `message` is worded for a person, naming what was measured and what to do. No key, type or bound changes.
+        Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `process/check-result.schema.json` moves from 0.2.0 to 0.3.0 (design-v8.8 M6.1; bead `bhn-5p7ka`). `CheckResult` gains the optional `limit`, a closed `CheckResultLimit`: the limit the check compared its `measured` value with, as `quantity`, `comparison` (`at_least`, `at_most` or `within`) and `unit`, with `value` for `at_least` and `at_most` and the closed `lower` and `upper` for `within`, which an `if`, `then` and `else` on `comparison` enforce. `dependentRequired` asks a result with `limit` for `measured`. Only a check that judges a measured value against a limit sets it, from the limit it judged by, never from its message, and the status stays the check's: no reader takes a second verdict from it. `mass_target` gives `within` its target plus or minus its tolerance, `fdm.min_feature` gives the wall limit it judged its sampled minimum by, and now sets `measured` to that minimum as `wall_thickness` in mm, `fea.strength`'s fail gives a safety factor of `at_least` 1, and `motion.hold` gives the limit of the one drift requirement that bounds its subject, none when several or none do. The generated Python model and the TypeScript types leave out the `if`, `then`, `else` and `dependentRequired`; the published schema and the Ajv validator check them. Migration note: none for a reader that ignores it; a writer may leave it out, and a result without it reads as before.
@@ -42,7 +49,7 @@ namespace Process.CheckResult;
 /** Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results) */
 @summary("CheckResult")
 @id("${ID_PREFIX}process/check-result.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ status: #{ `const`: "not_applicable" } } })
 @extension("then", #{ required: #["reason"] })
@@ -189,6 +196,6 @@ union CheckResultComparison {
       value: 0.8,
       unit: "mm",
     },
-    message: "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples",
+    message: "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release",
   }
 );

@@ -4,7 +4,7 @@
   "title": "BuildReport",
   "description": "Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads \"not assessed\". The object is closed (design-v8.7 §10)",
   "x-status": "provisional",
-  "x-version": "0.9.0",
+  "x-version": "0.9.1",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -644,7 +644,7 @@
             "subject": "project",
             "status": "unknown",
             "reason": "check.not_built",
-            "message": "fea.strength isn't built yet, so nothing assessed it on project"
+            "message": "fea.strength isn't available in this version of benchhand, so it didn't run on project"
           },
           "stiffness": {
             "milestone": "build",
@@ -652,7 +652,7 @@
             "subject": "project",
             "status": "unknown",
             "reason": "check.not_built",
-            "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+            "message": "fea.stiffness isn't available in this version of benchhand, so it didn't run on project"
           }
         }
       ]

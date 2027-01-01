@@ -41,7 +41,7 @@
             "value": 0.8,
             "unit": "mm"
           },
-          "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
+          "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release"
         }
       ],
       "invalid": [
@@ -138,7 +138,7 @@
               "value": 0.8,
               "unit": "mm"
             },
-            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
+            "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release"
           }
         },
         {
@@ -163,7 +163,7 @@
               "value": 0.8,
               "unit": "mm"
             },
-            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples",
+            "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release",
             "x-conformance-unknown": true
           }
         },
@@ -189,7 +189,7 @@
               "value": 0.8,
               "unit": "mm"
             },
-            "message": "no sampled wall is thin, but sampling bounds nothing: the sampled minimum is 1.2 mm over 400 samples"
+            "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release"
           }
         }
       ]
