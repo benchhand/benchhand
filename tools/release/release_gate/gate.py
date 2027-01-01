@@ -75,6 +75,10 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     # The behaviour inventory (constitution VIII), checked at the scope freeze before rc.10 and not on every pull request.
     "inventory-check": ("task", "inventory-check"),
 }  # fmt: skip
+# The quick commands run in every gate, whichever candidate a tag is for and whatever a candidate names as its
+# acceptance: a candidate's acceptance setting never moves one out of a run. Every other command is a candidate's
+# acceptance and runs only for a candidate that names it, or in a run without a tag.
+QUICK_COMMANDS = frozenset({"acceptance-eval-smoke", "inventory-check"})
 # A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
 # until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
 # request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
@@ -468,48 +472,90 @@ def check_command(runner: Runner, entry: dict, logs: Path) -> Result:
     return Result(entry["id"], title, FAIL, f"{command}: {' / '.join(tail)}; {kept}")
 
 
-def _covered_numbers(config: dict, tag_name: str | None) -> set[int]:
-    """The numbers of the candidates a gate for `tag_name` covers: none without a tag, or for a tag that fails
-    check_candidate's reading, which reports why."""
+@dataclass(frozen=True)
+class GatePlan:
+    """What a gate run executes, as ids: the `[[command]]` items (retired ones included, which run nothing) and the
+    `[[scenario]]` items, in configuration order."""
+
+    commands: tuple[str, ...]
+    scenarios: tuple[str, ...]
+
+
+def _covered_candidates(config: dict, tag_name: str | None) -> list[Candidate]:
+    """The candidates a gate for `tag_name` covers: none without a tag, or for a tag that fails check_candidate's
+    reading, which reports why."""
     if tag_name is None:
-        return set()
+        return []
     try:
         covered, _, refusal = _covered(config, parse_tag(tag_name))
     except (TypeError, ValueError):
-        return set()
-    return set() if refusal is not None else {candidate.n for candidate in covered}
+        return []
+    return [] if refusal is not None else covered
 
 
-def _command_results(config: dict, runner: Runner, logs: Path, tag_name: str | None = None) -> list[Result]:
-    """Run the commands that are configured as trusted, but a CANDIDATE_COMMANDS entry whose candidate the tag
-    doesn't cover; check_commands_configured reports the rest."""
+def plan_gate(config: dict, tag_name: str | None, *, full: bool = False) -> GatePlan:
+    """The command and scenario items a run for `tag_name` executes (docs/release/readiness-gate.md).
+
+    A candidate tag runs the candidate's own acceptance and owner scenario, and the quick commands: those no
+    the fixed QUICK_COMMANDS, whatever a candidate names as its acceptance. A retired command is always listed;
+    it runs nothing. PR CI tests every commit and a released milestone isn't re-gated, so an
+    earlier candidate's acceptance and owner scenario don't run. A stable tag, `full`, or a run without a tag
+    (CI's, which runs no scenario) keeps every candidate the tag covers. A CANDIDATE_COMMANDS command runs only
+    when the tag covers its candidate."""
     entries, _ = _commands(config)
-    covered = _covered_numbers(config, tag_name)
+    scenarios, _ = _commands(config, "scenario")
+    covered = _covered_candidates(config, tag_name)
+    own = covered
+    if covered and not full and parse_tag(tag_name or "").kind == RC:
+        own = [c for c in covered if c.n == max(x.n for x in covered)]
+    wanted = {c.acceptance for c in own}
+    numbers = {c.n for c in covered}
+    runs = [
+        command_id
+        for command_id in entries
+        if (command_id in TRUSTED_COMMANDS or command_id in RETIRED_COMMANDS)
+        and (
+            command_id in RETIRED_COMMANDS
+            or tag_name is None
+            or command_id in QUICK_COMMANDS
+            or command_id in wanted
+        )
+        and CANDIDATE_COMMANDS.get(command_id, 0) in numbers | {0}
+    ]
+    chosen = [c.owner_scenario for c in own if c.owner_scenario in scenarios]
+    return GatePlan(tuple(runs), tuple(dict.fromkeys(chosen)))
+
+
+def _command_results(
+    config: dict, runner: Runner, logs: Path, tag_name: str | None = None, *, full: bool = False
+) -> list[Result]:
+    """Run the commands of the plan that are configured as trusted, and report the retired ones;
+    check_commands_configured reports the rest."""
+    entries, _ = _commands(config)
+    planned = plan_gate(config, tag_name, full=full).commands
     ran = [
-        check_command(runner, entry, logs)
-        for command_id, entry in entries.items()
-        if command_id in TRUSTED_COMMANDS
-        and _pin_problem(command_id, entry.get("run")) is None
-        and CANDIDATE_COMMANDS.get(command_id, 0) in covered | {0}
+        check_command(runner, entries[command_id], logs)
+        for command_id in planned
+        if command_id in TRUSTED_COMMANDS and _pin_problem(command_id, entries[command_id].get("run")) is None
     ]
     return ran + [
         Result(command_id, str(entry.get("title") or command_id), RETIRED, f"retired, nothing run: {reason}")
         for command_id, reason in RETIRED_COMMANDS.items()
-        if (entry := entries.get(command_id)) is not None and not _retired_problems(command_id, entry)
+        if command_id in planned
+        and (entry := entries.get(command_id)) is not None
+        and not _retired_problems(command_id, entry)
     ]
 
 
-def _scenario_results(config: dict, runner: Runner, tag: Tag, logs: Path) -> list[Result]:
-    """Run the owner scenario of each candidate `tag` covers, when it is configured as trusted. Full mode only:
-    a scenario needs the owner's private record, which the lead's machine holds and CI doesn't."""
-    covered, _, refusal = _covered(config, tag)
-    if refusal is not None:
-        return []
+def _scenario_results(
+    config: dict, runner: Runner, tag: Tag, logs: Path, *, full: bool = False
+) -> list[Result]:
+    """Run the owner scenarios of the plan, when they are configured as trusted. Full mode only: a scenario needs
+    the owner's private record, which the lead's machine holds and CI doesn't."""
     entries, _ = _commands(config, "scenario")
-    wanted = [c.owner_scenario for c in covered if c.owner_scenario in entries]
     return [
         check_command(runner, entries[scenario], logs)
-        for scenario in dict.fromkeys(wanted)
+        for scenario in plan_gate(config, tag.name, full=full).scenarios
         if _pin_problem(scenario, entries[scenario].get("run"), TRUSTED_SCENARIOS) is None
     ]
 
@@ -721,18 +767,28 @@ def _tracker_results(config: dict, runner: Runner, tag: Tag) -> list[Result]:
     return [check_scope_beads(issues, config, tag), check_stubs(issues, tag)]
 
 
-def run_gate(
+def run_gate(  # noqa: PLR0913 - the run's inputs, the modes keyword-only
     config: dict,
     runner: Runner = run_process,
     evidence: Path = EVIDENCE,
     *,
     commands_only: bool = False,
     tag: str | None = None,
+    full: bool = False,
 ) -> list[Result]:
-    """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
-    reads the tag rulesets of the repository release.toml names, and runs the owner scenario of each candidate
-    the tag covers. A CANDIDATE_COMMANDS command runs only when the tag covers its candidate. Each command's full
-    output goes to a log in a new run folder under TMPDIR, which its row names."""
+    """Every item of the plan (plan_gate), or with `commands_only` the configuration, candidate and command
+    items. Full mode needs a tag and reads the tag rulesets of the repository release.toml names. A candidate tag
+    runs its own acceptance and owner scenario; a stable tag or `full` runs those of every candidate the tag
+    covers. Each command's full output goes to a log in a new run folder under TMPDIR, which its row names."""
+    if commands_only and full:
+        return [
+            Result(
+                "mode",
+                "The run's mode",
+                INCOMPLETE,
+                "--commands-only and --full conflict: commands-only runs no scenario, so it can't be full",
+            )
+        ]
     results = [check_commands_configured(config), check_candidate(config, tag)]
     run_folder = new_run_folder()
     if not commands_only:
@@ -746,9 +802,11 @@ def run_gate(
         )
         results += tag_ruleset_results(runner, release_repo())
         results += _guard(
-            "scenarios", "Owner scenarios", lambda: _scenario_results(config, runner, release, run_folder)
+            "scenarios",
+            "Owner scenarios",
+            lambda: _scenario_results(config, runner, release, run_folder, full=full),
         )
-    return results + _command_results(config, runner, run_folder, tag)
+    return results + _command_results(config, runner, run_folder, tag, full=full)
 
 
 def exit_code(results: Sequence[Result]) -> int:

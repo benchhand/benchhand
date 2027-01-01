@@ -23,6 +23,12 @@ from .tags import parse_tag
 
 
 def _gate(args: argparse.Namespace) -> int:
+    if args.commands_only and args.full:
+        print(
+            "release-gate: --commands-only and --full conflict: commands-only runs no scenario",
+            file=sys.stderr,
+        )
+        return 2
     if not args.commands_only and args.tag is None:
         print("release-gate: full mode needs --tag (rc/vX.Y.Z-rc.N or vX.Y.Z)", file=sys.stderr)
         return 2
@@ -32,7 +38,12 @@ def _gate(args: argparse.Namespace) -> int:
         print(f"release-gate: {args.config}: {err}", file=sys.stderr)
         return 2
     results = gate.run_gate(
-        config, gate.run_process, args.evidence, commands_only=args.commands_only, tag=args.tag
+        config,
+        gate.run_process,
+        args.evidence,
+        commands_only=args.commands_only,
+        tag=args.tag,
+        full=args.full,
     )
     print(json.dumps([asdict(r) for r in results], indent=2) if args.json else gate.render_markdown(results))
     return gate.exit_code(results)
@@ -316,6 +327,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--evidence", type=Path, default=gate.EVIDENCE, help="the owner's recorded sign-offs")
     run.add_argument("--json", action="store_true", help="print JSON instead of a table")
     run.add_argument("--commands-only", action="store_true", help="skip the tracker and sign-off items (CI)")
+    run.add_argument(
+        "--full",
+        action="store_true",
+        help="run every covered candidate's acceptance and owner scenario, as a stable tag does",
+    )
     run.add_argument("--tag", help="the tag the run is for: rc/vX.Y.Z-rc.N or vX.Y.Z")
     run.set_defaults(handler=_gate)
 

@@ -3,7 +3,8 @@
 `tools/release/release_gate/` checks that a tag may be cut, and prints one row of evidence per item. It reads `tools/release/release-gate.toml`, uses the standard library only, and runs from any directory.
 
 ```sh
-task release-gate -- rc/v0.3.0-rc.1   # every item, before the tag is pushed
+task release-gate -- rc/v0.3.0-rc.1   # the candidate's own items, before the tag is pushed
+task release-gate -- rc/v0.3.0-rc.12 --full   # every covered candidate's acceptance and owner scenario
 task release-gate-ci               # the command items, as CI runs them; the tag is optional
 PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-only --tag v0.3.0
 ```
@@ -20,6 +21,24 @@ A failed item and an item that could not run together exit 1.
 
 Each command item and owner scenario that ran writes its whole stdout and stderr, with its argv and exit code, to `<run folder>/<item id>.log`. The run folder is new for each run, under `TMPDIR`, and the row's evidence ends with `log <path>`. The row itself still shows only the exit code and the last three lines of output. A log that can't be written is named in the row as `log not written: <error>`, and the item's status stands.
 
+## What a run executes
+
+A candidate tag runs the candidate's own items and the quick checks. A stable tag, or `--full`, runs everything the tag covers. The plan (`plan_gate` in `gate.py`) is one list of command and scenario ids that the run and the tests share.
+
+| Run | Acceptance | Owner scenarios | Quick checks |
+| --- | --- | --- | --- |
+| `rc/vX.Y.Z-rc.N` | Only candidate N's `acceptance`. | Only candidate N's `owner_scenario`. | The fixed quick commands, whatever a candidate names as its acceptance (`acceptance-eval-smoke`, and `inventory-check` once the tag covers rc.10), the trusted pins, the candidate item, the tracker, the sign-offs and the tag ruleset. |
+| `vX.Y.Z` or `--full` | Every covered candidate's. | Every covered candidate's. | The same. |
+| No tag (CI's `release-gate-ci`, `--commands-only`) | Every candidate's, as `CANDIDATE_COMMANDS` allows. | None. | `acceptance-eval-smoke` only; `inventory-check` waits for rc.10's tag. CI runs the trusted pins and the candidate item, and no tracker, sign-off or tag ruleset check. |
+
+`--full` on a candidate tag runs the acceptance and owner scenarios of candidates 1 to N. The stable `v*` tag needs no flag, since it covers every candidate. `--full` selects scenarios, so it conflicts with `--commands-only`, which runs none: the gate exits 2 and runs nothing.
+
+The owner's reasons, decided 2027-01-01 (bead bhn-7kwqr):
+
+- CI tests every commit: the unit, integration and wheel tests run on every pull request and in the merge queue, so they carry regressions in a released milestone.
+- A released milestone isn't re-gated: once a candidate is released, its acceptance and owner scenario don't run again until the full gate, once, before 0.3.0 stable. There is no nightly run.
+- What a candidate gate adds over CI is its own milestone on the owner's private record. rc.11's gate used to rerun gate-m3 (94 minutes on a loaded machine), gate-m4 and gate-m5, and the acceptances of rc.1 to rc.11, about 2.5 hours.
+
 The gate checks stable tags as well as candidates. Run it on the candidate's commit before the `vX.Y.Z` tag is pushed ([candidates](candidates.md#stable-releases)).
 
 ## Items
@@ -28,13 +47,13 @@ The gate checks stable tags as well as candidates. Run it on the candidate's com
 | --- | --- | --- |
 | Every pinned command is configured as trusted | Both | Each `[[command]]` in `release-gate.toml` equals its argv in `TRUSTED_COMMANDS` in `gate.py`, each `[[scenario]]` its argv in `TRUSTED_SCENARIOS`, and nothing else is listed. See [Pinned commands](#pinned-commands). |
 | The tag's candidate is configured | Both | See [The tag of a run](#the-tag-of-a-run). |
-| Each pinned command | Both | It runs from the repository root and passes on exit 0. A missing program makes it incomplete. So does exit 77 (`UNKNOWN_EXIT`) with a `release-gate unknown: <code>: <detail>` line whose code is one of `UNKNOWN_REASONS` in `gate.py`; exit 77 without one fails. |
+| Each pinned command of the plan | Both | It runs from the repository root and passes on exit 0. A missing program makes it incomplete. So does exit 77 (`UNKNOWN_EXIT`) with a `release-gate unknown: <code>: <detail>` line whose code is one of `UNKNOWN_REASONS` in `gate.py`; exit 77 without one fails. |
 | All rc.N beads closed but the cut bead | Full, on `rc/vX.Y.Z-rc.N` | No bead labelled `release:X.Y.Z` and `rc.N` is open, except the candidate's `cut` bead and the ids in `[beads] allowed_open`. |
 | All `release:X.Y.Z` beads closed | Full, on `vX.Y.Z` | No bead labelled `release:X.Y.Z` is open, except the ids in `allowed_open`. |
 | No open stub bead in the release | Full | On a stable tag, no open bead carries both `stub` and `release:X.Y.Z`. On a candidate the row lists them and passes. |
 | The owner signed off an earlier candidate | Full | One row per candidate before this one, or per candidate before a stable tag. See [Recorded sign-offs](#recorded-sign-offs). |
 | Release tags can't be moved or deleted (tag ruleset) | Full | See [The tag ruleset](#the-tag-ruleset). |
-| Each owner scenario | Full | The owner scenario of each candidate the tag covers, a candidate's `owner_scenario`, runs like a command item. It needs the owner's private record, which only the lead's machine holds, so CI never runs it. See [Owner scenarios](#owner-scenarios). |
+| Each owner scenario of the plan | Full | The `owner_scenario` of the candidate the tag names (of every covered candidate on a stable tag or with `--full`) runs like a command item. It needs the owner's private record, which only the lead's machine holds, so CI never runs it. See [Owner scenarios](#owner-scenarios). |
 
 The tracker items run one query, `bd list --all --label release:X.Y.Z --json --limit 0`. `--all` lists every status, so a bead that the default filter of `bd list` hides still counts. The output must be a JSON array of objects that each carry a non-empty `id`, a `status` and a `labels` list of non-empty strings. Anything else makes the item incomplete: a label that isn't a string would never match `release:X.Y.Z`, and the open bead it belongs to would drop out unseen. The gate then keeps only the records that carry the label and whose status isn't `closed`.
 
@@ -97,7 +116,7 @@ The M5.6 journey that replaces `acceptance-rc4` runs a build, a compose and a ve
 
 ### Owner scenarios
 
-A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a command. Only the full gate runs it, and only for a candidate the tag covers whose `owner_scenario` names it. Its test fails, and never skips, when the private record isn't named, so a tag can't pass the full gate without the real record.
+A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a command. Only a run with a tag and without `--commands-only` runs it, and only for the candidate the tag names, or every covered candidate on a stable tag or with `--full`, whose `owner_scenario` names it. Its test fails, and never skips, when the private record isn't named, so a tag can't pass the local gate without the real record.
 
 | Scenario id | Command | What it runs |
 | --- | --- | --- |
@@ -119,7 +138,7 @@ The acceptance tests of rc.1 to rc.6 carry the `wheel` marker as well as their c
 3. Add `"acceptance-rcN"` to `TRUSTED_COMMANDS` and a matching `[[command]]` to `release-gate.toml`, with the same argv and `rcN` as the marker.
 4. Set the candidate's `[[candidate]]` entry: `n`, `summary` (its phase summary path), `acceptance` (`acceptance-rcN`) and `cut` (the bead id of "Cut X.Y.Z-rc.N"). `release-gate.toml` already lists rc.1 to rc.13 with their cut beads. From rc.10 on, `summary` and `acceptance` are `""`, which means not set yet. Every tag that covers such a candidate fails: its own tag, each later one and the stable tag. None can pass before the lead sets both.
 
-The earlier candidates' items stay. Every candidate runs every acceptance item so far, so rc.4 still proves what rc.1 did.
+The earlier candidates' items stay configured. A candidate's gate runs only its own acceptance, so a change that breaks an earlier one is caught by CI's `wheel` tests on the pull request, and by the stable gate, which runs every acceptance.
 
 ## The tag of a run
 

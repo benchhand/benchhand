@@ -916,16 +916,24 @@ tasks:
         if [ -n "${1:-}" ]; then set -- --tag "$1"; else set --; fi
         PYTHONPATH=tools/release uv run --locked python -m release_gate gate --commands-only "$@"
 
-  # Every item of the release gate for TAG, before it is pushed: the command items, the tracker items (needs bd),
+  # The release gate for TAG, before it is pushed: the command items, the tracker items (needs bd),
   # the owner's sign-offs of the earlier candidates, read from tools/release/release-evidence.toml (not
-  # committed; `--evidence` in the script names another file), and the tag ruleset (needs gh).
+  # committed; `--evidence` in the script names another file), and the tag ruleset (needs gh). A candidate tag runs
+  # its own acceptance and owner scenario and the quick items; a stable tag or `--full` runs every candidate's
+  # (docs/release/readiness-gate.md).
   release-gate:
-    desc: 'Every item of the release gate for a tag, before it is pushed: `task release-gate -- TAG`.'
+    desc: 'The release gate for a tag, before it is pushed: `task release-gate -- TAG [--full]`.'
     cmds:
       - |
         set -- {{.CLI_ARGS}}
-        [ $# -eq 1 ] || { echo "release-gate takes one argument: task release-gate -- TAG" >&2; exit 1; }
-        PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1"
+        usage="release-gate takes a tag and optionally --full: task release-gate -- TAG [--full]"
+        [ $# -ge 1 ] && [ $# -le 2 ] || { echo "$usage" >&2; exit 1; }
+        if [ $# -eq 2 ]; then
+          [ "$2" = "--full" ] || { echo "$usage" >&2; exit 1; }
+          PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1" --full
+        else
+          PYTHONPATH=tools/release uv run --locked python -m release_gate gate --tag "$1"
+        fi
 
   # The behaviour inventory (docs/migration/behaviour-inventory/, constitution VIII): every test module in scope has one
   # row, and every row's module exists. It runs at the release scope freeze (bead bhn-9yoet) and as the release gate's

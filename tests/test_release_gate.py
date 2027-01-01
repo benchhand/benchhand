@@ -776,9 +776,128 @@ def test_the_committed_m5_candidate_names_its_summary_acceptance_and_owner_scena
     assert result.status == PASS, result.evidence
 
 
+# --- the gate's plan: what a candidate tag, a stable tag and --full execute (bhn-7kwqr) ---
+
+
+def _commands_in(plan: gate.GatePlan) -> set[str]:
+    return set(plan.commands) - set(gate.RETIRED_COMMANDS)
+
+
+def _declared(config: dict, covered: list[int], *, own: bool) -> tuple[set[str], set[str]]:
+    """The acceptance ids and owner scenarios the covered candidates declare; with `own`, only the last one's."""
+    chosen = [c for c in gate.candidates(config) if c.n in covered]
+    if own:
+        chosen = chosen[-1:]
+    return (
+        {c.acceptance for c in chosen if c.acceptance},
+        {c.owner_scenario for c in chosen if c.owner_scenario},
+    )
+
+
+def _cutoff_ok(command_id: str, covered: list[int]) -> bool:
+    return gate.CANDIDATE_COMMANDS.get(command_id, 0) in {0, *covered}
+
+
+def test_a_candidate_tag_plans_its_own_acceptance_and_owner_scenario_and_the_quick_items_only() -> None:
+    """PR CI tests every commit and a released milestone isn't re-gated, so a candidate's gate leaves the earlier
+    candidates' acceptance and owner scenarios out (the plan lists ids; no scenario runs here)."""
+    committed = _committed()
+    for n in range(1, len(committed["candidate"]) + 1):
+        covered = list(range(1, n + 1))
+        acceptance, scenarios = _declared(committed, covered, own=True)
+        plan = gate.plan_gate(committed, f"rc/v0.3.0-rc.{n}")
+        expected = {a for a in acceptance if a not in gate.RETIRED_COMMANDS}
+        expected |= {q for q in gate.QUICK_COMMANDS if _cutoff_ok(q, covered)}
+        assert _commands_in(plan) == {c for c in expected if _cutoff_ok(c, covered)}, n
+        assert set(plan.scenarios) == scenarios, n
+
+
+def test_a_candidate_that_shares_an_acceptance_and_scenario_with_an_earlier_one_plans_them_once() -> None:
+    plan = gate.plan_gate(_committed(), "rc/v0.3.0-rc.8")
+    assert plan.commands.count("acceptance-rc6") == 1
+    assert plan.scenarios == ("gate-m2",)
+    assert "inventory-check" not in plan.commands, "rc.8 doesn't cover rc.10, which the inventory waits for"
+
+
+def test_a_stable_tag_and_full_plan_every_covered_acceptance_and_owner_scenario() -> None:
+    committed = _committed()
+    everything = list(range(1, len(committed["candidate"]) + 1))
+    acceptance, scenarios = _declared(committed, everything, own=False)
+    stable = gate.plan_gate(committed, "v0.3.0")
+    assert {a for a in acceptance if a not in gate.RETIRED_COMMANDS} <= _commands_in(stable)
+    assert set(stable.scenarios) == scenarios
+    last = len(everything)
+    assert gate.plan_gate(committed, f"rc/v0.3.0-rc.{last}", full=True) == stable
+    covered = gate.plan_gate(committed, "rc/v0.3.0-rc.9", full=True)
+    nine_acceptance, nine_scenarios = _declared(committed, list(range(1, 10)), own=False)
+    assert set(covered.scenarios) == nine_scenarios
+    assert "acceptance-rc10" not in covered.commands, "--full still stops at what the tag covers"
+    assert {a for a in nine_acceptance if a not in gate.RETIRED_COMMANDS} <= _commands_in(covered)
+
+
+def test_quick_checks_stay_in_a_candidate_run_whatever_a_later_candidate_names_as_its_acceptance() -> None:
+    """Naming `acceptance-eval-smoke` as a later candidate's acceptance passes reference validation; it must not
+    take eval smoke out of an earlier candidate's run."""
+    committed = _committed()
+    next(c for c in committed["candidate"] if c["n"] == 12)["acceptance"] = "acceptance-eval-smoke"
+    assert "acceptance-eval-smoke" in gate.plan_gate(committed, "rc/v0.3.0-rc.10").commands
+    next(c for c in committed["candidate"] if c["n"] == 12)["acceptance"] = "inventory-check"
+    assert "inventory-check" in gate.plan_gate(committed, "rc/v0.3.0-rc.11").commands
+
+
+def test_a_malformed_candidate_keeps_the_structured_incomplete_result() -> None:
+    committed = _committed()
+    committed["candidate"][0]["n"] = True
+    results = run_gate(committed, Runner(), commands_only=True, tag="rc/v0.3.0-rc.12")
+    assert by_id(results)["candidate"].status == INCOMPLETE
+    assert exit_code(results) == 2
+
+
+def test_a_candidate_gate_runs_only_its_plan_and_full_runs_the_rest() -> None:
+    committed = _committed()
+    own = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, own, Path("/nonexistent"), tag="rc/v0.3.0-rc.12")
+    plan = gate.plan_gate(committed, "rc/v0.3.0-rc.12")
+    assert gate.TRUSTED_COMMANDS["acceptance-rc12"] in own.ran
+    assert gate.TRUSTED_SCENARIOS["gate-m6"] in own.ran
+    assert gate.TRUSTED_SCENARIOS["gate-m1"] not in own.ran
+    assert gate.TRUSTED_COMMANDS["acceptance-rc9"] not in own.ran
+    assert plan.scenarios == ("gate-m6",)
+    full = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, full, Path("/nonexistent"), tag="rc/v0.3.0-rc.12", full=True)
+    assert all(argv in full.ran for argv in gate.TRUSTED_SCENARIOS.values())
+
+
+@pytest.mark.parametrize("tag", ["rc/v0.3.0-rc.12", "v0.3.0"])
+def test_full_and_commands_only_conflict_and_run_nothing(
+    tag: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ran = Runner()
+    monkeypatch.setattr(gate, "run_process", ran)
+    code = main(["gate", "--tag", tag, "--commands-only", "--full"])
+    assert code == 2 and "conflict" in capsys.readouterr().err
+    assert ran.ran == []
+    results = run_gate(_committed(), ran, commands_only=True, tag=tag, full=True)
+    assert exit_code(results) == 2 and ran.ran == []
+    assert "conflict" in results[0].evidence
+
+
+def test_a_run_without_a_tag_plans_every_eligible_acceptance_and_no_scenario() -> None:
+    committed = _committed()
+    plan = gate.plan_gate(committed, None)
+    assert plan.scenarios == ()
+    eligible = {
+        command_id
+        for command_id in gate.TRUSTED_COMMANDS
+        if gate.CANDIDATE_COMMANDS.get(command_id, 0) == 0
+        and command_id in {entry["id"] for entry in committed["command"]}
+    }
+    assert _commands_in(plan) == eligible
+
+
 def test_rc11_s_acceptance_runs_only_in_a_gate_that_covers_rc11_and_its_failure_fails_it() -> None:
     """rc.11's acceptance installs every wheel and builds the lamp, so a pull request's run without a tag and rc.10's
-    gate leave it out, and rc.11's, rc.12's and the stable gate run it once. A run that exits nonzero fails the item;
+    gate leave it out, and rc.11's and the stable gate run it once; rc.12's gate, being its own candidate's, doesn't. A run that exits nonzero fails the item;
     what makes the real run exit nonzero is checked at its entry point, below."""
     committed = _committed()
     rc11 = gate.TRUSTED_COMMANDS["acceptance-rc11"]
@@ -786,7 +905,7 @@ def test_rc11_s_acceptance_runs_only_in_a_gate_that_covers_rc11_and_its_failure_
         runner = Runner()
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
         assert rc11 not in runner.ran and "acceptance-rc11" not in results, tag
-    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.12", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", "v0.3.0"):
         runner = Runner({rc11: (1, "")})
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
         assert runner.ran.count(rc11) == 1, tag

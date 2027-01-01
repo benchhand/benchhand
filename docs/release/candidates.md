@@ -64,9 +64,13 @@ Before release-please tags `rc/vX.Y.Z-rc.N`, `task release-gate -- rc/vX.Y.Z-rc.
 1. Every bead labelled `release:X.Y.Z` and `rc.N` is closed, except the candidate's cut bead, "Cut X.Y.Z-rc.N".
 2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
 3. The candidate's acceptance tests exist, carry its marker, and pass. pytest exits 5 when a marker selects no test, and the gate counts that exit as a failure.
-4. The owner scenario of each candidate that names one (`owner_scenario`) passes, on the owner's record. The record is private, so the lead names it in the environment the scenario reads, such as `BENCHHAND_GATE_TEST` for rc.5 and rc.6.
+4. The candidate's own owner scenario (`owner_scenario`), when it names one, passes, on the owner's record. The record is private, so the lead names it in the environment the scenario reads, such as `BENCHHAND_GATE_TEST` for rc.5 and rc.6.
 5. The owner signed off every earlier candidate. rc.1 needs no sign-off.
 6. The tag ruleset of [Prerequisites](#prerequisites) has the known-safe shape.
+
+The gate runs the candidate's own acceptance and owner scenario, and the quick checks: the trusted pins, the candidate item, the tracker, the sign-offs, the inventory and the eval smoke. It doesn't rerun an earlier candidate's acceptance or owner scenario. That is the owner's decision (bead bhn-7kwqr): CI tests every commit, its unit, integration and wheel tests carry the regressions of a released milestone, and a released milestone isn't re-gated, so rc.11's gate no longer spends 2.5 hours on rc.1 to rc.11. There is no nightly rerun.
+
+A stable `v*` tag, and `task release-gate -- TAG --full` for a candidate, run every covered candidate's acceptance and every owner scenario. The full gate runs once, on the commit of `vX.Y.Z`'s candidate, before the stable tag is pushed ([readiness gate](readiness-gate.md#what-a-run-executes)).
 
 ## Cut a candidate
 
