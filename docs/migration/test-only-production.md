@@ -14,6 +14,7 @@ The first audit (`audit-cx`, 2026-12-22) found 76 symbols and 28 modules. Of the
 
 - **Symbols.** `vulture --min-confidence 60` over the source trees only (`packages/*/src`, `providers/*/src`), with the `[tool.vulture]` ignore lists of `pyproject.toml`. An AST scan then keeps a hit only when the name is read in no source, tool, config or contract file (a name in `__all__`, a docstring or a comment is not a read) and at least one test file reads it. Every line below names the test files that do.
 - **Modules.** An import graph over every module in `packages/*/src` and `providers/*/src`, a parent package's `__init__` counted as imported with its child. The roots are the `pyproject.toml` scripts and entry points, `__main__` modules, modules named in `Taskfile.yml`, `mise.toml` or `pyproject.toml`, module names held as strings in source (`"pkg.mod:name"`, `WORK` tables, `import_module`), and files run by path. A module is listed when no root reaches it.
+- **Published API.** Every candidate is then screened for membership of an API that code outside this repository can use: a name exported from a package's `__init__` (its `__all__`), a name in the generated Python API reference (`site/scripts/python-api.mjs` renders each exported name and the public members of an exported class, for `benchhand-contracts`, `benchhand-provider` and `benchhand-sdk`), and the provider kit (the whole of `benchhand-provider`, including `conformance/`). A hit in any of them moves to "Keep: public API" below. No other candidate is exported from an `__init__`.
 - **Planned wiring.** `bd search` on each module name and symbol name finds no open bead that names it. Read that as "no open bead says so", not as a decision.
 
 ## Modules no production root reaches
@@ -28,15 +29,14 @@ Each is imported by no other source module, except where a line says it is impor
 | `benchhand_core/kernel/trees.py` | 285 | Imported by no source module; read by `packages/benchhand-core/tests/kernel/test_trees.py` and `providers/kernel/tests/kernel/test_assemble.py`. `providers/kernel/src/benchhand_kernel/assemble.py` names it in a docstring as the host's resolver, and no host code calls it. |
 | `benchhand_core/providers/jobs.py` | 211 | Imported by no source module; read by `packages/benchhand-core/tests/api/test_provider_jobs.py` and `test_provider_selection.py`. |
 | `benchhand_core/record/calibration.py` | 213 | Imported by no source module; read by `packages/benchhand-core/tests/record/test_calibration_select.py`. |
-| `benchhand_core/record/profile/questions.py` (and the package `__init__`) | 220 | Imported by no source module; read by `packages/benchhand-core/tests/record/profile/test_questions.py` and `tests/test_project_profile_contracts.py`. |
-| `benchhand_core/record/rules/assembly_steps.py` | 119 | Imported by no source module; ten test files read it, for example `packages/benchhand-core/tests/record/test_assembly_budget.py`. `project/checks/order.py` names it in a docstring only. |
+| `benchhand_core/record/profile/questions.py` (and the package `__init__`) | 220 | Imported by no source module; read by `packages/benchhand-core/tests/record/profile/test_questions.py` and `tests/test_project_profile_contracts.py`. It is the port home of `skills/cad-flow/scripts/flow_profile.py` (status `partial`) in `docs/architecture/reference-map.yaml:385`, and `check_homes` in `tools/map/reference_map/coverage.py:112-122` refuses a partial or ported entry whose home is gone, so deleting it also needs a map change. |
+| `benchhand_core/record/rules/assembly_steps.py` | 119 | Imported by no source module; ten test files read it, for example `packages/benchhand-core/tests/record/test_assembly_budget.py`. `project/checks/order.py` names it in a docstring only. It is the port home of `skills/cad-record/scripts/assembly_operations.py` (status `partial`) in `docs/architecture/reference-map.yaml:722`; `check_homes` (`tools/map/reference_map/coverage.py:112-122`) refuses its removal unless the map changes too. |
 | `benchhand_core/record/rules/steps/access.py` | 198 | Imported only by `assembly_steps.py`; read by `packages/benchhand-core/tests/project/checks/test_assembly_order.py`. |
 | `benchhand_core/record/rules/steps/placement.py` | 284 | Imported only by `assembly_steps.py`; no test imports it directly. |
 | `benchhand_core/record/rules/steps/validate.py` | 258 | Imported only by `assembly_steps.py`; no test imports it directly. |
 | `benchhand_core/record/rules/bom.py` | 376 | Imported by no source module; read by `packages/benchhand-core/tests/record/test_record_bom_commodity.py`. |
-| `benchhand_core/record/rules/interfaces.py` | 162 | Imported by no source module; read by `packages/benchhand-core/tests/record/test_existing_parts.py`. |
+| `benchhand_core/record/rules/interfaces.py` | 162 | Imported by no source module; read by `packages/benchhand-core/tests/record/test_existing_parts.py`. It is named as the port home of `skills/cad-record/scripts/design_rules.py` (status `planned`) in `docs/architecture/reference-map.yaml:757`; `check_homes` only checks partial and ported entries, so removal passes that check, but the map then names a file that is gone. |
 | `benchhand_core/record/rules/role_checks.py` | 104 | Imported by no source module; read by `packages/benchhand-core/tests/record/test_assembly_roles.py`. |
-| `benchhand_provider/conformance/fake_provider.py` | 332 | Imported by no source module; read by `packages/benchhand-core/tests/api/provider_host/test_fake_provider.py`. It is a test double that lives in a shipped package. |
 
 ## Modules no root reaches and no test reads
 
@@ -53,6 +53,7 @@ These are unreferenced by any file in the repository: no source, tool, test, con
 
 Each line is `path:line kind name: test files that read it`. Paths are from the repository root.
 
+- `packages/benchhand-core/src/benchhand_core/cel/rule_lists.py:83` variable `compiles`: `packages/benchhand-core/tests/cel/test_rule_lists.py`, `packages/benchhand-core/tests/cel/test_shipped_rule_lists.py`
 - `packages/benchhand-core/src/benchhand_core/config/write.py:89` function `append_to_list`: `packages/benchhand-core/tests/config/test_config_write.py`
 - `packages/benchhand-core/src/benchhand_core/envelope/handle_rows.py:91` class `RegistryTools`: `packages/benchhand-core/tests/envelope/test_retrieve.py`
 - `packages/benchhand-core/src/benchhand_core/envelope/limits.py:42` variable `STORE_RESULT_MAX_BYTES`: `packages/benchhand-core/tests/envelope/test_store.py`
@@ -67,8 +68,6 @@ Each line is `path:line kind name: test files that read it`. Paths are from the 
 - `packages/benchhand-core/src/benchhand_core/jobs/journal.py:211` variable `kept_unverifiable`: `packages/benchhand-core/tests/test_job_journal.py`
 - `packages/benchhand-core/src/benchhand_core/jobs/journal.py:736` property `refused_writes`: `packages/benchhand-core/tests/test_job_journal.py`
 - `packages/benchhand-core/src/benchhand_core/jobs/staging.py:328` function `job_ended`: `packages/benchhand-core/tests/test_job_work.py`
-- `packages/benchhand-core/src/benchhand_core/kernel/build_job.py:551` variable `product_glb`: `packages/benchhand-core/tests/viewer/glb_support.py`, `packages/benchhand-core/tests/viewer/test_viewer.py`
-- `packages/benchhand-core/src/benchhand_core/kernel/build_job.py:1839` attribute `product_glb`: `packages/benchhand-core/tests/viewer/glb_support.py`, `packages/benchhand-core/tests/viewer/test_viewer.py`
 - `packages/benchhand-core/src/benchhand_core/kernel/header.py:115` method `dependency_names`: `packages/benchhand-core/tests/kernel/test_header.py`
 - `packages/benchhand-core/src/benchhand_core/kernel/header.py:243` function `default_header`: `packages/benchhand-core/tests/kernel/test_header.py`, `providers/kernel/tests/kernel/test_build.py`
 - `packages/benchhand-core/src/benchhand_core/kernel/header.py:272` function `group_by_kernel`: `packages/benchhand-core/tests/kernel/test_header.py`
@@ -94,18 +93,32 @@ Each line is `path:line kind name: test files that read it`. Paths are from the 
 - `packages/benchhand-core/src/benchhand_core/providers/environments/lock.py:231` function `lock_missing_for_builtin`: `packages/benchhand-core/tests/api/provider_environments/test_lock.py`
 - `packages/benchhand-core/src/benchhand_core/providers/environments/store.py:100` function `prebuilt_root`: `packages/benchhand-core/tests/api/provider_environments/test_store.py`, `packages/benchhand-core/tests/test_import_boundary.py`
 - `packages/benchhand-core/src/benchhand_core/providers/jobs.py:201` function `provider_request_spec`: `packages/benchhand-core/tests/api/test_provider_jobs.py`
+- `packages/benchhand-core/src/benchhand_core/project/drafts.py:90` variable `pruned_results`: `packages/benchhand-core/tests/project/test_retention.py`
+- `packages/benchhand-core/src/benchhand_core/project/open.py:209` variable `initialised`: `packages/benchhand-core/tests/project/test_open.py`
 - `packages/benchhand-core/src/benchhand_core/record/rules/interfaces.py:141` function `existing_check`: `packages/benchhand-core/tests/record/test_existing_parts.py`
+- `packages/benchhand-core/src/benchhand_core/record/rules/roles.py:100` variable `stowed`: `packages/benchhand-core/tests/record/test_assembly_roles.py`
+- `packages/benchhand-core/src/benchhand_core/record/rules/steps/placement.py:106` variable `retainers`: `packages/benchhand-core/tests/record/test_assembly_steps_place.py`
 - `packages/benchhand-core/src/benchhand_core/storage/atomic.py:443` function `create_synced_files`: `packages/benchhand-core/tests/storage/test_atomic.py`
-- `packages/benchhand-provider/src/benchhand_provider/conformance/fake_provider.py:194` variable `NOT_SENT`: `packages/benchhand-core/tests/api/provider_host/test_fake_provider.py`
-- `packages/benchhand-provider/src/benchhand_provider/conformance/messages.py:77` function `example_at`: `packages/benchhand-provider/tests/test_conformance.py`
-- `packages/benchhand-provider/src/benchhand_provider/context.py:111` method `open_out`: `packages/benchhand-provider/tests/test_runtime.py`
 - `providers/kernel/src/benchhand_kernel/adapters/build123d.py:31` function `load_shape`: `providers/kernel/tests/kernel/pool_work.py`, `providers/kernel/tests/kernel/test_build.py` (+4)
 - `providers/kernel/src/benchhand_kernel/adapters/cadquery.py:37` function `load_shape`: `providers/kernel/tests/kernel/pool_work.py`, `providers/kernel/tests/kernel/test_build.py` (+4)
 - `providers/kernel/src/benchhand_kernel/drawing/hatch.py:266` function `trapezoids`: `providers/kernel/tests/unit/test_section_hatch.py`
 - `providers/kernel/src/benchhand_kernel/drawing/hatch.py:284` function `polygon_area`: `providers/kernel/tests/unit/test_section_hatch.py`
 - `providers/kernel/src/benchhand_kernel/drawing/resolved.py:77` property `square_ends`: `providers/kernel/tests/kernel/test_drawing_linear.py`
+- `providers/kernel/src/benchhand_kernel/mesh.py:62` variable `bbox_mm`: `providers/kernel/tests/unit/test_mesh.py`
 - `providers/kernel/src/benchhand_kernel/measure.py:404` function `overlap_components`: `providers/kernel/tests/kernel/test_collision_kinematics.py`, `providers/kernel/tests/kernel/test_joint_sweep.py`
 - `providers/kernel/src/benchhand_kernel/measure.py:706` function `_ray_length`: `providers/kernel/tests/kernel/test_inspect.py`
+
+## Fields written and never read
+
+- `packages/benchhand-core/src/benchhand_core/kernel/build_job.py:551` field `product_glb` (declared) and `:1839` (`built.product_glb = files["productGlb"].data`, the only assignment): no source, tool or test reads the field. `packages/benchhand-core/tests/viewer/glb_support.py:192` defines a separate test helper also named `product_glb`, and `test_viewer.py` calls that helper, not the field. Nothing reads the field, so it can go with its assignment.
+
+## Keep: public API
+
+These have no in-repo production caller and at least one test reads them, so the method lists them. The owner should not delete them on that evidence, because code outside this repository can use them. The screen in "Method" excludes them.
+
+- `packages/benchhand-provider/src/benchhand_provider/context.py:111` method `Context.open_out`. `Context` is in `benchhand_provider/__init__.py` `__all__`, `site/scripts/python-api.mjs` renders a class's public methods, and `site/src/content/docs/guides/writing-a-provider.md` points provider authors to that reference. An installed external provider can stream artifacts through it. Test: `packages/benchhand-provider/tests/test_runtime.py`.
+- `packages/benchhand-provider/src/benchhand_provider/conformance/fake_provider.py` (module, 332 lines) and its `NOT_SENT` (`:194`): the conformance kit's host half, run as `python -m benchhand_provider.conformance.fake_provider`; `specs/010-provider-runtime/data-model.md:143` documents it. Test: `packages/benchhand-core/tests/api/provider_host/test_fake_provider.py`.
+- `packages/benchhand-provider/src/benchhand_provider/conformance/messages.py:77` function `example_at`: the same kit. Test: `packages/benchhand-provider/tests/test_conformance.py`.
 
 ## Symbols no file reads, in code the vulture gate skips
 
@@ -124,6 +137,9 @@ The same run's other hits are not dead code: the `@provider.hook` functions `ren
 - `benchhand_kernel/adapters/build123d.py` and `cadquery.py` as modules: `adapters/__init__.py:77` loads them with `importlib.import_module`. Their `load_shape` functions stay in the symbol list because no code calls them.
 - `benchhand_sdk/describe.py`: `packages/benchhand-sdk/hatch_build.py` imports it.
 - `benchhand_core/flow/expressions.py`: reached only from `tools/cel_crosscheck/cel_crosscheck/run.py`, a development tool that is not shipped. The owner may treat it as test-only. It is left out of the lists above because a tool does reach it.
+- `benchhand_core/flow/project_lists.py`: reached only from `tools/celcheck/wheel_smoke.py:139-146`, which `task celcheck-wheel` runs; no shipped source imports it (`flow/loader.py:322` names it in a docstring), and `packages/benchhand-core/tests/flow/test_project_lists.py` reads it. It is left out for the same reason as `flow/expressions.py`.
+- `benchhand_kernel/assemble.py:221` `assemble_models` and `benchhand_kernel/part.py:354` `build_part`: the pool loads them by name from the `WORK` strings (`assemble.py:51`, `build.py:52`).
+- `benchhand_dynamics_mujoco/scene.py:334` `limited`: an attribute name of a MuJoCo object.
 - The generated `benchhand_contracts/models/**/*_schema.py` modules: `middleware/validation.py:116` loads them by name.
 
 ## Out of scope for this list
