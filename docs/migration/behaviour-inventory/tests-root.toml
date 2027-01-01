@@ -368,8 +368,8 @@ reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml
 
 [[module]]
 path = "tests/test_flow_gate_state_contract.py"
-disposition = "retire"
-reason = "the gate-state contract is deleted in M5.7h with the seal-based gate states (provisional, full_passed, void); the activation contract stays and is ported by test_flow_activation_contract"
+disposition = "keep"
+reason = "flow/gate-state stays (bhn-p1tp1): the `open_gates` of flow/guide's GuidePayload, the payload of the served flow.guide, refers to it"
 
 [[module]]
 path = "tests/test_flow_guide_contract.py"
@@ -709,19 +709,14 @@ bead = "M5.7a"
 reason = "RuntimeReport feeds kernel drift (M4.4); the case that nests it in the provenance stamp goes with the stamp"
 
 [[module]]
-path = "tests/test_seal_intent_contract.py"
-disposition = "retire"
-reason = "seal intent contract; dropped after M5 (§13)"
-
-[[module]]
 path = "tests/test_security_workflows.py"
 disposition = "keep"
 reason = "CI workflow parameters"
 
 [[module]]
 path = "tests/test_selection_assessment_contract.py"
-disposition = "retire"
-reason = "selection contract; record/selection dropped"
+disposition = "keep"
+reason = "record/selection-assessment stays (bhn-p1tp1): it is the payload of the registered tool selection.assess, a stub that lists and runs nowhere"
 
 [[module]]
 path = "tests/test_serve_contracts.py"
@@ -753,8 +748,8 @@ reason = "new v8 test module: the core's gmsh and CalculiX tools, versions and F
 
 [[module]]
 path = "tests/test_spec013_tool_contracts.py"
-disposition = "retire"
-reason = "selection/assess, flow/impact and recheck tools; all dropped"
+disposition = "keep"
+reason = "selection/assess and flow/impact stay (bhn-p1tp1): the registered selection.assess and flow.impact stubs refer to them; the recheck cases went with #1744"
 
 [[module]]
 path = "tests/test_stock_coating_contract.py"
@@ -794,13 +789,13 @@ reason = "Python and Ajv validators agree; M1.3 models rely on it"
 
 [[module]]
 path = "tests/test_validation_tool_contracts.py"
-disposition = "retire"
-reason = "spec 007's validation and evidence tools; dropped"
+disposition = "keep"
+reason = "the registered record.validate tool's contracts stay live (bhn-p1tp1); only the historical spec 007 evidence tools it also checks are dropped, and the test asserts their dropped status"
 
 [[module]]
 path = "tests/test_verification_row_contract.py"
-disposition = "retire"
-reason = "verification.csv row schema; verification.csv is removed (§2)"
+disposition = "keep"
+reason = "record/verification-row stays (bhn-p1tp1): benchhand-core's record model builds design/verification.csv from the VerificationRow wrapper"
 
 [[module]]
 path = "tests/test_verapdf_tools.py"

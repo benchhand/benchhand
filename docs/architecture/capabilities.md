@@ -529,7 +529,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
 | `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
 | `env.doctor` | [env-doctor](#env-doctor) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md#8-prerequisites-freecad-and-the-container` | `preflight.py` |
-| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | dropped | contract: `contracts/validation/tools.tsp#EvidenceAssessInput` | `evidence.py check` |
+| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | not yet defined | sync-or-job | none | P3 | dropped | contract: `contracts/validation/tools.tsp#EvidenceAssessInput` | `evidence.py check` |
 | `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceDigestInput` | `validation/tools.schema.json` | sync | none | P3 | dropped | contract: `contracts/validation/tools.tsp#EvidenceDigestInput` | `evidence.py digest` |
 | `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md#12-build-api-d7` | – |
 | `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
@@ -1053,7 +1053,7 @@ None.
 
 #### Dropped tools (12)
 
-- `evidence.assess` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor. A v8 version's checks are its build's.
+- `evidence.assess` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and bead bhn-p1tp1 removed its record/evidence-assessment payload contract. A v8 version's checks are its build's.
 - `evidence.digest` ([evidence-assessment](#evidence-assessment), contract): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7); validation/tools 0.3.0 drops its descriptor.
 - `flow.migrate` ([flow-engine](#flow-engine), plan): v8 deleted the tool in M5.7b (bead bhn-dvcjf.7), and M5.7h removed its flow/migration contract. A v8 project's flow is its flow.toml.
 - `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
@@ -1315,7 +1315,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:evidence`
 - Phase and status: P1, dropped, deferred
 - Owner: `packages/benchhand-core`
-- Contracts: `record/evidence-assessment.schema.json`, `record/manufacturing-evidence.schema.json`, `record/manufacturing-guideline.schema.json`, `record/bundle-manifest.schema.json`
+- Contracts: `record/manufacturing-evidence.schema.json`, `record/manufacturing-guideline.schema.json`, `record/bundle-manifest.schema.json`
 - MCP tools: `evidence.assess`, `evidence.digest`
 - CLI: –
 - Depends on: [record-store](#record-store)
@@ -2150,7 +2150,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:release`
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `record/bundle-manifest.schema.json`, `record/evidence-assessment.schema.json`
+- Contracts: `record/bundle-manifest.schema.json`
 - MCP tools: `release.package`, `release.prepare`, `release.approve`, `release.compose`, `release.withdraw`
 - CLI: –
 - Depends on: [version-snapshots](#version-snapshots), [evidence-assessment](#evidence-assessment), [existing-equipment](#existing-equipment)

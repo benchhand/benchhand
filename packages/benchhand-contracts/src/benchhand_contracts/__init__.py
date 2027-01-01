@@ -19,13 +19,9 @@ The stable API:
   that were given.
 - ``Finding`` is the model of the packaged schema ``schemas/common/finding.schema.json``. Building one checks
   the schema's rules the generated model can't express, and raises ``ContractRefusal`` on a break.
-- ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way.
-- ``EvidenceAssessment`` is the model of the packaged schema ``schemas/record/evidence-assessment.schema.json``,
-  checked the same way, so a finding in its ``findings`` is held to ``common/finding.schema.json``. So is one in
-  an ``Envelope``.
+- ``Envelope`` is the model of the packaged schema ``schemas/envelope/envelope.schema.json``, checked the same way,
+  so a finding in it is held to ``common/finding.schema.json``.
 - ``ProvenanceStamp`` is the model of the packaged schema ``schemas/tool/provenance.schema.json``, checked the
-  same way.
-- ``SealIntent`` is the model of the packaged schema ``schemas/record/seal-intent.schema.json``, checked the
   same way.
 - ``VerificationRow`` is the model of the packaged schema ``schemas/record/verification-row.schema.json``,
   checked the same way.
@@ -46,12 +42,10 @@ The schemas ship as package data in ``benchhand_contracts/schemas`` and the conf
 from .audit import AuditEntry
 from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
-from .evidence_assessment import EvidenceAssessment
 from .finding import Finding
 from .kernel_tree import kernel_tree_bounds, kernel_tree_limits
 from .provenance import ProvenanceStamp
 from .provider_manifest import ProviderManifest
-from .seal_intent import SealIntent
 from .validation import ContractViolation, UnknownSchemaError, schema_at, validate, violations
 from .verification_row import VerificationRow
 
@@ -60,12 +54,10 @@ __all__ = [
     "ContractRefusal",
     "ContractViolation",
     "Envelope",
-    "EvidenceAssessment",
     "Finding",
     "ProvenanceStamp",
     "ProviderManifest",
     "SchemaCheckedModel",
-    "SealIntent",
     "UnknownSchemaError",
     "VerificationRow",
     "kernel_tree_bounds",

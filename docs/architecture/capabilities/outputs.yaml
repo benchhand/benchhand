@@ -117,7 +117,6 @@ capabilities:
       - packages/benchhand-core
     contracts:
       - record/bundle-manifest.schema.json
-      - record/evidence-assessment.schema.json
     prototype:
       - skills/cad-record/scripts/release.py
     depends_on:

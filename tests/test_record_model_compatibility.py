@@ -74,10 +74,10 @@ OTHER_SPEC_BREAKS = {"record/assembly": "/$defs/assembly_operation/"}
 kinds and roles (`f21bc16d` B1, `9f08e0ec` B4: the new `allOf` conditionals of `assembly_operation`). Spec 005's
 commit on the file (`185dd550`) adds `x-dimension` annotations and the version only."""
 
-REMOVED = ("record/manufacturing-check-result",)
+REMOVED = ("record/manufacturing-check-result", "record/evidence-assessment")
 """The pre-change record contracts that a later change removed, each with its history archived under
-docs/contract/versions/ (M5.7h, bead bhn-dvcjf.7). Nothing validates against them any more, so their examples and
-fixtures are left out: one example and one fixture."""
+docs/contract/versions/ (M5.7h, beads bhn-dvcjf.7 and bhn-p1tp1). Nothing validates against them any more, so their
+examples and fixtures are left out."""
 
 LAMP_ARM_MIGRATED = {
     "product": {"/record_version", "/flow/profile"},
@@ -158,7 +158,7 @@ def test_every_pre_change_conformance_fixture_still_validates() -> None:
             found = violations(schema_id, instance)
             assert found == [], f"{path} {schema_id} valid[{index}]: {found[0]}"
             checked += 1
-    assert checked == 34
+    assert checked == 33
 
 
 def test_every_pre_change_schema_example_still_validates() -> None:
@@ -167,7 +167,7 @@ def test_every_pre_change_schema_example_still_validates() -> None:
         found = violations(schema_id, example)
         assert found == [], f"{schema_id} examples[{index}]: {found[0]}"
         checked += 1
-    assert checked == 34
+    assert checked == 33
 
 
 def _lamp_arm_documents() -> Iterator[tuple[str, str, Any]]:

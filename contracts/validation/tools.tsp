@@ -5,12 +5,12 @@
 // The inputs and payload of spec 007's three Phase 3 tools and their descriptors (spec 007, FR-028; plan.md,
 // Tools; data-model.md, "Phase 3 tool contracts"; research R15). The names are the catalogue's (lead,
 // 2026-11-28, 007-Q4). record.validate takes no arguments and has no payload of its own: its findings are the
-// envelope's. evidence.assess returns the existing record/evidence-assessment. evidence.digest returns
+// envelope's. evidence.assess returned record/evidence-assessment, which is archived (bead bhn-p1tp1).
+// evidence.digest returns
 // EvidenceDigest, this contract's root. Spec 011 owns the descriptor model and the chain.
 
 import "@typespec/json-schema";
 import "../record/common.tsp";
-import "../record/evidence-assessment.tsp";
 import "../tool/descriptor.tsp";
 
 using TypeSpec.JsonSchema;

@@ -57,7 +57,7 @@ CONTRACT_OF = {
     ),
     "evidence.assess": (
         "validation/tools.schema.json#/$defs/EvidenceAssessInput",
-        "record/evidence-assessment.schema.json",
+        "not yet defined",
     ),
     "evidence.digest": (
         "validation/tools.schema.json#/$defs/EvidenceDigestInput",

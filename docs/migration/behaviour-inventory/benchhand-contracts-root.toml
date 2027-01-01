@@ -7,9 +7,3 @@ path = "packages/benchhand-contracts/tests/test_checked.py"
 disposition = "port"
 bead = "M5.7a"
 reason = "SchemaCheckedModel refusals stay; the ProvenanceStamp cases go with the stamp"
-
-[[module]]
-path = "packages/benchhand-contracts/tests/test_nested_findings.py"
-disposition = "port"
-bead = "M5.7h"
-reason = "a nested finding in an Envelope stays held to the finding schema; the EvidenceAssessment case goes with the evidence contract"

@@ -226,12 +226,6 @@ def test_a_nullable_job_process_is_zero_or_one_process_identity(published: Domai
 
 
 def test_map_values_are_typed_and_related(published: DomainModel) -> None:
-    assert "facets: facets by key" in _members(published, "record_evidence_assessment")
-    assert _relation(published, "record_evidence_assessment", "facets") == (
-        "record_evidence_assessment__facets",
-        "composition",
-        "0..*",
-    )
     assert "parts?: version_part by key" in _members(published, "record_bundle_manifest")
     assert _relation(published, "record_bundle_manifest", "parts") == (
         "record_bundle_manifest__version_part",
