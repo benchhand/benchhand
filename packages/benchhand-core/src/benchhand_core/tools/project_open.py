@@ -12,7 +12,8 @@ The open holds the session's first binding for its folder from before its first 
 before the hold refuses the open with ``project.session_bound``, nothing written (spec 014, FR-026).
 
 :func:`~benchhand_core.project.open.open_project` does the opening. A refusal it gives with a call that goes on,
-``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository``, and the plain open of
+``project.not_found``'s ``init``, ``git.enclosing_repo``'s ``adopt_repository``,
+``project.identity_conflict``'s ``allow_new_identity``, and the plain open of
 ``project.pending_recovery`` and ``project.changed``, is the envelope's ``refused`` with that call as its next
 action; every other one is ``error`` with its finding. A refused open writes nothing. The warnings of an open's
 recovery and its own writes, ``write.conflict`` and ``write.recovered``, are the ok envelope's findings.
@@ -107,8 +108,10 @@ def _refused(refused: Refused) -> Envelope:
 
 def needs_user(arguments: dict[str, object]) -> bool:
     """Whether the ``project.open`` call ``arguments`` is the user's choice: creating a project and adopting a
-    repository whose root lies above the folder are; going on with an open of the same folder isn't."""
-    return bool(arguments.get("init") or arguments.get("adopt_repository"))
+    repository whose root lies above the folder, or a new project id in a folder whose history holds another's, are; going on with an open of the same folder isn't."""
+    return bool(
+        arguments.get("init") or arguments.get("adopt_repository") or arguments.get("allow_new_identity")
+    )
 
 
 def _payload(binding: ProjectBinding | None, opened: Opened | None, *, read_only: bool) -> Envelope:
@@ -261,7 +264,10 @@ def _opened(
     if bound is None and (refusals := _errors(settle(folder))):
         return _SettingsRefused(refusals)
     opened = open_project(
-        folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
+        folder,
+        init=bool(arguments.init),
+        adopt_repository=bool(arguments.adopt_repository),
+        allow_new_identity=bool(arguments.allow_new_identity),
     )
     if isinstance(opened, Refused):
         return opened

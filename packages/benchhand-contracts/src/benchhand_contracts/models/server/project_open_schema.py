@@ -42,6 +42,10 @@ class ProjectOpenInput(ContractModel):
     """
     The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing
     """
+    allow_new_identity: bool | None = None
+    """
+    The user's confirmation that init may give the folder a new project id although the repository's history holds versions, tags or location refs of another project in that folder, which the new id leaves with no project. Without it, such an init is refused with project.identity_conflict, which names the recorded id to keep, and writes nothing
+    """
 
 
 class ProjectOpenPayload(ContractModel):

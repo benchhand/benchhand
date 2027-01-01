@@ -21,6 +21,7 @@ Diagram 1 has no relationships.
 | `folder` | `project_folder` | no | The folder to bind the session to, an absolute path; absent opens the bound project |
 | `init` | `boolean` | no | Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout |
 | `adopt_repository` | `boolean` | no | The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing |
+| `allow_new_identity` | `boolean` | no | The user's confirmation that init may give the folder a new project id although the repository's history holds versions, tags or location refs of another project in that folder, which the new id leaves with no project. Without it, such an init is refused with project.identity_conflict, which names the recorded id to keep, and writes nothing |
 
 ### `ProjectOpenPayload`
 

@@ -80,6 +80,7 @@ __all__ = [
     "VersionTag",
     "baseline_of",
     "documents_past_caps",
+    "folder_versions",
     "object_header",
     "overlapping",
     "project_versions",
@@ -282,6 +283,33 @@ def saved_versions(
 
 class TooManyVersions(ValueError):
     """The repository holds more tags of the project than the caller reads."""
+
+
+def folder_versions(repo: pygit2.Repository, project_path: str) -> dict[str, str]:
+    """The projects whose versions were saved in the folder ``project_path``, each with the name of one such tag: a
+    tag whose message names a project and records that folder, or records none and whose commit holds that project's
+    manifest there, whatever the project's id in ``benchhand.toml`` is now. A deleted version, whose tombstone holds
+    its tag object, is left out, as every reader leaves it out. Only tag messages are read, each by its header
+    first, and a manifest only for a message that records no folder."""
+    found: dict[str, str] = {}
+    for name, target in _tag_targets(repo, None):
+        tag = name.removeprefix(TAGS)
+        message = None if "/" in tag else _tag_message(repo, target)
+        if message is None or message.project_id in found or tombstoned(repo, message.project_id, target):
+            continue
+        if _saved_in(repo, target, message, project_path):
+            found[message.project_id] = tag
+    return found
+
+
+def _saved_in(
+    repo: pygit2.Repository, target: pygit2.Oid, message: VersionTagMessage, project_path: str
+) -> bool:
+    if message.project_path is not None:
+        return message.project_path == project_path
+    commit = _peeled(repo, target)
+    manifest = None if commit is None else read_manifest(repo, commit, project_path)
+    return manifest is not None and manifest.project_id == message.project_id
 
 
 def _tag_targets(repo: pygit2.Repository, refs: Iterable[str] | None) -> Iterator[tuple[str, pygit2.Oid]]:

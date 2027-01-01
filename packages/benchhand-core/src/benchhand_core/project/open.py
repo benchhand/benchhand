@@ -26,7 +26,9 @@ opens of one folder that start before it has an id or a repository settle on one
    ref that names the folder gives it [C-14]: Open then takes that project's lock, when its file exists, and
    ``init`` is refused with ``project.pending_recovery``, so an init never writes a new id over a pending
    recovery. Two such refs are ``project.location_ambiguous``, before any lock. With no id from either, ``init``
-   makes one and anything else is ``project.not_found``. A project this worktree records in another folder is
+   makes one, unless the folder's history holds versions or location refs of another project, which is
+   ``project.identity_conflict`` until ``allow_new_identity`` confirms it (bead bhn-9us1z), and anything else is
+   ``project.not_found``. A project this worktree records in another folder is
    ``project.moved``, naming both, before any write.
 3. **The repository.** With no repository holding the folder, Open creates one with an unborn ``main`` and sets
    ``[git] branch = "always"``. A repository whose root lies above the folder is adopted only once the user says
@@ -117,6 +119,7 @@ from benchhand_core.project.onepath import (
 from benchhand_core.project.pending_save import read_pending, settle_pending
 from benchhand_core.project.plan import interrupted
 from benchhand_core.project.plan_records import PlanSite, read_intent
+from benchhand_core.project.prior_identity import prior_identities
 from benchhand_core.project.read import read_bytes, read_text
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
@@ -135,6 +138,7 @@ __all__ = [
     "CHANGED",
     "ENCLOSING_REPO",
     "FOLDER_MISSING",
+    "IDENTITY_CONFLICT",
     "LOCATION_AMBIGUOUS",
     "MOVED",
     "NOT_A_COPY",
@@ -164,6 +168,7 @@ MOVED = "project.moved"
 PENDING_RECOVERY = "project.pending_recovery"
 PENDING_WORK = "project.pending_work"
 NOT_A_COPY = "project.not_a_copy"
+IDENTITY_CONFLICT = "project.identity_conflict"
 NOT_FOUND = "project.not_found"
 NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
@@ -501,17 +506,20 @@ def _resolved(folder: Path) -> Path:
     return Path(os.path.realpath(folder))
 
 
-def open_project(
+def open_project(  # noqa: PLR0913 - the folder and the user's confirmations, each keyword-only and named
     folder: Path,
     *,
     init: bool = False,
     adopt_repository: bool = False,
     new_id: bool = False,
     relocate: bool = False,
+    allow_new_identity: bool = False,
 ) -> Opened | Refused:
     """Open the project in ``folder``, an absolute path, and with ``init`` create it when the folder holds none.
     ``adopt_repository`` is the user's confirmation that a repository whose root lies above the folder holds the
-    project. ``new_id`` gives a copy of a project its own id, and ``relocate`` records a project moved here (see the
+    project. ``allow_new_identity`` is the user's confirmation that an ``init`` may give a folder a new project id
+    although its history holds versions or location refs of another (:func:`_identity_conflict`). ``new_id`` gives a
+    copy of a project its own id, and ``relocate`` records a project moved here (see the
     module's "A copy or a move"); the two don't go together. A refusal writes nothing.
 
     Every open of one folder runs under the folder lock (:func:`~benchhand_core.storage.lock.hold_folder_lock`),
@@ -528,7 +536,9 @@ def open_project(
     try:
         with hold_folder_lock(folder):
             return _open_examined(
-                folder, _Asked(init=init, new_id=new_id, relocate=relocate), adopt_repository=adopt_repository
+                folder,
+                _Asked(init=init, new_id=new_id, relocate=relocate, new_identity=allow_new_identity),
+                adopt_repository=adopt_repository,
             )
     except StorageBusyError as busy:
         return Refused(busy.finding())
@@ -554,6 +564,7 @@ class _Asked:
     init: bool = False
     new_id: bool = False
     relocate: bool = False
+    new_identity: bool = False
 
 
 def _open_examined(folder: Path, asked: _Asked, *, adopt_repository: bool) -> Opened | Refused:
@@ -666,12 +677,7 @@ def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
     refusal that comes before any write: a pending recovery, no project, or a copy. With ``new_id`` the folder is
     recorded as a new project, so None, unless it is the folder recorded, which the lock's check refuses."""
     if examined.project_id is None:
-        displaced = _displaced(examined, init=asked.init)
-        if isinstance(displaced, Refused):
-            return displaced
-        if displaced is not None:
-            return _pending_recovery(displaced)
-        return None if asked.init else _not_found(examined.folder, settings_present=examined.settings_present)
+        return _checked_unnamed(examined, asked)
     if examined.store is None:
         return None
     # A copy is refused before anything is written, the store lock's file included; _open checks again under the
@@ -685,6 +691,42 @@ def _checked(examined: _Examined, asked: _Asked) -> str | Refused | None:
     if seen.location is not None and seen.location != examined.project_path and not asked.relocate:
         return _moved(examined.store, seen.location, examined.folder)
     return seen.location
+
+
+def _checked_unnamed(examined: _Examined, asked: _Asked) -> str | Refused | None:
+    """:func:`_checked` for a folder whose ``benchhand.toml`` names no project id: a pending recovery, no project,
+    or, for an ``init`` that would mint an id, the identity guard (:func:`_identity_conflict`) unless the user
+    confirmed a new identity."""
+    displaced = _displaced(examined, init=asked.init)
+    if isinstance(displaced, Refused):
+        return displaced
+    if displaced is not None:
+        return _pending_recovery(displaced)
+    if not asked.init:
+        return _not_found(examined.folder, settings_present=examined.settings_present)
+    return None if asked.new_identity else _identity_conflict(examined)
+
+
+def _identity_conflict(examined: _Examined) -> Refused | None:
+    """``project.identity_conflict`` for an ``init`` that would give a new project id to a folder whose history
+    holds versions, tags or location refs of another project (:func:`~benchhand_core.project.prior_identity
+    .prior_identities`), so deleting the id from ``benchhand.toml`` and running ``init`` doesn't orphan the old
+    project's tags (bead bhn-9us1z). The fix it names is to keep the recorded id; a call with
+    ``allow_new_identity`` is the user's choice to go on. None with no repository, or no such history."""
+    if examined.store is None:
+        return None
+    prior = prior_identities(examined.store, examined.project_path)
+    if not prior:
+        return None
+    named = ", ".join(f"{each} (such as {evidence})" for each, evidence in prior.items())
+    message = (
+        f"this folder's history holds versions or records of project {named}, and benchhand.toml names no project "
+        "id, so a new id would leave them with no project; nothing was written. Put the recorded id back in "
+        "benchhand.toml as [project] id to keep the project, or, when the user wants a new project here and "
+        "accepts that they stay orphaned, confirm it with allow_new_identity"
+    )
+    arguments = {"folder": str(examined.folder), "init": True, "allow_new_identity": True}
+    return Refused(_finding(IDENTITY_CONFLICT, message), arguments)
 
 
 def _pending_work(site: PlanSite) -> bool:

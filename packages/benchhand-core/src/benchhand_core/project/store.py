@@ -61,6 +61,7 @@ __all__ = [
     "check_location",
     "ensure_worktree_id",
     "find_locations",
+    "locations_anywhere",
     "find_store",
     "location_ref",
     "move_location",
@@ -272,6 +273,27 @@ def find_locations(store: Store, worktree_id: str, project_path: str) -> list[st
         if is_project_id(project_id) and read_location(store, name) == project_path:
             found.append(project_id)
     return sorted(found)
+
+
+def locations_anywhere(store: Store, project_path: str) -> dict[str, str]:
+    """The projects that any worktree of the repository records in the folder ``project_path``, each with the name of
+    one such location ref: the refs a project's opens left, whatever ``benchhand.toml`` names now. A ref that names
+    no location record names no folder."""
+    found: dict[str, str] = {}
+    for name in store.repo.references:
+        project_id = _located_project(name)
+        if project_id is not None and project_id not in found and read_location(store, name) == project_path:
+            found[project_id] = name
+    return found
+
+
+def _located_project(name: str) -> str | None:
+    """The project id of a ``<W>/location`` ref name, None for any other ref."""
+    if not (name.startswith(REF_ROOT) and name.endswith(f"/{_LOCATION_SUFFIX}")):
+        return None
+    project_id, separator, rest = name[len(REF_ROOT) :].partition("/wt/")
+    worktree_id = rest.removesuffix(f"/{_LOCATION_SUFFIX}")
+    return project_id if separator and is_project_id(project_id) and is_ulid(worktree_id) else None
 
 
 def check_location(project_path: str) -> Finding | None:

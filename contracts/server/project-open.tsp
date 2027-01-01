@@ -13,6 +13,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `server/project-open.schema.json` 0.5.0 adds the identity guard on `init` (bead `bhn-9us1z`). The input gains `allow_new_identity`, an optional boolean: the user's confirmation that `init` may give a folder a new project id although the repository's history holds versions, tags or location refs of another project in that folder. Without it such an `init` is refused with `project.identity_conflict`, which names the recorded id to keep, and writes nothing. A new optional field is additive, so the minor version goes up. Migration note: a 0.4.0 call stays valid; a 0.4.0 caller that runs `init` in a folder whose `benchhand.toml` lost its id but whose history holds another project's versions now gets `project.identity_conflict`, with the call that adds `allow_new_identity` as its next action.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `server/project-open.schema.json` 0.4.0 adds the ask-once step before Open adopts an enclosing repository (design-v8.7 §1; ADR-0032, decision 5; bead `bhn-qod5g`). The input gains `adopt_repository`, an optional boolean: the user's confirmation that the git repository whose root lies above the folder holds the project. The first open of such a folder in a worktree without it is refused with `git.enclosing_repo`, which names the repository's root, and writes nothing. The open with it records `<W>/location`, and that ref is the recorded answer: a later open in the same worktree doesn't ask again, while another worktree or clone asks once for itself. A new optional field is additive, so the minor version goes up. Migration note: a 0.3.0 call stays valid; a 0.3.0 caller that opens a folder below its repository's root for the first time in a worktree now gets `git.enclosing_repo`, with the call that adds `adopt_repository` as its next action.
@@ -55,7 +61,7 @@ const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
 @summary("project.open arguments, provisional")
 @id("${ID_PREFIX}server/project-open.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ProjectOpenTool)
 @extension("x-tool-payload", ProjectOpenPayload)
@@ -68,6 +74,9 @@ model ProjectOpenInput {
 
   /** The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing */
   adopt_repository?: boolean;
+
+  /** The user's confirmation that init may give the folder a new project id although the repository's history holds versions, tags or location refs of another project in that folder, which the new id leaves with no project. Without it, such an init is refused with project.identity_conflict, which names the recorded id to keep, and writes nothing */
+  allow_new_identity?: boolean;
 }
 
 /** The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
@@ -107,6 +116,10 @@ scalar project_folder extends string;
 @@example(
   ProjectOpenInput,
   #{ folder: "/home/dev/repo/hw/lamp", `init`: true, adopt_repository: true }
+);
+@@example(
+  ProjectOpenInput,
+  #{ folder: "/home/dev/lamp", `init`: true, allow_new_identity: true }
 );
 @@example(ProjectOpenPayload, #{ read_only: false });
 @@example(

@@ -108,6 +108,36 @@ def test_init_with_allow_enclosing_repo_uses_the_repository_above(
     assert not (folder / ".git").exists()  # the history goes to the repository above, not a new one
 
 
+def test_init_of_a_project_folder_that_lost_its_id_is_refused_until_confirmed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-9us1z: the M5 run deleted the project id and ran init; the command refuses, names both ways on, and
+    --allow-new-identity is the confirmation."""
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    _run(["init", str(folder), "--json"], capsys)
+    old = _project_id(folder)
+    (folder / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")  # the id is gone
+    before = _files(folder)
+
+    code, envelope, err = _run(["init", str(folder), "--json"], capsys)
+
+    assert (code, envelope["status"], _codes(envelope)) == (1, "refused", ["project.identity_conflict"])
+    assert old in envelope["findings"][0]["message"]
+    assert f"benchhand init --allow-new-identity {folder.resolve()}" in err
+    assert _files(folder) == before
+
+    code, envelope, _ = _run(["init", "--allow-new-identity", str(folder), "--json"], capsys)
+
+    assert (code, envelope["status"]) == (0, "ok")
+    assert envelope["payload"]["project_id"] not in (old, None)
+
+
+def _project_id(folder: Path) -> str:
+    text = (folder / "benchhand.toml").read_text(encoding="utf-8")
+    return next(line.split('"')[1] for line in text.splitlines() if line.startswith("id = "))
+
+
 def test_init_of_an_existing_project_opens_it_and_keeps_its_id(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
