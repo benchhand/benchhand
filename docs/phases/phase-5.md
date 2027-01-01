@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Phase 5: prove it is safe, then cut over, release candidate 11
 
-Status: **approved by the owner 2027-01-01.** M5's own checks pass together from installed wheels, the cut-over leaves a real v8 record working, and `gate-m5` passed on a backup of the owner's run (see [The owner's run](#the-owners-run)). `gate-m4` still fails at `release.prepare` on the owner's record, from `main`'s wheels ([The real-record check](#the-real-record-check)). Nothing here is recorded as passing that didn't pass.
+Status: **approved by the owner 2027-01-01.** M5's own checks pass together from installed wheels, the cut-over leaves a real v8 record working, and `gate-m5` passed on a backup of the owner's run (see [The owner's run](#the-owners-run)). `gate-m4` passes on the owner's record, with the owner's declarations and three waivers ([The real-record check](#the-real-record-check)). Nothing here is recorded as passing that didn't pass.
 
 Written 2027-01-01 against `main` at `46b5cadfa` (#1750), plus the branch of bead `bhn-dvcjf.8` (M5.R). The two gate runs and the first acceptance runs were on `3c761700b` (#1747). After the re-cut onto `46b5cadfa`, which adds #1748, #1749 and #1750, the acceptance, the cut-over probes, `task contracts-check` and the gate's tests ran again. After the first review, the acceptance ran again with its fixes, and `gate-m4` ran on `main` at `df8946dc0`; see [How it was verified](#how-it-was-verified).
 
@@ -96,7 +96,7 @@ A fourth gap was this bead's own. The journey's cases ran only under `task test-
   Each command's 5 skips are SDK modules skipped at collection. They hold none of the item's own tests, so `--refuse-skips` leaves them out.
 - **Retired:** `acceptance-rc2` and `rc4`, as before.
 - **Fail, `gate-m5`:** "not run", because the owner's run hadn't been named yet. It has since passed; see [The owner's run](#the-owners-run).
-- **Fail, `gate-m4`:** at `release.prepare`, on the failed pairs of `bhn-3hgx2` and `bhn-7m48k`, as at rc.10. rc.10 was cut under the owner's exception with this scenario failing (`docs/phases/phase-4.md`). Both beads have closed since, and `gate-m4` ran again on `main`'s wheels; see [The real-record check](#the-real-record-check).
+- **Fail, `gate-m4`:** at `release.prepare`, on the failed pairs of `bhn-3hgx2` and `bhn-7m48k`, as at rc.10. rc.10 was cut under the owner's exception with this scenario failing (`docs/phases/phase-4.md`). Both beads have closed since, and the owner's declarations and waivers now let `gate-m4` pass; see [The real-record check](#the-real-record-check).
 - **Fail, the rc.11 beads:** 26 open. Among them are this bead and its epic, `bhn-dvcjf`; the rest are other lanes' beads and molecule steps. The item counts beads that carry both `rc.11` and `release:0.3.0`, so `bhn-giggm`, `bhn-4u4ii` and `bhn-sixao`, which carry only `rc.11`, aren't in it.
 - **Fail, the rc.10 sign-off:** the lead's `tools/release/release-evidence.toml` holds no record for rc.10 yet.
 
@@ -122,6 +122,8 @@ Both beads have closed since, through #1694, #1726 and #1737. So the release che
 - The copy's files matched the source record's after the run.
 
 The closed beads' fixes don't clear the record's release. The failing pairs need the owner's triage before rc.11 can count `gate-m4`; rc.10 was cut under the owner's exception with it failing.
+
+The owner then triaged them. They added feature and timeout declarations to their private record and waived three results: one warning on a made part's minimum feature, and the two unbounded-clearance results of a joint sweep. With the declarations and the waivers, `gate-m4` passes on a fresh scratch copy of the record, with no unused waiver. The copy's files matched the source record's after the run, and the copy was deleted. The owner's waivers are in `tests/test_gate_m4.py`, and [phase 4](phase-4.md#the-result-with-the-owners-declarations-and-waivers) records the result.
 
 This is a lead-run check. It earns `gate-m5` no credit: only the owner can run that.
 
@@ -167,7 +169,7 @@ The run left two things behind, recorded and not hidden: an orphaned `lamp-v0.1.
 - **macOS is report-only** under owner decision D22: it blocks neither a candidate nor the merge queue. Its FreeCAD qualification leg failed at the lamp's prepare with `release.not_built` (`bhn-4x22w`). The fix, PR #1748, bounds the sheet renderer by resident size on macOS and landed during this branch; no macOS leg has run on it here. Under lead decision D25 a dispatched macOS qualification leg that fails doesn't block landing, when the pull request's checks and the Linux legs are green. #1747 was the first to land that way.
 - **Contracts removed before 0.3.0 final** under lead decision D23: while every reachable release tag is a prerelease, a released contract may be removed with an archived history page. Slice (h) removed 12 that way. Once a stable tag exists, the old refusal applies.
 - **M5.7 slice (a) is deferred** (`bhn-giggm`): the provenance stamp, `middleware/cache.py` and `providers/uses.py` still ship, because six kept consumers use them.
-- **`gate-m4` still fails** at `release.prepare` on the owner's record, from `main`'s wheels, though `bhn-3hgx2` and `bhn-7m48k` have closed ([The real-record check](#the-real-record-check)).
+- **`gate-m4` passes** on the owner's record with the owner's declarations and waivers ([The real-record check](#the-real-record-check)). It passes under those waivers, not without them.
 - **The autosaver lands before the rc.11 cut** (`bhn-sixao`, #1752, open). Until it does, a write takes a draft before it changes a file, and nothing takes one on a timer.
 - **The interruption cases aren't wheel evidence.** `release/test_backup.py`'s two cases of a restore killed at a named step run in process, against the checkout, so rc.11's acceptance doesn't count them.
 - **The FCStd in CI.** The heavy tier's `wheels` job has no FreeCAD, so there the lamp's document is waived and its case skips. `acceptance-rc11` refuses that skip, so the gate needs a FreeCAD host; `freecad-qualification.yml` covers it on a dispatch.

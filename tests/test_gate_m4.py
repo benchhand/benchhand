@@ -87,6 +87,22 @@ RECORD_WAIVERS: list[Waiver] = [
         ("wall.sampled",),
         "the sampled thinnest wall is above the limit; sampling bounds nothing, so the part is accepted on the sample",
     ),
+    Waiver(
+        "fdm.min_feature",
+        "GHA-0002",
+        "warn",
+        (),
+        "the owner accepts a declared ribbed feature whose tips are above the rib limit (0.75 x nozzle) but below the "
+        "plain wall limit, judged on the machine's values",
+    ),
+    *_each(
+        "joint_sweep",
+        ("j-001/high", "j-001/low"),
+        "unknown",
+        ("sweep.clearance_unbounded",),
+        "the owner accepts the overlap at every sampled pose, which a press fit the record declares explains; the "
+        "sweep can't bound the clearance between samples",
+    ),
     *_each(
         "requirements_met",
         REQUIREMENTS,
@@ -97,7 +113,8 @@ RECORD_WAIVERS: list[Waiver] = [
     ),
 ]
 """What the gate-test record lacks for a release check, which the owner waives rather than change the record's
-design. GHA-0002's `fdm.min_feature` fails (bhn-3hgx2), and no waiver can clear a fail."""
+design. The owner's declarations in the record (features and timeouts) cleared what they could; these are what
+remains."""
 
 
 def host_waivers() -> list[Waiver]:
