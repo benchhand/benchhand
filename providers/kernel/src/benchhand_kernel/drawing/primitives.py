@@ -9,16 +9,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from benchhand_provider.sheet_text import ADVANCE_EM as ADVANCE_EM
+from benchhand_provider.sheet_text import text_width
+
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 
-# DejaVu Sans Mono, which the Typst wheel embeds: every glyph advances 1233/2048 em, and with the text edges at the
+# DejaVu Sans Mono, which the Typst wheel embeds: every character a sheet paints advances 1233/2048 em
+# (benchhand_provider.sheet_text, whose measure the core's record checks share), and with the text edges at the
 # ascender and descender a line is 1 em tall. compose.verify_text_metrics checks this against Typst's own measure.
 FONT = "DejaVu Sans Mono"
-ADVANCE_EM = 1233 / 2048
 
 
 def text_size(text: str, size: float) -> tuple[float, float]:
-    return len(text) * ADVANCE_EM * size, size
+    return text_width(text, size), size
 
 
 @dataclass(frozen=True)

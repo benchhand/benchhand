@@ -1008,6 +1008,8 @@ def test_the_longest_values_the_title_block_fits_are_shrunk_and_wrapped_into_the
         lines = _painted_lines(result, key)
         assert [i["size_mm"] for i in lines] == [1.8] * count, key
         assert " ".join(i["text"] for i in lines) == fields[key]
+        tops = [i["box"]["y0"] for i in lines]
+        assert tops == sorted(tops) and len(set(tops)) == count, key  # read top line first (review r1, P2)
     assert fields["revision"] == LONGEST["revision"]
     assert len(_general_tolerance(result)[0]) == 49 + 1 + 49
 

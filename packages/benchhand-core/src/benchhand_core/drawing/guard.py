@@ -26,8 +26,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from typing import Any
 
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
+from benchhand_provider.sheet_text import MAX_LINES
 
-from benchhand_core.drawing.cellfit import MAX_LINES
 from benchhand_core.drawing.extent import Box, box_of, extent, name
 from benchhand_core.drawing.overlap import furniture, overlap_findings
 
@@ -120,37 +120,47 @@ def _inside(box: Box, cell: Box) -> bool:
     return cell[0] <= box[0] and cell[1] <= box[1] and box[2] <= cell[2] and box[3] <= cell[3]
 
 
-def _painted_label(items: Sequence[Mapping[str, Any]], value: Mapping[str, Any]) -> list[str] | None:
-    """The labels painted in the one cell that holds the value, or ``None`` when no cell, or several, hold it."""
+def _cell_of(items: Sequence[Mapping[str, Any]], value: Mapping[str, Any]) -> Box | None:
+    """The one cell that holds the painted value, or ``None`` when no cell, or several, hold it."""
     box = box_of(value["box"])
     cells = [
         box_of(i["box"])
         for i in items
         if i["kind"] == "rect" and i["role"] == "cell" and _inside(box, box_of(i["box"]))
     ]
-    if len(cells) != 1:
-        return None
+    return cells[0] if len(cells) == 1 else None
+
+
+def _labels(items: Sequence[Mapping[str, Any]], cell: Box) -> list[str]:
     return [
         i["text"]
         for i in items
-        if i["kind"] == "text" and i["role"] == "label" and _inside(box_of(i["box"]), cells[0])
+        if i["kind"] == "text" and i["role"] == "label" and _inside(box_of(i["box"]), cell)
     ]
+
+
+def _reading_order(values: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """``values`` as a reader reads them: top line first, and left to right on one line."""
+    return sorted(values, key=lambda each: (box_of(each["box"])[1], box_of(each["box"])[0]))
 
 
 def _field_finding(field: Mapping[str, Any], items: Sequence[Mapping[str, Any]]) -> str | None:
     """What is wrong with the field against the furniture, or ``None``: its value is painted for it once, on one line
-    or on the two the kernel wraps it to at a space (``benchhand_core.drawing.cellfit``), and the one cell that holds
-    every line paints its label."""
+    or on the two the kernel wraps it to at a space (``benchhand_provider.sheet_text``), read top line first, and the
+    one cell that holds every line paints its label."""
     key = field["key"]
-    values = [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["owner"] == key]
+    values = _reading_order(
+        [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["owner"] == key]
+    )
     painted = [v["text"] for v in values]
     if " ".join(painted) != field["value"] or not 1 <= len(painted) <= MAX_LINES:
-        return f"the field says {field['value']!r}, the sheet paints {painted!r}"
-    labels = [_painted_label(items, value) for value in values]
-    if labels[0] is None or any(each != labels[0] for each in labels):
+        return f"the field says {field['value']!r}, the sheet paints {painted!r} as it reads"
+    cells = [_cell_of(items, value) for value in values]
+    if cells[0] is None or any(each != cells[0] for each in cells):
         return "its value is not in exactly one cell"
-    if labels[0] != [field["label"]]:
-        return f"the field's label is {field['label']!r}, the cell that holds its value paints {labels[0]!r}"
+    labels = _labels(items, cells[0])
+    if labels != [field["label"]]:
+        return f"the field's label is {field['label']!r}, the cell that holds its value paints {labels!r}"
     return None
 
 

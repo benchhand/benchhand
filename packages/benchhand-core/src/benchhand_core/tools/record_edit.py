@@ -56,7 +56,13 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.edit_schema import RecordEditInput, RecordEditPayload
 
-from benchhand_core.drawing.cellfit import Problem, materials_problems, part_problems, settings_problems
+from benchhand_core.drawing.cellfit import (
+    TEXT_UNSUPPORTED,
+    Problem,
+    materials_problems,
+    part_problems,
+    settings_problems,
+)
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
@@ -107,6 +113,7 @@ _CONFLICT_REASON = (
     "the file no longer holds the bytes start names, as after an editor's save, so nothing was written and its "
     "bytes stay as they are"
 )
+_SHEET_ACTIONS = {TEXT_UNSUPPORTED: "Write the value without the character named."}
 _CHANGED = (
     "benchhand.toml names another project, or the project lives elsewhere, than when this call opened it, so "
     "nothing was written; open the folder again with project.open"
@@ -182,12 +189,13 @@ def _sheet_problems(path: str, document: dict[str, Any], settings: dict[str, Any
 
 
 def _sheet_values(folder: Path, path: str, goal: bytes) -> list[Finding]:
-    """The ``drawing.cell_unfit`` or ``drawing.over_budget`` of each value ``goal`` writes that no part sheet can
-    hold. A value the file holds already at the same place is left as it is, so an edit of another value of a file
-    that holds one still writes."""
+    """The finding of each value ``goal`` writes that no part sheet can hold (``benchhand_core.drawing.cellfit``). A
+    value the file holds already at the same place is left as it is, so an edit of another value of a file that holds
+    one still writes; a list of notes already too long may shrink but not grow. The notes of clearance-only fits,
+    which ``interfaces.toml`` adds, are counted by the save's ``schema`` check and the build."""
     settings = _document(goal if path == CONFIG_FILE else read_bytes(folder, CONFIG_FILE))
     now = _document(read_bytes(folder, path))
-    held = {(each.at, each.text) for each in _sheet_problems(path, now, settings)}
+    held = {(each.at, each.text): each.count for each in _sheet_problems(path, now, settings)}
     return [
         error(
             each.code,
@@ -195,10 +203,10 @@ def _sheet_values(folder: Path, path: str, goal: bytes) -> list[Finding]:
             f"{each.message(path)}; nothing was written",
             pointer=pointer(*each.at),
             subject=each.field,
-            action="Shorten the value.",
+            action=_SHEET_ACTIONS.get(each.code, "Shorten the value."),
         )
         for each in _sheet_problems(path, _document(goal), settings)
-        if (each.at, each.text) not in held
+        if held.get((each.at, each.text), -1) < each.count
     ]
 
 

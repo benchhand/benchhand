@@ -1085,16 +1085,23 @@ def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
 
 
 def _revision_unfit(version: str, derived: DerivedVersion) -> Finding | None:
-    """``drawing.cell_unfit`` when a part of the version has a ``[drawing]`` table, its ``drawing`` entity, and the
-    title block's Rev. cell, which holds the version's semver, can't hold ``version`` even at the smallest size (bead
-    bhn-h3q4z). A project that draws no sheet takes any version name."""
-    why = cellfit.revision_problem(version)
-    if why is None or not derived.entities.of_kind("drawing"):
+    """The record checks' code when a build of the version draws a part's sheet (``cellfit.draws_sheet``: a made part
+    with a ``[drawing]`` table, in a project with the ``[drawing]`` defaults) and the title block's Rev. cell, which
+    holds the version's semver, can't hold ``version`` even at the smallest size (bead bhn-h3q4z). A project that
+    draws no sheet takes any version name."""
+    found = cellfit.revision_problem(version)
+    if found is None or not _draws_a_sheet(derived):
         return None
-    message = (
-        f"the version {version[:64]} {why}, and a part of the project has a sheet, so no version was made"
+    message = f"the version {version[:64]} {found.text}, and a part of the project has a sheet, so no version was made"
+    return error(found.code, PROJECT, message, subject="revision", action="Name a shorter version.")
+
+
+def _draws_a_sheet(derived: DerivedVersion) -> bool:
+    drawings = derived.entities.of_kind("drawing")
+    return any(
+        cellfit.draws_sheet(derived.entities.settings, part, drawings.get(f"{pn}/drawing"))
+        for pn, part in derived.entities.of_kind("part").items()
     )
-    return error(cellfit.CELL_UNFIT, PROJECT, message, subject="revision", action="Name a shorter version.")
 
 
 def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:

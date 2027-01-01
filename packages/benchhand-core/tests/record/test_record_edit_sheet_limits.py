@@ -9,8 +9,11 @@ The title block's cells shrink a value to 1.8 mm and wrap it at a space onto two
 (``benchhand_core.drawing.cellfit``), so the boundaries here are those of one word on one line at 1.8 mm: 109
 characters for the Title cell, 100 for Finish, 63 for Material, and 49 on each of two lines for the General
 tolerances. A value at the boundary is written; one past it is ``drawing.cell_unfit``, which names the field, the cell
-and the length, and nothing is written. So is a stated scale past 1:100, as ``drawing.over_budget``, a note past 500
-characters and more than 100 notes. A value the file holds already stays, so an edit of another value still writes."""
+and the length, and nothing is written. So is a stated scale of the sheet or a view past 1:100, a wrapped value past the
+200 characters the drawing request carries, a note past 195 characters and more than 100 notes, as
+``drawing.over_budget``, and a character the sheet's font doesn't paint after normalization, as
+``drawing.text_unsupported``. A value the file holds already stays, so an edit of another value still writes, but a
+list of notes already too long doesn't grow (review of PR #1797 r1)."""
 
 from __future__ import annotations
 
@@ -132,12 +135,15 @@ def test_a_stated_scale_up_to_1_100_is_written_and_one_past_it_is_refused(root: 
 
 
 @pytest.mark.parametrize(
-    ("count", "length", "refused"), [(1, 500, False), (1, 501, True), (100, 1, False), (101, 1, True)]
+    ("count", "length", "refused"),
+    [(1, 195, False), (1, 196, True), (1, 500, True), (100, 1, False), (101, 1, True)],
 )
-def test_notes_up_to_the_annotation_model_s_bounds_are_written_and_one_past_is_refused(
+def test_notes_up_to_the_sheet_s_bounds_are_written_and_one_past_is_refused(
     root: Path, count: int, length: int, refused: bool
 ) -> None:
-    """A note is at most 500 characters and a sheet holds 100 (bead bhn-1q9hw)."""
+    """A note is painted as one numbered line of at most 200 characters, ``101. `` the longest number, so it holds 195
+    characters; a sheet holds 100 notes (bead bhn-1q9hw; review r1, P1 3)."""
+    before = (root / PART).read_bytes()
     result = _edit(root, PART, NOTES, _notes(count, length))
     if not refused:
         assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
@@ -145,6 +151,82 @@ def test_notes_up_to_the_annotation_model_s_bounds_are_written_and_one_past_is_r
     assert codes(result) == ["drawing.over_budget"]
     expected = "/drawing/notes/0/text" if length > 1 else "/drawing/notes"
     assert result.findings[0].pointer == expected
+    assert (root / PART).read_bytes() == before
+
+
+def test_a_list_of_notes_already_too_long_may_shrink_but_not_grow(root: Path) -> None:
+    """101 notes written by hand stay readable and editable, but an edit to 102 is refused and writes nothing."""
+    text = (root / PART).read_text()
+    (root / PART).write_text(text.replace(NOTES, _notes(101, 1)))
+    before = (root / PART).read_bytes()
+
+    grown = _edit(root, PART, _notes(101, 1), _notes(102, 1))
+
+    assert (grown.status, codes(grown)) == (EnvelopeStatus.error, ["drawing.over_budget"])
+    assert "holds 102 notes" in grown.findings[0].message
+    assert (root / PART).read_bytes() == before
+    shrunk = _edit(root, PART, _notes(101, 1), _notes(101, 1).replace('"n"', '"m"', 1))
+    assert (shrunk.status, shrunk.findings) == (EnvelopeStatus.ok, [])
+
+
+@pytest.mark.parametrize(("field", "old"), [("title", "L-bracket 2 mm"), ("finish", "As printed; deburred")])
+def test_a_wrapped_value_of_200_characters_is_written_and_201_is_refused(
+    root: Path, field: str, old: str
+) -> None:
+    """Two words of 100 fit both cells on two lines at 1.8 mm, but the request's ``KernelLabel`` and the painted
+    ``SheetField.value`` carry at most 200 characters (review r1, P1 1)."""
+    at_limit = _edit(root, PART, f'{field} = "{old}"', f'{field} = "{"a" * 99} {"b" * 100}"')
+    assert (at_limit.status, at_limit.findings) == (EnvelopeStatus.ok, [])
+    before = (root / PART).read_bytes()
+
+    past = _edit(root, PART, f'{field} = "{"a" * 99} ', f'{field} = "{"a" * 100} ')
+
+    assert (past.status, codes(past)) == (EnvelopeStatus.error, ["drawing.over_budget"])
+    assert past.findings[0].pointer == f"/{field}"
+    assert "is 201 characters, past the 200" in past.findings[0].message
+    assert (root / PART).read_bytes() == before
+
+
+def test_a_title_of_decomposed_accents_is_written_and_a_mark_with_no_composition_is_refused(
+    root: Path,
+) -> None:
+    """45 ``e`` + U+0301 compose to 45 U+00E9, which the Title cell holds; ``x`` + U+0301 composes to nothing, and
+    the finding names the mark (review r1, P1 2)."""
+    accents = _edit(root, PART, 'title = "L-bracket 2 mm"', f'title = "{"e\u0301" * 45}"')
+    assert (accents.status, accents.findings) == (EnvelopeStatus.ok, [])
+    before = (root / PART).read_bytes()
+
+    mark = _edit(root, PART, f'title = "{"e\u0301" * 45}"', 'title = "x\u0301"')
+    hidden = _edit(root, PART, f'title = "{"e\u0301" * 45}"', 'title = "L-bracket\u200b 2 mm"')
+
+    assert codes(mark) == codes(hidden) == ["drawing.text_unsupported"]
+    assert "U+0301 COMBINING ACUTE ACCENT" in mark.findings[0].message
+    assert "U+200B ZERO WIDTH SPACE" in hidden.findings[0].message
+    assert (root / PART).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "at"),
+    [
+        (
+            'kind = "orthographic", normal_to = "front_face" }',
+            'kind = "orthographic", normal_to = "front_face", scale = "101:1" }',
+            0,
+        ),
+        (
+            '{ id = "right", kind = "orthographic", normal_to = "base_end_face" },',
+            '{ id = "right", kind = "orthographic", normal_to = "base_end_face" },\n  '
+            '{ id = "detail_hole", kind = "detail", feature = "hole", scale = "101:1" },',
+            3,
+        ),
+    ],
+    ids=["view", "detail"],
+)
+def test_a_view_s_scale_past_100_1_is_refused_at_the_view(root: Path, old: str, new: str, at: int) -> None:
+    """The drawing provider bounds a view's and a detail's scale as the sheet's (review r1, P1 4)."""
+    result = _edit(root, PART, old, new)
+    assert codes(result) == ["drawing.over_budget"]
+    assert result.findings[0].pointer == f"/drawing/views/{at}/scale"
 
 
 def test_an_edit_of_another_value_keeps_a_long_value_the_file_already_holds(root: Path) -> None:

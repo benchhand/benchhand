@@ -1718,3 +1718,81 @@ def test_a_version_whose_title_no_title_cell_holds_plans_no_sheet_of_the_part_an
     assert "Title cell" in message
     assert "110 characters" in message
     assert "drawings/BRK-0001.pdf" not in done.planned
+
+
+_NOTE = '{ kind = "finish", text = "Remove burrs; edges per ISO 13715." },'
+_UNFIT = {
+    "a_wrapped_title_of_200": ([('title = "L-bracket 2 mm"', f'title = "{"a" * 99} {"b" * 100}"')], None),
+    "a_wrapped_title_of_201": (
+        [('title = "L-bracket 2 mm"', f'title = "{"a" * 100} {"b" * 100}"')],
+        "drawing.over_budget",
+    ),
+    "a_view_at_101_1": (
+        [('normal_to = "front_face" }', 'normal_to = "front_face", scale = "101:1" }')],
+        "drawing.over_budget",
+    ),
+    "a_mark_with_no_composition": (
+        [('title = "L-bracket 2 mm"', 'title = "x\u0301"')],
+        "drawing.text_unsupported",
+    ),
+}
+"""Edits to BRK-0001's ``part.toml`` that the save's ``schema`` check fails on, each with the code its sheet fails
+with before any request is sent, or None for one at the boundary, which is drawn (review of PR #1797 r1)."""
+
+
+@pytest.mark.parametrize("case", sorted(_UNFIT))
+def test_a_version_holding_a_value_past_the_wire_or_the_font_plans_no_sheet_of_the_part(
+    tmp_path: Path, case: str
+) -> None:
+    edits, code = _UNFIT[case]
+    project = _project(tmp_path)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    for old, new in edits:
+        assert old in part.read_text()
+        part.write_text(part.read_text().replace(old, new))
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    assert _sheets(done)["BRK-0002"] == ("pass", None)
+    if code is None:
+        assert _sheets(done)["BRK-0001"] == ("pass", None)
+        return
+    assert _sheets(done)["BRK-0001"] == ("fail", code)
+    assert kernel.drawn_parts == ["BRK-0002"]
+
+
+def test_a_title_of_decomposed_accents_is_sent_and_drawn_normalized(tmp_path: Path) -> None:
+    """45 ``e`` + U+0301 are sent as 45 U+00E9, the text the record checks measured (review r1, P1 2)."""
+    project = _project(tmp_path)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    part.write_text(part.read_text().replace('title = "L-bracket 2 mm"', f'title = "{"e\u0301" * 45}"'))
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    (request,) = [each for _, each in kernel.drawings if each.pn == "BRK-0001"]
+    assert str(getattr(request.title_block.title, "root", request.title_block.title)) == "\u00e9" * 45
+    assert _sheets(done)["BRK-0001"] == ("pass", None)
+
+
+@pytest.mark.parametrize("count", [99, 100])
+def test_a_clearance_note_counts_toward_the_sheet_s_100_notes(tmp_path: Path, count: int) -> None:
+    """``bracket-sheet-fit``'s IF-001 adds a note to BRK-0001's sheet: 99 of the record's and it are sent, 100 notes
+    in all; 100 and it plan no sheet, with the code the save's ``schema`` check fails with too (review r1, P1 3). The
+    fake kernel's flags hold two digits, so the sent sheet's paint isn't judged here."""
+    project = _project(tmp_path, FIT)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    notes = " ".join(f'{{ kind = "general", text = "note {index}" }},' for index in range(count))
+    part.write_text(part.read_text().replace(_NOTE, notes))
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    sent = [each for _, each in kernel.drawings if each.pn == "BRK-0001"]
+    if count == 99:
+        assert [len(each.drawing.notes or ()) for each in sent] == [100]
+        return
+    assert sent == []
+    assert _sheets(done)["BRK-0001"] == ("fail", "drawing.over_budget")
+    assert "holds 101 notes" in _sheet_result(done, "BRK-0001")["message"]

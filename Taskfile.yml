@@ -936,6 +936,13 @@ tasks:
     cmds:
       - PYTHONPATH=tools/release uv run --locked python -m release_gate inventory
 
+  # The characters a part sheet paints, from the Typst wheel's DejaVu Sans Mono (tools/gen/sheet_glyphs.py). Run it
+  # after the typst pin moves; tests/drawing/test_sheet_glyphs.py fails until it is.
+  sheet-glyphs:
+    desc: Regenerate benchhand_provider/sheet_glyphs.py from the installed Typst wheel's font.
+    cmds:
+      - PYTHONPATH=tools/gen uv run python -m sheet_glyphs generate
+
   # Regenerate the published schemas from contracts/*.tsp, then the models, types, validators, fixtures and
   # reference docs from those (ADR-0017), and the compile tool's Go types, formatted by the pinned Go's gofmt. A
   # TypeSpec warning fails the compile.

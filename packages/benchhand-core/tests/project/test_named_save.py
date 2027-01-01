@@ -13,6 +13,7 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -1664,3 +1665,37 @@ def test_a_drawn_project_s_version_fits_the_rev_cell_at_1_8_mm_or_is_refused(
     assert "18 characters" in refused.finding.message
     assert "Rev. cell" in refused.finding.message
     assert (tags(drawn.root), pending(drawn.root), locks(drawn.root)) == ([], [], [])
+
+
+def _bought(folder: Path) -> None:
+    """Each part of the bracket bought, with the ``[drawing]`` table it keeps: a build draws no sheet of it."""
+    for part in sorted((folder / "parts").glob("*/part.toml")):
+        text = part.read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if not line.startswith(("process = ", "kernel = "))]
+        text = "\n".join(lines).replace(
+            'supply = "make"', 'supply = "buy"\nmanufacturer = "Acme"\nmpn = "BRK"'
+        )
+        part.write_text(text + "\n", encoding="utf-8")
+
+
+def _no_defaults(folder: Path) -> None:
+    config = folder / "benchhand.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text[: text.index("# The part-sheet defaults")], encoding="utf-8")
+
+
+@pytest.mark.parametrize("change", [_bought, _no_defaults], ids=["bought", "no_defaults"])
+def test_a_project_whose_build_draws_no_sheet_takes_a_version_the_rev_cell_doesn_t_hold(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    """The Rev. cell binds only a version whose build draws a sheet: a made part with a ``[drawing]`` table in a
+    project with the ``[drawing]`` defaults (``cellfit.draws_sheet``, review of PR #1797 r1, P2)."""
+    source = tmp_path / "source"
+    shutil.copytree(SHEET_PROJECT, source, ignore=shutil.ignore_patterns("__pycache__"))
+    change(source)
+    drawn = world(tmp_path, source=source)
+    version = _version_of(18)
+
+    outcome = drawn.save(version=version)
+
+    assert saved(outcome).version == version
