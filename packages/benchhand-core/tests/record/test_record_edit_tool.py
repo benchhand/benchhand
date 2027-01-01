@@ -716,6 +716,46 @@ def test_a_project_saved_with_an_id_past_the_limit_is_still_edited_and_the_id_ca
     assert _long_joint(64) in (root / "assembly.toml").read_text()
 
 
+def test_a_rename_to_another_id_past_the_limit_is_refused_though_both_ids_are_too_long_to_name_in_a_pointer(
+    root: Path,
+) -> None:
+    """Two ids of 300 characters are two values: the edit is judged by the id, not by the pointer a finding shows, which
+    names only the table for an id that long (PR #1783 r1, P1)."""
+    old, other = _long_joint(300), f"[joint.k{'x' * 299}]"
+    (root / "assembly.toml").write_text((root / "assembly.toml").read_text().replace(JOINT, old))
+    before = (root / "assembly.toml").read_bytes()
+    text, start = read(root, "assembly.toml")
+
+    result = edit(root, "assembly.toml", start, text.replace(old, other))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.over_limit"])
+    assert (root / "assembly.toml").read_bytes() == before
+
+
+def test_an_id_past_the_limit_is_repaired_while_a_longer_one_stays(root: Path) -> None:
+    """With a joint id of 400 characters and another of 300, the edit that shortens only the second goes through: the
+    longer id is the same value it was, and not a worse one than the last id of the table (PR #1783 r1, P1)."""
+    other = "[joint.j-007]"
+    text_of = (
+        (root / "assembly.toml")
+        .read_text()
+        .replace(JOINT, _long_joint(400))
+        .replace(other, _long_joint(300).replace("[joint.j", "[joint.k"))
+    )
+    (root / "assembly.toml").write_text(text_of)
+    text, start = read(root, "assembly.toml")
+
+    result = edit(
+        root,
+        "assembly.toml",
+        start,
+        text.replace(_long_joint(300).replace("[joint.j", "[joint.k"), "[joint.k-007]"),
+    )
+
+    assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
+    assert _long_joint(400) in (root / "assembly.toml").read_text()
+
+
 def test_a_value_already_past_its_limit_can_be_shortened_and_not_lengthened(root: Path) -> None:
     """A subassembly title of 250 characters is read, so an edit that leaves it or shortens it goes through, while
     one that lengthens it is a new value past the limit and is refused."""

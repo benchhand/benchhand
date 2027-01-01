@@ -18,7 +18,8 @@ used:
   that leaves a value already past it or shortens it (a rename to an id past the bound is a new value);
 - the build's planning, which refuses before anything is dispatched.
 
-Each finding is ``record.over_limit`` and names the field, the limit and the size of the value."""
+A save check or an edit gives ``record.over_limit``. A build stops with ``build.request_invalid`` instead, the code its
+refusals of a part's request already carry. Each finding names the field, the limit and the size of the value."""
 
 from __future__ import annotations
 
@@ -83,7 +84,9 @@ _SHOWN: Final = 40
 
 @dataclass(frozen=True)
 class Overrun:
-    """One value past what a build output holds: ``field`` is what it is, ``at`` its JSON pointer in the file."""
+    """One value past what a build output holds: ``field`` is what it is, ``at`` its JSON pointer in the file (for a
+    key past ``_POINTER_KEY_MAX`` characters, the table's, so a pointer stays short) and ``key`` the exact key of a
+    value that is a table's key or lies under one: the identity an edit compares by, where ``at`` can be shared."""
 
     path: str
     at: str
@@ -92,6 +95,7 @@ class Overrun:
     size: int
     unit: str = "characters"
     value: str | None = None
+    key: str | None = None
 
     @property
     def message(self) -> str:
@@ -158,8 +162,8 @@ def worsened(now: list[Overrun], before: list[Overrun]) -> list[Overrun]:
     """The overruns of ``now`` that an edit adds: one at a place that was within its bound, or one that is longer
     than it was. A value already past its bound that the edit leaves or shortens isn't the edit's. An id is its own
     place, so a rename to another id past the bound is an overrun the edit adds."""
-    held = {(each.at, each.field): each.size for each in before}
-    return [each for each in now if each.size > held.get((each.at, each.field), 0)]
+    held = {(each.at, each.field, each.key): each.size for each in before}
+    return [each for each in now if each.size > held.get((each.at, each.field, each.key), 0)]
 
 
 def _assembly(path: str, document: Mapping[str, Any]) -> Iterator[Overrun]:
@@ -173,8 +177,8 @@ def _assembly(path: str, document: Mapping[str, Any]) -> Iterator[Overrun]:
     for key, each in subassemblies.items() if isinstance(subassemblies, Mapping) else ():
         title = each.get("title") if isinstance(each, Mapping) else None
         if isinstance(title, str) and len(title) > SUBASSEMBLY_TITLE_MAX:
-            at = pointer("subassembly", str(key), "title")
-            yield Overrun(path, at, "subassembly title", SUBASSEMBLY_TITLE_MAX, len(title))
+            at = _at(("subassembly",), str(key), "title")
+            yield Overrun(path, at, "subassembly title", SUBASSEMBLY_TITLE_MAX, len(title), key=str(key))
 
 
 def _part(path: str, document: Mapping[str, Any], requests: bool) -> Iterator[Overrun]:
@@ -197,8 +201,8 @@ def _request(path: str, document: Mapping[str, Any]) -> Iterator[Overrun]:
         yield from _keys(path, ("parameters",), parameters, "parameter name", PARAMETER_NAME_MAX)
         for name, value in parameters.items():
             if isinstance(value, list) and len(value) > VECTOR_MAX:
-                at = pointer("parameters", str(name))
-                yield Overrun(path, at, "vector parameter", VECTOR_MAX, len(value), "numbers")
+                at = _at(("parameters",), str(name))
+                yield Overrun(path, at, "vector parameter", VECTOR_MAX, len(value), "numbers", key=str(name))
     inputs = document.get("inputs")
     if isinstance(inputs, Mapping):
         if len(inputs) > INPUTS_MAX:
@@ -218,6 +222,10 @@ def _keys(path: str, under: tuple[str, ...], table: Any, what: str, limit: int) 
     """Each key of ``table`` past ``limit`` characters."""
     for key in table if isinstance(table, Mapping) else ():
         if isinstance(key, str) and len(key) > limit:
-            # A key of a megabyte isn't echoed in a pointer: the finding names the table that holds it.
-            at = pointer(*under, key) if len(key) <= _POINTER_KEY_MAX else pointer(*under)
-            yield Overrun(path, at, what, limit, len(key), value=key)
+            yield Overrun(path, _at(under, key), what, limit, len(key), value=key, key=key)
+
+
+def _at(under: tuple[str, ...], key: str, *rest: str) -> str:
+    """The pointer of ``key`` below ``under``, then ``rest``. A key of a megabyte isn't echoed in a pointer: a finding
+    names the table that holds it, and the overrun's ``key`` tells one from another."""
+    return pointer(*under, key, *rest) if len(key) <= _POINTER_KEY_MAX else pointer(*under)

@@ -71,4 +71,5 @@ def test_a_version_of_values_at_the_limits_builds(tmp_path: Path) -> None:
     done = _built(project, version)
 
     assert done.errors == ()
+    assert done.rows
     assert all(row["state"] == "built" for row in done.rows)
