@@ -27,6 +27,14 @@ changes (`flags.json`): a test module whose text, or a helper's, names it depend
 `slice` for a dependency no scan sees, such as a subprocess or a docs page. An entry's `tests` names the test modules
 that stay in scope until the slice settles them, for the same reason: the slice's work on them is no import or asset
 a scan finds, so only the entry keeps their rows checked.
+
+Where a row lives. The table is a folder of files so that pull requests that add rows for different test
+subpackages change different files and don't conflict (bead bhn-z529o). A row's file is a function of its `path`,
+`row_file`: `<owner>-<subpackage>.toml`, where the owner is the package (`benchhand-core`), the provider
+(`providers-freecad`) or `tests` for the repo-level tests, and the subpackage is the first folder under `tests/`, or
+`root` for a module directly in it. `packages/benchhand-core/tests/release/test_x.py` belongs in
+`benchhand-core-release.toml`, and `tests/test_y.py` in `tests-root.toml`. `[[deleted]]` entries live in
+`deleted.toml`. The check refuses a row in another file (`row.wrong_file`) and names the file to move it to.
 """
 
 from __future__ import annotations
@@ -466,7 +474,9 @@ class DeletionIndex:
 # --- the table and its check ----------------------------------------------------------------------------------------
 
 TABLE_PATH = REPO_ROOT / "docs" / "migration" / "behaviour-inventory"
-"""The table: a folder of `*.toml` files, `load_table` merges them."""
+"""The table: a folder of `*.toml` files, `load_table` merges them. `row_file` says which file holds a row."""
+DELETED_FILE = "deleted.toml"
+ROOT_SUBPACKAGE = "root"
 BEADS_PATH = REPO_ROOT / "docs" / "migration" / "v8-beads.toml"
 DISPOSITIONS = ("port", "retire", "keep")
 ROW_KEYS = frozenset({"path", "disposition", "bead", "reason", "slice"})
@@ -502,6 +512,48 @@ def load_table(path: Path = TABLE_PATH) -> dict[str, Any]:
                 raise ValueError(f"{file.name}: `{key}` is not a [[deleted]] or [[module]] table")
             merged[key].extend(entries)
     return merged
+
+
+def row_file(path: str) -> str | None:
+    """The name of the table file that holds the row for a test module, or `None` when the path has no `tests/` folder.
+
+    The owner is the folder that holds `tests/`: `packages/benchhand-core` is `benchhand-core`, `providers/freecad` is
+    `providers-freecad`, and a top-level `tests/` is `tests`. The subpackage is the first folder under `tests/`, or
+    `root` for a module directly in it.
+    """
+    parts = path.split("/")
+    if "tests" not in parts[:-1]:
+        return None
+    at = parts.index("tests")
+    owner = [part for part in parts[:at] if part != "packages"] or ["tests"]
+    below = parts[at + 1 :]
+    subpackage = below[0] if len(below) > 1 else ROOT_SUBPACKAGE
+    return f"{'-'.join(owner)}-{subpackage}.toml"
+
+
+def layout_problems(folder: Path = TABLE_PATH) -> list[Problem]:
+    """Each row that sits in a file other than `row_file`, and each `[[deleted]]` entry outside `deleted.toml`.
+
+    The merged table doesn't know which file a row came from, so this reads the folder again.
+    """
+    problems: list[Problem] = []
+    for file in sorted(folder.glob("*.toml")):
+        with file.open("rb") as handle:
+            part = tomllib.load(handle)
+        if file.name != DELETED_FILE and part.get("deleted"):
+            problems.append(
+                Problem("deleted.wrong_file", file.name, f"move its [[deleted]] entries to {DELETED_FILE}")
+            )
+        for row in part.get("module", []):
+            path = str(row.get("path", "?"))
+            want = row_file(path)
+            if want is None:
+                problems.append(
+                    Problem("row.no_file", path, "a row's path needs a `tests/` folder to pick its file")
+                )
+            elif want != file.name:
+                problems.append(Problem("row.wrong_file", path, f"in {file.name}; move it to {want}"))
+    return sorted(problems)
 
 
 def load_beads(path: Path = BEADS_PATH) -> dict[str, Any]:
@@ -648,7 +700,9 @@ def report(repo: Path = REPO_ROOT) -> tuple[int, str]:
     try:
         table = load_table(repo / TABLE_PATH.relative_to(REPO_ROOT))
         beads = load_beads(repo / BEADS_PATH.relative_to(REPO_ROOT))
-        problems = check_inventory(repo, table, beads)
+        problems = sorted(
+            [*check_inventory(repo, table, beads), *layout_problems(repo / TABLE_PATH.relative_to(REPO_ROOT))]
+        )
         scope = derive_scope(repo, make_resolver(repo), DeletionIndex(deletions(table)))
     except (OSError, ValueError, KeyError, SyntaxError) as err:
         return 2, f"inventory-check: incomplete: {type(err).__name__}: {err}"

@@ -9,8 +9,19 @@ four of them wait for M5.7a or M5.7h)."""
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
-from release_gate.inventory import REPO_ROOT, Problem, check_inventory, load_beads, load_table
+import pytest
+from release_gate.inventory import (
+    REPO_ROOT,
+    TABLE_PATH,
+    Problem,
+    check_inventory,
+    layout_problems,
+    load_beads,
+    load_table,
+    row_file,
+)
 
 WAITING = {
     "packages/benchhand-core/tests/middleware/test_dispatch.py": "M5.7a",
@@ -38,3 +49,50 @@ def test_an_entry_that_names_a_missing_test_module_fails() -> None:
     assert Problem(
         "deleted.no_such_test", "packages/none/tests/test_gone.py", table["deleted"][0]["slice"]
     ) in (check_inventory(REPO_ROOT, table, load_beads()))
+
+
+@pytest.mark.parametrize(
+    ("path", "file"),
+    [
+        ("packages/benchhand-core/tests/release/test_gate.py", "benchhand-core-release.toml"),
+        ("packages/benchhand-core/tests/preview/deep/test_x.py", "benchhand-core-preview.toml"),
+        ("packages/benchhand-core/tests/test_job_keys.py", "benchhand-core-root.toml"),
+        ("packages/benchhand/tests/api/test_provider_cli.py", "benchhand-api.toml"),
+        ("providers/freecad/tests/test_runtime_stamp.py", "providers-freecad-root.toml"),
+        ("tests/test_registry_merge.py", "tests-root.toml"),
+        ("tests/benchmarks/walltime/test_a.py", "tests-benchmarks.toml"),
+        ("tools/release/test_x.py", None),
+    ],
+)
+def test_a_row_belongs_in_the_file_of_its_test_subpackage(path: str, file: str | None) -> None:
+    assert row_file(path) == file
+
+
+def _write_table(folder: Path, name: str, *paths: str) -> None:
+    rows = "".join(f'[[module]]\npath = "{p}"\ndisposition = "keep"\nreason = "r"\n\n' for p in paths)
+    (folder / name).write_text(rows, encoding="utf-8")
+
+
+def test_the_committed_rows_are_each_in_the_file_of_their_subpackage() -> None:
+    assert layout_problems(TABLE_PATH) == []
+
+
+def test_a_row_in_the_wrong_file_is_refused_and_names_the_file_to_move_it_to(tmp_path: Path) -> None:
+    release = "packages/benchhand-core/tests/release/test_gate.py"
+    _write_table(tmp_path, "benchhand-core-release.toml", release)
+    assert layout_problems(tmp_path) == []
+    _write_table(tmp_path, "benchhand-core-kernel.toml", release)
+    assert layout_problems(tmp_path) == [
+        Problem(
+            "row.wrong_file", release, "in benchhand-core-kernel.toml; move it to benchhand-core-release.toml"
+        )
+    ]
+
+
+def test_a_row_with_no_tests_folder_and_a_stray_deleted_entry_are_refused(tmp_path: Path) -> None:
+    _write_table(tmp_path, "tests-root.toml", "tools/x/test_y.py")
+    (tmp_path / "deleted.toml").write_text('[[deleted]]\nslice = "M5.7a"\nmodules = []\n', encoding="utf-8")
+    (tmp_path / "tests-fuzz.toml").write_text(
+        '[[deleted]]\nslice = "M5.7a"\nmodules = []\n', encoding="utf-8"
+    )
+    assert [p.code for p in layout_problems(tmp_path)] == ["deleted.wrong_file", "row.no_file"]
