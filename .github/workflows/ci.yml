@@ -500,8 +500,10 @@ jobs:
     # old 10-minute limit (run 51739572807). Across 37 successful merge-group runs from 12-26 to 12-29 the job took
     # 491 s at the median, 607 s at p90 and 675 s at most; in merge group 52468618201 pytest had reached 91 % when
     # the job hit the old 12-minute limit. The full wheel tier took 851 s on a local host pinned to 4 CPUs. 20 minutes
-    # is a ceiling that still stops a hung run (pytest runs with --timeout=0), not a target run time.
-    timeout-minutes: 20
+    # is a ceiling that still stops a hung run (pytest runs with --timeout=0), not a target run time. A dispatch run
+    # is the heavy tier, which adds the real-kernel lamp journeys: on rc/v0.3.0-rc.11 (run 53148429608) it reached
+    # 43 % after 15 minutes and hit the 20-minute ceiling, so a dispatch run gets 60.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 60 || 20 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
