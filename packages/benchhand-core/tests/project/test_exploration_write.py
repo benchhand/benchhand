@@ -128,6 +128,12 @@ def test_a_second_create_takes_the_next_number(project: Project) -> None:
     ]
 
 
+def test_a_create_after_ex_998_takes_ex_999_the_last_number(project: Project) -> None:
+    (project.folder / "explorations" / "EX-998-hand-made").mkdir(parents=True)
+
+    assert _created(project)["exploration"] == "EX-999"
+
+
 def test_a_create_past_ex_999_is_refused_and_writes_nothing(project: Project) -> None:
     (project.folder / "explorations" / "EX-999-last").mkdir(parents=True)
     before = files_of(project.folder)
@@ -217,6 +223,38 @@ def test_a_round_of_an_unknown_exploration_is_refused(project: Project) -> None:
 
     assert (result["status"], codes(result)) == ("refused", ["exploration.reference"])
     assert not (project.folder / "explorations").exists()
+
+
+def _latest_round_numbered(project: Project, number: int) -> None:
+    """EX-001 with rounds 1 to ``number``, each a copy of round 1 renumbered, its concepts carried into the next
+    round but in the last, as an editor could have written them."""
+    _first_round(project)
+    text = (project.folder / ROUND_1).read_text(encoding="utf-8")
+    for each in range(1, number + 1):
+        body = text.replace("round = 1\n", f"round = {each}\n", 1)
+        if each < number:
+            body = body.replace('status = "open"', 'status = "carried"')
+        (project.folder / FOLDER / f"round-{each:02d}.toml").write_text(body, encoding="utf-8")
+
+
+def test_a_round_after_round_98_is_round_99_the_last_number(project: Project) -> None:
+    _latest_round_numbered(project, 98)
+    fates = [{"id": "knob", "status": "carried"}, {"id": "pawl", "status": "dropped", "reason": "Frost"}]
+
+    reply = _ok(_round(project, ONE_CONCEPT, fates=fates))
+
+    assert (reply["round"], reply["path"]) == (99, f"{FOLDER}/round-99.toml")
+
+
+def test_a_round_after_round_99_is_rounds_exhausted_and_writes_nothing(project: Project) -> None:
+    _latest_round_numbered(project, 99)
+    before = files_of(project.folder)
+    fates = [{"id": "knob", "status": "carried"}, {"id": "pawl", "status": "dropped", "reason": "Frost"}]
+
+    result = _round(project, ONE_CONCEPT, fates=fates)
+
+    assert (result["status"], codes(result)) == ("refused", ["exploration.rounds_exhausted"])
+    assert files_of(project.folder) == before
 
 
 # --- update_round ----------------------------------------------------------------------------------------------

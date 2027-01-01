@@ -844,12 +844,19 @@ def test_enospc_writing_the_result_after_the_commit_point_keeps_the_version_for_
     assert (tags(bracket.root), locks(bracket.root), pending(bracket.root)) == (["v0.1.0"], [], [])
 
 
-def test_a_prefix_git_refuses_in_a_tag_name_is_refused_before_anything_is_written(bracket: World) -> None:
-    _prefix(bracket, ".test")
+@pytest.mark.parametrize(
+    ("prefix", "tag"),
+    [(".test", ".test0.1.0"), ("a..v", "a..v0.1.0")],
+    ids=["leading-dot", "double-dot"],
+)
+def test_a_prefix_git_refuses_in_a_tag_name_is_refused_before_anything_is_written(
+    bracket: World, prefix: str, tag: str
+) -> None:
+    _prefix(bracket, prefix)
     refused = stopped(bracket.save())
     assert (refused.finding.code, refused.finding.subject, refused.published) == (
         "git.tag_prefix_invalid",
-        ".test0.1.0",
+        tag,
         False,
     )
     assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])

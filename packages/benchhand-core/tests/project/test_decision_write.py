@@ -125,6 +125,14 @@ def test_a_create_takes_the_number_after_the_highest_on_disk(project: Project) -
     assert project.create("Next one")["decision"] == "DR-008"
 
 
+def test_a_create_after_dr_998_takes_dr_999_the_last_number(project: Project) -> None:
+    _hand_written(
+        project, "DR-998-x.md", 'id = "DR-998"\ntitle = "X"\nstatus = "proposed"\ndate = "2026-12-01"\n'
+    )
+
+    assert project.create("Last one")["decision"] == "DR-999"
+
+
 def test_a_create_past_dr_999_is_numbers_exhausted_and_writes_nothing(project: Project) -> None:
     _hand_written(
         project, "DR-999-last.md", 'id = "DR-999"\ntitle = "L"\nstatus = "proposed"\ndate = "2026-12-01"\n'
