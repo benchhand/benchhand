@@ -73,6 +73,7 @@ __all__ = [
     "SetupOutcome",
     "project_command",
     "setup_command",
+    "BoundSource",
     "NotingSource",
     "SetupPlanner",
     "StepDone",
@@ -220,6 +221,21 @@ class StepSource(Protocol):
 
 
 @runtime_checkable
+class BoundSource(Protocol):
+    """A source whose steps run what the plan read then, beyond the fields a step shows: a provider's launch. It
+    plans each step with a binding, which the plan digest binds too, so consent covers it, and its run is given the
+    binding the plan it runs read, to refuse a step whose subject changed since (PR #1804 review r1)."""
+
+    def plan_bound(self, context: SetupContext) -> Sequence[tuple[SetupStep, str | None]]:
+        """``StepSource.plan``, each step with its binding, read with it."""
+        ...
+
+    def run_bound(self, step: SetupStep, context: SetupContext, bound: str | None) -> StepOutcome:
+        """``StepSource.run`` of a step the plan bound to ``bound``."""
+        ...
+
+
+@runtime_checkable
 class NotingSource(Protocol):
     """A source that also says what its plan leaves out, as ``info`` findings, such as why it plans no step. The
     planner asks it after ``plan``, on the same context, and shows the findings with the plan."""
@@ -246,6 +262,8 @@ class SetupOutcome:
 class _Planned:
     source: StepSource
     step: SetupStep
+    bound: str | None = None
+    """The binding a ``BoundSource`` planned ``step`` with, which the digest binds and its run is given."""
 
 
 @dataclass(frozen=True)
@@ -263,7 +281,7 @@ class _Plan:
     def digest(self) -> str:
         # STUB(bhn-mol-rk7c.10): the document the digest hashes isn't in the contract yet; that bead pins it.
         return canonical_sha256(
-            {"project_root": str(self.context.root), "steps": [_bound(item.step) for item in self.planned]}
+            {"project_root": str(self.context.root), "steps": [_bound(item) for item in self.planned]}
         )
 
     def result(
@@ -332,7 +350,7 @@ class SetupPlanner:
         findings: list[Finding] = []
         for source in self._sources:
             steps, failure = _source_steps(source, context, {item.step.id for item in planned})
-            planned += [_Planned(source, step) for step in steps]
+            planned += [_Planned(source, step, bound) for step, bound in steps]
             findings += [] if failure is None else [failure]
         findings = findings or _notes(self._sources, context)
         failed = any(finding.code == SOURCE_FAILED for finding in findings)
@@ -415,17 +433,21 @@ class _Run:
 
 def _source_steps(
     source: StepSource, context: SetupContext, taken: set[str]
-) -> tuple[list[SetupStep], Finding | None]:
-    """The steps ``source`` plans, each rebuilt from its JSON, or none and the finding of why they can't be
-    planned. Reading, checking and copying them all happen inside the source's boundary, so a step that can't
-    even be serialised fails its source, never the plan."""
+) -> tuple[list[tuple[SetupStep, str | None]], Finding | None]:
+    """The steps ``source`` plans, each rebuilt from its JSON with the binding a ``BoundSource`` planned it with,
+    or none and the finding of why they can't be planned. Reading, checking and copying them all happen inside the
+    source's boundary, so a step that can't even be serialised fails its source, never the plan."""
     try:
-        steps = _normalised(source.plan(context), taken)
+        if isinstance(source, BoundSource):
+            pairs = list(source.plan_bound(context))
+        else:
+            pairs = [(step, None) for step in source.plan(context)]
+        steps = _normalised([step for step, _bound in pairs], taken)
     except Exception as error:  # A source that can't tell what is missing fails the plan, never empties it.
         return [], _source_failure(source, _cause(error))
-    if steps is None:
+    if steps is None or not all(bound is None or isinstance(bound, str) for _step, bound in pairs):
         return [], _source_failure(source, "a step the contract refuses")
-    return steps, None
+    return [(step, bound) for step, (_step, bound) in zip(steps, pairs, strict=True)], None
 
 
 def _notes(sources: Sequence[StepSource], context: SetupContext) -> list[Finding]:
@@ -467,8 +489,12 @@ def _normalised(planned: Iterable[object], taken: set[str]) -> list[SetupStep] |
 
 def _invoke(item: _Planned, context: SetupContext) -> tuple[StepOutcome, str | None]:
     """The outcome of running ``item``, and the errno or exception name when its source raised."""
+    step = item.step.model_copy(deep=True)
     try:
-        outcome = item.source.run(item.step.model_copy(deep=True), context)
+        if isinstance(item.source, BoundSource):
+            outcome = item.source.run_bound(step, context, item.bound)
+        else:
+            outcome = item.source.run(step, context)
     except OSError as error:
         return StepFailed(STEP_FAILED, _OS_ERROR_FIX), _cause(error)
     except Exception as error:  # A step's source failing fails that step only (FR-035).
@@ -509,17 +535,22 @@ def _settled(step: SetupStep, state: StepState, **fields: str) -> SetupStep:
     return step.model_copy(deep=True, update={"state": state, **fields})
 
 
-def _bound(step: SetupStep) -> dict[str, JsonValue]:
-    """What the plan digest binds of ``step`` (``env/setup`` 0.1.0, ``SetupResult.plan_sha256``)."""
+def _bound(item: _Planned) -> dict[str, JsonValue]:
+    """What the plan digest binds of ``item``'s step (``env/setup`` 0.1.0, ``SetupResult.plan_sha256``), with the
+    binding its source planned it with, such as a provider's launch digest, when it has one."""
     # STUB(bhn-mol-rk7c.10): this per-step layout is the planner's until that bead pins it in the contract.
-    downloads: list[JsonValue] = [{"url": item.url, "sha256": item.sha256} for item in step.downloads or ()]
-    return {
+    step = item.step
+    downloads: list[JsonValue] = [{"url": each.url, "sha256": each.sha256} for each in step.downloads or ()]
+    bound: dict[str, JsonValue] = {
         "id": step.id,
         "kind": step.kind.value,
         "destination": step.destination,
         "branch": step.branch,
         "downloads": downloads,
     }
+    if item.bound is not None:
+        bound["bound"] = item.bound
+    return bound
 
 
 def _resolved_root(root: Path) -> tuple[Path, str | None]:

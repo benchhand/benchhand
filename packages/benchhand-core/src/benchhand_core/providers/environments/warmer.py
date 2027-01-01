@@ -21,6 +21,11 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
   A start that reuses a warm-up changes nothing of it: only the start that is accepted runs its ``accepted`` callback,
   under the lock, so what the caller binds to the warm-up (``ProviderHost`` keeps the lock bytes the call opened)
   is the accepted call's, from before the first provider is asked for to the warm-up's end. ``state`` starts nothing.
+- Each job and each outcome carries the launch digest of each provider it is for (``providers/snapshot.py``):
+  ``start`` computes it from each provider it is given, and ``state`` and ``environment`` are asked for one. A job or
+  an outcome of one launch of a provider is never joined, reused or reported for another (bead bhn-krsec): after the
+  host takes a change to a provider's lock, its earlier warm-up reads as no state of the new launch. A caller that
+  names no launch, as a test does, reads and joins whatever the provider has.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
   reads ``stopped``, even on a found folder, and so does a provider the warm-up hadn't asked for yet. A stopped build
@@ -33,7 +38,7 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -56,6 +61,7 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef
 from benchhand_core.providers.environments.store import Availability, RootRecord, locate_environment
+from benchhand_core.providers.snapshot import launch_digest
 
 log = logging.getLogger("benchhand.providers")
 
@@ -120,7 +126,8 @@ class _Job:
 
     request: BuildRequest
     prepare: Callable[[threading.Event], BuildRequest] | None = None
-    providers: set[str] = field(default_factory=set)
+    providers: dict[str, str | None] = field(default_factory=dict)
+    """The providers that want the job, each with the launch digest it wants it for, None for any."""
     holders: int = 0
     running: bool = False
     ended: bool = False
@@ -152,6 +159,8 @@ class _Outcome:
     files: tuple[PinnedFileRef, ...] = ()
     layout: tuple[str, ...] = ()
     records: tuple[RootRecord, ...] = ()
+    launch: str | None = None
+    """The launch digest of the provider the job was for, None for a caller that named none."""
 
 
 def _closed_failure() -> EnvironmentBuildFailure:
@@ -168,6 +177,12 @@ def _state_of(failure: ProviderFailure | None) -> WarmState:
     if failure is None:
         return "finished"
     return failure.state if isinstance(failure, EnvironmentBuildFailure) else "stopped"
+
+
+def _matches(held: str | None, wanted: str | None) -> bool:
+    """Whether a job or outcome held for the launch ``held`` is one for a caller that wants ``wanted``: the same
+    launch, or any for a caller that names none."""
+    return wanted is None or held == wanted
 
 
 def _final(job: _Job) -> _Job:
@@ -204,8 +219,8 @@ class EnvironmentWarmer:
         self._outcomes: dict[str, _Outcome] = {}
         self._waiting: dict[str, int] = {}
         self._leases: set[_Lease] = set()
-        self._warming: set[str] = set()
-        self._warm_names: frozenset[str] = frozenset()
+        self._warming: dict[str, str] = {}
+        self._warm_launches: dict[str, str] = {}
         self._warm_up: threading.Event | None = None
         self._threads: list[threading.Thread] = []
         self._workers = 0
@@ -214,36 +229,58 @@ class EnvironmentWarmer:
 
     # ---- the warm-up
 
-    def start(self, discovery: Discovery, accepted: Callable[[], None] | None = None) -> WarmStart:
+    def start(
+        self,
+        discovery: Discovery,
+        accepted: Callable[[], None] | None = None,
+        *,
+        ended: Callable[[], None] | None = None,
+    ) -> WarmStart:
         """Start warming the missing environments of the runnable providers, and return at once. A warm-up that
-        runs is reused, and nothing more starts, ``accepted`` not called. ``accepted`` is called once, under the
+        runs is reused, and nothing more starts, ``accepted`` not called: it covers each provider it warms under the
+        launch digest ``discovery`` gives it too, and no other. ``accepted`` is called once, under the
         lock and before the warm-up's thread starts, when this start begins a warm-up: it must not block or call
         back into the warmer. The providers the start covers are read under the lock, before the warm-up's thread
-        can end and clear them."""
+        can end and clear them. ``ended`` is called once for a start that reuses none: when the warm-up it began
+        ends, after its event is set, or at once when the warmer is closed."""
+        wanted = {each.name: launch_digest(each, discovery.settings) for each in discovery.providers}
         with self._lock:
             if self._warm_up is not None:
-                return WarmStart(True, self._warm_up, self._warm_names)
-            ended = threading.Event()
-            if self._closed:
-                ended.set()
-                return WarmStart(False, ended)
-            self._warm_up = ended
-            names = self._warm_names = frozenset(provider.name for provider in discovery.providers)
-            self._warming = set(names)
-            if accepted is not None:
-                accepted()
-            self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
-            return WarmStart(False, ended, names)
+                running = self._warm_launches
+                covered = frozenset(name for name, launch in wanted.items() if running.get(name) == launch)
+                return WarmStart(True, self._warm_up, covered)
+            event = threading.Event()
+            closed = self._closed
+            if not closed:
+                self._warm_up = event
+                self._warm_launches = dict(wanted)
+                self._warming = dict(wanted)
+                if accepted is not None:
+                    accepted()
+                self._spawn(
+                    self._warm, (discovery.providers, dict(wanted), (event, ended)), "environment-warm-up"
+                )
+                return WarmStart(False, event, frozenset(wanted))
+        event.set()  # closed: nothing starts, and ``ended`` is called outside the lock
+        if ended is not None:
+            ended()
+        return WarmStart(False, event)
 
-    def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
+    def _warm(
+        self,
+        providers: tuple[DiscoveredProvider, ...],
+        launches: Mapping[str, str],
+        ends: tuple[threading.Event, Callable[[], None] | None],
+    ) -> None:
+        ended, then = ends
         held: list[_Job] = []
         try:
             for index, provider in enumerate(providers):
                 with self._lock:
                     if self._closed:
-                        self._stop_unasked(providers[index:])
+                        self._stop_unasked(providers[index:], launches)
                         break
-                    if (job := self._warm_one(provider)) is not None:
+                    if (job := self._warm_one(provider, launches[provider.name])) is not None:
                         held.append(job)
             with self._lock:
                 for job in held:
@@ -254,23 +291,28 @@ class EnvironmentWarmer:
                 for job in held:
                     self._let_go(job)
                 self._warming.clear()
-                self._warm_names = frozenset()
+                self._warm_launches = {}
                 self._warm_up = None
             ended.set()
+            if then is not None:
+                then()
 
-    def _stop_unasked(self, providers: tuple[DiscoveredProvider, ...]) -> None:
+    def _stop_unasked(self, providers: tuple[DiscoveredProvider, ...], launches: Mapping[str, str]) -> None:
         """The close came before the warm-up asked for these providers: each reads ``stopped``, as the ones it had
-        asked for do, and keeps the key an earlier outcome knew. The caller holds the lock."""
+        asked for do, and keeps the key an earlier outcome of its launch knew. The caller holds the lock."""
         for provider in providers:
+            launch = launches[provider.name]
             known = self._outcomes.get(provider.name)
-            stopped = _Outcome("stopped", None, _closed_failure())
+            stopped = _Outcome("stopped", None, _closed_failure(), launch=launch)
             self._outcomes[provider.name] = (
-                stopped if known is None else replace(known, warm_up="stopped", failure=stopped.failure)
+                replace(known, warm_up="stopped", failure=stopped.failure)
+                if known is not None and known.launch == launch
+                else stopped
             )
 
-    def _warm_one(self, provider: DiscoveredProvider) -> _Job | None:
-        """The job the warm-up holds for one provider, admitted once the build queue has space, or None. The
-        caller holds the lock."""
+    def _warm_one(self, provider: DiscoveredProvider, launch: str) -> _Job | None:
+        """The job the warm-up holds for one provider's launch, admitted once the build queue has space, or None.
+        The caller holds the lock."""
         name = provider.name
         try:
             request = self._request_of(provider)
@@ -281,15 +323,16 @@ class EnvironmentWarmer:
                 request,
                 cancel=None,
                 prepare=None if prepare is None else lambda cancel: prepare(provider, request, cancel),
+                launch=launch,
             )
         except Exception as error:  # one provider's bad request must not end the warm-up of the others
             if not isinstance(error, ProviderFailure):
                 log.exception("the environment request of %s failed", name)
                 error = EnvironmentBuildFailure(f"the environment request failed: {error}", state="finished")
-            self._outcomes[name] = _Outcome(_state_of(error), None, error)
+            self._outcomes[name] = _Outcome(_state_of(error), None, error, launch=launch)
             return None
         finally:
-            self._warming.discard(name)
+            self._warming.pop(name, None)
 
     def wait(self, timeout: float) -> bool:
         """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does. Starts nothing."""
@@ -330,9 +373,10 @@ class EnvironmentWarmer:
     # ---- a lease's wait
 
     def environment(
-        self, request: BuildRequest, *, cancel: threading.Event | None = None
+        self, request: BuildRequest, *, cancel: threading.Event | None = None, launch: str | None = None
     ) -> BuiltEnvironment:
-        """The finished environment of ``request``, waiting for its provider's job. Raises ``ProviderFailure``:
+        """The finished environment of ``request``, waiting for its provider's job of the launch ``launch``, or of
+        any launch when it names none. Raises ``ProviderFailure``:
         ``provider-busy`` past a bound, ``request-cancelled`` when ``cancel`` is set, and the job's
         ``provider-environment-failed``, which a close also gives."""
         lease = _Lease(request.provider, cancel or threading.Event())
@@ -340,7 +384,7 @@ class EnvironmentWarmer:
             self._reserve(lease)
         try:
             with self._lock:
-                lease.job = self._admit(request, cancel=lease.cancel)
+                lease.job = self._admit(request, cancel=lease.cancel, launch=launch)
             return self._await(lease.job, lease.cancel)
         finally:
             with self._lock:
@@ -397,9 +441,11 @@ class EnvironmentWarmer:
         *,
         cancel: threading.Event | None,
         prepare: Callable[[threading.Event], BuildRequest] | None = None,
+        launch: str | None = None,
     ) -> _Job:
-        """Join the provider's job, or queue a new one. A lease, which has a ``cancel``, is refused at once past the
-        build queue's bound; the warm-up waits for space. The caller holds the lock."""
+        """Join the provider's job of the launch ``launch`` (any, for None), or queue a new one. A lease, which has
+        a ``cancel``, is refused at once past the build queue's bound; the warm-up waits for space. The caller holds
+        the lock."""
         name = request.provider
         while True:
             self._sweep()
@@ -407,11 +453,12 @@ class EnvironmentWarmer:
                 raise _closed_failure()
             if cancel is not None and cancel.is_set():
                 raise _cancelled_failure()
-            job = self._by_provider.get(name) or self._queued(
-                request, refuse=cancel is not None, prepare=prepare
-            )
+            joined = self._by_provider.get(name)
+            if joined is not None and not _matches(joined.providers.get(name), launch):
+                joined = None  # a job of another launch of the provider: this caller's is its own
+            job = joined or self._queued(request, refuse=cancel is not None, prepare=prepare)
             if job is not None:
-                job.providers.add(name)
+                job.providers.setdefault(name, launch)
                 job.holders += 1
                 self._by_provider[name] = job
                 return job
@@ -516,7 +563,8 @@ class EnvironmentWarmer:
     def _merge(self, job: _Job, owner: _Job) -> None:
         """Hand the job's holders and providers to the job that builds its key. The caller holds the lock."""
         owner.holders += job.holders
-        owner.providers |= job.providers
+        for name, launch in job.providers.items():
+            owner.providers.setdefault(name, launch)
         for name in job.providers:
             if self._by_provider.get(name) is job:
                 self._by_provider[name] = owner
@@ -538,10 +586,10 @@ class EnvironmentWarmer:
         files = () if resolved is None else resolved.file_refs()
         layout = () if resolved is None else resolved.layout
         records = () if resolved is None else resolved.records
-        for name in job.providers:
+        for name, launch in job.providers.items():
             if self._by_provider.get(name) is job:
                 del self._by_provider[name]
-            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout, records)
+            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout, records, launch)
         self._changed.notify_all()
 
     def _spawn(self, target: Callable[..., None], args: tuple[object, ...], name: str) -> None:
@@ -552,16 +600,17 @@ class EnvironmentWarmer:
 
     # ---- what the doctor reads
 
-    def state(self, provider: str) -> EnvironmentState:
-        """The provider's environment state now. Starts nothing; reads only the marker of a known key."""
+    def state(self, provider: str, launch: str | None = None) -> EnvironmentState:
+        """The environment state of the provider's launch ``launch`` now, or of whatever it has for None: a job or
+        an outcome of another launch of it is none of its. Starts nothing; reads only the marker of a known key."""
         with self._lock:
             job = self._by_provider.get(provider)
-            if job is not None:
+            if job is not None and _matches(job.providers.get(provider), launch):
                 return self._running_state(provider, job)
-            if provider in self._warming:
+            if provider in self._warming and _matches(self._warming[provider], launch):
                 return EnvironmentState(provider, "running", "unavailable")
             outcome = self._outcomes.get(provider)
-        if outcome is None:
+        if outcome is None or not _matches(outcome.launch, launch):
             return EnvironmentState(provider, "missing", "unavailable")
         return EnvironmentState(
             provider, outcome.warm_up, self._availability(outcome), None, outcome.failure, outcome.key

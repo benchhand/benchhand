@@ -593,7 +593,36 @@ def test_body_a_manifest_changed_after_discovery_is_refused_before_negotiation_a
     assert stamped_providers(result) == []
 
 
-def test_body_a_manifest_changed_after_discovery_gives_a_finding_whose_action_restarts_the_server(
+def test_body_checks_the_entry_s_access_and_leases_its_provider_inside_one_admission(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1804 review r1 (P2): the body checks the entry's access on the provider it then leases, under one admission
+    of the host held from before the check to the call's end, so no launch change is adopted between the launch it
+    checked and the one it runs. The r0 code read the provider for the check outside any admission, between the
+    admission that opened its inputs and the lease's own."""
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    host = where.host()
+    hosts.append(host)
+    held: dict[str, object] = {}
+    real_provider, real_lease = host.provider, host.lease
+
+    def provider(name: str) -> Any:
+        held.setdefault("check", host._held())  # noqa: SLF001 - the admission the running context holds
+        return real_provider(name)
+
+    def lease(name: str, **kwargs: Any) -> Any:
+        held.setdefault("lease", host._held())  # noqa: SLF001 - as above
+        return real_lease(name, **kwargs)
+
+    monkeypatch.setattr(host, "provider", provider)
+    monkeypatch.setattr(host, "lease", lease)
+    result = run(where, host)
+    assert result.status is EnvelopeStatus.ok, [(f.code, f.message) for f in result.findings]
+    assert held["check"] is not None
+    assert held["check"] is held["lease"]
+
+
+def test_body_a_manifest_changed_after_discovery_gives_a_finding_whose_action_says_to_call_again(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
@@ -605,7 +634,10 @@ def test_body_a_manifest_changed_after_discovery_gives_a_finding_whose_action_re
     spawns(monkeypatch)
     result = run(where, host)
     assert [(each.code, each.action) for each in result.findings] == [
-        ("infra.provider.manifest_changed", "Restart the benchhand server to pick up the change.")
+        (
+            "infra.provider.manifest_changed",
+            "Call again: the next call loads the changed file, checks it and takes it when it is valid.",
+        )
     ]
 
 
@@ -648,7 +680,10 @@ def test_body_a_settings_link_switched_to_another_file_after_discovery_is_refuse
     assert result.status is EnvelopeStatus.error
     assert finding_codes(result) == ["infra.provider.manifest_changed"]
     assert "a benchhand.toml" in result.findings[0].message
-    assert result.findings[0].action == "Restart the benchhand server to pick up the change."
+    assert (
+        result.findings[0].action
+        == "Call again: the next call loads the changed file, checks it and takes it when it is valid."
+    )
     assert attempts == []
 
 
@@ -1529,8 +1564,9 @@ def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusa
     real = Edge.call
 
     def after_discovery(self: Edge, tool: str, raw: bytes) -> Any:
-        """The mount has discovered the provider by now; change its manifest before the call runs."""
-        manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
+        """The mount has discovered the provider by now; break its manifest before the call runs, so the reload
+        refuses it (bead bhn-krsec)."""
+        manifest.write_text(manifest.read_text().replace('version = "1.2.3"', "version = [1.2.3"))
         return real(self, tool, raw)
 
     monkeypatch.setattr(Edge, "call", after_discovery)

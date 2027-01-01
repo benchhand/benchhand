@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -348,6 +348,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     selection: FreeCADInterpreter | None = None,
     environment: LaunchedEnvironment | None = None,
     stderr_sizes: tuple[int, int] | None = None,
+    env_passthrough: Sequence[str] = (),
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
     `provider-spawn-failed` naming the program that can't run, or what the handshake refused (FR-005 to FR-007).
@@ -364,7 +365,9 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
     says whether a provider is a FreeCAD one. `environment` is the environment the host built and launches it in,
     which the connection keeps for every use of it to name. `stderr_sizes` are the host's resolved stderr ring and
-    tail (`config.provider_limits.stderr_sizes`), the registry's defaults when None."""
+    tail (`config.provider_limits.stderr_sizes`), the registry's defaults when None. `env_passthrough` is
+    `[providers] env_passthrough` of the settings the host validated for this start: the names of the host's own
+    variables the provider also gets (FR-002)."""
     if (refusal := platform_refusal()) is not None:
         return refusal
     if manifest.environment.kind == "freecad" and selection is None:
@@ -383,6 +386,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
             project_root=project_root,
             on_spawn=on_spawn,
             host_variables=host_variables,
+            env_passthrough=env_passthrough,
             stderr_sizes=stderr_sizes,
         )
     except (OSError, TimeoutError, ValueError) as exc:

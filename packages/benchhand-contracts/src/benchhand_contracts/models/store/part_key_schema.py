@@ -119,6 +119,12 @@ class PartKeyDocument(ContractModel):
     """
     The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
     """
+    launches: Annotated[
+        dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]] | None, Field(max_length=8)
+    ] = None
+    """
+    The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+    """
     processes: Annotated[
         dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^ \t\n\r]+$")]],
         Field(max_length=16),

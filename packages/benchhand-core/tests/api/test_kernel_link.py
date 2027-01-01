@@ -9,6 +9,7 @@ reads nothing: the tools' own cases, with a fake kernel behind the link, are ``t
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
 from collections.abc import Iterator
@@ -26,7 +27,7 @@ from benchhand_core.middleware.step import CallFacts, CallState
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
-from benchhand_core.providers.diagnostics import REQUEST_CANCELLED, provider_failure
+from benchhand_core.providers.diagnostics import REQUEST_CANCELLED, ProviderFailure, provider_failure
 from benchhand_core.providers.discovery import discover
 from benchhand_core.tools import wiring
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
@@ -259,6 +260,10 @@ class _Host:
     def provider(self, name: str) -> object:
         return object()
 
+    @contextlib.contextmanager
+    def admit(self) -> Iterator[None]:
+        yield
+
     def open_inputs(self, report: object, names: list[str]) -> object:
         return object()
 
@@ -298,3 +303,67 @@ def test_a_provider_past_the_body_deadline_ends_in_the_timeout_by_the_30_s_and_n
     assert None not in pending.waits
     assert clock.now - state.facts.started <= estimate.LONG_CALL_S
     assert pending.waits[0] == estimate.LONG_CALL_S - link.CLEANUP_RESERVE_S
+
+
+def test_a_kernel_selection_edit_as_the_kernel_is_chosen_never_runs_the_call_on_a_kernel_the_new_settings_drop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1804 review r1 (P2): only cadquery is listed, so the link chooses it; just as it does, a valid edit lists
+    build123d too, the default kernel. The call is admitted before the choice and for its whole length, so the host
+    adopts no launch change under it: its inputs check finds the settings changed since the snapshot it chose from,
+    and the call is refused, with no kernel run. The next call chooses build123d. The r0 code chose before it was
+    admitted, so its admission took the edit between the choice and the lease, and it ran cadquery, the old choice,
+    on the new launch set."""
+    (tmp_path / "project").mkdir()
+    for name in link.KERNEL_PROVIDERS:
+        write_manifest(
+            tmp_path / "user" / name,
+            name,
+            hooks=(("kernel", "inspect"), ("kernel", "export"), ("kernel", "build")),
+            command=(sys.executable, str(FIXTURE)),
+        )
+    site = tmp_path / "site"
+    site.mkdir()
+    (tmp_path / "builtin").mkdir()
+    host = ProviderHost(
+        load(tmp_path, listed("kernel-cadquery/benchhand-provider.toml")),
+        project_root=tmp_path / "project",
+        builtin_root=tmp_path / "builtin",
+        roots=[site],
+        input_roots=InputRoots(
+            project=tmp_path / "project",
+            user_config=tmp_path / "user",
+            package=(tmp_path / "builtin",),
+            provider=(site,),
+        ),
+        reload=lambda: load(tmp_path),
+    )
+    real_provider = host.provider
+    edited: list[str] = []
+
+    def provider_then_edit(name: str) -> Any:
+        found = real_provider(name)
+        if name == "kernel-cadquery" and not isinstance(found, ProviderFailure) and not edited:
+            both = listed(*(f"{each}/benchhand-provider.toml" for each in link.KERNEL_PROVIDERS))
+            (tmp_path / "user" / "benchhand.toml").write_text(both)
+            edited.append(name)
+        return found
+
+    monkeypatch.setattr(host, "provider", provider_then_edit)
+    arguments = {"version": STAGED, "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+    try:
+        raced = call(host, tmp_path, "model.measure", arguments)
+        again = call(host, tmp_path, "model.measure", arguments)
+    finally:
+        host.close()
+
+    assert edited == ["kernel-cadquery"]
+    assert raced.provenance is None or [use.name for use in raced.provenance.providers] == [], (
+        raced.provenance
+    )
+    assert (raced.status, [finding.code for finding in raced.findings]) == (
+        EnvelopeStatus.error,
+        ["infra.provider.manifest_changed"],
+    )
+    assert again.status is EnvelopeStatus.ok and again.provenance is not None
+    assert [use.name for use in again.provenance.providers] == ["kernel-build123d"]

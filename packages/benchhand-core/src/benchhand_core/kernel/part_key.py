@@ -43,6 +43,11 @@ document: every input a kernel result of the part consumes.
   roles for it, whatever kernel built the part (``kernel-build123d``, M3.20), and that provider's environment key
   (:func:`keys.runtime`), so a change to the exporter's environment changes the key of every entry that holds its
   files. Such a part whose exporter has no key that covers its code has no key; another part never keys one;
+- ``launches``: the launch digest of each of those providers, its kernel, solver, sheet provider and print exporter,
+  by provider name, as the host's admitted snapshot gives it (``providers/snapshot.py``, bead bhn-krsec): a change
+  to a provider's manifest, where it was found or the environment it is passed changes the key, so an entry is
+  reused only under the launch that made it, and an entry stored before launches were keyed is never looked up. A
+  provider the caller gives no digest of is left out;
 - ``processes``: the part's process plugin's ``{id: version}``; and ``benchhand_version``.
 
 The key's ``part.model`` names the model the staged ``part.toml`` selects when the key is read, and the kernel runs
@@ -68,7 +73,7 @@ import math
 import os
 import stat
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
@@ -79,6 +84,7 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput
+from benchhand_core.kernel.fea_stage import SOLVER
 from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.keys import Runtime, eligible
 from benchhand_core.kernel.part_plan import STEP_FORMAT, declared_step
@@ -87,6 +93,7 @@ from benchhand_core.middleware.digest import canonical_sha256, file_sha256
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import plugin_outputs
+from benchhand_core.process.sheet.unfold import PROVIDER as SHEET_PROVIDER
 from benchhand_core.project.load import load_materials, load_part, part_file
 from benchhand_core.storage.inside import sha256_regular
 
@@ -171,6 +178,9 @@ class KeyInputs:
     images: bool = False
     """Whether the build draws a picture of each load case of a part the solver serves (M6.8b): the part's entry then
     holds each one, at its role ``analysis/<PN>/<case>.png``."""
+    launches: Mapping[str, str] = field(default_factory=dict)
+    """The launch digest of each provider the build's admitted snapshot holds, by name: the key holds those of the
+    providers it names."""
 
 
 @dataclass(frozen=True)
@@ -242,6 +252,7 @@ def selected_key_document(
             **_present("material", _material(source, part, plugin)),
             **_present("machine", _machine(source, part.process)),
             **served,
+            **_present("launches", _launches(given, served)),
         }
         document = PartKeyDocument.model_validate(value)
         part_key(document)
@@ -322,6 +333,20 @@ def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> tuple
     printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
     served = {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
     return served, complete
+
+
+def _launches(given: KeyInputs, served: Mapping[str, object]) -> dict[str, str] | None:
+    """The launch digest of each provider the key names, by name, of those ``given`` holds; None when it holds none."""
+    names = {given.runtime.provider}
+    if "solver" in served:
+        names.add(SOLVER)
+    if "sheet" in served:
+        names.add(SHEET_PROVIDER)
+    exporter = served.get("exporter")
+    if isinstance(exporter, dict):
+        names.add(str(exporter["provider"]))
+    found = {name: given.launches[name] for name in sorted(names) if name in given.launches}
+    return found or None
 
 
 def _request(request: KernelPartRequest) -> dict[str, Any]:

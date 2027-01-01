@@ -52,6 +52,8 @@ from benchhand_core.middleware import (
 from benchhand_core.project.job import saved_commit
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
+from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.record.finding import error
 from benchhand_core.tools.jobs_tools import refused_envelope
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
@@ -91,9 +93,12 @@ class _Running:
     def _run(self, work: ThreadWork) -> tuple[bytes | None, int]:
         """The job's output and exit status; the job's report is frozen however the run ends."""
         try:
-            with tempfile.TemporaryDirectory(prefix="benchhand-topopt-") as scratch:
+            with self._host.admit(), tempfile.TemporaryDirectory(prefix="benchhand-topopt-") as scratch:
                 stop = Cancel(asked=work.cancel.is_set, settle=work.settle)
                 outcome = run_topopt(self._host, self._report, self._request, Path(scratch), stop)
+        except ProviderFailure as failure:  # the host's admission refused: a changed file or a queued change
+            found = failure_finding(failure, HOST_SUBJECT)
+            return json.dumps({"findings": [found.to_wire()]}).encode(), WORK_FAILED
         finally:
             self._report.freeze()
         if outcome.finding is not None or outcome.record is None:

@@ -42,6 +42,7 @@ import shutil
 import stat
 import tempfile
 from collections.abc import Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,7 @@ from benchhand_contracts.models.provider.manifest_schema import CliItem
 
 from benchhand_core.envelope import ResultParts, build
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.middleware.containment import InputOutsideRoots
 from benchhand_core.middleware.step import CallState, Envelope
 from benchhand_core.providers import ProviderHost, ProviderLease, ProviderUse
 from benchhand_core.providers.calls import HookOutcome
@@ -92,6 +94,21 @@ def provider_cli_body(host: ProviderHost, *, cache: Path | None = None) -> ToolB
 
 
 def _run(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
+    """One call, admitted by the host (``ProviderHost.admit``) before the entry's access is checked and for the whole
+    call: the check, the inputs and the lease all read the launch the call runs, as no launch change is adopted
+    until it ends (PR #1804 review r1)."""
+    arguments = call.arguments or {}
+    name = str(arguments["provider"])
+    try:
+        with host.admit():
+            return _admitted(host, cache, call)
+    except ProviderFailure as refused:  # the admission's refusal: a changed file, or a change held back
+        with suppress(ProviderFailure, InputOutsideRoots, OSError):
+            host.open_inputs(call.report, [name])  # the stamp names each file read before the refusal
+        return _ended(refused, name)
+
+
+def _admitted(host: ProviderHost, cache: Path | None, call: CallState) -> Envelope:
     arguments = call.arguments or {}
     name, command = str(arguments["provider"]), str(arguments["command"])
     words = [str(word) for word in arguments.get("args") or []]

@@ -1615,8 +1615,8 @@ def test_doctor_environment_check_does_not_pass_a_built_environment_whose_lock_t
     assert "lock" in (check.reason or "")
     assert check.fix == (
         "Restore the original lock the provider's manifest names. If the change is intended, update the lock's "
-        "sha256 in the provider's manifest to the new lock's digest, restart benchhand to pick up the manifest, "
-        "then run benchhand doctor again."
+        "sha256 in the provider's manifest to the new lock's digest, then run benchhand doctor again: it loads the "
+        "changed manifest."
     )
     assert facts_of(check)["code"] == refusal.code
     inspect.check_locks = lambda names: None
@@ -1702,8 +1702,8 @@ PROVIDER_CHECKS = (
 )
 CHANGED = "infra.provider.manifest_changed"
 CHANGED_FIX = (
-    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
-    "launched, then run benchhand doctor again."
+    "Fix the file the finding names, let the running calls end, or restart"
+    " benchhand for a changed limit, then run benchhand doctor again."
 )
 
 
@@ -1734,8 +1734,12 @@ def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_
     checks = by_id(report)
     for name in PROVIDER_CHECKS:
         check = checks[name]
-        assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
-        assert check.reason and "changed since the host discovered" in check.reason
+        facts = facts_of(check)
+        assert (check.status, check.fix, facts["code"]) == (F, CHANGED_FIX, CHANGED), name
+        assert check.reason and "and the host couldn't take it" in check.reason
+        # the fix says to fix the file the finding names: the message names it, with no host path (FR-065)
+        assert "since the host validated it" in facts["message"], facts
+        assert str(tmp_path) not in facts["message"], facts
     assert report.status is DoctorStatus.fail
     assert fake_uv.commands() == built
 
@@ -1781,10 +1785,13 @@ def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_m
 
     assert failure is not None
     assert failure.code == CHANGED
-    assert "leads to another file than the one discovery read" in failure.message
+    assert "leads to another file than the one the host validated" in failure.message
     checks = by_id(report)
     for name in PROVIDER_CHECKS:
-        assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
+        facts = facts_of(checks[name])
+        assert (checks[name].status, facts["code"]) == (F, CHANGED), name
+        assert "leads to another file than the one the host validated" in facts["message"], facts
+        assert str(tmp_path) not in facts["message"], facts
     assert report.status is DoctorStatus.fail
 
 

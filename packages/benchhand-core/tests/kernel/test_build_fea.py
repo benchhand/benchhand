@@ -740,6 +740,48 @@ def test_a_second_version_that_changes_only_spec_md_reuses_the_solve_and_starts_
         assert reused[name].model_dump(exclude={"message"}) == measured[name].model_dump(exclude={"message"})
 
 
+def test_a_hit_refused_as_it_is_published_credits_none_of_its_cached_solves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1771 review r2 (P1.2): in a build of two parts with load cases, the only cached hit, BEAM-0001, is
+    refused as its files are published, and BEAM-0002 is built and solved. The refused hit credits nothing: its
+    cached solves give no FEA result, and the solver's key isn't among the keys the build reused, which
+    ``env/lock.txt`` binds. The refusal is a write the job's folder refuses. The old code put the hit's solves in
+    ``built.cached`` at its lookup, so the live solve of BEAM-0002 credited the solver key for them too."""
+    project, version = beam(tmp_path)
+    first, _ = _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
+    assert [row["state"] for row in first.rows] == ["built"]
+    shutil.copytree(project.folder / "parts/BEAM-0001", project.folder / "parts/BEAM-0002")
+    with (project.folder / "assembly.toml").open("a", encoding="utf-8") as stream:
+        stream.write('\n[occurrence.second]\npn = "BEAM-0002"\nrole = "product"\nat = [0, 40, 0]\n')
+    two = saved(project.save("a second beam")).version
+    reused_keys: list[dict[str, Any]] = []
+    real_stage = build_job.stage_reused
+
+    def refused(job: Any, out_dir: Path, placed: Any) -> Any:
+        if placed.pn != "BEAM-0001":
+            return real_stage(job, out_dir, placed)
+        return build_job.error("build.path_refused", "parts", "refused", subject=placed.pn)
+
+    monkeypatch.setattr(build_job, "stage_reused", refused)
+    real_solver_ran = build_job._solver_ran
+
+    def solver_ran(built: Any, reports: Any) -> None:
+        real_solver_ran(built, reports)
+        reused_keys.append({name: set(keys) for name, keys in built.reused_keys.items()})
+
+    monkeypatch.setattr(build_job, "_solver_ran", solver_ran)
+    again = FakeSolver(CONVERGING, key="tools-1")
+    later, found = _cached_build(project, two, again)
+
+    states = {row["pn"]: row["state"] for row in later.rows}
+    assert states == {"BEAM-0001": "failed", "BEAM-0002": "built"}, later.rows
+    assert again.solves() == 3  # BEAM-0002 alone was solved
+    assert reused_keys, "the solver ran for BEAM-0002"
+    assert all("solver-calculix" not in each for each in reused_keys), reused_keys
+    assert all(each.status.value != "pass" for each in found.values()), found
+
+
 def test_a_changed_strength_mpa_misses_the_cache_and_solves_again(tmp_path: Path) -> None:
     project, version = beam(tmp_path)
     _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))

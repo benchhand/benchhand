@@ -89,7 +89,10 @@ __all__ = [
     "VERSION_UNKNOWN",
     "Job",
     "StagedInput",
+    "StagedOutput",
     "checks_too_large",
+    "commit_in_job",
+    "discard_in_job",
     "empty_job_folder",
     "make_new_job_folder",
     "materialise_version",
@@ -97,6 +100,7 @@ __all__ = [
     "open_job_folder",
     "publish_in_job",
     "saved_commit",
+    "stage_in_job",
     "replace_in_job",
     "write_receipt",
 ]
@@ -380,6 +384,72 @@ def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
     return job.folder / relative
 
 
+@dataclass(frozen=True)
+class StagedOutput:
+    """Bytes staged for ``relative``, a ``/``-separated path below the job directory: a synced file under a private
+    name of its own beside it, ``temporary``, that no other writer names. :func:`commit_in_job` publishes it at
+    ``relative``; :func:`discard_in_job` removes it, touching nothing at ``relative``."""
+
+    relative: str
+    temporary: str
+
+
+def stage_in_job(job: Job, relative: str, data: bytes) -> StagedOutput | Finding:
+    """Stage ``data`` for ``relative`` beside it, synced, publishing nothing: a later :func:`commit_in_job` puts it
+    at ``relative`` in one step, or :func:`discard_in_job` removes it. Each folder on the way is made and opened from
+    the one above it with no link followed. ``build.path_refused`` as :func:`publish_in_job` gives it."""
+    *folders, name = relative.split("/")
+    try:
+        fd = _folder_below(job, folders, relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        temporary = _synced_temporary(fd, _entry_name(name, relative), data)
+        os.fsync(fd)
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
+    return StagedOutput(relative, temporary)
+
+
+def commit_in_job(job: Job, staged: StagedOutput) -> Finding | None:
+    """Publish the file :func:`stage_in_job` staged at its path, create-only and in one step, then sync the folder.
+    Where the file system has no no-replace rename it is published by a link and keeps its private name too, which
+    the job's removal takes with it. A file already at the path raises ``FileExistsError``, with the staged file
+    removed and the file there untouched. ``build.path_refused`` as :func:`publish_in_job` gives it."""
+    *folders, name = staged.relative.split("/")
+    try:
+        fd = _folder_below(job, folders, staged.relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        _commit(fd, staged.temporary, _entry_name(name, staged.relative))
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
+    return None
+
+
+def discard_in_job(job: Job, staged: StagedOutput) -> Finding | None:
+    """Remove the file :func:`stage_in_job` staged, by its private name, then sync the folder: nothing at its path is
+    moved, opened or removed, so a file another writer put there meanwhile keeps its name and inode (ADR-0026). None
+    once the staged file is gone; ``build.path_refused`` as :func:`publish_in_job` gives it. An ``OSError`` of the
+    removal is raised, never taken as done."""
+    *folders, _name = staged.relative.split("/")
+    try:
+        fd = _folder_below(job, folders, staged.relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        _unlink_own(fd, staged.temporary)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return None
+
+
 def make_new_job_folder(job: Job, relative: str) -> Path | Finding:
     """Make the folder ``relative``, a ``/``-separated path below the job directory, each folder on the way made
     when missing and opened from the one above it with no link followed, and its last folder new: made where no
@@ -654,18 +724,23 @@ def _write_at(folder: int, name: str, data: bytes, mode: int) -> None:
 
 def _publish(folder: int, name: str, data: bytes) -> None:
     """Publish ``data`` as ``name`` in the open ``folder``, whole or not at all and never over anything there: a
-    synced temporary file, renamed to ``name`` with no replace, then the folder synced. A failed write unlinks its
-    own temporary file, never published. Where the file system has no no-replace rename, the file is published by a
-    link and keeps its temporary name too, which the job's removal takes with it. ``FileExistsError`` when
-    ``name`` is taken."""
-    temporary = _synced_temporary(folder, name, data)
+    synced temporary file, renamed to ``name`` with no replace, then the folder synced (:func:`_commit`). A failed
+    write unlinks its own temporary file, never published. ``FileExistsError`` when ``name`` is taken."""
+    _commit(folder, _synced_temporary(folder, name, data), name)
+
+
+def _commit(folder: int, temporary: str, name: str) -> None:
+    """Rename the synced ``temporary`` in the open ``folder`` to ``name`` with no replace, then sync the folder.
+    Where the file system has no no-replace rename, the file is published by a link and keeps its temporary name
+    too, which the job's removal takes with it. A failure unlinks ``temporary``, never published, and leaves
+    ``name`` as it was; ``FileExistsError`` when ``name`` is taken."""
     try:
         renamed = rename_new_at(folder, temporary, folder, name)
+        if not renamed:
+            os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
     except BaseException:
         _unlink_own(folder, temporary)
         raise
-    if not renamed:
-        os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
     os.fsync(folder)
 
 

@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `store/part-key.schema.json` moves from `0.2.0` to `0.3.0` and gains the optional `launches`: the launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name (bead `bhn-krsec`). A launch digest is the sha256 of what the provider's process is started from: its parsed manifest, where it was found, its `env_passthrough` names and a digest of the values they pass, never the values. A change to any of them changes the part's key, so an entry is reused only under the launch that made it. The change is additive: the schema refuses nothing `0.2.0` accepted. Migration note: none for a reader. A writer keys `launches` for every part whose providers the host serves, so the first build after this lands builds each part again: an entry without launches is never looked up.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `store/part-key.schema.json` moves from `0.1.0` to `0.2.0` and gains the optional `exporter`, a `PartKeyExporter`: the provider that exports the print files of an FDM part whose entry holds them, `kernel-build123d` whatever kernel built the part (M3.20), and its environment key (M4.3b, bead `bhn-dj75r`). A change to that environment changes the part's key, so an entry's print files are never reused after a fresh export would differ. The change is additive: the schema refuses nothing `0.1.0` accepted. Migration note: none for a reader. A writer keys `exporter` for every FDM part with print roles, and a part whose exporter has no environment key has no key, so the first build after this lands builds each such part again.
@@ -39,7 +45,7 @@ namespace Store.PartKey;
 /** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
 @summary("PartKeyDocument")
 @id("${ID_PREFIX}store/part-key.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model PartKeyDocument {
   schema: "benchhand.part-key/1";
@@ -86,6 +92,10 @@ model PartKeyDocument {
 
   /** The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files */
   exporter?: PartKeyExporter;
+
+  /** The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values */
+  @maxProperties(8)
+  launches?: Record<Provider.Protocol.Sha256>;
 
   /** The version of the part's process plugin, by its id */
   @maxProperties(16)

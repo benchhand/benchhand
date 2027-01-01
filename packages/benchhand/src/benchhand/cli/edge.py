@@ -855,7 +855,9 @@ def build_edge(
         providers=providers,
         reserved_names=_core_commands(),
         policy_folders=lambda call, target: (
-            _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
+            _policy_folders(loaded, search, call, target, providers)
+            if call.context.call_id in authorized
+            else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
         settings_written=_settings_written(paths, (project, providers), runtime, bound_limits)
@@ -1101,13 +1103,20 @@ class _Search:
     found: Callable[[], discovery.Discovery]
 
 
+def _taken(providers: ProviderHost) -> discovery.Discovery:
+    """The provider host's discovery once its input check took any change (bead bhn-krsec), so the ``provider``
+    root of a ``rules.compile`` call and the manifests its body judges come from the same refreshed snapshot."""
+    providers.check_inputs()  # a refusal keeps the snapshot held, and the body reports it
+    return providers.discover()
+
+
 def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: ProviderHost | None) -> _Search:
     """The run's discovery of ``loaded`` in the host's built-in providers' folder and its site-packages folders: the
     provider host's, or outside a project, which has none, one run once when first asked. It starts nothing (spec 010,
     FR-074)."""
     roots = tuple(_resolved(each) for each in host.provider_dirs)
     if providers is not None:
-        return _Search(roots, providers.discover)
+        return _Search(roots, functools.partial(_taken, providers))
     builtin_root = _resolved(host.builtin_dir)
 
     def found() -> discovery.Discovery:
@@ -1117,7 +1126,11 @@ def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: Provid
 
 
 def _policy_folders(
-    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState, target: Path | None
+    loaded: LoadedConfig[BenchhandConfig],
+    search: _Search,
+    call: CallState,
+    target: Path | None,
+    host: ProviderHost | None = None,
 ) -> tuple[Path, ...] | Finding:
     """The folders of the policy providers that the user's settings list or an entry point registers, found by the
     run's discovery of ``loaded`` (``search.found``), the one whose provider package folders are the call's
@@ -1137,9 +1150,19 @@ def _policy_folders(
     that starts like a drive, refuses the call with ``rules.compile.provider_unstampable``, and no folder is
     authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
     ``chain.provenance.field_invalid``. The folders it gives are exactly those of the providers it judged, as
-    ``_snapshot`` resolved them once, so the body authorizes a write by the folders whose authority was checked."""
+    ``_snapshot`` resolved them once, so the body authorizes a write by the folders whose authority was checked.
+
+    In a project, the settings and the discovery are the provider host's snapshot, read once after its input check
+    took any change (bead bhn-krsec), so a valid edit since the start is judged as the host now holds it, and one
+    the host can't take refuses the call with its finding; outside a project, the start's ``loaded``."""
     context = call.context
-    found = search.found()
+    if host is not None:
+        if (refused := host.check_inputs()) is not None:
+            return failure_finding(refused, None)
+        held = host.snapshot()
+        loaded, found = held.loaded, held.discovery
+    else:
+        found = search.found()
     roots = InputRoots(
         project=context.project_root,
         user_config=context.user_config_root,
