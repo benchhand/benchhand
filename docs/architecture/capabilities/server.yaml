@@ -532,6 +532,18 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/recovered.py#recovered_clear
+  - name: gc
+    descriptor: gc.collect
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/gc.py#gc
+    phase: 5
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/gc.py#gc
   - name: replay
     capability: cli-app
     status: built

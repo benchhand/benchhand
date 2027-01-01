@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/gc.schema.json",
+  "title": "benchhand gc arguments, provisional",
+  "description": "Provisional: the arguments of gc.collect, which benchhand gc runs: folder is the project folder, the working directory or --project DIR, resolved. The result is GcCollected on ok and GcStopped on the error of a write that stopped",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "folder"
+  ],
+  "properties": {
+    "folder": {
+      "$ref": "recovered.schema.json#/$defs/ProjectFolder"
+    }
+  },
+  "examples": [
+    {
+      "folder": "/home/ada/hw/lamp"
+    }
+  ],
+  "$defs": {
+    "GcCollectResult": {
+      "description": "What gc.collect returns: GcCollected on ok, and GcStopped on the error of a write that stopped",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GcCollected"
+        },
+        {
+          "$ref": "#/$defs/GcStopped"
+        }
+      ]
+    },
+    "GcCollected": {
+      "description": "What a sweep removed, the payload of gc.collect on ok. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name; large_removed the files under <C>/large/ and pins_removed the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktrees_cleared",
+        "large_removed",
+        "pins_removed",
+        "cache_evicted",
+        "cache_swept",
+        "cache_failed"
+      ],
+      "properties": {
+        "worktrees_cleared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pins_removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_evicted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_swept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "worktrees_cleared": 1,
+          "large_removed": 3,
+          "pins_removed": 0,
+          "cache_evicted": 2,
+          "cache_swept": 0,
+          "cache_failed": 0
+        },
+        {
+          "worktrees_cleared": 0,
+          "large_removed": 0,
+          "pins_removed": 0,
+          "cache_evicted": 0,
+          "cache_swept": 0,
+          "cache_failed": 0
+        }
+      ]
+    },
+    "GcStopped": {
+      "description": "A sweep that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publication"
+      ],
+      "properties": {
+        "publication": {
+          "description": "A sweep publishes no commit point, so a stopped one is never published; it removed no large file or pin, and the next gc clears the gone worktree state it left",
+          "const": "not_published"
+        }
+      },
+      "examples": [
+        {
+          "publication": "not_published"
+        }
+      ]
+    }
+  }
+}

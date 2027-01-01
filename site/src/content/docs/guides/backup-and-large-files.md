@@ -39,8 +39,35 @@ The build keeps a small pointer in git, with the file's sha256 and size.
   A clone has the pointers and not the bytes.
 - Benchhand deletes a large file only when no ref of the repo names it (a kept build or a pending release) and no running job holds it, and the file is more than a day old.
   The part cache keeps its own copies, so emptying it never deletes a large file.
+- `benchhand gc` is the command that deletes them, when you run it (see below).
 - A missing large file is reported, never filled in again.
   `benchhand verify` fails the build's `build` check, and `release.compose` refuses with `release.missing_output`, naming the zip entry.
+
+## Free space with `benchhand gc`
+
+Large files and kept build folders only grow until you run `benchhand gc` in the project folder, or anywhere with `--project DIR`.
+It is the only command that deletes a large file.
+
+```sh
+benchhand gc
+```
+
+It takes the project lock, reads every root, and then removes:
+
+- each large file that no ref of the repo names and no running job holds, and that is more than a day old;
+- the pins of jobs whose process has ended;
+- the state of worktrees that `git worktree remove` or `git worktree prune` deleted, which it names as `worktree.gone_cleared`;
+- the part cache's entries past the newest 5 of each part, and its damaged ones.
+
+It prints the count of each, for example `removed 2 large files and 0 stale pins`.
+With `--json` it prints the envelope, whose payload holds the same counts.
+Run it twice and the second run removes nothing.
+
+`benchhand gc` leaves a running job's folder, `.benchhand/recovered/` and a pending release as they are.
+If it can't read a ref, a pin or the `large/` folder, it stops with `gc.root_unreadable` and deletes nothing.
+If another benchhand step holds the project lock for more than 10 seconds, it stops with `storage.busy` and deletes nothing.
+Run it again once that step ends.
+It doesn't run `git gc`.
 
 ## Make a backup
 

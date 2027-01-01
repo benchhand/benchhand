@@ -24,6 +24,7 @@ FIX = "there is no importer, so start a new project in another folder"
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("setup", "--json"),
     ("doctor", "--json"),
+    ("gc", "--json"),
     ("init", "--json"),
     ("version",),
     ("serve",),

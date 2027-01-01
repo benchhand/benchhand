@@ -280,6 +280,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project"),),
     ("recovered", "list"): (Row(tool="recovered.list", audit="project"),),
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
+    # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
+    ("gc",): (Row(tool="gc.collect", audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
     # but the project's audit entry.
     ("versions",): (Row(tool="version.list", audit="project"),),
@@ -768,6 +770,18 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("debug", "call"): DOCTOR,
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
+    ("gc",): JsonResult(
+        "ok",
+        (),
+        (
+            "cache_evicted",
+            "cache_failed",
+            "cache_swept",
+            "large_removed",
+            "pins_removed",
+            "worktrees_cleared",
+        ),
+    ),
     ("versions",): JsonResult("ok", (), ("previous", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),

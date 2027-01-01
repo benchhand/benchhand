@@ -164,6 +164,10 @@ SWEEP = [
     (["serve"], ["--port", "0"], USAGE, "Invalid value"),
     # The working directory's benchhand.toml names no project id yet, so `serve`'s open is refused.
     (["serve"], [], REFUSED, "error project.not_found"),
+    # The working directory's benchhand.toml names no project id yet, so `gc` finds no project to sweep.
+    (["gc"], [], REFUSED, "error project.not_found"),
+    (["gc"], ["--no-such-option"], USAGE, "No such option"),
+    (["gc"], ["a"], USAGE, "unexpected extra argument"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
     # Claude Code with no option registers the working directory, which its benchhand.toml marks.

@@ -16,6 +16,7 @@ BUILT = {
     "config",
     "debug",
     "doctor",
+    "gc",
     "init",
     "install",
     "mcp",

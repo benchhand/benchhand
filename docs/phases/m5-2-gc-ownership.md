@@ -24,6 +24,7 @@ Bead bhn-dvcjf.2. Design-v8.7 §9 (Ownership, Roots) and §14 (M5.2) [C-07, RI-8
   2. The sweep of gone worktrees.
   3. It removes a regular file `<C>/large/<sha256>` that no root names, has one link and was last written over 24 h ago (ADR-0026 cut 6), and an `.attach-*` temporary file of that age, which only a killed attach leaves.
   4. It removes each stale pin. After the lock is released, eviction runs over the whole part cache.
+- **`benchhand gc [--project PATH] [--json]`** (bead bhn-4u4ii) runs `collect` as the admin tool `gc.collect` (`store/gc`, provisional), under the same store lock. It is CLI-only: no MCP tool sweeps the store. The envelope is `ok` with a count for each area (gone worktrees, large files, stale pins, and the part cache's evicted, swept and unremoved folders) and a `worktree.gone_cleared` finding for each cleared worktree. `gc.root_unreadable` and `storage.busy` are `error` envelopes that deleted nothing, and a write that a full disk or a failed sync stopped is `error` with `publication: not_published`. Its tests are `packages/benchhand/tests/test_cli_gc.py`.
 - `.benchhand/recovered/`, a pending release's ref and every ref but a gone worktree's are never touched.
 
 ## Acceptance
@@ -49,7 +50,6 @@ A clone of this repository (349 refs, 2,699 commits, a linked worktree) with the
 
 ## Not done
 
-- **No `benchhand gc` command.** `collect` is the core operation; the CLI command and its admin tool are not built. M3.10's "`benchhand gc` names the count" and the repack of M6.12 wait for it.
 - **No job writes a pin yet.** On main, a job names a `<C>/large/` file only in attach, which holds the store lock that gc takes, so no window needs one. `pin_large` is the writer the job calls once a job points to a large file outside the lock.
 - **Part-cache entries aren't roots.** An entry holds its own bytes, never a pointer into `<C>/large/` (`kernel/part_cache.py`). An entry that later gains pointers loses nothing worse than a miss (C-07: an absent blob is a miss), but gc must then read them.
 - **A pin's "the job ends" rule** is the job's own `unpin_large`; gc removes a pin only once its owner process is gone, not on the journal's final status.
