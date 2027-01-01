@@ -13,7 +13,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/decision/")
+@baseUri("${ID_PREFIX}project/decision/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Project.Decision;
 
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
-@id("https://benchhand.dev/contracts/project/decision.schema.json")
+@id("${ID_PREFIX}project/decision.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model DecisionFile {

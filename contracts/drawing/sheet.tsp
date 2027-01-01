@@ -12,7 +12,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/drawing/sheet/")
+@baseUri("${ID_PREFIX}drawing/sheet/")
 @extension(
   "x-history",
   #[
@@ -52,7 +52,7 @@ namespace Drawing.Sheet;
 
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
-@id("https://benchhand.dev/contracts/drawing/sheet.schema.json")
+@id("${ID_PREFIX}drawing/sheet.schema.json")
 @extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 model DrawingSheet {

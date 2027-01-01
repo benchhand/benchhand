@@ -13,7 +13,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/read/")
+@baseUri("${ID_PREFIX}record/read/")
 @extension(
   "x-history",
   #[
@@ -72,7 +72,7 @@ scalar record_path extends string;
 
 /** Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read */
 @summary("benchhand record.read arguments, provisional")
-@id("https://benchhand.dev/contracts/record/read.schema.json")
+@id("${ID_PREFIX}record/read.schema.json")
 @extension("x-version", "0.5.1")
 @extension("x-status", "provisional")
 @extension("x-tool", recordReadTool)

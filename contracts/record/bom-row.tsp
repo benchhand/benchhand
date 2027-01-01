@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/bom-row/")
+@baseUri("${ID_PREFIX}record/bom-row/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Records.BomRow;
 
 /** One design/bom.csv row. The column order is the property order: the required columns, then optionally all seven procurement columns together. An empty cell is null, so a text value is never empty */
 @summary("benchhand EBOM row (design/bom.csv)")
-@id("https://benchhand.dev/contracts/record/bom-row.schema.json")
+@id("${ID_PREFIX}record/bom-row.schema.json")
 @extension("x-version", "2.0.0")
 @extension(
   "dependentRequired",

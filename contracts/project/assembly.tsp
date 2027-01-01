@@ -17,7 +17,7 @@ import "../record/common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/assembly/")
+@baseUri("${ID_PREFIX}project/assembly/")
 @extension(
   "x-history",
   #[
@@ -57,7 +57,7 @@ namespace Project.Assembly;
 
 /** Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2) */
 @summary("AssemblyFile")
-@id("https://benchhand.dev/contracts/project/assembly.schema.json")
+@id("${ID_PREFIX}project/assembly.schema.json")
 @extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 model AssemblyFile {

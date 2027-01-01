@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/product/")
+@baseUri("${ID_PREFIX}record/product/")
 @extension(
   "x-history",
   #[
@@ -67,7 +67,7 @@ namespace Records.Product;
 
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
-@id("https://benchhand.dev/contracts/record/product.schema.json")
+@id("${ID_PREFIX}record/product.schema.json")
 @extension("x-version", "2.0.0")
 model Product {
   record_version: Common.record_version;
@@ -260,7 +260,7 @@ union iso_52900_category {
   null,
 }
 
-@id("https://benchhand.dev/contracts/record/product/limit.json")
+@id("${ID_PREFIX}record/product/limit.json")
 @oneOf
 union product_limit {
   ProductProductLimit0,
@@ -330,7 +330,7 @@ enum ProductFeaMode {
 }
 
 /** The user's answers to the project-start questions , recorded at INTENT with the decision that holds them. Each question has a default the user is shown; asked records, per question, whether the user answered (user) or accepted the default (asked-accepted-default). A number is the user's design limit; calibrated stays unknown until a calibration exists; off means not assessed. A two-state answer is a boolean; a word answer is a string, written quoted, since YAML reads a bare on, off, yes or no as a boolean */
-@id("https://benchhand.dev/contracts/record/product/profile.json")
+@id("${ID_PREFIX}record/product/profile.json")
 model product_profile {
   decision?: Common.decision;
   fea: fea;

@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/diff/")
+@baseUri("${ID_PREFIX}version/diff/")
 @extension(
   "x-history",
   #[
@@ -49,7 +49,7 @@ const versionDiffTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.diff (design-v8.7 §8; bead bhn-gp6tx.12). The root carries the versionDiffTool descriptor, and the payload is VersionDiffPayload */
 @summary("benchhand version.diff arguments, provisional")
-@id("https://benchhand.dev/contracts/version/diff.schema.json")
+@id("${ID_PREFIX}version/diff.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionDiffTool)

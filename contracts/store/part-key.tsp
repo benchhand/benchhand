@@ -16,7 +16,7 @@ import "../provider/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/part-key/")
+@baseUri("${ID_PREFIX}store/part-key/")
 @extension(
   "x-history",
   #[
@@ -38,7 +38,7 @@ namespace Store.PartKey;
 
 /** Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed */
 @summary("PartKeyDocument")
-@id("https://benchhand.dev/contracts/store/part-key.schema.json")
+@id("${ID_PREFIX}store/part-key.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model PartKeyDocument {

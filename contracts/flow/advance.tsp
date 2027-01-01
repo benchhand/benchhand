@@ -16,7 +16,7 @@ import "./guide.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/flow/advance/")
+@baseUri("${ID_PREFIX}flow/advance/")
 @extension(
   "x-history",
   #[
@@ -49,7 +49,7 @@ const flowAdvanceTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of flow.advance. op_id is the call's id, a ULID; to is the stage to move to, which a transition out of the current stage must name. The object is closed. The payload is FlowAdvancePayload */
 @summary("benchhand flow.advance arguments, provisional")
-@id("https://benchhand.dev/contracts/flow/advance.schema.json")
+@id("${ID_PREFIX}flow/advance.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowAdvanceTool)

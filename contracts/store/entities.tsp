@@ -11,7 +11,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/entities/")
+@baseUri("${ID_PREFIX}store/entities/")
 @extension(
   "x-history",
   #[
@@ -39,7 +39,7 @@ namespace Store.Entities;
 
 /** Provisional: one entity document, in RFC 8785 bytes. schema names the entity's kind, benchhand.<kind>/1, and key its id; the path is entities/<kind>/<key>.json. The fields are the entity's table as its project file holds it, whether or not the table meets its project contract: a representable but wrong file still saves, and the save checks judge it (design-v8.7 §2, representable or not). A value the fields can't carry, one that isn't a table or a table that holds a name the document reserves (schema, key, raw, and order for a stage or an operation, body for a decision, or sketches for a round), is whole under raw instead. A process's data has a schema id of its own: a part's [hints.<process>] is the hints entity PN/<process>, benchhand.hints.<process>/1, and a material's [<id>.<process>] sub-table nests in the material as {schema: benchhand.material.<process>/1, ...fields}, or {schema, raw} for one the fields can't carry */
 @summary("EntityDocument")
-@id("https://benchhand.dev/contracts/store/entities.schema.json")
+@id("${ID_PREFIX}store/entities.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 union EntityDocument {

@@ -15,7 +15,7 @@ import "./recovered.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/replay/")
+@baseUri("${ID_PREFIX}store/replay/")
 @extension(
   "x-history",
   #[
@@ -54,7 +54,7 @@ const writeReplayTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: what a replay of an interrupted write plan did, the payload of write.replay. direction is the one the caller chose. finished is true once the plan's intent is gone. to is the commit <W>/head names then, the plan's target after resume and its start after abort, and null while the plan stays interrupted, as after a write.conflict: a commit exactly when finished is true. The envelope's findings hold the conflicts and the slots it names */
 @summary("benchhand write replay, provisional")
-@id("https://benchhand.dev/contracts/store/replay.schema.json")
+@id("${ID_PREFIX}store/replay.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ finished: #{ `const`: true } } })

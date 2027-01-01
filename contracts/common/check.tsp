@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/common/check/")
+@baseUri("${ID_PREFIX}common/check/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Common.Check;
 
 /** The check shapes every benchhand contract shares. Flow.Activation.CheckId is a bare reference to check_id, and record/bundle-manifest's check refers to it */
 @summary("benchhand check shapes")
-@id("https://benchhand.dev/contracts/common/check.schema.json")
+@id("${ID_PREFIX}common/check.schema.json")
 @extension("x-version", "2.0.0")
 union Check {
   unknown,

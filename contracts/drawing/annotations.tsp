@@ -12,7 +12,7 @@ import "./sheet.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/drawing/annotations/")
+@baseUri("${ID_PREFIX}drawing/annotations/")
 @extension(
   "x-history",
   #[
@@ -64,7 +64,7 @@ namespace Drawing.Annotations;
 
 /** Provisional: the annotations of one part sheet. Each dimension's value is measured on the part's STEP, never stated by the record; a basic dimension locates a position-toleranced feature from a datum of its frame and is drawn boxed. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingAnnotations")
-@id("https://benchhand.dev/contracts/drawing/annotations.schema.json")
+@id("${ID_PREFIX}drawing/annotations.schema.json")
 @extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 model DrawingAnnotations {

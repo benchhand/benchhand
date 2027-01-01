@@ -27,7 +27,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/report/report/")
+@baseUri("${ID_PREFIX}report/report/")
 @extension(
   "x-history",
   #[
@@ -107,7 +107,7 @@ namespace Report.Build;
 
 /** Provisional: the report of one build of one version, benchhand.report/1. A product identity field it doesn't hold is unknown, and the report says so; it never holds a placeholder. analyses holds every load case the build expects, whether or not a solver report exists for it; it is empty when no made part has a load case, and the report then reads "not assessed". The object is closed (design-v8.7 §10) */
 @summary("BuildReport")
-@id("https://benchhand.dev/contracts/report/report.schema.json")
+@id("${ID_PREFIX}report/report.schema.json")
 @extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 model BuildReport {

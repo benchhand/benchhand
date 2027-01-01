@@ -1422,3 +1422,53 @@ def test_compare_sees_a_change_of_the_same_size_and_mtime_between_two_calls(tmp_
     assert committed.stat().st_size == stat.st_size
     assert committed.stat().st_mtime_ns == stat.st_mtime_ns
     assert compare(tmp_path / "committed", tmp_path / "fresh") == [f"changed  {rel_dir}/file.txt"]
+
+
+def _id_prefix_repo(tmp_path: Path, text: str) -> Path:
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "contracts" / "id-prefix.tsp").write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_id_prefix_is_read_from_the_one_tsp_file_and_is_the_published_id_prefix():
+    from contracts_gen.id_prefix import read_id_prefix
+    from contracts_gen.normalise import BASE_URI
+
+    prefix = read_id_prefix()
+    assert BASE_URI == prefix
+    ids = {
+        json.loads(p.read_text(encoding="utf-8"))["$id"]
+        for p in (REPO_ROOT / SCHEMAS_OUT).rglob("*.schema.json")
+    }
+    assert ids
+    assert all(schema_id.startswith(prefix) for schema_id in ids)
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ('const ID_PREFIX_PATTERN = "https://a\\\\.example/c/";\n', "no line `const ID_PREFIX"),
+        (
+            'const ID_PREFIX = "https://a.example/c";\nconst ID_PREFIX_PATTERN = "https://a\\\\.example/c";\n',
+            "ends in a slash",
+        ),
+        (
+            'const ID_PREFIX = "https://a.example/c/";\nconst ID_PREFIX_PATTERN = "https://a.example/c/";\n',
+            "regular expression",
+        ),
+    ],
+)
+def test_id_prefix_refuses_a_file_that_is_not_one_prefix_and_its_escaped_pattern(tmp_path, text, message):
+    from contracts_gen.id_prefix import IdPrefixError, read_id_prefix
+
+    with pytest.raises(IdPrefixError, match=re.escape(message)):
+        read_id_prefix(_id_prefix_repo(tmp_path, text))
+
+
+def test_id_prefix_accepts_a_prefix_whose_pattern_is_its_escape(tmp_path):
+    from contracts_gen.id_prefix import read_id_prefix
+
+    text = (
+        'const ID_PREFIX = "https://a.example/c/";\nconst ID_PREFIX_PATTERN = "https://a\\\\.example/c/";\n'
+    )
+    assert read_id_prefix(_id_prefix_repo(tmp_path, text)) == "https://a.example/c/"

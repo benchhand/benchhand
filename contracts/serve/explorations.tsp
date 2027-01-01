@@ -18,7 +18,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/explorations/")
+@baseUri("${ID_PREFIX}serve/explorations/")
 @extension(
   "x-history",
   #[
@@ -40,7 +40,7 @@ namespace Serve.Explorations;
 
 /** Provisional: the body of GET /api/explorations, the explorations of a saved version's tree, by id. A folder whose name isn't EX-nnn or EX-nnn-<slug> is no exploration of it. The object is closed */
 @summary("ServeExplorations")
-@id("https://benchhand.dev/contracts/serve/explorations.schema.json")
+@id("${ID_PREFIX}serve/explorations.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/explorations")

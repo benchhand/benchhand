@@ -19,7 +19,7 @@ import "../solver/analysis.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/part-cache-entry/")
+@baseUri("${ID_PREFIX}store/part-cache-entry/")
 @extension(
   "x-history",
   #[
@@ -47,7 +47,7 @@ namespace Store.PartCacheEntry;
 
 /** Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache) */
 @summary("PartCacheEntry")
-@id("https://benchhand.dev/contracts/store/part-cache-entry.schema.json")
+@id("${ID_PREFIX}store/part-cache-entry.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model PartCacheEntry {

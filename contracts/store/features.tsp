@@ -14,7 +14,7 @@ import "../project/shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/features/")
+@baseUri("${ID_PREFIX}store/features/")
 @extension(
   "x-history",
   #[
@@ -42,7 +42,7 @@ namespace Store.Features;
 
 /** Provisional: features.json, the named features of a build's parts, by part number (design-v8.7 §2 Features, §3 Build tree). The kernel writes one such document for each part it builds, holding that part alone; the build's features.json holds the entries of all of them. A part whose model has no drawing_features hook has an entry with no feature, so an empty document is still valid. Every point and direction is in the coordinates of the part's STEP file, in mm */
 @summary("FeaturesDocument")
-@id("https://benchhand.dev/contracts/store/features.schema.json")
+@id("${ID_PREFIX}store/features.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model FeaturesDocument {

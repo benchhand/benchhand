@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/policy/")
+@baseUri("${ID_PREFIX}record/policy/")
 @extension(
   "x-history",
   #[
@@ -42,7 +42,7 @@ namespace Records.Policy;
 
 /** How each flow gate asks for approval (ADR-0003): ask (the default) asks the user through the richest interaction the client offers, chat asks in the conversation, auto approves without a human (for development and tests). Gates guide the process; they are not a security control. Every relaxation from ask cites the decision that records it. The four commitment gates, brief, layout_freeze, design_freeze and release, always need the user's explicit approval (FR-027): their gates entry can't set auto, and a default of auto leaves them at ask. rigor is the rigor policy: regulated adds the requirements of flow.yaml's rigor rules. An absent file means every gate asks and the rigor is standard */
 @summary("benchhand gate policy (design/policy.yaml)")
-@id("https://benchhand.dev/contracts/record/policy.schema.json")
+@id("${ID_PREFIX}record/policy.schema.json")
 @extension("x-version", "3.0.0")
 @extension(
   "if",

@@ -14,7 +14,7 @@ import "./save.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/restore/")
+@baseUri("${ID_PREFIX}version/restore/")
 @extension(
   "x-history",
   #[
@@ -66,7 +66,7 @@ const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now */
 @summary("benchhand version.restore arguments, provisional")
-@id("https://benchhand.dev/contracts/version/restore.schema.json")
+@id("${ID_PREFIX}version/restore.schema.json")
 @extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 @extension("x-tool", versionRestoreTool)

@@ -13,7 +13,7 @@ import "../project/flow.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/flow/")
+@baseUri("${ID_PREFIX}serve/flow/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Serve.Flow;
 
 /** Provisional: the body of GET /api/flow (design-v8.8-m6 §M6.1). stages and transitions are the flow in force, the project's flow.toml or the shipped flow where it has no [[stages]], in flow order; current is the project's current stage; conditions are the conditions out of current as flow.guide evaluated them in this read. A condition whose result is fail or unknown is unmet, and unknown is never shown as met. The object is closed */
 @summary("ServeFlow")
-@id("https://benchhand.dev/contracts/serve/flow.schema.json")
+@id("${ID_PREFIX}serve/flow.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/flow")

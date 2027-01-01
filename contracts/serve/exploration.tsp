@@ -13,7 +13,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/exploration/")
+@baseUri("${ID_PREFIX}serve/exploration/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Serve.Exploration;
 
 /** Provisional: the body of GET /api/explorations/<EX>, one exploration of a saved version's tree and each of its rounds, by number. An id the version holds no exploration of is serve/error's 404. The object is closed */
 @summary("ServeExploration")
-@id("https://benchhand.dev/contracts/serve/exploration.schema.json")
+@id("${ID_PREFIX}serve/exploration.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/explorations/<EX>")

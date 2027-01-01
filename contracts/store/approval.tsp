@@ -16,7 +16,7 @@ import "./result.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/approval/")
+@baseUri("${ID_PREFIX}store/approval/")
 @extension(
   "x-history",
   #[
@@ -32,7 +32,7 @@ namespace Store.Approval;
 
 /** Provisional: a stored release approval, approval.json (design-v8.7 §5 Release, step 2). view_sha256 binds it to the gate view the user read; payload is that view's; waivers are the person's reasons for each waived (check, subject). The object is closed */
 @summary("ReleaseApproval")
-@id("https://benchhand.dev/contracts/store/approval.schema.json")
+@id("${ID_PREFIX}store/approval.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ReleaseApproval {

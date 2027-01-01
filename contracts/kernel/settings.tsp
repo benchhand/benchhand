@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/kernel/settings/")
+@baseUri("${ID_PREFIX}kernel/settings/")
 @extension(
   "x-history",
   #[
@@ -42,7 +42,7 @@ namespace Kernel.Settings;
 
 /** Provisional: the kernel table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract (spec 016, FR-018, FR-040, FR-051; research R11). Every field is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. The ceilings are 64 for build_workers, 480 for diff_time_budget_s and 80 for diff_reply_headroom_s, 16 times each default, and 10,000 for source_max_files and 4 GiB for source_max_bytes. Precedence is plain within the ceiling (ADR-0024, amendment). Every default is an estimate */
 @summary("benchhand kernel settings, provisional")
-@id("https://benchhand.dev/contracts/kernel/settings.schema.json")
+@id("${ID_PREFIX}kernel/settings.schema.json")
 @extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model KernelSettings {

@@ -11,7 +11,7 @@ import "./profile.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/cel/bundle/")
+@baseUri("${ID_PREFIX}cel/bundle/")
 @extension(
   "x-history",
   #[
@@ -39,7 +39,7 @@ namespace Cel.Bundle;
 
 /** Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .cel.toml replaced by .celbundle.json, and it sits beside the list: <stem>.celbundle.json beside <stem>.cel.toml, for benchhand's own lists, a policy provider's and a project's, whose lists live under rules/ (design-v8.7 section 5) A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one */
 @summary("benchhand CEL rules bundle, provisional")
-@id("https://benchhand.dev/contracts/cel/bundle.schema.json")
+@id("${ID_PREFIX}cel/bundle.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model RulesBundle {

@@ -12,7 +12,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/interfaces/")
+@baseUri("${ID_PREFIX}serve/interfaces/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Serve.Interfaces;
 
 /** Provisional: the body of GET /api/interfaces, from a saved version's interfaces.toml (design-v8.8-m6 §M6.1). A version with no interfaces.toml has no interfaces. The object is closed */
 @summary("ServeInterfaces")
-@id("https://benchhand.dev/contracts/serve/interfaces.schema.json")
+@id("${ID_PREFIX}serve/interfaces.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/interfaces")

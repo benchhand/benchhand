@@ -13,7 +13,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/parts-index/")
+@baseUri("${ID_PREFIX}serve/parts-index/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Serve.PartsIndex;
 
 /** Provisional: the body of GET /api/parts/index, from the part.toml files of a saved version's tree (design-v8.8-m6 §M6.1). version names the version read; parts holds one row per part, by part number. The object is closed */
 @summary("ServePartsIndex")
-@id("https://benchhand.dev/contracts/serve/parts-index.schema.json")
+@id("${ID_PREFIX}serve/parts-index.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/parts/index")

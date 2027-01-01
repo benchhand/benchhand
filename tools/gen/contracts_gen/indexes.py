@@ -49,8 +49,17 @@ def render_area_index(area: str, files: list[str]) -> str:
     )
 
 
-def render_root_index(text: str, areas: list[str]) -> str:
-    """``text``, the root index, with its import block replaced by one import of each area's index."""
+def _root_files(contracts_dir: Path) -> list[str]:
+    """The ``.tsp`` files directly below ``contracts/`` other than the index, such as ``id-prefix.tsp``, in name
+    order. They hold declarations the contracts share and are no contract of their own."""
+    return sorted(
+        p.name for p in contracts_dir.glob(f"*{TYPESPEC_SUFFIX}") if p.is_file() and p.name != INDEX
+    )
+
+
+def render_root_index(text: str, root_files: list[str], areas: list[str]) -> str:
+    """``text``, the root index, with its import block replaced by one import of each root file, then of each
+    area's index."""
     lines = text.splitlines(keepends=True)
     first = next((i for i, line in enumerate(lines) if line.startswith(_IMPORT)), len(lines))
     kept = [line for line in lines[first:] if line.strip() and not line.startswith(_IMPORT)]
@@ -59,7 +68,7 @@ def render_root_index(text: str, areas: list[str]) -> str:
             f"{INDEX}: {kept[0].strip()!r} follows the import block, which tools/gen writes"
         )
     prefix = "".join(lines[:first])
-    return prefix + _imports([f"{area}/{INDEX}" for area in areas])
+    return prefix + _imports([*root_files, *(f"{area}/{INDEX}" for area in areas)])
 
 
 def expected_indexes(contracts_dir: Path) -> dict[Path, str]:
@@ -67,7 +76,7 @@ def expected_indexes(contracts_dir: Path) -> dict[Path, str]:
     areas = _areas(contracts_dir)
     expected = {Path(area) / INDEX: render_area_index(area, files) for area, files in areas.items()}
     root = (contracts_dir / INDEX).read_text(encoding="utf-8")
-    expected[Path(INDEX)] = render_root_index(root, list(areas))
+    expected[Path(INDEX)] = render_root_index(root, _root_files(contracts_dir), list(areas))
     return expected
 
 

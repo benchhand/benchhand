@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/release/withdraw/")
+@baseUri("${ID_PREFIX}release/withdraw/")
 @extension(
   "x-history",
   #[
@@ -45,7 +45,7 @@ const releaseWithdrawTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of release.withdraw (design-v8.7 §5 Delete). version names a saved version of the open project whose release is pending, without its tag prefix or with it; pending_commit is the commit of the approval to withdraw, as release.approve gave it. The payload is ReleaseWithdrawPayload */
 @summary("benchhand release.withdraw arguments, provisional")
-@id("https://benchhand.dev/contracts/release/withdraw.schema.json")
+@id("${ID_PREFIX}release/withdraw.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseWithdrawTool)

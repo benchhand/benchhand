@@ -33,7 +33,7 @@ import "./protocol/messages.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/provider/protocol/")
+@baseUri("${ID_PREFIX}provider/protocol/")
 @extension(
   "x-keyword-order",
   #[
@@ -355,7 +355,7 @@ namespace Provider.Protocol;
 
 /** Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md. */
 @summary("benchhand provider protocol")
-@id("https://benchhand.dev/contracts/provider/protocol.schema.json")
+@id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
 @extension("x-version", "2.34.0")
 @extension("x-protocol-version", 1)

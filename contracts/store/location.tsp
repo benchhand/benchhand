@@ -11,7 +11,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/location/")
+@baseUri("${ID_PREFIX}store/location/")
 @extension(
   "x-history",
   #[
@@ -27,7 +27,7 @@ namespace Store.Location;
 
 /** Provisional: where this worktree's project lives, the blob that <W>/location names. project_path is the project folder's path relative to the worktree root, with / separators, and "." for the root itself. The object is closed (design-v8.7 §1, Project location) */
 @summary("WorktreeLocation")
-@id("https://benchhand.dev/contracts/store/location.schema.json")
+@id("${ID_PREFIX}store/location.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model WorktreeLocation {

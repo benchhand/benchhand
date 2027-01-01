@@ -12,7 +12,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/files/")
+@baseUri("${ID_PREFIX}serve/files/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Serve.Files;
 
 /** Provisional: the body of GET /api/files/<V>, the files of the version's tree, read from the version commit (design-v8.8-m6 §M6.1). The names and sizes only: the bytes come through the server's bounded file route. The object is closed */
 @summary("ServeFiles")
-@id("https://benchhand.dev/contracts/serve/files.schema.json")
+@id("${ID_PREFIX}serve/files.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/files/<V>")

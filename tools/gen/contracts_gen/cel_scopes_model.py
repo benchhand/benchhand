@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from benchhand_contracts.finding import Finding
 
+from .id_prefix import ID_PREFIX
 from .sources import CONTRACTS_DIR
 
 SCOPE_FILE_NAME = "cel/scopes.yaml"
@@ -25,10 +26,10 @@ SCOPE_FILE_NAME = "cel/scopes.yaml"
 SCOPE_FILE = f"{CONTRACTS_DIR}/{SCOPE_FILE_NAME}"
 
 
-SCOPE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/scope.schema.json"
+SCOPE_SCHEMA_ID = f"{ID_PREFIX}cel/scope.schema.json"
 
 
-PROFILE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/profile.schema.json"
+PROFILE_SCHEMA_ID = f"{ID_PREFIX}cel/profile.schema.json"
 
 
 PROTO_ROOT = "benchhand.contracts"

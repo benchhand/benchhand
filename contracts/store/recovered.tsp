@@ -14,7 +14,7 @@ import "./slot.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/recovered/")
+@baseUri("${ID_PREFIX}store/recovered/")
 @extension(
   "x-history",
   #[
@@ -70,7 +70,7 @@ const recoveredClearTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes. goals_kept holds each goal name a link install kept beside the slots, in plan order, listed or deleted the same way; their sizes are not in total_bytes, since such a name is often the installed file's second one */
 @summary("benchhand recovered slots, provisional")
-@id("https://benchhand.dev/contracts/store/recovered.schema.json")
+@id("${ID_PREFIX}store/recovered.schema.json")
 @extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 model RecoveredSlots {

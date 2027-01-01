@@ -16,7 +16,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/validation/tools/")
+@baseUri("${ID_PREFIX}validation/tools/")
 @extension(
   "x-history",
   #[
@@ -54,7 +54,7 @@ const recordValidateTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Historical: the payload of evidence.digest, which no surface serves since M5.7b (spec 007, FR-028, FR-044; data-model.md, "Phase 3 tool contracts"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {"schema": "cad-acceptance-inventory/1", "files": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of spec 007's three tools: record.validate with its descriptor, and the historical evidence.assess and evidence.digest, whose descriptors went in 0.3.0 */
 @summary("benchhand evidence.digest payload and spec 007's tool arguments, provisional")
-@id("https://benchhand.dev/contracts/validation/tools.schema.json")
+@id("${ID_PREFIX}validation/tools.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model EvidenceDigest {

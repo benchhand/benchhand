@@ -13,7 +13,7 @@ import "./approval.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/release-tag/")
+@baseUri("${ID_PREFIX}store/release-tag/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Store.ReleaseTag;
 
 /** Provisional: the JSON message of a release tag object (design-v8.7 §5 Release, step 4). approval is the stored approval.json the release was composed from, and zip names the issued archive and its sha256: the two claims of a release. The object is closed */
 @summary("ReleaseTagMessage")
-@id("https://benchhand.dev/contracts/store/release-tag.schema.json")
+@id("${ID_PREFIX}store/release-tag.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ReleaseTagMessage {

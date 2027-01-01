@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/flow/impact/")
+@baseUri("${ID_PREFIX}flow/impact/")
 @extension(
   "x-history",
   #[
@@ -56,7 +56,7 @@ const flowImpactTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of flow.impact (spec 013, FR-019 to FR-028, FR-039, FR-064). The payload is record/change-impact */
 @summary("benchhand flow.impact arguments, provisional")
-@id("https://benchhand.dev/contracts/flow/impact.schema.json")
+@id("${ID_PREFIX}flow/impact.schema.json")
 @extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("x-tool", flowImpactTool)

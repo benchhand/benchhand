@@ -12,7 +12,7 @@ import "../project/shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/viewer/glb-extras/")
+@baseUri("${ID_PREFIX}viewer/glb-extras/")
 @extension(
   "x-history",
   #[
@@ -36,7 +36,7 @@ namespace Viewer.GlbExtras;
 
 /** Provisional: the `extras.benchhand` object of one node of the product or scene GLB. The viewer shows, hides and isolates occurrences by their role, and starts each one hidden when its mark says `hidden`. The object is closed */
 @summary("GlbMark")
-@id("https://benchhand.dev/contracts/viewer/glb-extras.schema.json")
+@id("${ID_PREFIX}viewer/glb-extras.schema.json")
 @oneOf
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")

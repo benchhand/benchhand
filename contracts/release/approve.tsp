@@ -16,7 +16,7 @@ import "./view.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/release/approve/")
+@baseUri("${ID_PREFIX}release/approve/")
 @extension(
   "x-history",
   #[
@@ -55,7 +55,7 @@ const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload */
 @summary("benchhand release.approve arguments, provisional")
-@id("https://benchhand.dev/contracts/release/approve.schema.json")
+@id("${ID_PREFIX}release/approve.schema.json")
 @extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseApproveTool)

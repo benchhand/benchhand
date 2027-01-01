@@ -13,7 +13,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/list/")
+@baseUri("${ID_PREFIX}record/list/")
 @extension(
   "x-history",
   #[
@@ -55,7 +55,7 @@ const recordListTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload */
 @summary("benchhand record.list arguments, provisional")
-@id("https://benchhand.dev/contracts/record/list.schema.json")
+@id("${ID_PREFIX}record/list.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordListTool)

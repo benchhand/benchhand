@@ -12,7 +12,7 @@ import "../process/sheet.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/config/machine-library/")
+@baseUri("${ID_PREFIX}config/machine-library/")
 @extension(
   "x-history",
   #[
@@ -34,7 +34,7 @@ namespace Config.MachineLibrary;
 
 /** Provisional: the user's machine library, complete machines by id, each an FDM machine or a press brake. The object is closed (design-v8.3 §7) */
 @summary("MachineLibrary")
-@id("https://benchhand.dev/contracts/config/machine-library.schema.json")
+@id("${ID_PREFIX}config/machine-library.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("propertyNames", #{ pattern: "^[a-z0-9][a-z0-9_-]*$" })

@@ -17,7 +17,7 @@ import "./location.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/manifest/")
+@baseUri("${ID_PREFIX}store/manifest/")
 @extension(
   "x-history",
   #[
@@ -49,7 +49,7 @@ namespace Store.Manifest;
 
 /** Provisional: the manifest of one version, benchhand.version/2. It binds the version to its project and its line, records how the save named it and who saved it, names the TOML parser that read the source, and gives the sha256 of every source file, every [build.inputs] file, every machine snapshot and the entity documents, so verify and the zip never rely on git's SHA-1. bump is there exactly when previous is: a line's first version has nothing to compare with. merged needs previous. The object is closed (design-v8.7 §3; design-v4 §3) */
 @summary("VersionManifest")
-@id("https://benchhand.dev/contracts/store/manifest.schema.json")
+@id("${ID_PREFIX}store/manifest.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension(

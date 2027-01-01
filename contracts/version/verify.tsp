@@ -11,7 +11,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/verify/")
+@baseUri("${ID_PREFIX}version/verify/")
 @extension(
   "x-history",
   #[
@@ -52,7 +52,7 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.verify, which verifies one version, the named one or else the latest one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7; design-v8.7 §5 Verify). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify is the envelope's error, never a payload: verify.version_unknown on a v8 project (the old layout's version.not_sealed is historical: no tool emits it since M5.7 slice f3) */
 @summary("version.verify arguments, provisional")
-@id("https://benchhand.dev/contracts/version/verify.schema.json")
+@id("${ID_PREFIX}version/verify.schema.json")
 @extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionVerifyTool)

@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/manufacturing-capabilities/")
+@baseUri("${ID_PREFIX}record/manufacturing-capabilities/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ namespace Records.ManufacturingCapabilities;
 
 /** What the user's actual machines, operators and suppliers can do, kept apart from design requirements. Nominal resolution, machine specifications and drawing labels are parameters that describe the machine, never its achieved accuracy: achievable dimensional performance comes only from calibrations, each scoped to a material, feature, orientation, setup and tool, with its evidence. The plugin's capability templates carry template: true and hold no machine numbers; a template is never a capability. Parameter names per process kind are manufacturing_intent.CAPABILITY_PARAMETERS */
 @summary("benchhand manufacturing capability profiles (design/manufacturing/capabilities.yaml)")
-@id("https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json")
+@id("${ID_PREFIX}record/manufacturing-capabilities.schema.json")
 @extension("x-version", "3.0.0")
 model ManufacturingCapabilities {
   profiles: manufacturing_capabilities_profile[];
@@ -177,7 +177,7 @@ model parameters {
   ...Record<Common.fact>;
 }
 
-@id("https://benchhand.dev/contracts/record/manufacturing-capabilities/profile.json")
+@id("${ID_PREFIX}record/manufacturing-capabilities/profile.json")
 @extension("if", #{ required: #["template"] })
 @extension(
   "then",

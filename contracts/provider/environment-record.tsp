@@ -12,7 +12,7 @@ import "./protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/provider/environment-record/")
+@baseUri("${ID_PREFIX}provider/environment-record/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Provider.EnvironmentRecord;
 
 /** Provisional: the addons record, addons.json, at the root of a built freecad environment. key is the complete key of the environment the record was written for, which the reader checks against the key in the environment's marker. addons are the addons the environment holds, each as the runtime report names it, sorted by url. The file holds each member once */
 @summary("benchhand freecad environment addons record, provisional")
-@id("https://benchhand.dev/contracts/provider/environment-record.schema.json")
+@id("${ID_PREFIX}provider/environment-record.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model AddonsRecord {

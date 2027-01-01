@@ -14,7 +14,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/decisions/")
+@baseUri("${ID_PREFIX}serve/decisions/")
 @extension(
   "x-history",
   #[
@@ -36,7 +36,7 @@ namespace Serve.Decisions;
 
 /** Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, its body, and the status it reads as with whether its approval holds, as the record's reader decides them (O18). The object is closed */
 @summary("ServeDecisions")
-@id("https://benchhand.dev/contracts/serve/decisions.schema.json")
+@id("${ID_PREFIX}serve/decisions.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/decisions")

@@ -13,7 +13,7 @@ import "./shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/materials/")
+@baseUri("${ID_PREFIX}project/materials/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ namespace Project.Materials;
 
 /** Provisional: materials.toml, the project's materials by id. A part's material names one of these or a built-in of its process plugin. The object is closed (design-v8.3 §2) */
 @summary("MaterialsFile")
-@id("https://benchhand.dev/contracts/project/materials.schema.json")
+@id("${ID_PREFIX}project/materials.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("propertyNames", Project.Shared.ProjectMaterialId)

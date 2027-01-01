@@ -8,7 +8,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/server/project-open/")
+@baseUri("${ID_PREFIX}server/project-open/")
 @extension(
   "x-history",
   #[
@@ -54,7 +54,7 @@ const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
 @summary("project.open arguments, provisional")
-@id("https://benchhand.dev/contracts/server/project-open.schema.json")
+@id("${ID_PREFIX}server/project-open.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ProjectOpenTool)

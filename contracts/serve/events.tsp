@@ -16,7 +16,7 @@ import "../store/pending-save.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/events/")
+@baseUri("${ID_PREFIX}serve/events/")
 @extension(
   "x-history",
   #[
@@ -44,7 +44,7 @@ namespace Serve.Events;
 
 /** Provisional: the data of one message of GET /api/events, a Server-Sent Events stream (design-v8.8-m6 §M6.1 Events). Each message's event field is the data's type and its id field the event's place in the stream, so a client that reconnects with Last-Event-ID resumes after it; one whose id the stream no longer holds gets resync first. The stream's heartbeat is an SSE comment line, which carries no data. Exactly one event model matches */
 @summary("ServeEvent")
-@id("https://benchhand.dev/contracts/serve/events.schema.json")
+@id("${ID_PREFIX}serve/events.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/events (text/event-stream)")

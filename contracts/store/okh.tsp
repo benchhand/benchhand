@@ -16,7 +16,7 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/okh/")
+@baseUri("${ID_PREFIX}store/okh/")
 @extension(
   "x-history",
   #[
@@ -38,7 +38,7 @@ namespace Store.Okh;
 
 /** Provisional: the okh.toml of a release's handover zip, in the field names of OKH v2.4. It is a partial Benchhand export, not an OKH-LOSH manifest a recipient can submit: version and release_date are always known, name, licensor, readme and bom are present only when the release manifest or the project's [project] table holds their value, and the benchhand table lists what the file lacks. The object is closed */
 @summary("OkhManifest")
-@id("https://benchhand.dev/contracts/store/okh.schema.json")
+@id("${ID_PREFIX}store/okh.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(

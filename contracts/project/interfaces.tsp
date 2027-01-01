@@ -12,7 +12,7 @@ import "../record/common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/interfaces/")
+@baseUri("${ID_PREFIX}project/interfaces/")
 @extension(
   "x-history",
   #[
@@ -40,7 +40,7 @@ namespace Project.Interfaces;
 
 /** Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2) */
 @summary("InterfacesFile")
-@id("https://benchhand.dev/contracts/project/interfaces.schema.json")
+@id("${ID_PREFIX}project/interfaces.schema.json")
 @extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("propertyNames", ProjectInterfaceId)

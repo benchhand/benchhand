@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/harness/install/")
+@baseUri("${ID_PREFIX}harness/install/")
 @extension(
   "x-history",
   #[
@@ -69,7 +69,7 @@ const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
 @summary("benchhand install arguments, provisional")
-@id("https://benchhand.dev/contracts/harness/install.schema.json")
+@id("${ID_PREFIX}harness/install.schema.json")
 @extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", harnessInstallTool)

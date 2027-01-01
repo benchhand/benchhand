@@ -9,7 +9,7 @@ import "../common/url.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/provider/manifest/")
+@baseUri("${ID_PREFIX}provider/manifest/")
 @extension(
   "x-keyword-order",
   #[
@@ -74,7 +74,7 @@ namespace Provider.Manifest;
 
 /** A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI. */
 @summary("benchhand-provider.toml")
-@id("https://benchhand.dev/contracts/provider/manifest.schema.json")
+@id("${ID_PREFIX}provider/manifest.schema.json")
 @extension("x-version", "2.0.0")
 @extension("x-keyword-order", #["additionalProperties", "required"])
 model Manifest {

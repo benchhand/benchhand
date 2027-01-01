@@ -16,7 +16,7 @@ import "./result.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/pending-save/")
+@baseUri("${ID_PREFIX}store/pending-save/")
 @extension(
   "x-history",
   #[
@@ -71,7 +71,7 @@ namespace Store.PendingSave;
   ]
 )
 @summary("PendingSaveRecord")
-@id("https://benchhand.dev/contracts/store/pending-save.schema.json")
+@id("${ID_PREFIX}store/pending-save.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model PendingSaveRecord {

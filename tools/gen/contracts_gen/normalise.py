@@ -49,8 +49,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .history import HISTORY_KEY, HistoryEntry, parse_history
+from .id_prefix import ID_PREFIX
 
-BASE_URI = "https://benchhand.dev/contracts/"
+BASE_URI = ID_PREFIX
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 SCHEMA_SUFFIX = ".schema.json"
 INLINE = "x-inline"

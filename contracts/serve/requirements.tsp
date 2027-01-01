@@ -16,7 +16,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/requirements/")
+@baseUri("${ID_PREFIX}serve/requirements/")
 @extension(
   "x-history",
   #[
@@ -38,7 +38,7 @@ namespace Serve.Requirements;
 
 /** Provisional: the body of GET /api/requirements, from a saved version's requirements.toml and its kept build's checks.json (design-v8.8-m6 §M6.1). Each requirement's outcome is requirements_met's for version and build_commit, the evaluator of M4.5 (design-v8.7 §2 Requirements), never derived here from the pairs' results, which are only its evidence. Until that evaluator exists (bead bhn-hdcaj.5), every outcome of a built version is unknown with requirement.not_evaluated; with no kept build, the reason is serve.not_built, which comes first. The author's status = "met" is an assertion and never gives credit. With no kept build, build_commit is null, every pair's result is null and every outcome is unknown. The object is closed */
 @summary("ServeRequirements")
-@id("https://benchhand.dev/contracts/serve/requirements.schema.json")
+@id("${ID_PREFIX}serve/requirements.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/requirements")

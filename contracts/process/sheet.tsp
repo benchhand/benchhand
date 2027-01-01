@@ -13,7 +13,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/process/sheet/")
+@baseUri("${ID_PREFIX}process/sheet/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Process.Sheet;
 
 /** Provisional: the sheet process plugin's press brake, material sub-table and part hints (design-v8.7 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("SheetProcess")
-@id("https://benchhand.dev/contracts/process/sheet.schema.json")
+@id("${ID_PREFIX}process/sheet.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union SheetProcess {

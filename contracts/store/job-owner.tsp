@@ -12,7 +12,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/job-owner/")
+@baseUri("${ID_PREFIX}store/job-owner/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Store.JobOwner;
 
 /** Provisional: who owns a build's job directory. The process with pid and start_time on host made it; once no process has that pid and start identity, the directory is no one's. The object is closed (design-v8.7 §§5, 9) */
 @summary("JobOwnerRecord")
-@id("https://benchhand.dev/contracts/store/job-owner.schema.json")
+@id("${ID_PREFIX}store/job-owner.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model JobOwnerRecord {

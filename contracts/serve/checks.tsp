@@ -13,7 +13,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/checks/")
+@baseUri("${ID_PREFIX}serve/checks/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Serve.Checks;
 
 /** Provisional: the body of GET /api/checks/<V>, the check results of the version's kept build (design-v8.8-m6 §M6.1). checks is the build's checks.json, one result per expected pair after matching, so a pair with no result reads unknown with its reason, never pass. The body holds no counts: the rows are the only evidence, so a summary is derived from them, and the per-version counts are serve/versions'. Each result has its status, basis, reason, measured value, the typed limit its check judged that value by, and the check's own report detail, as process/check-result holds them, unchanged; a result whose check judged no limit has none, and a findings list is not in a v8 check result, so the route gives none. A version with no kept build is serve/error's 404 with serve.not_built, never a body with no results. The object is closed */
 @summary("ServeChecks")
-@id("https://benchhand.dev/contracts/serve/checks.schema.json")
+@id("${ID_PREFIX}serve/checks.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/checks/<V>")

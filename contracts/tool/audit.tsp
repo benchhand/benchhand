@@ -18,7 +18,7 @@ import "./provenance.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/tool/audit/")
+@baseUri("${ID_PREFIX}tool/audit/")
 @extension(
   "x-history",
   #[
@@ -53,7 +53,7 @@ namespace Tool.Audit;
 
 /** Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text */
 @summary("benchhand audit entry, provisional")
-@id("https://benchhand.dev/contracts/tool/audit.schema.json")
+@id("${ID_PREFIX}tool/audit.schema.json")
 @extension("x-version", "0.3.2")
 @extension("x-status", "provisional")
 @extension(
@@ -183,12 +183,9 @@ model AuditSettings {
       tool: "record.read",
       benchhand_version: "0.3.0",
       contracts: #{
-        input: #{
-          id: "https://benchhand.dev/contracts/record/read.schema.json",
-          version: "0.5.1",
-        },
+        input: #{ id: "${ID_PREFIX}record/read.schema.json", version: "0.5.1" },
         payload: #{
-          id: "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+          id: "${ID_PREFIX}record/read.schema.json#/$defs/RecordReadPayload",
           version: "0.5.1",
         },
       },
@@ -235,11 +232,11 @@ model AuditSettings {
       benchhand_version: "0.3.0",
       contracts: #{
         input: #{
-          id: "https://benchhand.dev/contracts/version/save.schema.json",
+          id: "${ID_PREFIX}version/save.schema.json",
           version: "0.2.0",
         },
         payload: #{
-          id: "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
+          id: "${ID_PREFIX}version/save.schema.json#/$defs/VersionSavePayload",
           version: "0.2.0",
         },
       },

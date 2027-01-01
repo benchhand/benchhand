@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/parts/")
+@baseUri("${ID_PREFIX}version/parts/")
 @extension(
   "x-history",
   #[
@@ -47,7 +47,7 @@ const VersionPartsTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The root carries the VersionPartsTool descriptor, and the payload is VersionPartsPayload */
 @summary("version.parts arguments, provisional")
-@id("https://benchhand.dev/contracts/version/parts.schema.json")
+@id("${ID_PREFIX}version/parts.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionPartsTool)

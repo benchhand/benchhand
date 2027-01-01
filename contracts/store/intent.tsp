@@ -11,7 +11,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/intent/")
+@baseUri("${ID_PREFIX}store/intent/")
 @extension(
   "x-history",
   #[
@@ -33,7 +33,7 @@ namespace Store.Intent;
 
 /** Provisional: a running write plan, intent.json of the commit that <W>/intent names (design-v8.7 §5 Write plans). kind names the operation: a restore, a decision retitle, a flow loop back or an exploration round. op_id is the caller's id of the call, which keys its result; plan_id names the plan's folder of slots, .benchhand/recovered/<plan_id>/. from and to are the commits the plan runs between: resume goes from each path's expect to its target, abort back. git_head is what git's HEAD named when the intent was created. plan lists each path once, in the order the plan runs them. The object is closed */
 @summary("IntentRecord")
-@id("https://benchhand.dev/contracts/store/intent.schema.json")
+@id("${ID_PREFIX}store/intent.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model IntentRecord {

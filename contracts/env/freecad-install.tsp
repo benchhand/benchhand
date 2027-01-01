@@ -11,7 +11,7 @@ import "./freecad-versions.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/freecad-install/")
+@baseUri("${ID_PREFIX}env/freecad-install/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Env.FreecadInstall;
 
 /** Provisional: what the managed download installed (spec 015, FR-013 to FR-019, FR-065; ADR-0005), kept as install.json in the install folder. The download step completes the tree and this record in staging, before the one rename that publishes the folder, so a published install always holds it and a folder without a valid record is not an install. The platform and kind fit together as in env/freecad-versions: macos-arm64 is a dmg, and each Linux platform an appimage. The examples are the compatibility suite's installs of the 1.1.4 candidate (FR-054). The lookup checks no ownership or ancestry of the folder (ADR-0026) */
 @summary("benchhand managed FreeCAD install record, provisional")
-@id("https://benchhand.dev/contracts/env/freecad-install.schema.json")
+@id("${ID_PREFIX}env/freecad-install.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(

@@ -12,7 +12,7 @@ import "./one-path-plan.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/slot-check/")
+@baseUri("${ID_PREFIX}store/slot-check/")
 @extension(
   "x-history",
   #[
@@ -34,7 +34,7 @@ namespace Store.SlotCheck;
 
 /** Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked, or oversize for a file past the bound of the write that checked it, which was read no further; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
 @summary("SlotCheck")
-@id("https://benchhand.dev/contracts/store/slot-check.schema.json")
+@id("${ID_PREFIX}store/slot-check.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model SlotCheck {

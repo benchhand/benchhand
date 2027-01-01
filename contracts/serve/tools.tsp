@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/tools/")
+@baseUri("${ID_PREFIX}serve/tools/")
 @extension(
   "x-history",
   #[
@@ -64,7 +64,7 @@ const serveStopTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments and payloads of serve.start, serve.status and serve.stop (design-v8.8-m6 §M6.1). The root is serve.start's arguments, none; its payload is ServeStarted */
 @summary("benchhand serve.start arguments, provisional")
-@id("https://benchhand.dev/contracts/serve/tools.schema.json")
+@id("${ID_PREFIX}serve/tools.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", serveStartTool)
