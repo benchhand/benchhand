@@ -445,7 +445,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _send(self, reply: Reply, *, head: bool) -> None:
         self.send_response(reply.status)
         self.send_header("Content-Type", reply.kind)
-        self.send_header("Content-Length", str(len(reply.body)))
+        self.send_header("Content-Length", str(reply.content_length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if reply.allow is not None:
@@ -454,7 +454,19 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Security-Policy", reply.policy)
         self.end_headers()
         if not head:
+            self._write(reply)
+
+    def _write(self, reply: Reply) -> None:
+        if reply.stream is None:
             self.wfile.write(reply.body)
+            return
+        try:
+            for chunk in reply.stream:
+                self.wfile.write(chunk)
+        finally:
+            close = getattr(reply.stream, "close", None)
+            if close is not None:
+                close()
 
 
 def _is_events(target: str) -> bool:

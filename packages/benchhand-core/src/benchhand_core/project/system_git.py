@@ -46,6 +46,7 @@ __all__ = [
     "SystemGitFailed",
     "SystemGitUnavailable",
     "UnavailableReason",
+    "git_environment",
     "run_system_git",
 ]
 
@@ -133,9 +134,8 @@ def run_system_git(
     if program is None:
         raise SystemGitUnavailable(UnavailableReason.not_installed)
     command = [program, *_pin(repository), *args]
-    environment = {name: value for name, value in environ.items() if not _is_scrubbed(name)}
     try:
-        result = run_probe(command, limits, environment)
+        result = run_probe(command, limits, git_environment(environ))
     except (OSError, RuntimeError):  # RuntimeError: the output reader thread could not start
         raise SystemGitUnavailable(UnavailableReason.could_not_run) from None
     if result.outcome is ProbeOutcome.timeout:
@@ -146,6 +146,12 @@ def run_system_git(
     if status != 0:
         raise SystemGitFailed(status)
     return result.output
+
+
+def git_environment(environ: Mapping[str, str] = os.environ) -> dict[str, str]:
+    """``environ`` without the variables that redirect git or change its configuration (the module text says which),
+    for a git child that a caller starts itself."""
+    return {name: value for name, value in environ.items() if not _is_scrubbed(name)}
 
 
 def _is_scrubbed(name: str) -> bool:

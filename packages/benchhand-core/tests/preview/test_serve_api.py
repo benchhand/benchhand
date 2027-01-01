@@ -568,7 +568,24 @@ def test_a_link_or_a_hidden_entry_in_a_version_s_tree_is_neither_listed_nor_serv
     assert not {"evil.png", ".cad/x.png", "C:notes.md"} & set(paths)
     assert refused == [404, 404, 404]
     assert api_files.file_bytes(doctored, ("spec.md",)).status == 200
-    assert api_files.file_bytes(doctored, ("notes", "C:notes.md")).body == b"below"
+    assert b"".join(api_files.file_bytes(doctored, ("notes", "C:notes.md")).stream or ()) == b"below"
+
+
+def test_an_empty_file_in_a_version_s_tree_is_given_whole_without_starting_git(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A save never commits an empty file, but a hand-made commit can hold one. Its header says blob of no bytes, so the
+    route answers it whole from the header, and starts no git child whose failure could come after the answer."""
+    version = open_saved(KeptBuilds(lamp.project.open()), "0.3.0")
+    repo = version.store.repo
+    builder = repo.TreeBuilder(version.tree)
+    builder.insert("empty.md", repo.create_blob(b""), pygit2.GIT_FILEMODE_BLOB)
+    doctored = dataclasses.replace(version, tree=repo[builder.write()].peel(pygit2.Tree))
+    monkeypatch.setenv("PATH", "")
+
+    reply = api_files.file_bytes(doctored, ("empty.md",))
+
+    assert (reply.status, reply.body, reply.stream, reply.content_length) == (200, b"", None, 0)
 
 
 def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -623,11 +640,12 @@ def test_a_file_of_the_cap_is_served_through_the_route_and_one_byte_more_is_not_
     assert listed["spec.md"] == size
 
 
-def test_the_route_serves_a_file_past_64_mib_with_the_default_cap(
+def test_a_file_past_64_mib_is_listed_and_linked_with_the_default_cap_and_not_found_past_a_lower_cap(
     lamp: Lamp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The cap is the route's own: a blob the store reports at 64 MiB and one byte is served and listed, and is not
-    found once the cap is below it (bead bhn-uj4xf). The size is the storage boundary's; the bytes stay small."""
+    """The cap is the route's own: a blob the store reports at 64 MiB and one byte is listed and linked, and is not
+    found once the cap is below it (bead bhn-uj4xf). The size is the storage boundary's and the bytes stay small, so the
+    route only refuses here; ``test_serve_file_stream`` gives a real file of that size in full."""
     route = "/api/files/0.3.0/spec.md"
     expected = lamp.get(route).body
     header = api_files.object_header
@@ -638,14 +656,16 @@ def test_the_route_serves_a_file_past_64_mib_with_the_default_cap(
         return (kind, big) if size == len(expected) else (kind, size)
 
     monkeypatch.setattr(api_files, "object_header", reported)
-    served = lamp.get(route)
     listed = {each["path"]: each["size"] for each in lamp.ok("/api/files/0.3.0")["files"]}
+    linked = api_files.served_file(open_saved(KeptBuilds(lamp.project.open()), "0.3.0"), "spec.md")
     monkeypatch.setattr(api_files, "FILE_MAX_BYTES", big - 1)
     refused = lamp.get(route)
+    linked_past_cap = api_files.served_file(open_saved(KeptBuilds(lamp.project.open()), "0.3.0"), "spec.md")
 
-    assert (served.status, served.body) == (200, expected)
     assert listed["spec.md"] == big
+    assert linked
     assert refused.status == 404
+    assert not linked_past_cap
 
 
 def test_the_bom_of_a_report_from_before_steps_is_still_read(
