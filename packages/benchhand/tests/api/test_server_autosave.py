@@ -10,10 +10,11 @@ in a copy of the lamp that is already an opened, committed project. The client s
 the working directory at ``initialized``, and its autosaver drafts what the test edits in the folder, as an editor
 would.
 
-No test bounds how long anything takes. The interval only makes the next pass come soon; a wait here is a watchdog
-(``autosave_support.until``), which only fails a test that hangs, and each ends on what the server did: a draft
-that holds the edit, a line the launcher wrote. Over 1 s each: every test starts a server process. They run in
-the heavy tier (``tests/heavy-tests.txt``)."""
+The exit deadline and a pass that outlives the stop wait are proved in process, on a clock and an event the test
+controls (``tests/server/test_autosave.py``). No test here bounds how long anything takes. The interval only makes
+the next pass come soon; a wait is a watchdog (``autosave_support.until``), which only fails a test that hangs, and
+each ends on what the server did: a draft that holds the edit, a line the launcher wrote. Over 1 s each: every test
+starts a server process. They run in the heavy tier (``tests/heavy-tests.txt``)."""
 
 from __future__ import annotations
 
@@ -69,14 +70,10 @@ class Marks:
         ]
 
 
-def _server(tmp_path: Path, folder: Path, *limits: str, block: bool = False) -> tuple[Server, Marks]:
+def _server(tmp_path: Path, folder: Path) -> tuple[Server, Marks]:
     mark = tmp_path / "autosave-marks"
-    environ = [("AUTOSAVE_INTERVAL", INTERVAL), ("AUTOSAVE_MARK", str(mark))]
-    if block:
-        environ.append(("AUTOSAVE_BLOCK", str(tmp_path / "blocked-passes")))
-    return Server(
-        _world(tmp_path, folder), Options(limits=limits, launcher=LAUNCHER, environ=tuple(environ))
-    ), Marks(mark)
+    environ = (("AUTOSAVE_INTERVAL", INTERVAL), ("AUTOSAVE_MARK", str(mark)))
+    return Server(_world(tmp_path, folder), Options(launcher=LAUNCHER, environ=environ)), Marks(mark)
 
 
 @pytest.mark.parametrize("how", ["eof", "SIGTERM"])
@@ -98,22 +95,6 @@ def test_an_unsaved_edit_becomes_a_draft_with_no_write_call_and_the_end_stops_th
     assert marks.each("stop") == [started]
     (threads,) = marks.each("exit")
     assert THREAD not in threads.split()
-
-
-def test_a_pass_that_never_returns_does_not_hold_the_exit(tmp_path: Path, reaper: set[int]) -> None:
-    """The autosaver's pass blocks for ever, as one stuck on a lock would. The shutdown still ends the process with
-    status 0 by its exit deadline: the thread is a daemon, and its stop is a step of the cleanup, not a wait of the
-    exit."""
-    folder = project(tmp_path / "lamp")
-    server, marks = _server(tmp_path, folder, "server.shutdown_grace_s=1", block=True)
-    until(lambda: (tmp_path / "blocked-passes").exists(), "the autosaver never made a pass")
-
-    server.end_input()
-
-    assert server.exited() == 0
-    assert len(marks.each("stop")) == 1  # the cleanup tried to stop it
-    (threads,) = marks.each("exit")
-    assert THREAD in threads.split()  # still blocked when the process ended
 
 
 def test_a_project_open_after_the_worktree_changed_replaces_the_autosaver_with_one_for_the_new_worktree(
@@ -140,6 +121,9 @@ def test_a_project_open_after_the_worktree_changed_replaces_the_autosaver_with_o
 
     assert server.exited() == 0
     assert marks.each("start") == [first.worktree_id, second.worktree_id]
-    assert sorted(marks.each("stop")) == sorted([first.worktree_id, second.worktree_id])
+    # A's pass may have given ``project.stale_open`` and ended it first: nothing then asks it to stop
+    stops = marks.each("stop")
+    assert second.worktree_id in stops
+    assert set(stops) <= {first.worktree_id, second.worktree_id}
     (threads,) = marks.each("exit")
     assert THREAD not in threads.split()

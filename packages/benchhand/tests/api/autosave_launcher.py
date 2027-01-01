@@ -8,9 +8,7 @@ bhn-sixao). Each is set by an environment variable; without them the server runs
 - ``AUTOSAVE_INTERVAL``: the seconds between the autosaver's passes, in place of 30. The tests drive no clock: a
   short interval only makes the next pass come soon, and each wait in them ends on what the pass did.
 - ``AUTOSAVE_MARK``: each autosaver the server starts appends ``start <worktree id>`` to that file, each stop of one
-  ``stop <worktree id>``, and the process's exit ``exit <each thread's name>``, written when the shutdown is over, before the exit, so the test reads the threads that were alive then.
-- ``AUTOSAVE_BLOCK``: each pass of an autosaver appends ``pass`` to that file and then blocks for ever, inside the
-  project lock's caller, so the autosaver's stop can't end it."""
+  ``stop <worktree id>``, and the process's exit ``exit <each thread's name>``, written when the shutdown is over, before the exit, so the test reads the threads that were alive then."""
 
 from __future__ import annotations
 
@@ -61,22 +59,12 @@ def _probe(mark: Path) -> None:
     lifecycle.Lifecycle.start = started_lifecycle  # type: ignore[method-assign]
 
 
-def _block_the_passes(mark: Path) -> None:
-    def blocked(_opened: object) -> None:
-        _append(mark, "pass")
-        threading.Event().wait()
-
-    core_autosave.take_draft = blocked  # type: ignore[assignment]
-
-
 def main() -> None:
     interval = os.environ.get("AUTOSAVE_INTERVAL")
     if interval:
         server_autosave.INTERVAL_SECONDS = float(interval)
     if mark := os.environ.get("AUTOSAVE_MARK"):
         _probe(Path(mark))
-    if block := os.environ.get("AUTOSAVE_BLOCK"):
-        _block_the_passes(Path(block))
     lifecycle_launcher.main()
 
 

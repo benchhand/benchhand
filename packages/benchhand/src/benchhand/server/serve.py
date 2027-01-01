@@ -389,6 +389,7 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
         serve_alongside
     ):  # a session bound at start serves before the first request; one bound later, when it binds
         alongside_bound()
+    autosave.sync()  # a session bound at start drafts before any request too; one bound later, when it binds
 
     async def run() -> None:
         if not isinstance(edge.session, ServerSession):
