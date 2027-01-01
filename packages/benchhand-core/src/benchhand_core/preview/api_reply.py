@@ -11,7 +11,7 @@ that is empty or partial."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 
@@ -46,7 +46,8 @@ _MOST_FINDINGS = 16
 
 @dataclass(frozen=True)
 class Reply:
-    """A status, a body and its type; ``allow`` is the methods a 405 names, ``policy`` the content security policy of
+    """A status, a body and its type (a ``stream`` of ``length`` bytes stands for a body too large to hold: it is
+    read once, in bounded chunks, and only when the answer is sent); ``allow`` is the methods a 405 names, ``policy`` the content security policy of
     an answer that carries one (the companion page's files)."""
 
     status: int
@@ -54,6 +55,13 @@ class Reply:
     kind: str
     allow: str | None = None
     policy: str | None = None
+    stream: Iterator[bytes] | None = None
+    length: int | None = None
+
+    @property
+    def content_length(self) -> int:
+        """The bytes the answer gives: ``length`` when ``stream`` carries them, else the body's."""
+        return len(self.body) if self.length is None else self.length
 
 
 class ApiError(Exception):
