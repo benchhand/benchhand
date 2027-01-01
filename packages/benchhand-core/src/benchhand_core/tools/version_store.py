@@ -38,7 +38,8 @@ from typing import Any
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor
 from benchhand_contracts.models.version.diff_schema import VersionDiffInput
 from benchhand_contracts.models.version.list_schema import VersionListInput
@@ -49,11 +50,19 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
-from benchhand_core.project.named_save import Saved, SaveRequest, save_version
+from benchhand_core.project.named_save import (
+    Checked,
+    Saved,
+    SaveRequest,
+    SaveStopped,
+    check_version,
+    save_version,
+)
 from benchhand_core.project.open import Opened, handle_site, inspect_project, recheck_site
 from benchhand_core.project.plan import ABORT, interrupted
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.restore import restore_version
+from benchhand_core.project.suggest import Suggestion
 from benchhand_core.project.version_diff import (
     WORKING,
     VersionsDiff,
@@ -140,6 +149,8 @@ def version_save_body(directory: Directory) -> ToolBody:
             author=ManifestAuthor.agent,
             library=directory(),
         )
+        if arguments.dry_run:
+            return _dry_run(opened, request)
         try:
             result = save_version(opened, request)
         except StorageBusyError as busy:
@@ -149,6 +160,55 @@ def version_save_body(directory: Directory) -> ToolBody:
         return _error([result.finding, *result.findings], {"published": result.published})
 
     return body
+
+
+def _dry_run(opened: Opened, request: SaveRequest) -> Envelope:
+    """A dry run of ``version.save`` (bead bhn-ylhmg): ``ok`` with what a save would take and its checks, and the
+    verdict they give; a refusal before the checks is the error a save gives, with ``published`` false."""
+    try:
+        result = check_version(opened, request)
+    except StorageBusyError as busy:
+        return _error([busy.finding()])
+    if isinstance(result, SaveStopped):
+        return _error([result.finding, *result.findings], {"published": False})
+    payload = {
+        "dry_run": True,
+        "version": result.version,
+        "tag": result.tag,
+        "checks": [
+            check.model_dump(mode="json", by_alias=True, exclude_unset=True) for check in result.checks
+        ],
+        "suggestion": None if result.suggestion is None else _suggestion(result.suggestion),
+        "published": False,
+    }
+    parts = ResultParts(
+        status=EnvelopeStatus.ok,
+        payload=payload,
+        findings=list(result.findings),
+        check=[_dry_verdict(result)],
+    )
+    return build(parts)
+
+
+_DRY_WEAK = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown})
+
+
+def _dry_verdict(result: Checked) -> Verdict:
+    """``fail`` with an error finding or a failing check, ``unknown`` with a ``warn`` or ``unknown`` check, else
+    ``pass``."""
+    statuses = {check.status for check in result.checks}
+    if CheckResultStatus.fail in statuses or any(item.severity is Severity.error for item in result.findings):
+        return Verdict.fail
+    return Verdict.unknown if statuses & _DRY_WEAK else Verdict.pass_
+
+
+def _suggestion(suggestion: Suggestion) -> dict[str, Any]:
+    return {
+        "previous": suggestion.previous,
+        "suggested": suggestion.suggested,
+        "bump": None if suggestion.bump is None else suggestion.bump.value,
+        "reasons": [reason.model_dump(mode="json", exclude_none=True) for reason in suggestion.reasons],
+    }
 
 
 def _save_payload(saved: Saved) -> dict[str, Any]:
@@ -166,12 +226,7 @@ def _save_payload(saved: Saved) -> dict[str, Any]:
         "checks": [
             check.model_dump(mode="json", by_alias=True, exclude_unset=True) for check in saved.checks
         ],
-        "suggestion": {
-            "previous": suggestion.previous,
-            "suggested": suggestion.suggested,
-            "bump": None if suggestion.bump is None else suggestion.bump.value,
-            "reasons": [reason.model_dump(mode="json", exclude_none=True) for reason in suggestion.reasons],
-        },
+        "suggestion": _suggestion(suggestion),
         "retried": saved.retried,
         "published": True,
     }

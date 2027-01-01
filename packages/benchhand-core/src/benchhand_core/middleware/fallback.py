@@ -17,6 +17,12 @@ fallback also gets the findings those steps added, which the saved result doesn'
 fit, in their order, each still ``after_cut``, and its ``chain.result.over_bound`` finding counts the others, so
 none is dropped unsaid.
 
+So that no reply reads clean while its errors sit only in the saved part (bead bhn-x46xh), the fallback also keeps
+the whole's own next actions and shows its leading errors, as many as fit, ahead of the later findings, the stamp
+and the summary: what goes first is the payload, then the warnings and information findings, then the stamp. The
+whole's findings are in order, errors first, so the errors shown are a prefix of them, and the first retrieved part
+starts past them (``shown_of``). The ``chain.result.over_bound`` finding counts only what the fallback leaves out.
+
 So that a large result can still say why it failed, the ``chain.result.over_bound`` finding also names the findings
 the fallback leaves out by code, in their order, each with its count and its first ``SUMMARY_PATHS`` paths: the
 saved findings (``left``), then the findings of ``later`` it doesn't show. The summary gives up its paths first:
@@ -27,7 +33,8 @@ past its budget."""
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from benchhand_contracts import Envelope
@@ -143,13 +150,18 @@ def _fields(whole: Envelope) -> dict[str, Any]:
     return fields
 
 
-def _actions(whole: Envelope, handle: str) -> list[EnvelopeNextAction]:
+def _actions(whole: Envelope, handle: str, keep: int = 0) -> list[EnvelopeNextAction]:
+    """The fallback's next actions: the job follow-up of a ``pending`` result, the first ``keep`` of the whole's
+    own, then the retrieve call."""
     from benchhand_core.envelope.bounded import retrieve_action  # noqa: PLC0415 - bounded imports the store, which imports this package
 
     retrieve = retrieve_action(cast("RetrieveHandle", handle))
+    own = list(whole.next_actions[:keep])
     if whole.status is EnvelopeStatus.pending and whole.job is not None:
-        return [job_follow_up(whole.job), retrieve]
-    return [retrieve]
+        follow_up = job_follow_up(whole.job)
+        if follow_up not in own:
+            own.insert(0, follow_up)
+    return [*own, retrieve]
 
 
 def fallback(
@@ -161,39 +173,161 @@ def fallback(
     left: Sequence[GeneratedFinding] = (),
 ) -> Envelope:
     """The fallback for ``whole``, which ``bound()`` saved whole under ``truncated.handle``, within ``budget``
-    bytes. ``later`` are findings the steps after the cut added, which the saved whole doesn't hold: the fallback
-    shows the longest prefix of them that fits, and counts the rest. ``left`` are the saved whole's findings, which
-    the fallback leaves out: its ``chain.result.over_bound`` finding names them by code, then the findings of
-    ``later`` it doesn't show. To make room for that summary in its shortest form, the fallback shows fewer of
-    ``later``, the last first, each one it gives up named in the summary; when the summary doesn't fit even with
-    none of ``later`` shown, it is left out and the fallback shows the most of ``later`` that fit. Raises
-    ``ValueError`` when even the fallback without a stamp and with none of ``later`` is over ``budget``; the caller
-    then sends ``chain.result.cut_failed`` instead."""
-    sent, kept = _fitted(whole, truncated, budget, later)
-    if not _by_code([*left, *later[kept:]]):
+    bytes. ``left`` are the saved whole's findings, in order: the fallback first keeps ``whole``'s next actions
+    when they fit and shows the longest prefix of ``left``'s leading errors that fits (``_kept``). ``later`` are
+    findings the steps after the cut added, which the saved whole doesn't hold: the fallback shows the longest
+    prefix of them that fits beside those, and counts the rest. Its ``chain.result.over_bound`` finding names the
+    rest of ``left`` by code, then the findings of ``later`` it doesn't show. To make room for that summary in its
+    shortest form, the fallback shows fewer of ``later``, the last first, each one it gives up named in the
+    summary; when the summary doesn't fit even with none of ``later`` shown, it is left out and the fallback shows
+    the most of ``later`` that fit. Raises ``ValueError`` when even the fallback without a stamp, the whole's
+    actions and any finding of ``left`` or ``later`` is over ``budget``; the caller then sends
+    ``chain.result.cut_failed`` instead."""
+    kept = _kept(whole, truncated, budget, left)
+    sent, summarised = _summarised_fallback(whole, truncated, budget, later, left, kept)
+    if summarised or not kept.errors:
         return sent
-    for shown in range(kept, -1, -1):  # the summary's shortest form outranks the last of ``later`` shown
-        fewer = sent if shown == kept else _built(whole, truncated, budget, later, shown)
-        summarised = None if fewer is None else _summarised(fewer, [*left, *later[shown:]], budget)
+    bare, fits_bare = _summarised_fallback(whole, truncated, budget, later, left, _Kept((), kept.actions))
+    if not fits_bare:  # no summary fits even with no error shown: keep the errors
+        return sent
+    # the summary's shortest form outranks the last of the whole's errors shown, too: give up as many as free its
+    # bytes, then one more while it still doesn't fit
+    errors = list(kept.errors)
+    need = len(_summary(_by_code([*left[len(errors) - 1 :], *later]), 0))
+    while errors and need > 0:
+        need -= len(to_json(errors.pop().model_dump(mode="json", by_alias=True, exclude_unset=True))) + 1
+    while True:
+        fewer, summarised = _summarised_fallback(
+            whole, truncated, budget, later, left, _Kept(errors, kept.actions)
+        )
+        if summarised:
+            return fewer
+        if not errors:
+            return bare
+        errors.pop()
+
+
+def _summarised_fallback(  # noqa: PLR0913 - the whole, its truncation and budget, and what the fallback shows of it
+    whole: Envelope,
+    truncated: EnvelopeTruncation,
+    budget: int,
+    later: Sequence[GeneratedFinding],
+    left: Sequence[GeneratedFinding],
+    kept: _Kept,
+) -> tuple[Envelope, bool]:
+    """The fallback that shows what ``kept`` holds, with the summary by code when it fits, and whether it holds the
+    summary (True too when there is nothing to summarise)."""
+    truncated = _less(truncated, kept.errors)
+    rest = left[len(kept.errors) :]
+    sent, shown_later = _fitted(whole, truncated, budget, later, kept)
+    if not _by_code([*rest, *later[shown_later:]]):
+        return sent, True
+    for shown in range(
+        shown_later, -1, -1
+    ):  # the summary's shortest form outranks the last of ``later`` shown
+        fewer = sent if shown == shown_later else _built(whole, truncated, budget, later, shown, kept)
+        summarised = None if fewer is None else _summarised(fewer, [*rest, *later[shown:]], budget)
         if summarised is not None and summarised is not fewer:
-            return summarised
-    return sent
+            return summarised, True
+    return sent, False
+
+
+def shown_of(sent: Envelope) -> int:
+    """How many of the saved whole's findings the fallback ``sent`` shows, its leading errors: where the first
+    retrieved part starts. The findings the steps after the cut added carry ``after_cut``, and the fallback's own
+    are ``synthetic``, so neither counts."""
+    return sum(1 for item in sent.findings if not item.after_cut and not _is_own(item))
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """What the fallback keeps of the whole beyond its fixed parts: its leading errors shown, and how many of its
+    own next actions, from the first."""
+
+    errors: Sequence[GeneratedFinding] = ()
+    actions: int = 0
+
+
+def _kept(
+    whole: Envelope, truncated: EnvelopeTruncation, budget: int, left: Sequence[GeneratedFinding]
+) -> _Kept:
+    """The longest prefix of ``left``'s leading errors that fits the bare fallback, then the longest prefix of the
+    whole's next actions that fits beside them: the errors outrank the actions, which the saved metadata still
+    holds. Each is sized from its items' bytes, then measured whole."""
+    if _built(whole, truncated, budget, (), 0, _Kept()) is None:
+        raise ValueError("the fallback doesn't fit the budget")
+    errors = _leading_errors(left)
+    count = _longest(errors, lambda n: _Kept(errors[:n]), whole, truncated, budget)
+    shown = errors[:count]
+    actions = _longest(list(whole.next_actions), lambda n: _Kept(shown, n), whole, truncated, budget)
+    return _Kept(shown, actions)
+
+
+def _longest(  # noqa: PLR0913 - the items, how a count of them is kept, and the fallback they go in
+    items: Sequence[Any],
+    kept: Callable[[int], _Kept],
+    whole: Envelope,
+    truncated: EnvelopeTruncation,
+    budget: int,
+) -> int:
+    """The most leading ``items`` the fallback holds within ``budget`` when ``kept`` of their count says what it
+    keeps, from an estimate by their bytes, one fewer while the built fallback doesn't fit."""
+    if not items:
+        return 0
+    base = _built(whole, _less(truncated, kept(0).errors), budget, (), 0, kept(0))
+    if base is None:
+        return 0
+    count = _prefix(items, budget - _size(base))
+    while (
+        count > 0 and _built(whole, _less(truncated, kept(count).errors), budget, (), 0, kept(count)) is None
+    ):
+        count -= 1
+    return count
+
+
+def _leading_errors(left: Sequence[GeneratedFinding]) -> list[GeneratedFinding]:
+    """The errors that lead ``left``, up to its first finding that isn't one."""
+    errors: list[GeneratedFinding] = []
+    for item in left:
+        if item.severity is not Severity.error:
+            break
+        errors.append(item)
+    return errors
+
+
+def _less(truncated: EnvelopeTruncation, shown: Sequence[GeneratedFinding]) -> EnvelopeTruncation:
+    """``truncated`` with the findings ``shown`` no longer counted as left out."""
+    if not shown:
+        return truncated
+    counts = truncated.left_out.findings
+    by = _severities(shown)
+    findings = EnvelopeLeftOutFindings(
+        error=max(0, counts.error - by.error),
+        warning=max(0, counts.warning - by.warning),
+        info=max(0, counts.info - by.info),
+    )
+    left_out = truncated.left_out.model_copy(update={"findings": findings})
+    return truncated.model_copy(update={"left_out": left_out})
 
 
 def _fitted(
-    whole: Envelope, truncated: EnvelopeTruncation, budget: int, later: Sequence[GeneratedFinding]
+    whole: Envelope,
+    truncated: EnvelopeTruncation,
+    budget: int,
+    later: Sequence[GeneratedFinding],
+    kept: _Kept,
 ) -> tuple[Envelope, int]:
-    """The fallback with the stamp and the most of ``later`` that fit, and no summary by code, with how many of
-    ``later`` it shows."""
-    base = _built(whole, truncated, budget, later, 0)
+    """The fallback with what ``kept`` holds, the stamp and the most of ``later`` that fit, and no summary by code,
+    with how many of ``later`` it shows."""
+    base = _built(whole, truncated, budget, later, 0, kept)
     if base is None:
         raise ValueError("the fallback doesn't fit the budget")
-    kept = _prefix(later, budget - _size(base))
-    while kept > 0:  # sized from each finding's bytes, then measured whole
-        sent = _built(whole, truncated, budget, later, kept)
+    shown = _prefix(later, budget - _size(base))
+    while shown > 0:  # sized from each finding's bytes, then measured whole
+        sent = _built(whole, truncated, budget, later, shown, kept)
         if sent is not None:
-            return sent, kept
-        kept -= 1
+            return sent, shown
+        shown -= 1
     return base, 0
 
 
@@ -244,8 +378,13 @@ def _is_over_bound(item: GeneratedFinding) -> bool:
     return item.code == codes.RESULT_OVER_BOUND and bool(item.synthetic)
 
 
-def _prefix(later: Sequence[GeneratedFinding], room: int) -> int:
-    """How many leading ``later`` findings fit ``room`` bytes, a comma each."""
+def _is_own(item: GeneratedFinding) -> bool:
+    """Whether ``item`` is one of the findings the fallback itself generates."""
+    return bool(item.synthetic) and item.code in (codes.RESULT_OVER_BOUND, codes.PROVENANCE_STAMP_SAVED)
+
+
+def _prefix(later: Sequence[Any], room: int) -> int:
+    """How many leading ``later`` items, findings or next actions, fit ``room`` bytes, a comma each."""
     taken = 0
     for item in later:
         room -= len(to_json(item.model_dump(mode="json", by_alias=True, exclude_unset=True))) + 1
@@ -262,18 +401,24 @@ def _severities(findings: Sequence[GeneratedFinding]) -> EnvelopeLeftOutFindings
     )
 
 
-def _built(
-    whole: Envelope, truncated: EnvelopeTruncation, budget: int, later: Sequence[GeneratedFinding], kept: int
+def _built(  # noqa: PLR0913 - the whole, its truncation and budget, and what the fallback shows of it
+    whole: Envelope,
+    truncated: EnvelopeTruncation,
+    budget: int,
+    later: Sequence[GeneratedFinding],
+    shown: int,
+    kept: _Kept,
 ) -> Envelope | None:
-    """The fallback that shows the first ``kept`` of ``later``, errors first and the rest after its own findings,
-    with the stamp when that fits, else with the stamp-saved warning; None when that is over ``budget`` too."""
-    shown = later[:kept]
-    errors = [item for item in shown if item.severity is Severity.error]
-    others = [item for item in shown if item.severity is not Severity.error]
-    over = over_bound_finding(truncated.left_out.findings, _severities(later[kept:]))
+    """The fallback that shows the whole's errors ``kept`` holds, then the first ``shown`` of ``later``, errors
+    first and the rest after its own findings, with the whole's next actions when ``kept`` says so, and with the
+    stamp when that fits, else with the stamp-saved warning; None when that is over ``budget`` too."""
+    later_shown = later[:shown]
+    errors = [*kept.errors, *(item for item in later_shown if item.severity is Severity.error)]
+    others = [item for item in later_shown if item.severity is not Severity.error]
+    over = over_bound_finding(truncated.left_out.findings, _severities(later[shown:]))
     fields: dict[str, Any] = _fields(whole) | {
         "findings": [*errors, over, *others],
-        "next_actions": _actions(whole, str(truncated.handle)),
+        "next_actions": _actions(whole, str(truncated.handle), kept.actions),
         "truncated": truncated,
     }
     if whole.provenance is not None:

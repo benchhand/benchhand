@@ -8,7 +8,8 @@
 :func:`layout` packs the parts of one machine, each lying in its hinted orientation, onto that machine's bed less a
 :data:`MARGIN_MM` margin, :data:`GAP_MM` apart, onto as many plates as it needs. The parts are grouped by material,
 the groups in the order of their material's name, and each group starts a plate of its own, as one plate prints in
-one material. In a group the parts go in part-number order, along X from the bed's near corner, in rows along Y:
+one material. Each part is placed as many times as its ``quantity``, the BOM's count of it (bead bhn-tbmso), its
+copies one after another. In a group the parts go in part-number order, along X from the bed's near corner, in rows along Y:
 a part that doesn't fit the row starts the next one, :data:`GAP_MM` past the row's deepest part, and one that
 doesn't fit the plate starts the next plate, as does the 65th part, past the 64 build items a readback reads. Each
 part takes the extent its orientation gives it (:func:`~benchhand_core.process.fdm.orientation.oriented_extent`):
@@ -21,7 +22,9 @@ has the roles ``print/plates/<machine>-<n>.3mf`` and ``.step``.
 on the plate, the part's own or the plate's whole, fails the part, and a pass stays a pass only when its plate read
 back as a pass. A part on no plate, or on one that wasn't read back, keeps no pass. :func:`plate_failure` gives a
 part with no ``fdm.print_readback`` result of its own, one reused from the part cache, the failure its plate found,
-so a known failure is never lost; a clean plate gives it nothing, as it is no proof of the part's own print files."""
+so a known failure is never lost; a clean plate gives it nothing, as it is no proof of the part's own print files.
+:func:`short_of` fails a part's ``fdm.print_readback`` when its plates hold fewer copies of it than its quantity,
+so plates that print too few parts never read as a pass."""
 
 from __future__ import annotations
 
@@ -55,6 +58,7 @@ __all__ = [
     "on_plate",
     "plate_failure",
     "plate_roles",
+    "short_of",
 ]
 
 MARGIN_MM = 5.0
@@ -78,6 +82,8 @@ class Footprint:
     material: str | None
     box: Box
     orientation: str | ProjectRotation | None
+    quantity: int = 1
+    """How many of the part the plates print: the BOM's count of it, one for a part the BOM doesn't count."""
 
 
 @dataclass(frozen=True)
@@ -154,7 +160,8 @@ def layout(machine: str, bed_mm: Sequence[float], parts: Sequence[Footprint]) ->
             if extent is None or not _fits(extent.mm, bed):
                 unplaced.append(part.pn)
                 continue
-            packer.place(part.pn, extent.mm[0], extent.mm[1])
+            for _ in range(max(part.quantity, 1)):
+                packer.place(part.pn, extent.mm[0], extent.mm[1])
         for items in packer.plates:
             plates.append(PlateLayout(f"{machine}-{len(plates) + 1}", material, tuple(items)))
     return Layout(tuple(plates), tuple(sorted(unplaced)))
@@ -198,7 +205,7 @@ def on_plate(
     else:
         step = _plate_step(found.subject, plate, readback)
     report: dict[str, object] = dict(found.report or {})
-    if plate is not None:
+    if plate is not None and "plate" not in report:  # the first of the part's plates names it
         report["plate"] = {"name": plate, "files": dict(files)}
     own = Step(found.status, found.message or "", found.basis)
     worse = finish(found.subject, PRINT_READBACK, [own, step], report)
@@ -216,3 +223,15 @@ def plate_failure(
     if step.status is not CheckResultStatus.fail:
         return None
     return finish(pn, PRINT_READBACK, [step], {"plate": {"name": plate, "files": dict(files)}})
+
+
+def short_of(found: CheckResult, placed: int, wanted: int) -> CheckResult:
+    """``found``, a part's ``fdm.print_readback`` result, failed when its plates hold ``placed`` copies of it, fewer
+    than the ``wanted`` its BOM counts: a plate printed as laid out gives too few parts (bead bhn-tbmso)."""
+    if found.check != PRINT_READBACK or placed >= wanted:
+        return found
+    message = f"the print plates hold {placed} of the {wanted} copies of {found.subject} that the BOM counts"
+    own = Step(found.status, found.message or "", found.basis)
+    return finish(
+        found.subject, PRINT_READBACK, [own, Step(CheckResultStatus.fail, message)], dict(found.report or {})
+    )

@@ -10,7 +10,13 @@ Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn
 
 ![Diagram 1 of version/save, save: the table below lists its relationships](save/save.svg)
 
-Relationships in diagram 1:
+Diagram 1 has no relationships.
+
+### 2. `VersionSavePayload`
+
+![Diagram 2 of version/save, VersionSavePayload: the table below lists its relationships](save/versionsavepayload.svg)
+
+Relationships in diagram 2:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -18,6 +24,9 @@ Relationships in diagram 1:
 | VersionSaved | association via `checks` | check-result (process/check-result) | 0..* |
 | VersionSaved | association via `suggestion` | SaveSuggestion (store/pending-save) | 1 |
 | VersionSavePayload | inheritance (the source is the parent) | VersionSaved | — |
+| VersionSaveChecked | association via `checks` | check-result (process/check-result) | 0..* |
+| VersionSaveChecked | association via `suggestion` | SaveSuggestion (store/pending-save) | 0..1 |
+| VersionSavePayload | inheritance (the source is the parent) | VersionSaveChecked | — |
 | VersionSavePayload | inheritance (the source is the parent) | VersionSaveStopped | — |
 
 Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`store/pending-save`](../store/pending-save.md).
@@ -26,19 +35,26 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 
 ### `save`
 
+In diagram 1.
+
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `message` | `string` | yes | What the version holds, in a line or a few: it goes into the manifest and the version commit's message |
 | `op_id` | `OperationId` | yes | A ULID you make for each new save; a retry with the same op_id returns the first reply |
 | `version` | `ManifestSemver` | no | The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold |
+| `dry_run` | `boolean` | no | Check without saving: run the save's capture, record findings, machines, save checks and suggestion, and make no version, draft or stored reply, so the op_id stays free. The payload is VersionSaveChecked |
 
 ### `VersionSavePayload` «union»
 
-What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published
+In diagram 2.
+
+What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, VersionSaveChecked on the ok of a dry run, and VersionSaveStopped on error, which says whether the version's tag is published
 
 No fields of its own.
 
 ### `VersionSaved`
+
+In diagram 2.
 
 A version saved, or found again by its op_id: the version and its tag, the tag object and the version commit, base, the commit the version follows in git, or null in an unborn repository, the disposition of the branch, worktree-file and index update, the save checks, the suggestion, retried, true when the op_id found the reply of an earlier save, and published, always true
 
@@ -55,7 +71,24 @@ A version saved, or found again by its op_id: the version and its tag, the tag o
 | `retried` | `boolean` | yes |  |
 | `published` | `const true` | yes | The version's tag is published: always true for a saved version |
 
+### `VersionSaveChecked`
+
+In diagram 2.
+
+A dry run of a save: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `dry_run` | `const true` | yes | The call was a dry run: no version was made |
+| `version` | `ManifestSemver or null` | yes |  |
+| `tag` | `TagName or null` | yes |  |
+| `checks` | `check-result[]` | yes |  |
+| `suggestion` | `SaveSuggestion or null` | yes |  |
+| `published` | `const false` | yes | No tag was published: always false for a dry run |
+
 ### `VersionSaveStopped`
+
+In diagram 2.
 
 A save that stopped, with the core's findings on the envelope: published is false when no version was made, before the commit point, and true when the version's tag is published and its settlement waits for the next open or benchhand write, which a retry with the same op_id finishes
 

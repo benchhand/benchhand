@@ -439,15 +439,18 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     assert size(sent) <= MINIMUM_BOUND
     assert (sent.status, sent.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     shown = [item for item in sent.findings if item.after_cut and item.message.startswith("later warning")]
-    assert 0 < len(shown) < 100
     assert len(shown) + unsaved(sent)[1] == 100
+    # bhn-x46xh: the saved errors outrank the later warnings, and the summary names what isn't shown
+    errors = [item for item in sent.findings if not item.after_cut and not item.synthetic]
+    assert errors and all(item.severity is Severity.error for item in errors)
     saved = saved_whole(store, ctx, sent_handle(sent))
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
     [over] = [item for item in sent.findings if item.code == findings.RESULT_OVER_BOUND]
     by_code = re.search(r" By code: (.*)\.$", over.message)
     assert by_code is not None, over.message
     counts = [part.split(" (")[0] for part in by_code[1].split("; ")]
-    assert counts == ["check.interference 307", f"{LATE_CODE} {unsaved(sent)[1]}"]  # 300 + 5 + 2 saved
+    # 300 + 5 + 2 saved, less the errors shown
+    assert counts == [f"check.interference {307 - len(errors)}", f"{LATE_CODE} {unsaved(sent)[1]}"]
 
 
 # --- outbound validation withholds what a step after the cut broke, from the saved whole too -----------------------
@@ -479,7 +482,7 @@ def test_a_part_a_step_after_the_cut_broke_is_withheld_from_the_saved_whole_whic
     tmp_path: Path,
 ) -> None:
     ctx, store = context(project=tmp_path), ResultStore()
-    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+    body = compile_result(3, broken=0, found=[finding(n, Severity.warning) for n in range(300)])
     assert compile_violations(body) == []
 
     sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
@@ -509,7 +512,7 @@ def test_a_withheld_whole_the_store_can_t_keep_leaves_a_marker_and_the_part_keep
     tmp_path: Path,
 ) -> None:
     ctx, store = context(project=tmp_path), ResultStore(serialise=refusing_the_withheld)
-    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+    body = compile_result(3, broken=0, found=[finding(n, Severity.warning) for n in range(300)])
 
     sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
 

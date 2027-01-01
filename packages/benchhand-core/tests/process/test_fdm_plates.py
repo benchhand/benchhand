@@ -21,6 +21,7 @@ from benchhand_core.process.fdm.plates import (
     layout,
     on_plate,
     plate_roles,
+    short_of,
 )
 
 BED = [100.0, 80.0, 50.0]
@@ -130,6 +131,35 @@ def result(status: CheckResultStatus, reason: str | None = None) -> CheckResult:
 
 PASS = {"status": "pass", "failures": []}
 FILES = {"3mf": "b" * 64, "step": "c" * 64}
+
+
+def test_a_part_is_placed_as_many_times_as_its_quantity_its_copies_one_after_another() -> None:
+    """bhn-tbmso: the plate held one of each part while the BOM needed two of some."""
+    twice = Footprint("P-1", "petg", box(40, 20), "as-modelled", quantity=2)
+
+    found = layout("mk4", BED, [part("P-2", 30, 30), twice])
+
+    assert found.plates == (
+        PlateLayout(
+            "mk4-1",
+            "petg",
+            (
+                PlateItem("P-1", (5.0, 5.0)),
+                PlateItem("P-1", (50.0, 5.0)),  # 5 + 40 + 5
+                PlateItem("P-2", (5.0, 30.0)),  # past 95 beside the copies: the next row, 5 + 20 + 5
+            ),
+        ),
+    )
+
+
+def test_plates_that_hold_fewer_copies_than_the_bom_counts_fail_the_part_and_enough_change_nothing() -> None:
+    passed = result(CheckResultStatus.pass_)
+
+    short = short_of(passed, 1, 2)
+
+    assert short.status is CheckResultStatus.fail
+    assert "1 of the 2 copies of P-1" in (short.message or "")
+    assert short_of(passed, 2, 2) is passed
 
 
 def test_a_part_s_pass_stays_a_pass_only_when_its_plate_reads_back_as_a_pass() -> None:

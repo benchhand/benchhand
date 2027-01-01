@@ -25,12 +25,15 @@ FDM part it holds, built or reused:
    sha256 and size. Then each plate's files are published at its roles, create-only, and its readback kept. Any other
    reply keeps no plate.
 
-The readback reaches each part's ``fdm.print_readback``
-(:func:`~benchhand_core.process.fdm.plates.on_plate`): a pass stays a pass only when its plate read back as one."""
+Each part is laid out as many times as the BOM counts it (``PlateInputs.quantities``; bead bhn-tbmso). The readback
+reaches each part's ``fdm.print_readback`` (:func:`~benchhand_core.process.fdm.plates.on_plate`) from each plate a
+copy of it is on: a pass stays a pass only when each of them read back as one, and plates that hold fewer copies
+than the BOM counts fail it (:func:`~benchhand_core.process.fdm.plates.short_of`)."""
 
 from __future__ import annotations
 
 import hashlib
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +63,7 @@ from benchhand_core.process.fdm.plates import (
     on_plate,
     plate_failure,
     plate_roles,
+    short_of,
 )
 from benchhand_core.process.fdm.readback import PRINT_READBACK, export_rotation
 from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, publish_in_job
@@ -90,23 +94,27 @@ class Plates:
 class PlateInputs:
     """What the stage reads of the build: the FDM machine's id and machine, None when the version has none, each
     made FDM part's record and the geometry it is printed from, by part number, and the sha256 the build recorded
-    for each part's ``print/<PN>.3mf`` as it published it, fresh or from its part-cache entry."""
+    for each part's ``print/<PN>.3mf`` as it published it, fresh or from its part-cache entry, and how many of each
+    part the BOM counts: one for a part it doesn't name."""
 
     machine: tuple[str, FdmMachine] | None
     parts: Mapping[str, PartFile]
     geometry: Mapping[str, PartFiles]
     prints: Mapping[str, str] = field(default_factory=dict)
+    quantities: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass
 class PlateRun:
-    """What the stage gave: whether it ``ran``, the roles it ``planned``, the plate each part is on, each plate's
-    readback row and the sha256 of its published files by format, what it ``published`` by role, and its
-    findings."""
+    """What the stage gave: whether it ``ran``, the roles it ``planned``, the plates each part has a copy on, in
+    order, how many copies the plates hold and the BOM counts, each plate's readback row and the sha256 of its
+    published files by format, what it ``published`` by role, and its findings."""
 
     ran: bool = False
     planned: tuple[PlannedOutput, ...] = ()
-    plate_of: dict[str, str] = field(default_factory=dict)
+    plate_of: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    placed: dict[str, int] = field(default_factory=dict)
+    wanted: dict[str, int] = field(default_factory=dict)
     readback: dict[str, dict[str, Any]] = field(default_factory=dict)
     files: dict[str, dict[str, str]] = field(default_factory=dict)
     published: dict[str, tuple[str, int]] = field(default_factory=dict)
@@ -196,7 +204,7 @@ class _Stage:
             part = self.inputs.parts[pn]
             hints = part.hints.fdm if part.hints is not None else None
             orientation = hints.orientation if hints is not None else None
-            found.append(Footprint(pn, part.material, box, orientation))
+            found.append(Footprint(pn, part.material, box, orientation, self.inputs.quantities.get(pn, 1)))
         return found
 
     def prints(self, pns: Sequence[str]) -> dict[str, dict[str, str]]:
@@ -246,7 +254,7 @@ class _Stage:
         prints: Mapping[str, dict[str, str]],
         exports: Path,
     ) -> dict[str, Any] | Finding:
-        pns = [item.pn for plate in plates for item in plate.items]
+        pns = list(dict.fromkeys(item.pn for plate in plates for item in plate.items))  # each part once
         asked: dict[str, Any] = {
             "geometry": [_geometry(pn, self.inputs.geometry[pn]) for pn in pns],
             "parts": [self._rotation(pn) for pn in pns],
@@ -343,7 +351,7 @@ def _verified(
 
 def _plan(found: Layout) -> tuple[PlannedOutput, ...]:
     return tuple(
-        PlannedOutput(role, PROJECT, tuple(item.pn for item in plate.items))
+        PlannedOutput(role, PROJECT, tuple(dict.fromkeys(item.pn for item in plate.items)))
         for plate in found.plates
         for role in plate_roles(plate.name)
     )
@@ -367,12 +375,23 @@ def run_plates(plates: Plates, job: Job, inputs: PlateInputs) -> PlateRun:
     volume = [each.root for each in machine.build_volume_mm]
     found = layout(machine_id, volume, stage.footprints(entries))
     stage.run.planned = _plan(found)
-    stage.run.plate_of = {item.pn: plate.name for plate in found.plates for item in plate.items}
+    stage.run.plate_of = _plates_of(found)
+    stage.run.placed = dict(Counter(item.pn for plate in found.plates for item in plate.items))
+    stage.run.wanted = {pn: max(inputs.quantities.get(pn, 1), 1) for pn in pns}
     if found.unplaced:
         stage.run.findings.append(_unrun(f"{', '.join(found.unplaced)} fits no plate of {machine_id}'s bed"))
     if found.plates:
         stage.export(found.plates, (volume[0], volume[1]))
     return stage.run
+
+
+def _plates_of(found: Layout) -> dict[str, tuple[str, ...]]:
+    """Each part's plates, those that hold a copy of it, in order."""
+    plates: dict[str, dict[str, None]] = {}
+    for plate in found.plates:
+        for item in plate.items:
+            plates.setdefault(item.pn, {})[plate.name] = None
+    return {pn: tuple(names) for pn, names in plates.items()}
 
 
 def folded(
@@ -388,20 +407,25 @@ def folded(
     its plate found on it, if any (:func:`~benchhand_core.process.fdm.plates.plate_failure`)."""
     if not run.ran:
         return tuple(results)
-    found = []
-    for each in results:
-        plate = run.plate_of.get(each.subject)
-        files = run.files.get(plate, {}) if plate is not None else {}
-        found.append(on_plate(each, plate, _readback(run, plate, present), files))
+    found = [_on_plates(each, run, present) for each in results]
     seen = {each.subject for each in results if each.check == PRINT_READBACK}
     for pn in sorted(set(parts) - seen):
-        plate = run.plate_of.get(pn)
-        if plate is None:
-            continue
-        failed = plate_failure(pn, plate, _readback(run, plate, present), run.files.get(plate, {}))
-        if failed is not None:
-            found.append(failed)
+        for plate in run.plate_of.get(pn, ()):
+            failed = plate_failure(pn, plate, _readback(run, plate, present), run.files.get(plate, {}))
+            if failed is not None:
+                found.append(failed)
+                break
     return tuple(found)
+
+
+def _on_plates(each: CheckResult, run: PlateRun, present: Collection[str] | None) -> CheckResult:
+    """``each`` with the readback of every plate its part has a copy on, then failed when they hold too few."""
+    plates = run.plate_of.get(each.subject, ())
+    if not plates:
+        return on_plate(each, None, None, {})
+    for plate in plates:
+        each = on_plate(each, plate, _readback(run, plate, present), run.files.get(plate, {}))
+    return short_of(each, run.placed.get(each.subject, 0), run.wanted.get(each.subject, 1))
 
 
 def _readback(run: PlateRun, plate: str | None, present: Collection[str] | None) -> dict[str, Any] | None:

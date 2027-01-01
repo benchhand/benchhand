@@ -895,11 +895,22 @@ def _plates(call: BuildCall, built: _Rows, record: Record) -> None:
         {pn: record.parts[pn] for pn in pns},
         {pn: _process_geometry(pn, built) for pn in pns},
         prints,
+        _bom_quantities(built),
     )
     built.plates = run_plates(call.plates, built.job, inputs)
     built.findings.extend(built.plates.findings)
     for role in built.plates.published:
         built.producers[role] = provider_of(PRINT_KERNEL)
+
+
+def _bom_quantities(built: _Rows) -> dict[str, int]:
+    """How many of each part the pinned record's BOM counts, placed and kit spares, so the plates print them all
+    (bead bhn-tbmso); none when its scene can't be read, whose finding the assembly stage gives."""
+    pinned = built.pinned
+    loaded = scene_of(pinned.assembly, lambda pn: pinned.parts.get(pn) or _no_part(pn), ASSEMBLY_MODEL)
+    if isinstance(loaded, SceneRefused):
+        return {}
+    return {line.pn: line.qty for line in loaded.bom}
 
 
 def _processes(
@@ -2886,9 +2897,10 @@ def _plate_files(
     """Each ``fdm.print_readback`` of a part on a print plate, a reused part's too, with its plate's 3MF and STEP and
     its own print files, since its plate is read back against them."""
     for each in results:
-        plate = built.plates.plate_of.get(each.subject)
-        if each.check == PRINT_READBACK and plate is not None:
-            yield (each.check, each.subject), frozenset((*plate_roles(plate), *print_roles(each.subject)))
+        plates = built.plates.plate_of.get(each.subject, ())
+        if each.check == PRINT_READBACK and plates:
+            roles = (role for plate in plates for role in plate_roles(plate))
+            yield (each.check, each.subject), frozenset((*roles, *print_roles(each.subject)))
 
 
 def _part_inputs(built: _Rows) -> dict[str, frozenset[str]]:

@@ -38,7 +38,13 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultStatus,
 )
 
-from benchhand_core.checks.expected import ExpectedPair, ExpectedSet
+from benchhand_core.checks.expected import SHEET_MISSING, ExpectedPair, ExpectedSet
+
+_SHEET_MISSING = (
+    "{pn} is made, a fit interface states an ISO 286 class or limits for it, and its part.toml has no [drawing] "
+    "table, so no build draws the sheet that carries them to a maker; add the table (the parts guide says how), or "
+    "waive drawing.sheet on {pn} at release"
+)
 
 __all__ = [
     "CHECK_DUPLICATE",
@@ -139,6 +145,8 @@ def _absent(pair: ExpectedPair) -> CheckResult:
             f'"{pair.check}" to the checks of [{pair.milestone.value}] in flow.toml to assess it'
         )
         return result(pair, CheckResultStatus.unknown, CHECK_EXCLUDED, message)
+    if pair.gap == "no_sheet":
+        return result(pair, CheckResultStatus.unknown, SHEET_MISSING, _SHEET_MISSING.format(pn=pair.subject))
     if pair.gap == "not_built":
         message = f"{pair.check} isn't built yet, so nothing assessed it on {pair.subject}"
         return result(pair, CheckResultStatus.unknown, CHECK_NOT_BUILT, message)

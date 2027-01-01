@@ -22,7 +22,10 @@ and, when no made part declares a load case, each one a list names on :data:`PRO
 build. ``cad.document`` is a core check, once per build on :data:`PROJECT` (design-v8.7 §22, M4.21). ``joint_sweep`` is expanded per joint: ``<joint>/low`` and ``<joint>/high`` for each revolute or prismatic
 joint, and each fixed joint by its id, declared inapplicable with ``joint.fixed`` (C-23), so a record with only fixed
 joints still expects each one. ``drawing.sheet`` is expanded per made part with a ``[drawing]`` table, on its part
-number (design-v8.7 §10), and with none, one a list names stands on :data:`PROJECT`, declared inapplicable with
+number (design-v8.7 §10), and on each made part with none that needs a sheet, one a fit interface states an ISO 286
+class or limits for, since no maker gets them otherwise: that pair has the gap ``no_sheet``, which no result fills, so
+it reads ``unknown`` with ``drawing.sheet_missing`` and the release's ``build_checks`` lists it to waive (bead
+bhn-fy1tc). With no subject, one a list names stands on :data:`PROJECT`, declared inapplicable with
 ``drawing.no_sheet``; and ``drawing.limit_source`` per stated limit such a sheet draws, on ``<PN>/<IF-nnn>``
 (C-10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
@@ -65,6 +68,7 @@ __all__ = [
     "FEA_NO_LOAD_CASE",
     "JOINT_FIXED",
     "NO_SHEET",
+    "SHEET_MISSING",
     "NO_STATED_LIMIT",
     "OUTPUTS_PRESENT",
     "PROJECT",
@@ -105,6 +109,7 @@ NO_STATED_LIMIT = "drawing.no_stated_limit"
 # The reason the registry declares ``drawing.sheet`` inapplicable to the project when a list names it and no made part
 # has a ``[drawing]`` table: a sheet is drawn per such part, so there is no sheet to draw (design-v8.7 §10, M4.12).
 NO_SHEET = "drawing.no_sheet"
+SHEET_MISSING = "drawing.sheet_missing"
 # The two sides of a swept joint's ``nominal``, in the order the kernel gives them.
 SWEEP_SIDES = ("low", "high")
 
@@ -142,7 +147,7 @@ def part_of(record: Record, occ: str) -> str | None:
 ProcessChecks = Callable[[str, PartFile], Mapping[str, str | None]]
 # Why a pair can't get a result from this build: its check isn't built yet, its part's process has no plugin, or the
 # record names its subject twice, so no result can be told to be of one of them.
-Gap = Literal["not_built", "unsupported", "ambiguous"]
+Gap = Literal["not_built", "unsupported", "ambiguous", "no_sheet"]
 
 
 @dataclass(frozen=True)
@@ -282,15 +287,31 @@ def _limit_inapplicable(record: Record, subject: str) -> str | None:
 
 
 def _sheet_subjects(record: Record) -> list[str]:
-    """``drawing.sheet`` subjects: each made part whose ``part.toml`` has a ``[drawing]`` table, in part-number order
-    (design-v8.7 §10 Part sheets, M4.12)."""
-    return [pn for pn, part in made_parts(record.parts) if part.drawing is not None]
+    """``drawing.sheet`` subjects: each made part whose ``part.toml`` has a ``[drawing]`` table (design-v8.7 §10 Part
+    sheets, M4.12), and each that needs one and has none (:func:`needs_sheet`), in part-number order."""
+    return [
+        pn for pn, part in made_parts(record.parts) if part.drawing is not None or needs_sheet(record, pn)
+    ]
+
+
+def needs_sheet(record: Record, pn: str) -> bool:
+    """Whether the made part ``pn`` needs a part sheet: a fit interface states an ISO 286 class or limits for one of
+    its ends, which only a sheet carries to a maker (bead bhn-fy1tc)."""
+    stated, _ = fits.part_fits(pn, record.interfaces or {}, lambda occ: part_of(record, occ))
+    return bool(stated)
 
 
 def _sheet_inapplicable(record: Record, subject: str) -> str | None:
-    """The pair a list adds on PROJECT stands only when no made part has a ``[drawing]`` table, so there is no sheet
-    to draw. A part number never looks like PROJECT."""
+    """The pair a list adds on PROJECT stands only when no made part has a ``[drawing]`` table or needs one, so there
+    is no sheet to draw. A part number never looks like PROJECT."""
     return NO_SHEET if subject == PROJECT else None
+
+
+def _sheet_gap(record: Record, subject: str) -> Gap | None:
+    """The gap of a made part's pair when it needs a sheet and its ``part.toml`` has no ``[drawing]`` table: no build
+    can draw one, so it reads ``unknown`` with ``drawing.sheet_missing`` (bead bhn-fy1tc)."""
+    part = record.parts.get(subject)
+    return "no_sheet" if part is not None and part.drawing is None else None
 
 
 # The subjects a deferred check expands to for the loaded record, one pair each.
@@ -427,6 +448,8 @@ class Deferred:
     applies: Applies | None = None
     subjects: Subjects | None = None
     inapplicable: Inapplicable | None = None
+    gap_of: Callable[[Record, str], Gap | None] | None = None
+    """The gap of a subject no result of this build can fill, in place of ``not_built``, else None."""
 
 
 _RELEASE = CheckResultMilestone.release
@@ -438,7 +461,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("no_interference", applies=_placed_solids, subjects=_interference_subjects),
     Deferred("joint_sweep", subjects=_sweep_subjects, inapplicable=_sweep_inapplicable),
     Deferred("mount", subjects=_mount_subjects),
-    Deferred("drawing.sheet", subjects=_sheet_subjects, inapplicable=_sheet_inapplicable),
+    Deferred("drawing.sheet", subjects=_sheet_subjects, inapplicable=_sheet_inapplicable, gap_of=_sheet_gap),
     Deferred(fits.LIMIT_CHECK, subjects=_limit_subjects, inapplicable=_limit_inapplicable),
     Deferred("fea.strength", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
@@ -535,10 +558,15 @@ def _expand(pair: ExpectedPair, subjects: Sequence[str]) -> list[ExpectedPair]:
 
 
 def _declare(each: Deferred, record: Record, pairs: list[ExpectedPair]) -> list[ExpectedPair]:
-    """``pairs`` with the reason ``each`` declares a subject inapplicable; such a pair has no gap, as nothing runs."""
+    """``pairs`` with the reason ``each`` declares a subject inapplicable, such a pair with no gap, as nothing runs,
+    and else with the gap ``each`` gives a subject no result can fill."""
+    found = pairs
+    if each.gap_of is not None:
+        gap_of = each.gap_of
+        found = [replace(pair, gap=gap) if (gap := gap_of(record, pair.subject)) else pair for pair in found]
     if each.inapplicable is None:
-        return pairs
-    declared = [(pair, each.inapplicable(record, pair.subject)) for pair in pairs]
+        return found
+    declared = [(pair, each.inapplicable(record, pair.subject)) for pair in found]
     return [
         replace(pair, inapplicable=reason, gap=None) if reason is not None else pair
         for pair, reason in declared

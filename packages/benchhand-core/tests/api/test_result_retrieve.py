@@ -159,6 +159,14 @@ def shown(envelope: Envelope) -> list[GeneratedFinding]:
     return [item for item in envelope.findings if not item.after_cut]
 
 
+def fallback_own(envelope: Envelope) -> list[str]:
+    """The codes of the findings the fallback itself shows, after the saved whole's leading errors it shows, which
+    must all be errors (bead bhn-x46xh)."""
+    whole = [item for item in shown(envelope) if not item.synthetic]
+    assert all(item.severity is Severity.error for item in whole)
+    return [item.code for item in shown(envelope) if item.synthetic]
+
+
 def after_cut(envelope: Envelope) -> list[str]:
     return [item.code for item in envelope.findings if item.after_cut]
 
@@ -344,7 +352,7 @@ def test_terminal_cases(make: Callable[..., Rig], case: str) -> None:
     assert_sound(sent, tool)
     assert (sent.status, sent.verdict) == (status, verdict)
     assert size(sent) <= RESULT_BOUND_BYTES
-    assert [item.code for item in shown(sent)][0] == codes.RESULT_OVER_BOUND
+    assert fallback_own(sent)[0] == codes.RESULT_OVER_BOUND
     handle = handle_of(sent)
     assert handle is not None
     parts = rig.parts(sent)
@@ -477,9 +485,9 @@ def of_status(status: EnvelopeStatus) -> Envelope:
     return cold(build(ResultParts(status=status, findings=found, next_actions=heavy_actions(5), **common)))
 
 
-LEFT_OUT = {
-    EnvelopeStatus.ok: {"error": 1, "warning": 1, "info": 1},
-    EnvelopeStatus.refused: {"error": 1, "warning": 0, "info": 0},
+LEFT_OUT = {  # bhn-x46xh: the fallback shows the leading error that fits, so only the first too large stays out
+    EnvelopeStatus.ok: {"error": 0, "warning": 1, "info": 1},
+    EnvelopeStatus.refused: {"error": 0, "warning": 0, "info": 0},
     EnvelopeStatus.pending: {"error": 0, "warning": 0, "info": 0},
     EnvelopeStatus.error: {"error": 1, "warning": 1, "info": 0},
 }
@@ -513,7 +521,7 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
     assert over[0].synthetic is True
     assert over[0].action is not None
     assert RETRIEVE_TOOL in over[0].action
-    assert over[0].severity is (Severity.warning if status is EnvelopeStatus.pending else Severity.error)
+    assert over[0].severity is (Severity.error if LEFT_OUT[status]["error"] else Severity.warning)
     assert not sent.artifacts
     assert saved.artifacts == whole.artifacts
     assert saved.next_actions == whole.next_actions
@@ -524,11 +532,14 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
         ]
     if status is EnvelopeStatus.refused:
         assert sent.reason == "the staged build isn't finished"
-        assert [action.tool for action in sent.next_actions] == [RETRIEVE_TOOL]
+        kept = sent.next_actions[:-1]  # the longest prefix of the whole's own actions that fits
+        assert kept == whole.next_actions[: len(kept)]
     if status is EnvelopeStatus.pending:
         assert whole.job is not None
         assert sent.job == whole.job
-        assert [action.tool for action in sent.next_actions] == ["jobs.status", RETRIEVE_TOOL]
+        assert sent.next_actions[0].tool == "jobs.status"
+        kept = sent.next_actions[1:-1]  # the longest prefix of the whole's own actions that fits
+        assert kept == whole.next_actions[1 : len(kept) + 1]
         assert sent.next_actions[0].arguments == {"job_id": whole.job.job_id}
         assert sent.next_actions[0].needs_user is False
 
@@ -613,7 +624,7 @@ def test_fallback_first_part_returns_saved(make: Callable[..., Rig], tmp_path: P
     sent = rig.call()
 
     assert_sound(sent)
-    assert [item.code for item in shown(sent)][0] == codes.RESULT_OVER_BOUND
+    assert fallback_own(sent)[0] == codes.RESULT_OVER_BOUND
     assert (sent.reason or "") == sent_reason
     assert (codes.PROVENANCE_STAMP_SAVED in [item.code for item in sent.findings]) == (
         name == "stamp replaced"
@@ -656,7 +667,7 @@ def test_stamp_unshowable_through_chain(make: Callable[..., Rig], tmp_path: Path
 
     assert_sound(sent)
     assert sent.provenance is None
-    assert [item.code for item in shown(sent)] == [codes.RESULT_OVER_BOUND, codes.PROVENANCE_STAMP_SAVED]
+    assert fallback_own(sent) == [codes.RESULT_OVER_BOUND, codes.PROVENANCE_STAMP_SAVED]
     handle = handle_of(sent)
     assert handle is not None
     saved = rig.saved(handle)

@@ -26,6 +26,11 @@ from typing import Any
 
 import pytest
 from api.kernel_support import mesh_bytes
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultMilestone,
+    CheckResultStatus,
+)
 from benchhand_core.kernel import build_job, plate_stage
 from benchhand_core.kernel.attach import ATTACHED, FAILED
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
@@ -412,3 +417,28 @@ def test_a_plate_removed_after_checks_json_withdraws_its_parts_readback_and_is_o
     returned = {(each.check, each.subject): each for each in done.checks}
     for pn in sorted(set(FDM) - failing):
         assert (returned[("fdm.print_readback", pn)].report or {})["plate"]["files"] == {}
+
+
+def test_a_part_with_copies_on_two_plates_passes_only_when_both_read_back_as_passes_and_all_its_copies_are_placed() -> (
+    None
+):
+    """bhn-tbmso: a part the BOM counts twice can span two plates, and each plate's readback reaches its result."""
+    own = CheckResult(
+        milestone=CheckResultMilestone.build,
+        check="fdm.print_readback",
+        subject="P-1",
+        status=CheckResultStatus.pass_,
+        message="the print files read back as asked for",
+    )
+    passing = {"status": "pass", "failures": []}
+    failing = {"status": "fail", "failures": [{"field": "plate.overlap", "pn": "P-1", "message": "overlaps"}]}
+    run = plate_stage.PlateRun(
+        ran=True, plate_of={"P-1": ("mk4-1", "mk4-2")}, placed={"P-1": 2}, wanted={"P-1": 2}
+    )
+
+    run.readback = {"mk4-1": passing, "mk4-2": passing}
+    assert [each.status for each in plate_stage.folded([own], run)] == [CheckResultStatus.pass_]
+    run.readback = {"mk4-1": passing, "mk4-2": failing}
+    assert [each.status for each in plate_stage.folded([own], run)] == [CheckResultStatus.fail]
+    run.readback, run.placed = {"mk4-1": passing, "mk4-2": passing}, {"P-1": 1}
+    assert [each.status for each in plate_stage.folded([own], run)] == [CheckResultStatus.fail]
