@@ -32,12 +32,14 @@ from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, inspection_of
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome
 
-__all__ = ["REACH_HOOK", "REACH_OUT", "KernelReach", "ReachKernel", "reach_of"]
+__all__ = ["INSERTION_OUT", "REACH_HOOK", "REACH_OUT", "KernelReach", "ReachKernel", "reach_of"]
 
 REACH_HOOK = SWEEP_HOOK
 """``kernel/inspect``, the hook every inspection goes through."""
 REACH_OUT = "reach"
 """The tool reach's output folder in the job directory, fresh for its one request. The kernel writes no file."""
+INSERTION_OUT = "insertion"
+"""The insertion paths' output folder, fresh for their one ``tool_reach`` request (``assembly.insertion_access``)."""
 _OPERATION = "tool_reach"
 
 

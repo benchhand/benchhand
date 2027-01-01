@@ -15,3 +15,7 @@ both kernels:
   through `part_stages` and the real provider, as `test_lamp_wall.py` builds LMP-0001, with the font input and
   the `features` output, and the two parts' `features.json` were merged into one file. Their witness points
   hold on `LMP-0004.step` within the resolver's 1e-5 mm.
+- `LMP-0003.step`, `LMP-0009.step` and `LMP-0010.step`: the upper link, the head's bushing and its lampholder insert,
+  which `test_insertion_access.py` sweeps with `LMP-0004.step` (bead bhn-i1lhf). They were built from
+  `tests/fixtures/lamp-fdm-full`, whose models are lamp-fdm's, through `part_stages` and the real provider as above;
+  the same build gave an `LMP-0004.step` byte-identical to the committed one.

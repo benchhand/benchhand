@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.36.0",
+      note: """
+        `provider/protocol.schema.json` 2.36.0 gives `KernelReach` the optional `unit_travels` (bead `bhn-i1lhf`): `true` for a part's own insertion path, the host's `assembly.insertion_access`. The envelope is the geometry of an occurrence of the reach's `unit`, which travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply; the obstacles are `in_place` less `unit`. The receiver, `receiving`, is an obstacle when the host lists it in `in_place`, with the engagement tolerance, and the new optional `fits` (`KernelReachFit`, at most 16) state the step's intended engagement regions, where an overlap with it is intended; an overlap at the installed pose that no fit explains leaves the receiver unbounded, never clear. A kernel provider lists the feature `reach-insertion` to be sent a reach that sets it.
+        Migration note: a request that 2.35.1 accepted still validates and means what it did, as an omitted `unit_travels` is `false`. A kernel provider that predates it would drop the field, as a receiver drops a field its schema doesn't define (section 9), and meet the unit as an obstacle, so the host sends such a reach only to a provider that lists `reach-insertion`.
+        """,
+    },
+    #{
       version: "2.35.1",
       note: """
         `provider/protocol.schema.json` 2.35.1 changes two descriptions only (bead `bhn-g0han`): the print-file and plate readback results say that lib3mf comes from the official `lib3mf` wheel or, on Linux arm64, from `py-lib3mf`. No key, type or bound changes.
@@ -371,7 +378,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.35.1")
+@extension("x-version", "2.36.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

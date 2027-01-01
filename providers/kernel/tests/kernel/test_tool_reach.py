@@ -632,6 +632,18 @@ def _base_outside(request: dict[str, Any]) -> None:
     request["reaches"][0]["unit"] = ["bracket"]
 
 
+def _fits_on_a_tool(request: dict[str, Any]) -> None:
+    request["reaches"][0]["fits"] = [{"id": "IF-001", "a": "cover", "b": "screw", "a_region": _REGION}]
+
+
+def _fit_off_the_base(request: dict[str, Any]) -> None:
+    request["reaches"][0]["unit_travels"] = True
+    request["reaches"][0]["fits"] = [{"id": "IF-001", "a": "cover", "b": "bracket", "a_region": _REGION}]
+
+
+_REGION = {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}
+
+
 def _unknown_in_place(request: dict[str, Any]) -> None:
     request["reaches"][0]["in_place"].append("lid")
 
@@ -666,6 +678,14 @@ REFUSALS = {
         "the reach fasten-cover/0 names the occurrence lid, which the request doesn't hold",
     ),
     "approach of length 0": (_no_direction, "the approach of the reach fasten-cover/0 has no direction"),
+    "fits on a tool's reach": (
+        _fits_on_a_tool,
+        "the reach fasten-cover/0 carries fits, which only a part's own insertion path may",
+    ),
+    "fit that doesn't pair the base": (
+        _fit_off_the_base,
+        "the fit IF-001 of the reach fasten-cover/0 doesn't pair its base with another occurrence",
+    ),
     "reach id twice": (_id_twice, "the reaches name a reach id twice"),
     "envelope part without geometry": (_no_envelope_part, "the request has no geometry for TST-0198"),
     "placement at 2**48": (_huge_placement, TOO_FAR),

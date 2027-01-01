@@ -245,6 +245,8 @@ class FakeKernel:
     reaches: list[tuple[KernelName, Path, KernelToolReachInput]] = field(default_factory=list)
     reached: Callable[[KernelToolReachInput], KernelReach] | None = None
     """How a ``tool_reach`` request is answered, when not by :func:`reach_reply`."""
+    build_records: Callable[[str], bytes] | None = None
+    """A part's build record by part number, when not the placeholder bytes: a record with ``metrics``."""
 
     def build_parts(self, kernel: KernelName, out_dir: Path, stage: KernelBuildPartsInput) -> KernelParts:
         self.asked.append((kernel, out_dir, [each.pn for each in stage.parts]))
@@ -260,6 +262,8 @@ class FakeKernel:
                 data = step_of(part.pn) if key == "step" else f"{key} of {part.pn}".encode()
                 if key == "features" and self.features is not None:
                     data = self.features(part.pn)
+                if key == "record" and self.build_records is not None:
+                    data = self.build_records(part.pn)
                 artifacts.append(artifact(out_dir, outputs[key], role, data))
             record = Path(outputs["record"]).relative_to(out_dir).as_posix()
             rows.append({"pn": part.pn, "status": "pass", "warnings": [], "record": record})
