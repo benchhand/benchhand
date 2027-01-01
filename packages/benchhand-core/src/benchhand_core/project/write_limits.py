@@ -75,6 +75,8 @@ MOST_PER_FILE: Final = 20
 """The most overruns of one file a check or a build reports, so a file with thousands of long names gives a bounded
 list: the first ones, and the file's refusal stands."""
 
+_POINTER_KEY_MAX: Final = 256
+"""The most characters of a key that a finding's pointer holds; a longer key is named by the table that holds it."""
 _SHOWN: Final = 40
 """The most characters of a value a message quotes."""
 
@@ -216,4 +218,6 @@ def _keys(path: str, under: tuple[str, ...], table: Any, what: str, limit: int) 
     """Each key of ``table`` past ``limit`` characters."""
     for key in table if isinstance(table, Mapping) else ():
         if isinstance(key, str) and len(key) > limit:
-            yield Overrun(path, pointer(*under, key), what, limit, len(key), value=key)
+            # A key of a megabyte isn't echoed in a pointer: the finding names the table that holds it.
+            at = pointer(*under, key) if len(key) <= _POINTER_KEY_MAX else pointer(*under)
+            yield Overrun(path, at, what, limit, len(key), value=key)

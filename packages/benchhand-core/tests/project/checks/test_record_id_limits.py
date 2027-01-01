@@ -185,3 +185,14 @@ def test_a_project_of_many_long_names_gives_a_bounded_list_of_findings(tmp_path:
     found = (save_checks(root)["schema"].report or {})["findings"]
 
     assert len(found) == 20
+
+
+def test_a_key_of_a_megabyte_is_named_by_its_table_and_not_echoed_in_the_pointer(tmp_path: Path) -> None:
+    root = orderable_lamp(tmp_path)
+    edit(root, ASSEMBLY, "[joint.j-003]", f"[joint.j{'x' * 1_000_000}]")
+
+    found = (save_checks(root)["schema"].report or {})["findings"]
+
+    assert [(each["code"], each["pointer"]) for each in found] == [("record.over_limit", "/joint")]
+    assert "has 1000001 characters" in found[0]["message"]
+    assert len(found[0]["message"]) < 500
