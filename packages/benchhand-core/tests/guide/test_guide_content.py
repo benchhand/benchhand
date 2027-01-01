@@ -1302,7 +1302,10 @@ def test_the_served_design_freeze_saves_builds_and_records_the_user_s_answer_bef
     assert _approval_holds(prose)
     _assert_served_tools(payload)
     (fence,) = fences(str(payload["steps"]))
-    assert fence.info.split()[:2] == ["json", "https://benchhand.dev/contracts/record/write-decision.schema.json"]
+    assert fence.info.split()[:2] == [
+        "json",
+        "https://benchhand.dev/contracts/record/write-decision.schema.json",
+    ]
     assert fence_problems(fence, "design_freeze") == []
     assert "agreed" not in str(json.loads(fence.body)["body"])
 
