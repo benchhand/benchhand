@@ -33,7 +33,9 @@ process, so its backup holds a released large output. Its FreeCAD document needs
 (``tools/ci/freecad_real.py``): without one, ``cad.document`` is waived like every other waivable pair, and the one
 case that reads the document skips, which the FreeCAD qualification workflow counts as a failure.
 
-It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier."""
+It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier. With
+``release/test_backup.py`` it is rc.11's acceptance, ``pytest -m rc11 --refuse-skips``, so the release gate never
+credits the journey with a case skipped."""
 
 from __future__ import annotations
 
@@ -55,8 +57,15 @@ from _rc_wheels import ROOT, UV
 from benchhand_core.project.ulid import new_ulid
 from freecad_real import real_freecadcmd, wanted_version
 
+JOURNEY_TIMEOUT_S = 3600
+"""Each case's bound, its module fixture's journey included, when a run keeps pytest-timeout's limit."""
+
 pytestmark = [
     pytest.mark.wheel,
+    pytest.mark.rc11,
+    # pytest-timeout's 120 s default would end a journey's first case; this bound holds in every run, `task test-wheel`'s
+    # too, long enough for the lamp's builds.
+    pytest.mark.timeout(JOURNEY_TIMEOUT_S),
     pytest.mark.xdist_group("journey"),
     pytest.mark.skipif(UV is None, reason="needs uv"),
 ]
