@@ -10,6 +10,13 @@ direction: right
 "aggregate__release_prepare__ReleasePreparePayload": {
   class: aggregate
   label: "ReleasePreparePayload"
+  "release_prepare__ReleaseApprover": {
+    class: owned
+    label: "ReleaseApprover  «type»"
+    shape: sql_table
+    "name": "ProjectApprovalBy" { constraint: "req" }
+    "source": "ReleaseApproverSource = config|git" { constraint: "req" }
+  }
   "release_prepare__ReleasePreparePayload": {
     class: owned
     label: "ReleasePreparePayload  «type»"
@@ -17,13 +24,6 @@ direction: right
     "view_sha256": "Sha256" { constraint: "req" }
     "view": "view" { constraint: "req" }
     "approver": "ReleaseApprover"
-  }
-  "release_prepare__ReleaseApprover": {
-    class: owned
-    label: "ReleaseApprover  «type»"
-    shape: sql_table
-    "name": "ProjectApprovalBy" { constraint: "req" }
-    "source": "ReleaseApproverSource = config|git" { constraint: "req" }
   }
 }
 "stub__release_view": {

@@ -9,7 +9,9 @@ name from the first of two places that gives a usable one: the ``name`` of the `
 ``benchhand.toml`` (``config``), then git's ``user.name`` for the project's repository (``git``). The approval
 records which. An explicit ``by`` always wins and is recorded as ``call``. With neither name set the call is
 refused and the finding names both places. ``release.prepare`` shows the name, so the agent confirms it with the
-user instead of asking.
+user instead of asking; a ``release.approve`` call that omits ``by`` echoes it back as ``approver``, and is refused
+before anything is written when the echo is missing or the name in force is now another, so an approval never
+records a name the user didn't confirm. The echo stays outside the view digest.
 
 A name is usable when it is nonblank after trimming and within the contract's bound for an approver
 (``UserSettings.name``, the same rule as ``by``). git's ``user.name`` is read as git resolves it for the repository:
@@ -29,7 +31,7 @@ from pydantic import ValidationError
 
 from benchhand_core.record.finding import error
 
-__all__ = ["Approver", "configured_name", "resolve_approver", "unset_finding"]
+__all__ = ["Approver", "configured_name", "resolve_approver", "unconfirmed_finding", "unset_finding"]
 
 
 @dataclass(frozen=True)
@@ -82,4 +84,23 @@ def unset_finding(code: str, subject: str) -> Finding:
         'your user benchhand.toml, or run `git config user.name "<your name>"` in the project; or pass by, the '
         "name of the user who approves"
     )
+    return error(code, ".", message, subject=subject)
+
+
+def unconfirmed_finding(code: str, subject: str, now: Approver, confirmed: Approver | None) -> Finding:
+    """The finding with ``code`` that refuses a call with no ``by`` that doesn't echo the approver the user
+    confirmed, or echoes one that is no longer the one in force: it names the approver in force now, so the agent
+    can confirm that name with the user, and writes nothing."""
+    shown = f"{now.name} ({now.source.value})"
+    if confirmed is None:
+        message = (
+            f"the call names no approver (by) and doesn't echo the approver release.prepare returned: the name "
+            f"now in force is {shown}. Confirm it with the user, then pass it as approver, or pass by"
+        )
+    else:
+        message = (
+            f"the approver {confirmed.name} ({confirmed.source.value}) the call confirms is no longer the one in "
+            f"force, which is now {shown}: the name changed after it was confirmed. Run release.prepare again, "
+            "confirm the name with the user, and pass it as approver, or pass by"
+        )
     return error(code, ".", message, subject=subject)

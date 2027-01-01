@@ -5,20 +5,23 @@
 """``release.approve`` fills ``by`` from the user's configured name, then git's ``user.name``, through the shipped
 chain on the ``mcp`` surface (bead ``bhn-41rth``): a configured name, the git fallback, neither (refused, naming both
 places) and an explicit ``by`` that overrides both. ``release.prepare`` names the same approver beside the gate view,
-outside the digest, so the agent confirms it with the user instead of asking.
+outside the digest, so the agent confirms it with the user instead of asking; a call that omits ``by`` echoes that
+approver as ``approver``, and is refused, writing nothing, when it doesn't or when the name has changed since.
 
 The bracket's gate view fits whole, so each approval is of a view the session was served. About 5 s: one build."""
 
 from __future__ import annotations
 
+import json
 import subprocess
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig, UserSettings
 from benchhand_contracts.models.release.view_schema import ReleaseView
 from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
-from benchhand_core.release.approve import APPROVAL_MISSING
+from benchhand_core.release.approve import APPROVAL_MISSING, APPROVER_UNCONFIRMED
 from benchhand_core.release.view import Prepared, prepare
 from git_support import plain_git
 from release.test_release_sheet import _bracket
@@ -56,8 +59,12 @@ def _configured(monkeypatch: pytest.MonkeyPatch, name: str | None) -> None:
     monkeypatch.setattr(HostInputs, "config", lambda _self: BenchhandConfig(user=user))
 
 
-def _approved(built: Built, **changed: Any) -> dict[str, Any]:
-    """``release.approve`` of the bracket's view over the chain, with ``by`` left out unless ``changed`` gives it."""
+def _approved(
+    built: Built, *, between: Callable[[], None] | None = None, echo: bool = True, **changed: Any
+) -> dict[str, Any]:
+    """``release.approve`` of the bracket's view over the chain, with ``by`` left out unless ``changed`` gives it,
+    and the approver ``release.prepare`` named echoed unless ``echo`` is False. ``between`` runs after the prepare
+    and before the approval, in the same session."""
     expected = prepare(built.project.open(), built.version)
     assert isinstance(expected, Prepared), expected
     with _server(built, RESULT_BOUND_BYTES) as server:
@@ -69,6 +76,10 @@ def _approved(built: Built, **changed: Any) -> dict[str, Any]:
             ReleaseView.model_validate(served["payload"]["view"]),
         )
         del approval["by"]
+        if echo and "approver" in served["payload"]:
+            approval["approver"] = served["payload"]["approver"]
+        if between is not None:
+            between()
         return server.call("release.approve", approval | changed)
 
 
@@ -139,7 +150,37 @@ def test_the_approved_manifest_records_where_the_name_came_from(
         check=True,
         text=True,
     ).stdout
-    assert f'"by":"{CONFIGURED}","by_source":"config"' in stored
+    given = json.loads(stored)["approval"]
+    assert (given["by"], given["by_source"]) == (CONFIGURED, "config")
+
+
+def test_a_call_with_no_by_that_doesn_t_echo_the_approver_is_refused_and_writes_nothing(
+    bracket: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configured(monkeypatch, CONFIGURED)
+    before = _pending(bracket)
+
+    refused = _approved(bracket, echo=False)
+
+    assert (refused["status"], _codes(refused)) == ("refused", [APPROVER_UNCONFIRMED]), refused
+    assert "payload" not in refused and _pending(bracket) == before
+
+
+def test_a_name_that_changed_after_the_prepare_is_refused_until_the_user_confirms_the_new_one(
+    bracket: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configured(monkeypatch, None)
+    _git_name(bracket, "Ada")
+    before = _pending(bracket)
+
+    refused = _approved(bracket, between=lambda: _git_name(bracket, "Grace"))
+
+    assert (refused["status"], _codes(refused)) == ("refused", [APPROVER_UNCONFIRMED]), refused
+    assert "payload" not in refused and _pending(bracket) == before
+    message = refused["findings"][0]["message"]
+    assert "Grace" in message and "git" in message  # names the approver now in force, for the re-confirmation
+
+    assert _given(_approved(bracket)) == ("Grace", "git")
 
 
 @pytest.mark.parametrize(

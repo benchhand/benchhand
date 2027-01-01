@@ -137,23 +137,16 @@ def test_an_approval_that_names_no_person_is_refused_and_writes_nothing(
     assert unchanged(project.folder) == before
 
 
-def test_a_call_with_no_by_takes_the_configured_name_and_records_it_as_config(
+def test_a_call_with_no_by_takes_the_configured_name_over_gits_and_records_it_as_config(
     configured: Project,
 ) -> None:
+    git(configured.folder, "config", "user.name", "Grace Hopper")
     digest = configured.read(PATH)["decision_sha256"]
 
     approval = _approval_of(configured, digest)
 
     assert (approval["by"], approval["by_source"]) == ("Ada Lovelace", "config")
     assert _derived_status(configured) == "accepted"
-
-
-def test_the_configured_name_wins_over_gits_user_name(configured: Project) -> None:
-    git(configured.folder, "config", "user.name", "Grace Hopper")
-
-    approval = _approval_of(configured, configured.read(PATH)["decision_sha256"])
-
-    assert (approval["by"], approval["by_source"]) == ("Ada Lovelace", "config")
 
 
 def test_a_call_with_no_by_and_no_configured_name_takes_gits_user_name_and_records_it_as_git(

@@ -16,6 +16,7 @@ Type: object
 | `version` | string | yes | The saved version, by its name or its tag's `minLength: 1`, `maxLength: 300` |
 | `view_sha256` | [`Sha256`](../provider/protocol.md#sha256) | yes | The digest of the gate view the user approved, as release.prepare returned it |
 | `by` | [`ProjectApprovalBy`](../project/decision.md#projectapprovalby) | no | Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. |
+| `approver` | [`ReleaseApprover`](prepare.md#releaseapprover) | no | The approver release.prepare returned and the user confirmed: its name and source. Required when the call omits by, and then it must equal the name and source release.approve would record now, else the call is refused with release.approver_unconfirmed and nothing is written. Ignored when by is given |
 | `channel` | [`ProjectApprovalChannel`](../project/decision.md#projectapprovalchannel) | yes | Where they approved it: chat or app |
 | `quote` | [`ProjectApprovalQuote`](../project/decision.md#projectapprovalquote) | yes | The user's own words, at most 4000 characters |
 | `waivers` | array of [`ReleaseWaiver`](view.md#releasewaiver) | no | A waiver for each waivable (check, subject) of the view, with the person's reason `maxItems: 10000` |

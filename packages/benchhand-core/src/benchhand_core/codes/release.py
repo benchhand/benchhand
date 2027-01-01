@@ -13,6 +13,7 @@ CODES: Mapping[str, str] = {
     "machine.not_needed": "no made part of the version has a process with a machine kind, so machine_resolved has nothing to resolve and the release registry declares it not applicable",
     "output.reuse_unbound": "a part row of the kept build's receipt names a key that the version's source doesn't recompute to, so outputs_present fails and the build's reused outputs aren't credited",
     "release.approval_missing": "a release approval has a blank by or quote, a channel other than chat or app, or no by with neither a configured [user] name nor git's user.name to fill it, so it approves nothing and nothing is written",
+    "release.approver_unconfirmed": "a release approval names no by and doesn't echo the approver release.prepare returned, or echoes one that differs from the name now in force, so nothing is written and the user confirms the current name again",
     "release.blocked": "a release check pair fails, or a waivable pair has no waiver, so the release can't be approved",
     "release.exports_unusable": "the project's exports/ folder is a link or can't be written, so no zip is written through it and nothing is tagged",
     "release.interrupted": "an approved release has a pending ref and no release tag yet, so its zip isn't composed; the next step is release.compose",

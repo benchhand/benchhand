@@ -98,7 +98,7 @@ Use it to show the user what a release of a version holds before you ask for the
 
 ## release.approve
 
-Use it only to record the user's own approval of the release gate view that they read. Pass their name as `by` (or none, once they confirm the `approver`), the `channel`, their words as the `quote`, and one waiver for each waivable pair with the user's reason. Pass the `view_sha256` of that view. Never approve a release for the user.
+Use it only to record the user's own approval of the release gate view that they read. Pass their name as `by`, or, once they confirm the `approver` of `release.prepare`, no `by` and that `approver` echoed as `approver`, the `channel`, their words as the `quote`, and one waiver for each waivable pair with the user's reason. Pass the `view_sha256` of that view. Never approve a release for the user.
 
 ## release.compose
 

@@ -17,6 +17,7 @@ export interface ReleaseApproveArguments {
    * Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one.
    */
   by?: string;
+  approver?: ReleaseApprover;
   /**
    * Where they approved it: chat or app
    */
@@ -31,6 +32,19 @@ export interface ReleaseApproveArguments {
    * @maxItems 10000
    */
   waivers?: ReleaseWaiver[];
+}
+/**
+ * The approver release.prepare returned and the user confirmed: its name and source. Required when the call omits by, and then it must equal the name and source release.approve would record now, else the call is refused with release.approver_unconfirmed and nothing is written. Ignored when by is given
+ */
+export interface ReleaseApprover {
+  /**
+   * The name, at most 200 characters
+   */
+  name: string;
+  /**
+   * config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository
+   */
+  source: "config" | "git";
 }
 /**
  * A waiver: the (check, subject) it names and the person's reason

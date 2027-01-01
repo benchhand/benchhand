@@ -11,6 +11,7 @@ import "../store/manifest.tsp";
 import "../project/decision.tsp";
 import "../store/approval.tsp";
 import "../tool/descriptor.tsp";
+import "./prepare.tsp";
 import "./view.tsp";
 
 using TypeSpec.JsonSchema;
@@ -23,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `release/approve.schema.json` 0.2.0 makes `by` optional on `release.approve` (bead `bhn-41rth`). A call that omits it takes the name from the `[user]` table's `name` in the user's `benchhand.toml`, else git's `user.name` for the project's repository, and the stored approval records which in `by_source` (`store/approval` 0.2.0); an explicit `by` wins and is recorded as `call`. With neither name set the call is refused with `release.approval_missing`, naming both places. The change loosens a required argument, so it is additive. Migration note: none.
+        `release/approve.schema.json` 0.2.0 makes `by` optional on `release.approve` and adds the optional `approver` (bead `bhn-41rth`). A call that omits `by` takes the name from the `[user]` table's `name` in the user's `benchhand.toml`, else git's `user.name` for the project's repository, and the stored approval records which in `by_source` (`store/approval` 0.2.0); an explicit `by` wins and is recorded as `call`. A call that omits `by` must also echo, as `approver`, the name and source `release.prepare` returned and the user confirmed: it is refused with `release.approver_unconfirmed`, and nothing is written, when it doesn't or when the name now in force differs, for example after git's `user.name` changed between the two calls. With neither name set the call is refused with `release.approval_missing`, naming both places. The change loosens a required argument and adds an optional one, so it is additive for a new reader. An older `release.approve` still requires `by`, so a caller that relies on the omission needs this release. Migration note: a release approved by this version stores `by_source` in `approval.json` and `manifest.json`, and a reader of an earlier release refuses it; see the downgrade notes in `store/approval` 0.2.0 and `docs/release/upgrade-notes.md`.
         """,
     },
     #{
@@ -45,7 +46,7 @@ namespace Release.Approve;
 const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
   name: "release.approve",
   title: "Record the user's approval of a release",
-  description: "Records the user's approval of a release: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name, and release.prepare shows which), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+  description: "Records the user's approval of a release: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name, and release.prepare shows which, and the call then echoes it as approver), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -77,6 +78,9 @@ model ReleaseApproveArguments {
 
   /** Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. */
   by?: Project.Decision.ProjectApprovalBy;
+
+  /** The approver release.prepare returned and the user confirmed: its name and source. Required when the call omits by, and then it must equal the name and source release.approve would record now, else the call is refused with release.approver_unconfirmed and nothing is written. Ignored when by is given */
+  approver?: Release.Prepare.ReleaseApprover;
 
   /** Where they approved it: chat or app */
   channel: Project.Decision.ProjectApprovalChannel;

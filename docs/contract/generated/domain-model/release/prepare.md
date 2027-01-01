@@ -27,6 +27,15 @@ Types of other contracts, drawn as stubs: [`release/view`](view.md).
 |---|---|---|---|
 | `version` | `string` | yes | The saved version, by its name or its tag's |
 
+### `ReleaseApprover`
+
+The name a release approval takes when its call omits by, and where it came from
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `ProjectApprovalBy` | yes | The name, at most 200 characters |
+| `source` | `ReleaseApproverSource = config\|git` | yes | config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository |
+
 ### `ReleasePreparePayload`
 
 What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by
@@ -36,15 +45,6 @@ What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 
 | `view_sha256` | `Sha256` | yes |  |
 | `view` | `view` | yes |  |
 | `approver` | `ReleaseApprover` | no | Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set |
-
-### `ReleaseApprover`
-
-The name a release approval takes when its call omits by, and where it came from
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `name` | `ProjectApprovalBy` | yes | The name, at most 200 characters |
-| `source` | `ReleaseApproverSource = config\|git` | yes | config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository |
 
 ## Enums
 

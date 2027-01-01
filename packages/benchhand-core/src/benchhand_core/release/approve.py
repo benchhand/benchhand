@@ -64,7 +64,7 @@ from benchhand_contracts.models.store.approval_schema import (
 from benchhand_contracts.models.store.release_manifest_schema import ApprovedResult, Reading, ReleaseManifest
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.project.approver import resolve_approver, unset_finding
+from benchhand_core.project.approver import Approver, resolve_approver, unconfirmed_finding, unset_finding
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
@@ -79,6 +79,7 @@ from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 __all__ = [
     "APPROVAL_FILE",
     "APPROVAL_MISSING",
+    "APPROVER_UNCONFIRMED",
     "BLOCKED",
     "MANIFEST_FILE",
     "ON_FAIL",
@@ -96,6 +97,7 @@ __all__ = [
 ]
 
 APPROVAL_MISSING = "release.approval_missing"
+APPROVER_UNCONFIRMED = "release.approver_unconfirmed"
 STALE = "release.stale"
 VIEW_UNSERVED = "release.view_unserved"
 BLOCKED = "release.blocked"
@@ -116,7 +118,8 @@ _LISTED = 5
 class Approval:
     """What the user approved: the version, the digest of the view they read, who, where, their words, and a waiver
     for each waivable pair. ``by`` is None when the call names nobody: :func:`approve` then fills it and
-    ``by_source`` from the configured name or git."""
+    ``by_source`` from the configured name or git, and refuses unless ``confirmed``, the approver ``release.prepare``
+    named and the user confirmed, equals what it resolves now."""
 
     version: str
     view_sha256: str
@@ -125,6 +128,7 @@ class Approval:
     quote: str
     waivers: Sequence[ReleaseWaiver] = ()
     by_source: ProjectApprovalBySource = ProjectApprovalBySource.call
+    confirmed: Approver | None = None
 
 
 @dataclass(frozen=True)
@@ -166,12 +170,15 @@ def _given(approval: Approval) -> None:
 
 
 def _with_approver(approval: Approval, configured: str | None, repo: pygit2.Repository) -> Approval:
-    """``approval`` with the approver a call that omits ``by`` gets, or refused when neither name is set."""
+    """``approval`` with the approver a call that omits ``by`` gets, or refused when neither name is set, or when the
+    call doesn't echo the approver the user confirmed or the name in force has changed since."""
     if approval.by is not None:
         return approval
     found = resolve_approver(configured, repo)
     if found is None:
         raise _Refused(unset_finding(APPROVAL_MISSING, approval.version))
+    if approval.confirmed != found:
+        raise _Refused(unconfirmed_finding(APPROVER_UNCONFIRMED, approval.version, found, approval.confirmed))
     return replace(approval, by=found.name, by_source=found.source)
 
 

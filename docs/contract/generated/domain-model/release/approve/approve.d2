@@ -8,6 +8,7 @@ direction: right
   "version": "string" { constraint: "req" }
   "view_sha256": "Sha256" { constraint: "req" }
   "by": "ProjectApprovalBy"
+  "approver": "ReleaseApprover"
   "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
   "quote": "ProjectApprovalQuote" { constraint: "req" }
   "waivers": "ReleaseWaiver[0..10000]"
@@ -22,6 +23,11 @@ direction: right
   "manifest_sha256": "Sha256" { constraint: "req" }
   "approval": "approval" { constraint: "req" }
 }
+"stub__release_prepare__ReleaseApprover": {
+  class: stub
+  label: "ReleaseApprover\n(release/prepare)"
+  link: "../prepare/prepare.svg"
+}
 "stub__release_view__ReleaseWaiver": {
   class: stub
   label: "ReleaseWaiver\n(release/view)"
@@ -33,5 +39,6 @@ direction: right
   link: "../../store/approval/approval.svg"
 }
 
+"release_approve"."approver" -> "stub__release_prepare__ReleaseApprover": "approver [0..1]" { class: association }
 "release_approve"."waivers" -> "stub__release_view__ReleaseWaiver": "waivers [0..10000]" { class: association }
 "release_approve__ReleaseApprovePayload"."approval" -> "stub__store_approval": "approval [1]" { class: association }

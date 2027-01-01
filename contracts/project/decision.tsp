@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `project/decision.schema.json` 0.3.0 adds the optional `by_source` to `approval`: where `by` came from, `call` (the approval call named it), `config` (the user's `[user] name` in `benchhand.toml`) or `git` (git's `user.name` for the repository), as `record.approve_decision` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so an `approval` written before this version still validates. Migration note: none.
+        `project/decision.schema.json` 0.3.0 adds the optional `by_source` to `approval`: where `by` came from, `call` (the approval call named it), `config` (the user's `[user] name` in `benchhand.toml`) or `git` (git's `user.name` for the repository), as `record.approve_decision` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so an `approval` written before this version still validates, and a reader of this version accepts an earlier record. The object is closed, so a reader of an earlier version doesn't ignore it: a decision whose `[approval]` has `by_source` fails its contract there, reads as `proposed` with `decision.approval_missing`, and can't be built on as accepted or rejected until the decision is approved again with that reader. Migration note: none for an upgrade; after a downgrade, approve again each decision approved by this version. `docs/release/upgrade-notes.md` has the three consequences together.
         """,
     },
     #{

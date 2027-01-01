@@ -7,7 +7,7 @@
 
 ``release.prepare`` returns the gate view and its digest (:func:`~benchhand_core.release.view.prepare`) and writes
 nothing; beside the view it names the approver ``release.approve`` records for a call that omits ``by``
-(:mod:`~benchhand_core.project.approver`), so the agent confirms the name with the user instead of asking.
+(:mod:`~benchhand_core.project.approver`), so the agent confirms the name with the user instead of asking; a ``release.approve`` call that omits ``by`` echoes it as ``approver`` and is refused, writing nothing, when the name in force has changed since.
 ``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
 (:func:`~benchhand_core.release.approve.approve`); on the MCP surface only a digest whose view this session was served
 whole may be approved, else ``release.view_unserved``. ``release.compose`` writes the zip and the release tag
@@ -26,6 +26,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource
 from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
 from benchhand_contracts.models.release.compose_schema import ReleaseComposeArguments
 from benchhand_contracts.models.release.prepare_schema import ReleasePrepareArguments
@@ -35,7 +36,7 @@ from benchhand_core.envelope.bounded import process_store
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.middleware.step import Surface
-from benchhand_core.project.approver import resolve_approver
+from benchhand_core.project.approver import Approver, resolve_approver
 from benchhand_core.project.open import Opened, handle_site, inspect_project
 from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
@@ -171,6 +172,14 @@ def _served_whole(call: CallState) -> Callable[[str], Serving] | None:
     return served
 
 
+def _echoed(arguments: ReleaseApproveArguments) -> Approver | None:
+    """The approver the call says the user confirmed, or None when it names none."""
+    confirmed = arguments.approver
+    if confirmed is None:
+        return None
+    return Approver(confirmed.name, ProjectApprovalBySource(confirmed.source.value))
+
+
 def release_approve_body(session: ProjectSession | None = None, configured_by: str | None = None) -> ToolBody:
     """The body of ``release.approve``; a session's folder that holds another project or worktree than ``session``
     bound is ``project.stale_open``. A call that omits ``by`` takes ``configured_by``, the user's configured name,
@@ -187,6 +196,7 @@ def release_approve_body(session: ProjectSession | None = None, configured_by: s
             version=arguments.version,
             view_sha256=arguments.view_sha256,
             by=arguments.by,
+            confirmed=_echoed(arguments),
             channel=arguments.channel.value,
             quote=arguments.quote,
             waivers=tuple(arguments.waivers or ()),

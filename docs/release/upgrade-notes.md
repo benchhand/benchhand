@@ -2,6 +2,18 @@
 
 Read these before you install a build over an earlier one. Each note names the change that needs it, and the newest note comes first.
 
+## Approvals record where the approver's name came from (0.3.0)
+
+`release.approve` and `record.approve_decision` may leave out `by`. The tool then records the user's `[user] name` or git's `user.name`, and every approval, whatever named it, now stores `by_source` (`call`, `config` or `git`) beside `by`. `release.approve` with no `by` must echo the approver `release.prepare` returned as `approver`, and is refused with `release.approver_unconfirmed`, writing nothing, when the echo is missing or the name in force has changed since. The contracts that carry the field are `project/decision` 0.3.0 and `store/approval` 0.2.0, and through them `store/release-manifest` and `store/release-tag`.
+
+A reader of this version accepts every record an earlier version wrote. An earlier version doesn't ignore `by_source`: its contracts are closed objects. **Don't go back to an earlier build over a project that holds an approval this version wrote**, or expect these three results there:
+
+- **A decision approved by this version reads as `proposed`.** Its `[approval]` breaks the older contract, so the decision gives `decision.approval_missing` and counts as neither accepted nor rejected. Approve it again with the older build.
+- **A pending release can't be composed.** `release.compose` gives `release.record_unreadable`, because the older build can't read `approval.json` or `manifest.json`. Withdraw it with `release.withdraw` and approve it again with the older build.
+- **A release tag this version wrote is reported damaged.** `version.verify` gives `release.tag_damaged`, because the tag message repeats the approval. The tag, zip and record stay as they are, and this version reads them again after you upgrade. Nothing recomposes a release tag, so the older build can't clear the report.
+
+Approvals written before this version are unaffected in both directions.
+
 ## The feature flags are flags.json, and PyYAML isn't installed (0.3.0)
 
 The shipped feature flags moved from `flags.yaml` to `flags.json` in the installed `benchhand` package, in flagd's JSON format, with the same flags and defaults: `kernel-tools` on, `jobs-start` off (M5.7 slice (g)). No shipped package depends on PyYAML or imports it any more.

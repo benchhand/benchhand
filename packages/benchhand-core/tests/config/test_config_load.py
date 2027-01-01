@@ -324,7 +324,12 @@ def test_the_approver_s_name_in_benchhand_toml_is_any_nonblank_text(
     instance, _ = _instance(field, value)
 
     assert _pointers(instance) == []
+
+
+@pytest.mark.parametrize("field", sorted(APPROVER_FIELDS), ids="-".join)
+def test_the_approver_s_name_in_benchhand_toml_can_t_be_blank(field: tuple[str, str]) -> None:
     blank, pointer = _instance(field, " ")
+
     assert _pointers(blank) == [pointer]
 
 

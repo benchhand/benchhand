@@ -23,7 +23,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.2.0",
       note: """
-        `store/approval.schema.json` 0.2.0 adds the optional `by_source` to `approval`: where `by` came from, `call`, `config` or `git` (`project/decision`'s `ProjectApprovalBySource`), as `release.approve` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so a stored approval written before this version still validates. Migration note: none.
+        `store/approval.schema.json` 0.2.0 adds the optional `by_source` to `approval`: where `by` came from, `call`, `config` or `git` (`project/decision`'s `ProjectApprovalBySource`), as `release.approve` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so a stored approval written before this version still validates, and a reader of this version accepts an earlier record. The objects are closed, so a reader of an earlier version doesn't ignore it, in `approval.json` or in the `manifest.json` and release tag message that repeat the approval: a pending release approved by this version can't be composed there (`release.compose` gives `release.record_unreadable`), and a release tag this version wrote is reported damaged (`release.tag_damaged`) by `version.verify`. Migration note: none for an upgrade; after a downgrade, withdraw and approve again each pending release, and expect the damaged-tag report for each release composed by this version. `docs/release/upgrade-notes.md` has the three consequences together.
         """,
     },
     #{

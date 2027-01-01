@@ -14,10 +14,11 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| approve | association via `approver` | ReleaseApprover (release/prepare) | 0..1 |
 | approve | association via `waivers` | ReleaseWaiver (release/view) | 0..10000 |
 | ReleaseApprovePayload | association via `approval` | approval (store/approval) | 1 |
 
-Types of other contracts, drawn as stubs: [`release/view`](view.md), [`store/approval`](../store/approval.md).
+Types of other contracts, drawn as stubs: [`release/prepare`](prepare.md), [`release/view`](view.md), [`store/approval`](../store/approval.md).
 
 ## Types
 
@@ -28,6 +29,7 @@ Types of other contracts, drawn as stubs: [`release/view`](view.md), [`store/app
 | `version` | `string` | yes | The saved version, by its name or its tag's |
 | `view_sha256` | `Sha256` | yes | The digest of the gate view the user approved, as release.prepare returned it |
 | `by` | `ProjectApprovalBy` | no | Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. |
+| `approver` | `ReleaseApprover` | no | The approver release.prepare returned and the user confirmed: its name and source. Required when the call omits by, and then it must equal the name and source release.approve would record now, else the call is refused with release.approver_unconfirmed and nothing is written. Ignored when by is given |
 | `channel` | `ProjectApprovalChannel = chat\|app` | yes | Where they approved it: chat or app |
 | `quote` | `ProjectApprovalQuote` | yes | The user's own words, at most 4000 characters |
 | `waivers` | `ReleaseWaiver[0..10000]` | no | A waiver for each waivable (check, subject) of the view, with the person's reason |
