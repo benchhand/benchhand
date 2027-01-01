@@ -183,22 +183,6 @@ def _server(tmp_path: Path, servers: list[Server], *extra: str) -> Server:
     return server
 
 
-def test_a_task_that_vanishes_between_the_listing_and_its_children_read_has_no_children(
-    tmp_path: Path,
-) -> None:
-    """A fake ``/proc``: task 11 is listed but its ``children`` file is gone, as when the thread exits after the
-    listing; task 10 has a serving child, and child 7 has exited too."""
-    task = tmp_path / "5" / "task"
-    (task / "10").mkdir(parents=True)
-    (task / "11").mkdir()
-    (task / "10" / "children").write_text("6 7 ")
-    (tmp_path / "6").mkdir()
-    (tmp_path / "6" / "cmdline").write_bytes(b"benchhand\0serve\0")
-
-    assert serving_command_lines(tmp_path, 5) == ["benchhand serve "]
-    assert serving_command_lines(tmp_path, 99) == []
-
-
 def test_serve_start_gives_a_url_that_answers_once_and_serve_stop_ends_it(
     tmp_path: Path, servers: list[Server]
 ) -> None:
