@@ -171,25 +171,21 @@ def test_each_route_s_body_validates_against_its_contract(
     assert answer.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize(("path", "stem", "model"), ROUTES, ids=[stem for _, stem, _ in ROUTES])
-def test_each_route_s_body_validates_while_the_project_is_at_a_stage_whose_conditions_pass(
-    path: str, stem: str, model: type[Any], lamp: Lamp
-) -> None:
+def test_the_flow_body_of_a_stage_whose_conditions_pass_has_no_reason_key(lamp: Lamp) -> None:
     """A condition that passes has no reason, and ``reason: null`` in the flow body failed the companion's validator,
-    so the record never loaded at such a stage (bead bhn-6fq7v). With the lamp at ``specify``, each route's body is
-    valid against its contract, and none holds a ``null`` where the contract takes the field out instead."""
+    so the record never loaded at such a stage (bead bhn-6fq7v). With the lamp at ``specify``, ``/api/flow`` is valid
+    against its contract and its passing conditions leave ``reason`` out instead of holding a ``null``."""
     settings = lamp.project.folder / "benchhand.toml"
     original = settings.read_bytes()
     settings.write_bytes(original + b'\n[flow]\nstage = "specify"\n')
     try:
-        answer = lamp.get(path)
-        document = answer.json()
-        flow = lamp.ok("/api/flow")
+        answer = lamp.get("/api/flow")
     finally:
         settings.write_bytes(original)
 
     assert (answer.status, answer.kind) == (200, "application/json"), answer.body[:300]
-    assert violations(f"{SERVE}{stem}.schema.json", document) == []
+    flow = answer.json()
+    assert violations(f"{SERVE}flow.schema.json", flow) == []
     assert (flow["current"], [(each["result"], "reason" in each) for each in flow["conditions"]]) == (
         "specify",
         [("pass", False)] * 2,

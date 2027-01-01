@@ -484,10 +484,6 @@ test("the record loads at a stage whose conditions have no reason: the host leav
   // reason (test_companion_fixtures.py compares the file with a fresh capture). The page's validator takes a reason
   // that is a string or absent, so a null there blanked the whole record.
   const flow = JSON.parse(await readFile(path.join(root, "tests/flow-met.json"), "utf8")) as FlowBody;
-  expect(flow.conditions.map((c) => [c.result, "reason" in c])).toEqual([
-    ["pass", false],
-    ["pass", false],
-  ]);
   site.override("flow", { body: JSON.stringify(flow) });
   await page.goto(site.url);
 
