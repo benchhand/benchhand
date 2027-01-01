@@ -42,6 +42,7 @@ from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.plan import Replayed
 from benchhand_core.project.plan_records import result_ref
 from benchhand_core.project.restore import restore_version
+from benchhand_core.project.suggest import TAG_NAME_MAX, VERSION_NAME_MAX
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
 from git_support import git, plain_git, snapshot
@@ -867,31 +868,63 @@ def _version_of(length: int) -> str:
     return "2.0." + "9" * (length - len("2.0."))
 
 
-def test_a_version_whose_tag_and_lock_file_name_fit_255_bytes_is_published(bracket: World) -> None:
-    """git writes ``refs/tags/<tag>.lock`` first, so the tag may be 250 bytes: the prefix ``v`` and 249 characters."""
-    version = _version_of(249)
+def test_a_version_of_the_most_a_name_holds_is_published_and_one_more_is_refused_before_anything_is_written(
+    bracket: World,
+) -> None:
+    refused = stopped(bracket.save(version=_version_of(VERSION_NAME_MAX + 1)))
 
+    assert (refused.finding.code, refused.published) == ("save.version_order", False)
+    assert f"{VERSION_NAME_MAX + 1} characters, past the {VERSION_NAME_MAX}" in refused.finding.message
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+
+    version = _version_of(VERSION_NAME_MAX)
     done = saved(bracket.save(version=version))
 
     assert (done.version, done.tag, tags(bracket.root)) == (version, f"v{version}", [f"v{version}"])
 
 
-@pytest.mark.parametrize("length", [250, 256])
-def test_a_version_that_passes_the_order_check_but_not_the_ref_write_publishes_nothing(
-    bracket: World, length: int
+def test_a_prefix_one_past_its_limit_is_refused_when_the_project_opens_naming_its_length(
+    bracket: World,
 ) -> None:
-    """250 characters and ``v`` leave no room for the lock file's ``.lock``; 256 is ``VERSION_CAP``."""
-    refused = stopped(bracket.save(version=_version_of(length)))
+    """The prefix takes what ``TAG_NAME_MAX`` leaves a version name of ``VERSION_NAME_MAX``: git writes
+    ``refs/tags/<tag>.lock`` first, in a file name of 255 bytes."""
+    room = TAG_NAME_MAX - VERSION_NAME_MAX
+    _prefix(bracket, "p" * (room + 1))
 
-    assert (refused.finding.code, refused.published) == ("save.write_failed", False)
+    refused = open_project(bracket.folder)
+
+    assert isinstance(refused, Refused), refused
+    assert (refused.finding.code, refused.finding.pointer) == ("settings.invalid_value", "/git/tag_prefix")
+    assert f"at most this many characters long: {room}, and it has {room + 1}" in refused.finding.message
+
+
+def test_a_prefix_one_past_its_limit_that_appears_after_the_open_is_refused_at_the_save_before_any_write(
+    bracket: World,
+) -> None:
+    opened = bracket.open()
+    room = TAG_NAME_MAX - VERSION_NAME_MAX
+    _prefix(bracket, "p" * (room + 1))
+
+    refused = stopped(save_version(opened, SaveRequest("a save", new_ulid(), library=bracket.library)))
+
+    assert (refused.finding.code, refused.finding.path, refused.published) == (
+        "save.invalid",
+        "benchhand.toml",
+        False,
+    )
+    assert f"tag_prefix is {room + 1} characters and may have at most {room}" in refused.finding.message
     assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
 
 
-def test_a_version_of_257_characters_is_refused_as_out_of_order_and_publishes_nothing(bracket: World) -> None:
-    refused = stopped(bracket.save(version=_version_of(257)))
+def test_the_longest_prefix_and_version_make_a_tag_of_250_bytes_that_git_writes(bracket: World) -> None:
+    prefix = "p" * (TAG_NAME_MAX - VERSION_NAME_MAX)
+    _prefix(bracket, prefix)
+    version = _version_of(VERSION_NAME_MAX)
 
-    assert (refused.finding.code, refused.published) == ("save.version_order", False)
-    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+    done = saved(bracket.save(version=version))
+
+    assert len(done.tag.encode()) == TAG_NAME_MAX
+    assert (done.tag, tags(bracket.root)) == (f"{prefix}{version}", [f"{prefix}{version}"])
 
 
 def test_a_retry_returns_the_stored_checks_suggestion_and_findings_whatever_the_config_says_now(

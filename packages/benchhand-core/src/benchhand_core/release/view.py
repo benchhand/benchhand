@@ -61,6 +61,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.tombstones import names_deleted, read_tombstones
 from benchhand_core.project.versions import VersionTag, read_manifest, saved_versions, tree_prefix
 from benchhand_core.record.finding import error
+from benchhand_core.release.archive import ZIP_NAME_MAX, zip_name_size, zip_stem
 from benchhand_core.release.checks import ReleaseFacts, Sorted, release_checks, sort_pairs
 from benchhand_core.release.payload import (
     UNPLANNED_ENTRY,
@@ -75,6 +76,7 @@ __all__ = [
     "RECORD_UNREADABLE",
     "VERSION_DELETED",
     "VERSION_UNKNOWN",
+    "ZIP_NAME_TOO_LONG",
     "Pinned",
     "Prepared",
     "prepare",
@@ -87,6 +89,7 @@ VERSION_UNKNOWN = "release.version_unknown"
 VERSION_DELETED = "release.version_deleted"
 NOT_BUILT = "release.not_built"
 RECORD_UNREADABLE = "release.record_unreadable"
+ZIP_NAME_TOO_LONG = "release.zip_name_too_long"
 _RECEIPT = "receipt.json"
 _BUILD_CHECKS = "checks.json"
 _RECORD_CAP = 64 * 1024 * 1024
@@ -314,6 +317,20 @@ def _judged(
         raise _stop(RECORD_UNREADABLE, message[:4000], version) from None
 
 
+def _zip_name(pinned: Pinned) -> None:
+    """Refuse a version whose handover zip, ``<project>-<tag>-<sha8>.zip``, has a name past what a file name holds,
+    naming its length: compose would fail at the create, naming only ``exports/``."""
+    stem = zip_stem(pinned.manifest.project, pinned.tag.name)
+    size = zip_name_size(stem)
+    if size > ZIP_NAME_MAX:
+        message = (
+            f"{pinned.tag.version}: the handover zip's name, {stem}-<sha8>.zip, would be {size:,} bytes, past the "
+            f"{ZIP_NAME_MAX} a file name holds, so the release can't write it; the project folder and the tag "
+            "prefix it was saved under are too long together"
+        )
+        raise _stop(ZIP_NAME_TOO_LONG, message, pinned.tag.version)
+
+
 def _view(store: Store, opened: Opened, pinned: Pinned) -> ReleaseView:
     parts = _parts(pinned)
     assembly = committed_assembly(pinned.tree).model
@@ -355,6 +372,7 @@ def prepare(opened: Opened, version: str) -> Prepared | Finding:
         return site
     try:
         pinned = _pin(site.store, opened, version)
+        _zip_name(pinned)
         view = _view(site.store, opened, pinned)
     except _Stop as stopped:
         return stopped.finding

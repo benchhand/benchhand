@@ -13,7 +13,14 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
-from benchhand_core.freecad.document_input import document_input, document_name, document_role, project_name
+from benchhand_core.freecad.document_input import (
+    DOCUMENT_NAME_CHARS,
+    document_input,
+    document_name,
+    document_name_refusal,
+    document_role,
+    project_name,
+)
 from benchhand_core.project.checks.loaded import load_project
 from repo_support import CHECKOUT
 
@@ -162,3 +169,28 @@ def test_a_root_project_names_its_document_after_its_id_else_its_title_and_a_sub
     settings = BenchhandConfig.model_validate({"project": project})
     assert document_name(path, settings) == expected
     assert document_name(".", None) is None
+
+
+@pytest.mark.parametrize("letters", [DOCUMENT_NAME_CHARS, DOCUMENT_NAME_CHARS + 1, 400])
+def test_a_title_slug_is_cut_to_the_most_a_document_name_holds_and_never_ends_in_a_dash(letters: int) -> None:
+    settings = BenchhandConfig.model_validate({"project": {"title": "a" * letters}})
+
+    name = document_name(".", settings)
+
+    assert name == "a" * DOCUMENT_NAME_CHARS
+    assert document_name_refusal(name or "") is None
+    dashed = BenchhandConfig.model_validate({"project": {"title": "a" * (DOCUMENT_NAME_CHARS - 1) + " b"}})
+    assert document_name(".", dashed) == "a" * (DOCUMENT_NAME_CHARS - 1)
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("a" * DOCUMENT_NAME_CHARS, False),
+        ("a" * (DOCUMENT_NAME_CHARS + 1), True),
+        ("\U0001d538" * 56 + "aaa", False),
+        ("\U0001d538" * 56 + "aaaa", True),
+    ],
+)
+def test_a_document_name_is_refused_past_128_characters_or_227_bytes(name: str, refused: bool) -> None:
+    assert (document_name_refusal(name) is not None) is refused

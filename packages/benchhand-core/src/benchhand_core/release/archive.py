@@ -30,13 +30,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from benchhand_core.freecad.document_input import project_name
 from benchhand_core.project.pause import pause
 from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.inside import open_folder_below
 
-__all__ = ["EXPORTS", "Entry", "Published", "ZipConflict", "publish_zip", "write_zip"]
+__all__ = [
+    "EXPORTS",
+    "ZIP_NAME_MAX",
+    "Entry",
+    "Published",
+    "ZipConflict",
+    "publish_zip",
+    "write_zip",
+    "zip_name_size",
+    "zip_stem",
+]
 
 EXPORTS = "exports"
+ZIP_NAME_MAX = 255
+"""The longest file name, in bytes, that a file system holds: the zip's name, ``<stem>-<sha8>.zip``, must fit."""
+_UNNAMED = "project"
+_SHA8 = "0" * 8
 _EPOCH = (1980, 1, 1, 0, 0, 0)
 _MODE = (stat.S_IFREG | 0o644) << 16
 _UNIX = 3
@@ -49,6 +64,17 @@ _READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 Entry = tuple[str, Callable[[], bytes]]
 """A zip entry: its path, and the call that loads its bytes, which raises to stop the zip."""
+
+
+def zip_stem(project_path: str, tag_name: str) -> str:
+    """The zip's name up to its ``-<sha8>.zip``: the last segment of the project path a version's manifest recorded
+    (``project`` for one with no plain name), a dash and the version's tag name."""
+    return f"{project_name(project_path) or _UNNAMED}-{tag_name}"
+
+
+def zip_name_size(stem: str) -> int:
+    """The bytes of the zip's file name, ``<stem>-<sha8>.zip``."""
+    return len(f"{stem}-{_SHA8}.zip".encode())
 
 
 class ZipConflict(Exception):

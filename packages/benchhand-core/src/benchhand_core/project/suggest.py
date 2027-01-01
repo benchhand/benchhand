@@ -42,7 +42,7 @@ most ``DOCUMENT_CAP_BYTES`` bytes, nested at most ``NESTING_CAP`` deep, that is 
 the ``key`` its path names and a ``schema`` of its kind, as a save writes it. A number is read as the writer held
 it: RFC 8785 writes ``1e16`` as ``10000000000000000``, which reads back as that float. Anything else is
 ``save.previous_damaged``: a damaged tree is never read as a source edit. A ``previous`` whose bump would pass
-``VERSION_CAP`` is ``save.version_too_long``, so a suggestion is always a name the save can take.
+``VERSION_NAME_MAX`` is ``save.version_too_long``, so a suggestion is always a name the save can take.
 
 **Ambiguous cases** carry ``ambiguous: true`` for the agent to ask about: ``semver.interface_part_touched`` when a
 parameter, an input binding, a bound input file or a file below the folder of a part an interface names (at an
@@ -122,7 +122,9 @@ __all__ = [
     "NESTING_CAP",
     "NO_CHANGE",
     "PREVIOUS_DAMAGED",
+    "TAG_NAME_MAX",
     "VERSION_CAP",
+    "VERSION_NAME_MAX",
     "VERSION_ORDER",
     "VERSION_TOO_LONG",
     "Baseline",
@@ -150,8 +152,18 @@ CAPABILITY_NOT_ASSESSED = "semver.capability_not_assessed"
 FIRST_VERSION = "0.1.0"
 PROJECT = "."
 VERSION_CAP = 256
-"""The longest version name read or suggested, in characters: a longer one is refused before any number in it is
-converted, and a ``previous`` whose bump would be longer is ``save.version_too_long``."""
+"""The longest version name read, in characters: a longer one isn't a version, and is refused before any number in it
+is converted. It bounds what a tag holds, not what a save makes: see ``VERSION_NAME_MAX``."""
+VERSION_NAME_MAX = 32
+"""The longest version name a save makes or suggests, in characters: the smallest bound a version name reaches
+downstream, ``KernelSheetTitle.revision``'s 32 (``contracts/provider/protocol/kernel/inspect.tsp``), below the
+64 of ``CadAppVersionName`` and ``CadAppDocumentMeta.version``. A chosen version past it is ``save.version_order``,
+and a ``previous`` whose bump would be longer is ``save.version_too_long``."""
+TAG_NAME_MAX = 250
+"""The longest tag name, prefix and version together, in bytes: git writes a loose tag through
+``refs/tags/<tag>.lock``, and a file name holds 255 bytes, so the tag has 255 less the 5 of ``.lock``. The ``[git]
+tag_prefix`` holds ``TAG_NAME_MAX - VERSION_NAME_MAX`` characters (``contracts/config/benchhand.tsp``), so every
+tag a save names fits."""
 DOCUMENT_CAP_BYTES = 16 * 1024 * 1024
 """The largest entity document of ``previous`` read: four times a project file's 4 MiB cap."""
 NESTING_CAP = 256
@@ -406,10 +418,10 @@ def suggest(
     found = reasons.reasons()
     bump = max((reason.bump for reason in found), key=_RANK.__getitem__)
     suggested = _bumped(previous.version, bump)
-    if len(suggested) > VERSION_CAP:
+    if len(suggested) > VERSION_NAME_MAX:
         message = (
             f"a {bump.value} bump of {_excerpt(previous.version)} would be {len(suggested):,} characters, past the "
-            f"{VERSION_CAP} a version name may have, so no version is suggested after it"
+            f"{VERSION_NAME_MAX} a version name may have, so no version is suggested after it"
         )
         return error(VERSION_TOO_LONG, PROJECT, message, subject=_excerpt(previous.version))
     note = info(
@@ -597,11 +609,13 @@ def combined(
 
 def version_order(version: str, previous: str | None) -> Finding | None:
     """``save.version_order`` when ``version`` can't follow ``previous`` on the mainline: it isn't a valid semver
-    of at most ``VERSION_CAP`` characters, it carries a pre-release suffix, which no mainline version does, or it
-    isn't above ``previous``. A ``previous`` that isn't a valid semver leaves no version to follow."""
+    of at most ``VERSION_NAME_MAX`` characters, it carries a pre-release suffix, which no mainline version does, or
+    it isn't above ``previous``. A ``previous`` that isn't a valid semver leaves no version to follow."""
     core = _core(version)
     before = None if previous is None else _core(previous)
-    if core is None:
+    if len(version) > VERSION_NAME_MAX:
+        problem = f"is {len(version):,} characters, past the {VERSION_NAME_MAX} a version name may have"
+    elif core is None:
         problem = "isn't a valid semver"
     elif "-" in version:
         problem = "carries a pre-release suffix, which no mainline version does"

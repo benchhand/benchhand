@@ -255,9 +255,9 @@ class GitSettings(ContractModel):
     """
     Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always
     """
-    tag_prefix: Annotated[str, Field(pattern="^[A-Za-z0-9._-]+$")] = "v"
+    tag_prefix: Annotated[str, Field(max_length=218, pattern="^[A-Za-z0-9._-]+$")] = "v"
     """
-    The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+    The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through <tag>.lock in a file name of 255, and a version name takes up to 32 characters, so the prefix takes 218
     """
 
 

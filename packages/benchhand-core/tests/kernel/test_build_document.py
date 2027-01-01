@@ -34,6 +34,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
 )
 from benchhand_contracts.models.report.report_schema import BuildReport
+from benchhand_core.freecad.document_input import DOCUMENT_NAME_BYTES, DOCUMENT_NAME_CHARS
 from benchhand_core.freecad.document_joints import frame_matrix
 from benchhand_core.freecad.document_tree import expected_document_tree
 from benchhand_core.kernel import build_documents, build_job
@@ -577,6 +578,55 @@ def test_a_fresh_init_at_the_root_of_its_repository_names_its_document_after_its
     assert "build.document_refused" not in codes(done)
     assert not any(each.startswith("cad/") for each in missing(done))
     assert document_check(done)["status"] == "pass"
+
+
+def _named_folder(tmp_path: Path, name: str) -> tuple[World, str]:
+    project = world(tmp_path, subfolder=name, lamp=True)
+    return project, saved(project.save("the lamp")).version
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["q" * DOCUMENT_NAME_CHARS, "\U0001d538" * 56 + "aaa"],
+    ids=["128-characters", "227-bytes"],
+)
+def test_a_project_folder_name_at_the_limits_names_the_document_and_is_sent(
+    tmp_path: Path, name: str
+) -> None:
+    assert len(name) <= DOCUMENT_NAME_CHARS and len(name.encode()) <= DOCUMENT_NAME_BYTES
+    project, version = _named_folder(tmp_path, name)
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    assert [scene.project for _, scene in freecad.asked] == [name]
+    assert (done.job.folder / f"cad/{name}.FCStd").read_bytes() == DOCUMENT
+    assert "build.document_refused" not in codes(done)
+
+
+@pytest.mark.parametrize(
+    ("name", "measure"),
+    [
+        (
+            "q" * (DOCUMENT_NAME_CHARS + 1),
+            f"{DOCUMENT_NAME_CHARS + 1} characters, past the {DOCUMENT_NAME_CHARS}",
+        ),
+        ("\U0001d538" * 56 + "aaaa", f"{56 * 4 + 4} bytes, past the {DOCUMENT_NAME_BYTES}"),
+    ],
+    ids=["129-characters", "228-bytes"],
+)
+def test_a_project_folder_name_past_a_limit_has_no_document_and_the_finding_names_its_length(
+    tmp_path: Path, name: str, measure: str
+) -> None:
+    project, version = _named_folder(tmp_path, name)
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    (refused,) = [each for each in done.findings if each.code == "build.document_refused"]
+    assert measure in refused.message
+    assert freecad.asked == []
+    assert not any(each.startswith("cad/") for each in receipt_roles(done))
 
 
 def test_a_part_whose_material_isnt_in_materials_toml_sends_no_request_and_keeps_the_receipt(

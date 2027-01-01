@@ -28,6 +28,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.config.benchhand_schema import GitSettings
 from benchhand_contracts.models.store.manifest_schema import (
     LineEdge,
     ManifestAuthor,
@@ -47,6 +48,9 @@ from benchhand_core.project.manifest import (
 )
 from benchhand_core.project.suggest import (
     DOCUMENT_CAP_BYTES,
+    TAG_NAME_MAX,
+    VERSION_CAP,
+    VERSION_NAME_MAX,
     Baseline,
     Suggestion,
     manifest_bump,
@@ -734,17 +738,43 @@ LONG = "1" * 4301 + ".0.0"
 """A version whose major has more digits than Python converts by default, which the manifest's pattern allows."""
 
 
+def _version_of(length: int) -> str:
+    """A valid semver of ``length`` characters, above 1.2.3."""
+    return "2.0." + "9" * (length - len("2.0."))
+
+
 @pytest.mark.parametrize(
     ("chosen", "code"),
-    [("2.0." + "9" * 252, None), ("2.0." + "9" * 253, "save.version_order")],
-    ids=["256-characters", "257-characters"],
+    [(_version_of(VERSION_NAME_MAX), None), (_version_of(VERSION_NAME_MAX + 1), "save.version_order")],
+    ids=["at-the-name-limit", "one-past-it"],
 )
-def test_an_override_of_256_characters_is_taken_and_one_of_257_is_refused(
+def test_an_override_of_the_most_a_version_name_holds_is_taken_and_one_more_is_refused(
     chosen: str, code: str | None
 ) -> None:
     refusal = version_order(chosen, "1.2.3")
 
     assert (refusal.code if refusal is not None else None) == code
+
+
+def test_a_version_past_the_name_limit_is_refused_naming_its_length_and_the_limit() -> None:
+    refusal = version_order(_version_of(VERSION_NAME_MAX + 1), "1.2.3")
+
+    assert refusal is not None
+    assert f"{VERSION_NAME_MAX + 1} characters, past the {VERSION_NAME_MAX}" in refusal.message
+
+
+def test_a_previous_of_the_read_cap_is_still_read_though_no_save_makes_a_name_that_long() -> None:
+    """Reading is tolerant: a tag another clone or an older save made, up to ``VERSION_CAP``, is still a version."""
+    assert version_order("3.0.0", _version_of(VERSION_CAP)) is None
+    assert version_order("3.0.0", _version_of(VERSION_CAP + 1)) is not None
+
+
+def test_a_tag_prefix_and_a_version_name_of_their_largest_make_the_largest_tag_git_writes() -> None:
+    """The prefix bound of ``[git] tag_prefix`` in the contract is what ``TAG_NAME_MAX`` leaves for it."""
+    field = GitSettings.model_fields["tag_prefix"]
+    (bound,) = (each.max_length for each in field.metadata if hasattr(each, "max_length"))
+
+    assert bound + VERSION_NAME_MAX == TAG_NAME_MAX
 
 
 @pytest.mark.parametrize(
@@ -1269,7 +1299,8 @@ def test_an_entity_document_whose_envelope_isnt_its_paths_is_refused(data: bytes
     assert (result.code, result.subject) == ("save.previous_damaged", REQ)
 
 
-NINES = "9" * 252
+NINES = "9" * (VERSION_NAME_MAX - len("1.2."))
+"""The patch of ``1.2.<NINES>``, a version of exactly ``VERSION_NAME_MAX`` characters."""
 
 
 @pytest.mark.parametrize(
@@ -1280,7 +1311,9 @@ NINES = "9" * 252
     ],
     ids=["patch", "major"],
 )
-def test_a_previous_whose_bump_would_pass_the_version_cap_is_refused(previous: str, edit: Edit) -> None:
+def test_a_previous_whose_bump_would_pass_the_version_name_limit_is_refused(
+    previous: str, edit: Edit
+) -> None:
     capture = dict(LAMP)
     edit(capture)
 
@@ -1290,12 +1323,12 @@ def test_a_previous_whose_bump_would_pass_the_version_cap_is_refused(previous: s
     assert (result.code, result.severity.value, result.subject, len(result.message) < 300) == (
         "save.version_too_long",
         "error",
-        previous[:64] + "…",
+        previous,
         True,
     )
 
 
-def test_a_previous_at_the_version_cap_whose_bump_stays_within_it_is_suggested() -> None:
+def test_a_previous_at_the_version_name_limit_whose_bump_stays_within_it_is_suggested() -> None:
     suggestion = _suggest(
         append("parts/LMP-0011/model.py", "DEPTH = 2.0\n"), baseline=_baseline(f"{NINES}.0.0")
     )

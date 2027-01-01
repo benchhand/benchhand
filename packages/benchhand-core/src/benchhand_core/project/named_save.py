@@ -186,6 +186,7 @@ from benchhand_core.project.save_outcome import outcome_findings
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.suggest import (
     PREVIOUS_DAMAGED,
+    TAG_NAME_MAX,
     Baseline,
     Suggestion,
     manifest_bump,
@@ -195,7 +196,14 @@ from benchhand_core.project.suggest import (
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.project.ulid import is_ulid
-from benchhand_core.project.version_tree import GITIGNORE, VersionTree, case_clash, not_portable, version_tree
+from benchhand_core.project.version_tree import (
+    GITIGNORE,
+    VersionTree,
+    case_clash,
+    not_portable,
+    path_too_long,
+    version_tree,
+)
 from benchhand_core.project.versions import (
     MANIFEST_CAP,
     TAGS,
@@ -737,7 +745,7 @@ class _Save:
     # Step 5
 
     def _name(self, saved: SavedVersions, derived: DerivedVersion, source: _Source) -> _Named:
-        portable = not_portable(source)
+        portable = not_portable(source) or path_too_long(source)
         if portable is not None:
             raise _Refused(portable)
         settings = self._settings(derived, saved)
@@ -1180,7 +1188,15 @@ def _changed(found: Any, opened: str) -> Finding:
 
 
 def _git_invalid(invalid: ValidationError) -> Finding:
-    detail = invalid.errors()[0].get("msg", "a value its contract refuses")
+    first = invalid.errors()[0]
+    detail = first.get("msg", "a value its contract refuses")
+    if first["type"] == "string_too_long":  # name the field, the value's length and the limit
+        field = ".".join(str(each) for each in first["loc"])
+        held = len(first["input"]) if isinstance(first["input"], str) else 0
+        limit = first.get("ctx", {}).get("max_length")
+        detail = (
+            f"{field} is {held:,} characters and may have at most {limit}, so a tag fits {TAG_NAME_MAX} bytes"
+        )
     message = (
         f"the [git] table of the captured benchhand.toml breaks its contract ({detail}), so the tag prefix isn't "
         "known and no version was made"

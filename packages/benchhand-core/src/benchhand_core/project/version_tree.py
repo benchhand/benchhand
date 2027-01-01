@@ -45,16 +45,26 @@ __all__ = [
     "GITIGNORE",
     "GITIGNORE_RULES",
     "PATH_NOT_PORTABLE",
+    "PATH_TOO_LONG",
+    "SOURCE_PATH_MAX",
     "VersionTree",
     "case_clash",
     "gitignore_bytes",
     "not_portable",
+    "path_too_long",
     "version_tree",
 ]
 
 GITIGNORE = ".gitignore"
 GITIGNORE_RULES = (".benchhand/*", "!.benchhand/version/", "exports/")
 PATH_NOT_PORTABLE = "save.path_not_portable"
+PATH_TOO_LONG = "save.path_too_long"
+SOURCE_ENTRY_PREFIX = "source/"
+"""Where a source file sits in the handover zip: ``source/<project-relative path>``."""
+ZIP_ENTRY_MAX = 4096
+"""The longest zip entry path, in characters: ``PayloadPath`` in ``contracts/release/view.tsp``."""
+SOURCE_PATH_MAX = ZIP_ENTRY_MAX - len(SOURCE_ENTRY_PREFIX)
+"""The longest captured project-relative path, in characters, whose ``source/`` entry fits ``ZIP_ENTRY_MAX``."""
 _REFUSED = re.compile(r'[<>:"|?*\\\x00-\x1f\x7f]')
 _DEVICES = frozenset(
     {"CON", "PRN", "AUX", "NUL", *(f"COM{n}" for n in range(1, 10)), *(f"LPT{n}" for n in range(1, 10))}
@@ -98,6 +108,19 @@ def not_portable(paths: Iterable[str]) -> Finding | None:
             )
             return error(PATH_NOT_PORTABLE, path, message)
         seen[folded] = path
+    return None
+
+
+def path_too_long(paths: Iterable[str]) -> Finding | None:
+    """``save.path_too_long`` for the first captured project-relative path of more than ``SOURCE_PATH_MAX``
+    characters, whose ``source/`` entry no handover zip can hold, or None."""
+    for path in sorted(paths):
+        if len(path) > SOURCE_PATH_MAX:
+            message = (
+                f"the path {path[:64]}… is {len(path):,} characters, past the {SOURCE_PATH_MAX:,} a handover zip's "
+                f"{SOURCE_ENTRY_PREFIX} entry holds, so no version is made; shorten it or move the file"
+            )
+            return error(PATH_TOO_LONG, path[:200], message, subject=path[:64])
     return None
 
 

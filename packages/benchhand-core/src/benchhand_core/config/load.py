@@ -168,6 +168,10 @@ _BOUNDS = {
 }
 
 
+_SIZED = frozenset({"maxLength", "maxItems"})
+"""The keywords whose refusal names the value's own length or count beside the limit."""
+
+
 @dataclass(frozen=True)
 class ConfigPaths:
     """Where the two ``benchhand.toml`` files are. The edge computes them; the loader never reads the
@@ -678,7 +682,10 @@ def _problems(violation: ContractViolation, data: dict[str, Any]) -> list[_Probl
         unknown = [key for key in owner if _is_additional(location, key, owner[key])]
         if unknown:
             return [_Problem(SETTINGS_UNKNOWN_KEY, (*parts, key), "is not a setting") for key in unknown]
-    return [_Problem(SETTINGS_INVALID_VALUE, parts, _expected(keyword, _schema_node(location)), keyword)]
+    expected = _expected(keyword, _schema_node(location))
+    if keyword in _SIZED and isinstance(owner, str | list):  # name the value's own size beside the limit
+        expected += f", and it has {len(owner):,}"
+    return [_Problem(SETTINGS_INVALID_VALUE, parts, expected, keyword)]
 
 
 def _is_additional(location: str, key: str, value: Any) -> bool:

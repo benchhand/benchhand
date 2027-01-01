@@ -117,6 +117,18 @@ LINK_SKIPPED = "build.link_skipped"
 RECIPE_INVALID = "build.recipe_invalid"
 RECEIPT_TOO_LARGE = "build.receipt_too_large"
 CHECKS_TOO_LARGE = "build.checks_too_large"
+FILE_NAME_MAX = 255
+"""The most bytes of a file name on the file systems a project lives on."""
+STAGED_NAME_OVERHEAD = len(".") + len(".") + 16 + len(".tmp")
+"""The bytes ``_synced_temporary`` adds to a name for the file it writes first: ``.<name>.<16 hex>.tmp``."""
+JOB_FILE_NAME_MAX = FILE_NAME_MAX - STAGED_NAME_OVERHEAD
+"""The longest name, in bytes, ``publish_in_job`` and ``replace_in_job`` can make a file of."""
+REQUEST_PATH_MAX = 4095
+"""The most bytes of an absolute path a build gives a provider: ``KernelAbsPath`` holds 4,096 characters, and the
+operating system's ``PATH_MAX`` of 4,096 counts the terminating NUL, so 4,095 bytes open by name."""
+OUTPUT_RESERVE = 512
+"""The bytes a job's output paths add below the job folder, ``<stage>/parts/<pn>/manufacture.step`` with room for a
+request's folders: what a job folder must leave even when its source paths are shorter."""
 MAX_FILES = 100_000
 """The most files one job materialises."""
 MAX_ENTRIES = 400_000
@@ -226,7 +238,7 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
     manifest = read_manifest(repo, commit, folder)
     if manifest is None or manifest.project_id != opened.project_id or manifest.project != folder:
         return _version_unknown(version, "its commit holds no manifest of this project a named save writes")
-    refused = _recipe_refusal(manifest, commit)
+    refused = _recipe_refusal(manifest, commit) or _too_deep(opened.folder, job_id, manifest)
     if refused is not None:
         return refused
     with hold_store_lock(site.store.common_dir, opened.project_id):
@@ -511,6 +523,26 @@ def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | 
         :2000
     ]
     return error(RECIPE_INVALID, ".benchhand/version/manifest.json", message)
+
+
+def _too_deep(project: Path, job_id: str, manifest: VersionManifest) -> Finding | None:
+    """``build.path_refused`` when the job folder's path, with the longest path the job holds below it, passes
+    ``REQUEST_PATH_MAX`` bytes: a kernel request names each such path absolute, and a longer one is refused as
+    ``build.request_invalid`` or can't be opened. Checked before the folder is made."""
+    folder = f"{os.path.realpath(project)}/{STATE_DIR}/{TMP_DIR}/{JOB_PREFIX}{job_id}"
+    below = max(
+        OUTPUT_RESERVE,
+        max((len(f"/{SOURCE_DIR}/{path}".encode()) for path in manifest.source), default=0),
+    )
+    size = len(os.fsencode(folder)) + below
+    if size <= REQUEST_PATH_MAX:
+        return None
+    message = (
+        f"the job folder {folder[:64]}… is {len(os.fsencode(folder)):,} bytes and the longest path below it "
+        f"{below:,}, {size:,} in all, past the {REQUEST_PATH_MAX:,} a path holds, so no job is made; move the "
+        "project to a shorter path"
+    )
+    return error(PATH_REFUSED, ".", message, subject=folder[:64])
 
 
 def _create_job_folder(project: Path, job_id: str) -> _Folders:

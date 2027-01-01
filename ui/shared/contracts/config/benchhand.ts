@@ -403,7 +403,7 @@ export interface GitSettings {
    */
   branch?: "ask" | "always" | "never";
   /**
-   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through <tag>.lock in a file name of 255, and a version name takes up to 32 characters, so the prefix takes 218
    */
   tag_prefix?: string;
 }
@@ -586,7 +586,7 @@ export interface GitSettings1 {
    */
   branch?: "ask" | "always" | "never";
   /**
-   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through <tag>.lock in a file name of 255, and a version name takes up to 32 characters, so the prefix takes 218
    */
   tag_prefix?: string;
 }

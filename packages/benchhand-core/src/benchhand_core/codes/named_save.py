@@ -24,6 +24,7 @@ CODES: Mapping[str, str] = {
     "save.identity_incomplete": "the git identity (the GIT_AUTHOR_* and GIT_COMMITTER_* variables, author.*, committer.* and user.* config) names a name or an email but not both, or one that is blank or unusable, so the save has no identity to sign the version with and no version was made, and it wrote nothing",
     "save.lock_left": "the save couldn't remove its own git lock or pending-save ref, so the next open or mutator removes it",
     "save.path_not_portable": "a captured path, or one the version keeps beside it, has a name that Windows or a case-insensitive volume can't hold, so no version was made",
+    "save.path_too_long": "a captured path is past the length a handover zip's source/ entry holds, so no version was made",
     "save.pending_elsewhere": "a retried save's version is published, and its settlement waits in the worktree that ran it, whose next open or mutator finishes it",
     "save.result_expired": "a tag carries this op_id and its stored reply is gone, as once it expired, so nothing shows this op_id's save published the tag and the retry credits no version",
     "save.result_stale": "the tag a retried save's stored reply or pending record names is gone, or its ref names another tag object than the one recorded, so the tag was made again or deleted since and the retry credits no version",

@@ -56,7 +56,6 @@ from benchhand_contracts.models.store.release_manifest_schema import ReleaseMani
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import OUTPUT_MAX_BYTES
-from benchhand_core.freecad.document_input import project_name
 from benchhand_core.kernel.attach import AttachedBuild, attached_output, attached_receipt
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.open import Opened, handle_site
@@ -66,7 +65,7 @@ from benchhand_core.project.store import Store
 from benchhand_core.project.versions import VersionTag
 from benchhand_core.project.write_stop import WriteStopped, write_stopped
 from benchhand_core.record.finding import error, warning
-from benchhand_core.release.archive import EXPORTS, Entry, ZipConflict, publish_zip
+from benchhand_core.release.archive import EXPORTS, Entry, ZipConflict, publish_zip, zip_stem
 from benchhand_core.release.okh import OKH_FILE, okh_bytes, project_settings
 from benchhand_core.release.payload import SOURCE_PREFIX, entry_role
 from benchhand_core.release.pending import (
@@ -104,7 +103,6 @@ STALE = "release.stale"
 MANIFEST_FILE = "manifest.json"
 _RECORD_CAP = 64 * 1024 * 1024
 _SOURCE_MODES = (pygit2.enums.FileMode.BLOB, pygit2.enums.FileMode.BLOB_EXECUTABLE)
-_UNNAMED = "project"
 
 
 @dataclass(frozen=True)
@@ -313,7 +311,7 @@ def _issued(store: Store, ref: str, pending: _Pending, version: str) -> Composed
 
 
 def _stem(pending: _Pending, tag: VersionTag) -> str:
-    return f"{project_name(pending.manifest.manifest.project) or _UNNAMED}-{tag.name}"
+    return zip_stem(pending.manifest.manifest.project, tag.name)
 
 
 def _publish(opened: Opened, pending: _Pending, tag: VersionTag, entries: list[Entry]) -> Any:
