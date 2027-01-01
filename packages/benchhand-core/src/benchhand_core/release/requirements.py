@@ -250,20 +250,32 @@ def _upper_only(requirement: ProjectRequirement, pair: _Pair, parts: Mapping[str
     return pair.check in UPPER_BOUND_CHECKS and part is not None and mass_is_upper_bound(part)
 
 
+def _failing_pair(
+    requirement: ProjectRequirement,
+    req_id: str,
+    pairs: Sequence[_Pair],
+    bounded: Mapping[str, PartFile] | None,
+) -> _Verdict | None:
+    """*measured, not met* by the first failing pair; with ``bounded``, the parts of a scalar requirement with a
+    limit, a pair that reports only an upper bound is skipped, as its limit judges it instead."""
+    for pair in pairs:
+        if pair.status is _FAIL and not (bounded is not None and _upper_only(requirement, pair, bounded)):
+            message = capped(f"{req_id}: {pair.check} on {pair.subject} fails: {pair.message}")
+            return _Verdict(_FAIL, NOT_MET, message, RequirementCredit.measured, pair.measured)
+    return None
+
+
 def _failed(
     requirement: ProjectRequirement, req_id: str, pairs: Sequence[_Pair], parts: Mapping[str, PartFile]
 ) -> _Verdict | None:
     """*measured, not met*: a failing pair, or a scalar pair whose value lies outside the limit. A pair that reports
     only an upper bound is judged by the requirement's own limit, not by its status: that status judges the part's
     target band, another criterion than the requirement's."""
-    scalar = (requirement.quantity or "") in SCALAR_DIMENSIONS and requirement.limit is not None
-    for pair in pairs:
-        if pair.status is _FAIL and not (scalar and _upper_only(requirement, pair, parts)):
-            message = capped(f"{req_id}: {pair.check} on {pair.subject} fails: {pair.message}")
-            return _Verdict(_FAIL, NOT_MET, message, RequirementCredit.measured, pair.measured)
     quantity = requirement.quantity or ""
-    if quantity not in SCALAR_DIMENSIONS or requirement.limit is None:
-        return None
+    scalar = quantity in SCALAR_DIMENSIONS and requirement.limit is not None
+    failing = _failing_pair(requirement, req_id, pairs, parts if scalar else None)
+    if failing is not None or not scalar:
+        return failing
     for pair in pairs:
         upper_only = _upper_only(requirement, pair, parts)
         for measured in pair.of(quantity):
