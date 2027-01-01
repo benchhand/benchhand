@@ -170,6 +170,7 @@ markers = [
   "rc6: the acceptance of release candidate 6 (docs/release/candidates.md); the release gate runs `pytest -m rc6`",
   "rc9: the acceptance of release candidate 9 (docs/release/candidates.md); the release gate and the macos workflow run `pytest -m rc9`; not a `wheel` test, as it outlasts the wheels job",
   "rc10: the acceptance of release candidate 10 (docs/release/candidates.md): both lamp reference sheets from installed wheels, but for the KNOWN_UNSUPPORTED items of tests/_rc_sheets.py; the release gate runs `pytest -m rc10`; not a `wheel` test, as it outlasts the wheels job",
+  "rc11: the acceptance of release candidate 11 (docs/release/candidates.md): the M5.6 installed-wheel journey on sheet-bracket and lamp-fdm-full, with its backups; the release gate runs `pytest -m rc11 --refuse-skips --expect-cases tools/release/acceptance-rc11-cases.txt`, so a skipped case, or one left out of the selection, fails it",
   "rc12: the acceptance of release candidate 12 (docs/release/candidates.md): serve from benchhand mcp on a copy of lamp-fdm from installed wheels, the companion at / and the read API; the release gate runs `pytest -m rc12`",
   "m2_gate: the M2 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m2_gate`",
   "m3_gate: the M3 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m3_gate`",
