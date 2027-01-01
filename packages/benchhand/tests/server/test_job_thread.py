@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand.server import job_thread
+from benchhand.server import job_thread, jobs_port
 from benchhand.server.job_thread import JobThread
 from benchhand_contracts.models.config.benchhand_schema import ServerSettings
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
@@ -303,3 +303,70 @@ def test_the_job_thread_holds_no_jobs_body() -> None:
         "benchhand_core.jobs.service",
         "benchhand_core.middleware",
     ]
+
+
+class _Failing(RuntimeError):
+    """What the posted operation raises."""
+
+
+def test_a_posted_operation_that_raises_is_logged_by_its_type_and_the_thread_goes_on(
+    jobs: JobThread, caplog: pytest.LogCaptureFixture
+) -> None:
+    """PR #1805 review r1 (P2): an operation nobody waits for, as a watcher's reap, that raises is logged with its
+    type, and the thread takes the next operation (at ed83b73ee the failure was kept in a future nobody read)."""
+
+    def fails(_service: JobService) -> None:
+        raise _Failing("a message that isn't logged")
+
+    jobs.post(fails)
+
+    assert jobs.run(lambda _service: "next") == "next"
+    assert [record.getMessage() for record in caplog.records if record.name == "benchhand.server"] == [
+        "a job operation nobody waits for failed: _Failing"
+    ]
+
+
+class _BusyJournal:
+    """A service stand-in whose journal takes the deferred final row at the ``busy``-th catch-up after the reap."""
+
+    def __init__(self, busy: int) -> None:
+        self.busy = busy
+        self.reaped: list[str] = []
+        self.catch_ups = 0
+        self.written = threading.Event()
+
+    def reap_job(self, job_id: str) -> None:
+        self.reaped.append(job_id)
+
+    def close(self) -> None:
+        return None
+
+    def catch_up(self) -> bool:
+        self.catch_ups += 1
+        if self.catch_ups < self.busy:
+            return False
+        self.written.set()
+        return True
+
+
+def test_a_watcher_s_reap_into_a_busy_journal_catches_up_until_the_row_is_written_and_then_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #1805 review r1 (P2): a final row the journal was too busy to take at the watcher's reap is written by a
+    later catch-up the reap scheduled, with no call about any job; once written, no more catch-ups run, and they are
+    bounded (at ed83b73ee the row waited for the next call)."""
+    monkeypatch.setattr(jobs_port, "CATCH_UP_S", (0.01, 0.01, 0.01))
+    busy, never = _BusyJournal(busy=3), _BusyJournal(busy=100)
+    threads = [JobThread.start(lambda service=service: service) for service in (busy, never)]  # type: ignore[misc]
+    try:
+        for thread in threads:
+            thread.post(jobs_port._reaper(thread, "job-1"))
+        assert busy.written.wait(WAIT_S), "the deferred row was never caught up"
+        wait_until(lambda: never.catch_ups == 4, WAIT_S, what="the bounded catch-ups to run")
+        threading.Event().wait(0.2)  # a quiet period: a catch-up past the bound has no event to wait for
+    finally:
+        for thread in threads:
+            thread.close().result(WAIT_S)
+
+    assert (busy.reaped, busy.catch_ups) == (["job-1"], 3)
+    assert (never.reaped, never.catch_ups) == (["job-1"], 4)

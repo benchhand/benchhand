@@ -137,6 +137,9 @@ class Service:
     def close(self) -> None:
         self._events.append("service closed")
 
+    def watch_exits(self, _on_exit: object) -> None:
+        """The session's port asks every service it opens to watch its jobs' exits; this one runs none."""
+
     def status_answer(self, job_id: str) -> object:
         self._events.append(f"status of {job_id}")
         raise AssertionError("the test's job service answers no status")

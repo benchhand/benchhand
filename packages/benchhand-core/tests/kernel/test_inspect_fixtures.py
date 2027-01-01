@@ -50,7 +50,7 @@ PROCESSES = [
 """The public fixtures' process kinds: the fixture, a part it declares, and that part's ``process``."""
 
 
-def _in_process(self: Any, work: Any, job_id: str) -> BuildDone | Any:
+def _in_process(self: Any, work: Any, job_id: str, _clock: Any = None) -> BuildDone | Any:
     """The build job's work on the stand-in kernel and the FDM plugin alone: a part of another process is built
     without a plugin's checks, which this test doesn't read."""
     arguments = self._arguments

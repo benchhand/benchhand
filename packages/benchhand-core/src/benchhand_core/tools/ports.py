@@ -415,9 +415,10 @@ class NoClientState:
 class QueuedBuilds(Protocol):
     """The runner of the versions Open queues for a build (design-v8.7 §5 Open step 5, Build)."""
 
-    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> Mapping[str, str]:
         """Start a build job of each of ``versions``, the name of each with the commit its tag names, of the project
-        at ``root``, as calls from ``context``'s session.
+        at ``root``, as calls from ``context``'s session, and give the id of the job that builds each version it
+        started, or that already ran and that the call follows, by the version's name.
         It never raises: a build that can't start stays queued, and the next open queues it again."""
         ...
 
@@ -425,8 +426,8 @@ class QueuedBuilds(Protocol):
 class NoQueuedBuilds:
     """The runner of a run with no job thread: nothing is dispatched, and every queued version stays queued."""
 
-    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> None:
-        return None
+    def dispatch(self, context: CallContext, root: Path, versions: Mapping[str, str]) -> Mapping[str, str]:
+        return {}
 
 
 class NoJobService:

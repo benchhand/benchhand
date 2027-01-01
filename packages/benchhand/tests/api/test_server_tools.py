@@ -267,9 +267,12 @@ CASES: dict[str, Case] = {
         Call(_after(Session.machine, {"id": "h2d"}), "ok", payload={"id": "h2d", "process": "fdm"}),
         Call(_fixed({"id": "nosuch"}), "refused", ("machine.not_found",)),
     ),
-    # The server of these cases has no kernel environment, so the build job ends failed at once, like topopt's.
+    # The server of these cases has no kernel environment, so the build job ends failed at once, like topopt's. It
+    # builds one part: the open's own build of the saved version, of every part, may still run, and a build of the
+    # same inputs would follow that job with build.coalesced (bead bhn-2folh).
     "model.build": Case(
-        Call(_saved(lambda version: {"version": version}), "pending", saved=True), _invalid()
+        Call(_saved(lambda version: {"version": version, "parts": ["LMP-0001"]}), "pending", saved=True),
+        _invalid(),
     ),
     "model.diff": _model(lambda version: {"a": version, "b": version}),
     "model.export": _model(lambda version: {"version": version, "formats": ["stl"]}),

@@ -144,6 +144,10 @@ class ProviderRequestWork:
         """Whether the work is over: the request settled, its answer was kept and its lease released."""
         return self._done.is_set()
 
+    def wait_exited(self, timeout: float) -> bool:
+        """Whether the work is over, waiting up to `timeout` seconds for it (`jobs.watch`)."""
+        return self._done.wait(timeout)
+
     def terminate(self, grace_seconds: float) -> int:
         """Cancel the request when it has no answer yet, and wait for its end and for its answer to be kept: the
         provider's reply during the cancel grace, or the group kill after it. A request that has its answer is

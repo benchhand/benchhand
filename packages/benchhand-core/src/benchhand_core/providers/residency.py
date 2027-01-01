@@ -220,6 +220,21 @@ class ProviderLease:
             declared = False
         return None if declared else LeasedCall((), outcome=missing_hook(kind, hook_id))
 
+    def held_uses(self) -> tuple[ProviderUse, ...]:
+        """The use of the provider this lease holds, as a request sent on it would report it, for a caller whose
+        request wasn't sent, as one the provider's features all filter out or a hook it doesn't declare: its
+        ``started`` is whether its process started for this lease, unless a sent request reported that already
+        (bead bhn-qbxte). A lease released, holding none, or holding one that never negotiated gives none."""
+        with self._lock:
+            if self._released or self._owner is None or self._process is None:
+                return ()
+            try:
+                use = self._owner.use_of(self._process.connection, started=self._started)
+            except RuntimeError:  # never negotiated: nothing ran
+                return ()
+            self._started = False
+            return (use,)
+
     @staticmethod
     def _send(
         owner: ManagedProvider,

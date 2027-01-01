@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
+    from benchhand_core.providers.residency import ProviderUse
 
 JsonObject = dict[str, Any]
 """A JSON object as the strict parser builds it: plain ``dict`` and ``list`` values (research R4)."""
@@ -275,6 +276,9 @@ class ToolReport:
     unstampable: str | None = None
     """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
     provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
+    uses: list[ProviderUse] = field(default_factory=list)
+    """Each provider use the body reported through ``used``, in the order it reported them: a job's result builds
+    its ``warm`` and ``warm_reason`` from them."""
     frozen: bool = field(default=False, init=False)
     """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
     A job's finaliser stamps only a frozen report (FR-062)."""
@@ -310,6 +314,19 @@ class ToolReport:
         the provider's version and code digest from what spec 010's host keeps, never from the provider's reply
         (FR-066)."""
         self.providers.append(str(name))
+
+    def used(self, use: ProviderUse) -> None:
+        """Report the host's ``use`` of a provider: its name, as ``provider`` takes it, and the use itself, whose
+        ``started`` says whether its process started for the call, so a job's result says what ran warm and what
+        started cold (spec 008, FR-003; bead bhn-qbxte)."""
+        self.provider(use.name)
+        self.uses.append(use)
+
+    def started_cold(self, use: ProviderUse) -> None:
+        """Report a provider whose process started for the call, ``use``, though no request the call sent reached
+        it, as a hook it doesn't declare: the call's ``warm`` counts it, and its provenance doesn't list it, since it
+        served nothing (spec 008, FR-003; bead bhn-qbxte)."""
+        self.uses.append(use)
 
     def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
@@ -432,6 +449,7 @@ class ToolReport:
             self.unstampable,
         )
         copied.frozen = self.frozen
+        copied.uses = list(self.uses)  # frozen dataclasses: shared, never changed
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
         copied._reserved = dict(self._reserved)
         return copied

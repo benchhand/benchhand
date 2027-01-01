@@ -14,6 +14,7 @@ direction: right
     "parts": "BuildPartRow[1..5000]" { constraint: "req" }
     "assembly": "BuildAssemblyState = built|reused|not_run" { constraint: "req" }
     "attach": "BuildAttach"
+    "stages": "BuildStage[0..10000]"
   }
   "model_build__BuildPartRow": {
     class: owned
@@ -40,8 +41,18 @@ direction: right
     "ref": "string" { constraint: "req" }
     "build_commit": "CommitId" { constraint: "req" }
   }
+  "model_build__BuildStage": {
+    class: owned
+    label: "BuildStage  «type»"
+    shape: sql_table
+    "stage": "BuildStageName" { constraint: "req" }
+    "detail": "string"
+    "offset_s": "number" { constraint: "req" }
+    "seconds": "number" { constraint: "req" }
+  }
 }
 
 "aggregate__model_build__BuildPayload"."model_build__BuildPartRow"."error" -> "aggregate__model_build__BuildPayload"."model_build__BuildPartError": "error [0..1]" { class: composition }
 "aggregate__model_build__BuildPayload"."model_build__BuildPayload"."parts" -> "aggregate__model_build__BuildPayload"."model_build__BuildPartRow": "parts [1..5000]" { class: composition }
 "aggregate__model_build__BuildPayload"."model_build__BuildPayload"."attach" -> "aggregate__model_build__BuildPayload"."model_build__BuildAttach": "attach [0..1]" { class: composition }
+"aggregate__model_build__BuildPayload"."model_build__BuildPayload"."stages" -> "aggregate__model_build__BuildPayload"."model_build__BuildStage": "stages [0..10000]" { class: composition }

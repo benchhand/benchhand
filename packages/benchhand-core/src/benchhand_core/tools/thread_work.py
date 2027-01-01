@@ -29,7 +29,7 @@ from collections.abc import Callable
 from pathlib import Path
 from time import monotonic
 
-from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
+from benchhand_contracts.models.jobs.job_schema import JobProgress, ProcessIdentity
 
 from benchhand_core.jobs import WorkLaunch
 from benchhand_core.jobs.identity import process_identity
@@ -76,6 +76,7 @@ class ThreadWork:
         self._accepted = False
         self._status = WORK_FAILED
         self._thread: threading.Thread | None = None
+        self._progress: JobProgress | None = None
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -108,6 +109,22 @@ class ThreadWork:
 
     def exited(self) -> bool:
         return self._done.is_set()
+
+    def report_progress(self, fraction: float | None, message: str | None) -> None:
+        """Hold the work's progress, which ``jobs.status`` reads through ``progress`` (bead bhn-u5t3d). A fraction
+        or message the contract's ``JobProgress`` refuses is dropped: progress never fails the work."""
+        try:
+            self._progress = JobProgress(fraction=fraction, message=message)
+        except ValueError:
+            log.warning("the job work %s reported progress its contract refuses", self._name)
+
+    def progress(self) -> JobProgress | None:
+        """The progress the work reported last, None before any."""
+        return self._progress
+
+    def wait_exited(self, timeout: float) -> bool:
+        """Whether the work ended, waiting up to ``timeout`` seconds for it (``jobs.watch``)."""
+        return self._done.wait(timeout)
 
     def settle(self) -> bool:
         """The work's commit point: True when it settles the work, whose outcome no cancel changes from then on;
