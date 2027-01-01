@@ -4254,7 +4254,7 @@ Type: object
 | `title` | [`KernelLabel`](#kernellabel) | yes |  |
 | `material` | [`KernelLabel`](#kernellabel) | yes | The material's name |
 | `finish` | [`KernelLabel`](#kernellabel) | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
-| `revision` | string | yes | The version name, \<prefix>\<semver> `minLength: 1`, `maxLength: 32` |
+| `revision` | string | yes | The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell `minLength: 1`, `maxLength: 32` |
 | `date` | string | yes | The version commit's committer date in UTC `pattern: "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"` |
 
 No other properties are allowed.

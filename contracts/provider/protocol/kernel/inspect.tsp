@@ -618,7 +618,7 @@ model KernelSheetTitle {
   /** The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder */
   finish?: KernelLabel;
 
-  /** The version name, <prefix><semver> */
+  /** The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell */
   @minLength(1)
   @maxLength(32)
   revision: string;

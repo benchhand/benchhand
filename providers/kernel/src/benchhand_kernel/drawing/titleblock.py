@@ -5,7 +5,7 @@
 """The ISO 7200 title block of a part sheet in a build (design-v8.7 §10 Part sheets, Title block and The four fatal
 checks; ADR-0029 as amended [C-59]; ported from ``research/drawing-layer/drawing_layer/titleblock.py``).
 
-Title, identification number (the PN), material and finish come from the part, the revision is the version name and
+Title, identification number (the PN), material and finish come from the part, the revision is the version's semver and
 the date of issue the version commit's committer date. The creator is ``benchhand``, the program that drew the sheet.
 A build comes before the release approval, so every sheet reads DRAFT with NOT APPROVED as its approval person, and
 the legal owner stays blank until a contract field exists.

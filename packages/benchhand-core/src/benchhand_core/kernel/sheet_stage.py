@@ -28,9 +28,9 @@ painter and ``drawings/<PN>.pdf`` (design-v8.7 §§2, 10 Part sheets; §14 M4.12
   planned part that is built or reused, on kernel-build123d, the only provider that serves it. It names the
   part's STEP as the build published it, and a copy of its verified ``features.json`` in the request's new folder
   ``sheets/<PN>/``, with the provider's ``outDir`` ``sheets/<PN>/out``. The title block's revision is the version's
-  tag name, ``<pfx><semver>``, and its date the version commit's committer date in UTC, so every build of one
-  version asks for the same sheet. A sheet is never cached: a ``[drawing]`` change leaves the part's key as it is (M3.9), so the part is
-  reused and its sheet is drawn from the new table.
+  semver, ``0.1.0``, never its tag name ``<pfx><semver>``, and its date the version commit's committer date in
+  UTC, so every build of one version asks for the same sheet. A sheet is never cached: a ``[drawing]`` change
+  leaves the part's key as it is (M3.9), so the part is reused and its sheet is drawn from the new table.
 - **The reply.** The sheet the kernel returns must be of this part, this revision and this date, else the reply is
   ``kernel.reply_invalid``. So it is when a size dimension on a feature the request sent a fit for doesn't paint
   exactly one value, its size followed by that fit and nothing else: the class after any size, or after the
@@ -244,7 +244,8 @@ def plan_sheets(
     version: tuple[str, str],
 ) -> SheetRun:
     """The sheets the build plans before dispatch, from the ``record`` and its ``interfaces.toml`` the build read
-    once, ``product``'s ``benchhand.toml`` and materials by key, and the ``version``'s tag name and commit date."""
+    once, ``product``'s ``benchhand.toml`` and materials by key, and the ``version``'s semver (never its tag name, which a
+    tag prefix makes too long for the title block's Rev. cell) and commit date."""
     settings, materials = product
     defaults = settings.drawing if settings is not None else None
     dumped = None if defaults is None else defaults.model_dump(mode="json", by_alias=True, exclude_none=True)

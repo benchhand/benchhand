@@ -2533,7 +2533,7 @@ export interface KernelSheetTitle {
    */
   finish?: string;
   /**
-   * The version name, <prefix><semver>
+   * The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell
    */
   revision: string;
   /**
