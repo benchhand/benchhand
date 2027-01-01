@@ -10,6 +10,7 @@ what it had until the file is fixed."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -141,6 +142,33 @@ def test_an_invalid_manifest_is_refused_naming_it_and_the_host_runs_on_once_it_i
     assert "server" not in str(refused.detail).lower()
     assert kept == started  # the fixed file holds the bytes the host validated: nothing was taken or stopped
     assert built.coverage == "pass"
+
+
+def test_a_project_file_gone_for_a_moment_is_refused_and_the_host_keeps_reading_it_once_it_is_back(
+    tmp_path: Path, site: Path
+) -> None:
+    """Bead bhn-lpg45: a write of ``benchhand.toml`` displaces the file before it installs the new one, so another
+    thread's check in that window finds none. The host used to load no project file, take that as its settings, and
+    never look for the file again, so every later call ran on, and stamped, settings without it. It refuses the
+    call that finds the file gone and keeps what it had, so the next call loads the file that is back."""
+    write_resident_synth(tmp_path)
+    text = "# the project's settings\n"
+    host = _host(tmp_path, site, project=text)
+    project = tmp_path / "project" / "benchhand.toml"
+    displaced = project.with_name("benchhand.toml.displaced")
+    try:
+        project.rename(displaced)
+        refused = host.check_inputs()
+        displaced.rename(project)
+        project.write_text(text + "# saved again\n")
+        taken = host.check_inputs()
+        held = {file.sha256 for file in host.input_files() if file.kind == "settings"}
+    finally:
+        host.close()
+    assert refused is not None and refused.code == CHANGED
+    assert "is gone" in refused.message and "benchhand.toml" in refused.message
+    assert taken is None
+    assert hashlib.sha256(project.read_bytes()).hexdigest() in held
 
 
 def test_a_launch_change_waits_for_the_running_lease_which_keeps_the_bytes_it_opened(
