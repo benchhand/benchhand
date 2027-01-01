@@ -20,6 +20,7 @@ import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.flow.lists import shipped_lists
@@ -139,13 +140,22 @@ def test_a_flow_toml_that_appears_meanwhile_is_read_no_further_than_the_shipped_
         lambda path: False if Path(path) == folder / "flow.toml" else real_lexists(path),
     )
     taken: list[int] = []
-    real_read = os.read
+    real_read, real_open = os.read, os.open
+    flow_fds: set[int] = set()
+
+    def counting_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fd = real_open(path, flags, *args, **kwargs)
+        if Path(os.fsdecode(path)).name == "flow.toml":
+            flow_fds.add(fd)
+        return fd
 
     def counting_read(fd: int, size: int) -> bytes:
         chunk = real_read(fd, size)
-        taken.append(len(chunk))
+        if fd in flow_fds:  # the init reads the record's other files too, to seed the lists (bead bhn-fvu9j)
+            taken.append(len(chunk))
         return chunk
 
+    monkeypatch.setattr(os, "open", counting_open)
     monkeypatch.setattr(os, "read", counting_read)
 
     findings = opening._write_flow_lists(folder)  # pyright: ignore[reportPrivateUsage]

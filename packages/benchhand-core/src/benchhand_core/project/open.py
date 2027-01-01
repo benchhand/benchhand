@@ -105,6 +105,8 @@ from benchhand_core.flow.lists import shipped_lists
 from benchhand_core.jobs.staging import remove_stale_staging
 from benchhand_core.project import store as stores
 from benchhand_core.project.build_queue import build_queue
+from benchhand_core.project.checks.loaded import load_project
+from benchhand_core.project.checks.unlisted import seeded_lists
 from benchhand_core.project.decision_write import decision_recovery
 from benchhand_core.project.edit import set_key
 from benchhand_core.project.faults import fault_point
@@ -1201,7 +1203,8 @@ def _write_flow_lists(folder: Path) -> tuple[Finding, ...]:
     stays, and the warning names the lists to add."""
     if os.path.lexists(folder / FLOW_FILE):
         return ()
-    lists = shipped_lists()
+    # every check the record makes applicable, read without flow.toml (bead bhn-fvu9j)
+    lists = seeded_lists(shipped_lists(), load_project(folder, flow=False))
     written = write_one_path(folder, OnePathWrite(FLOW_FILE, None, lists, limit=len(lists)))
     if written.written:
         return written.findings
