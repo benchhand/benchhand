@@ -30,11 +30,11 @@ class RecordEditInput(ContractModel):
     """
     start: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
-    The sha256 of the bytes the edit starts from, as record.read returned it
+    The sha256 of the whole file's bytes the edit starts from, as record.read returned it on every page: read and join all the pages before you build text
     """
     text: Annotated[str, Field(max_length=150000)]
     """
-    The file's new text, in full: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands
+    The file's new text, in full, built from every page of the file and never from one page: at most 150,000 characters, so that any call with it fits the chain's default argument bound of 1 MiB (chain.max_arguments_bytes), which bounds the whole call in bytes, when sent as UTF-8 JSON that escapes only what JSON requires, at most 6 bytes a character; the tool's own rule, at most 4 MiB as UTF-8, a project file's bound, stands
     """
 
 

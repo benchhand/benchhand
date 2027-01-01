@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _rc_mcp import (
@@ -33,15 +34,34 @@ from _rc_mcp import (
     open_or_init,
     v8_view,
 )
-from _rc_retrieve import whole_read
 from _rc_wheels import UV, install_wheels
-from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
-from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
 
 pytestmark = [pytest.mark.m1_gate]
 
-BUDGET_BYTES = RESULT_BOUND_BYTES - CHAIN_RESERVE_BYTES
-"""What the chain sends whole on the MCP surface; a file whose reply is over it comes cut (#1629)."""
+MAX_PAGES = 512
+
+
+def read_whole(served: Served, path: str) -> dict[str, Any]:
+    """The first ``record.read`` envelope of ``path`` with the texts of every page it gives joined into one payload
+    of its path, text and whole-file sha256, following ``next_offset`` (bead bhn-j971k): a part.toml past the result
+    bound reads in pages. A page whose sha256 differs from the first's, a file changed meanwhile, stays visible as a
+    second digest."""
+    first = served.call("record.read", {"path": path})
+    if first["status"] != "ok":
+        return first
+    payloads = [first["payload"]]
+    while "next_offset" in payloads[-1]:
+        assert len(payloads) < MAX_PAGES, path
+        offset = payloads[-1]["next_offset"]
+        page = served.call("record.read", {"path": path, "offset": offset})
+        assert page["status"] == "ok", (path, page["findings"])
+        payloads.append(page["payload"])
+    digests = sorted({payload["sha256"] for payload in payloads})
+    text = "".join(payload["text"] for payload in payloads)
+    return {
+        **first,
+        "payload": {"path": path, "text": text, "sha256": digests[0] if len(digests) == 1 else digests},
+    }
 
 
 def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp_path: Path) -> None:
@@ -58,10 +78,7 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
         tools = served.request("tools/list", {})["tools"]
         opened = open_or_init(served, project)
         guide = served.call("flow.guide", {})
-        read = {
-            path: whole_read(served, served.call("record.read", {"path": path}))
-            for path in [PROJECT_FILE, *parts]
-        }
+        read = {path: read_whole(served, path) for path in [PROJECT_FILE, *parts]}
         doctor = served.call("env.doctor", {})
         served.close()
     finally:
@@ -75,17 +92,9 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
     assert guide["status"] == "ok", guide["findings"]
     assert guide["next_actions"], "the guide names no next action on the gate record"
     assert parts, "the gate record holds no parts/*/part.toml"
-    for path, result in read.items():
-        envelope = result.envelope
+    for path, envelope in read.items():
         assert envelope["status"] == "ok", (path, envelope["findings"])
         data = (project / path).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        if result.unshown:
-            # A text past the bound can't be split by result.retrieve: the parts name it, and the reply's own
-            # provenance still binds the file by digest, so a cut reply is never read as the file.
-            assert len(data) > BUDGET_BYTES, (path, result.unshown)
-            assert "/payload/text" in result.unshown, (path, result.unshown)
-            assert {"path": path, "sha256": digest} in envelope["provenance"]["inputs"], path
-        else:
-            assert envelope["payload"] == {"path": path, "text": data.decode("utf-8"), "sha256": digest}
+        assert envelope["payload"] == {"path": path, "text": data.decode("utf-8"), "sha256": digest}, path
     assert doctor["status"] == "ok", doctor["findings"]

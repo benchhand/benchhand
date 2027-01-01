@@ -23,8 +23,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.record.read_schema import RecordReadPayload
 
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.record.finding import error
@@ -36,8 +38,15 @@ from benchhand_core.storage.inside import (
     read_regular,
 )
 
-TOML_CAP_BYTES = 4 * 1024 * 1024
-"""The most bytes of one project TOML file or decision, read before anything is parsed (ADR-0026 cut 8)."""
+TOML_CAP_BYTES: Final = next(
+    int(each.le)
+    for each in RecordReadPayload.model_fields["total_size"].metadata
+    if getattr(each, "le", None) is not None
+)
+"""The most bytes of one project TOML file or decision, read before anything is parsed (ADR-0026 cut 8). It is the
+maximum the contract gives ``record.read``'s ``total_size``, ``offset``, ``length`` and ``next_offset``
+(``contracts/record/read.tsp``, ``projectFileBytes``), so the reader can't accept a file whose size the wire can't
+carry, and one declared limit moves both."""
 
 
 @dataclass(frozen=True)

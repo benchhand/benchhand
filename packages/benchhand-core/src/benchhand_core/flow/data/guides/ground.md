@@ -13,7 +13,7 @@ The lead does this stage itself. Read-only `source-<subject>` researchers may he
 ## Steps
 
 1. The warm-up of the build tools starts by itself when `project.open` opens the project. Go on with ground work, and before the first build call `env.doctor` to check that the kernel's environment is ready.
-2. List the project folder with your own tools, or call `record.list` when you have none, then read each relevant record text file with `record.read`, `benchhand.toml` first.
+2. List the project folder with your own tools, or call `record.list` when you have none, then read each relevant record text file with `record.read`, `benchhand.toml` first. A large file comes in pages: follow `next_offset` until it is absent, and read it again from the start if its `sha256` changes.
 3. Inspect the user's needs and any existing hardware.
 4. Ask the use-case questions below, a few at a time, before you select a material or a process.
 5. Write the product's use case from the answers into the brief, `spec.md`, with your own editor: `record.edit` doesn't change it. Keep the requirements, the preferences, the assumptions and the open questions in separate lists there.

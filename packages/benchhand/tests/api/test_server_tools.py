@@ -86,10 +86,14 @@ class Session:
         )
 
     def handle(self) -> str:
-        """The handle of the rest of a result the server cut: ``record.read`` of a file past the result's bound."""
-        big = self.folder / "notes.txt"
-        big.write_text("a line of a long note\n" * 2000, encoding="utf-8")
-        cut = self.client.call("record.read", {"path": "notes.txt"})
+        """The handle of the rest of a result the server cut: ``version.diff`` of a working tree with more invalid
+        parts than its reply holds findings for. ``record.read`` and ``record.list`` give none, since each pages a
+        large result itself (beads bhn-j971k, bhn-1xgs0)."""
+        for number in range(300):
+            part = self.folder / "parts" / f"LMP-{2000 + number:04d}"
+            part.mkdir()
+            (part / "part.toml").write_text('pn = "x"\n', encoding="utf-8")
+        cut = self.client.call("version.diff", {"from": self.saved(), "to": "@working"})
         assert cut["status"] == "ok", cut
         return str(cut["truncated"]["handle"])
 
@@ -348,12 +352,14 @@ CASES: dict[str, Case] = {
         _invalid({"op_id": new_ulid(), "action": "create"}),
     ),
     "result.retrieve": Case(
-        # A string payload can't be split, so the part holds the stand-in finding: the retrieve itself is a valid call.
+        # The saved lamp's diff against a working tree of 300 invalid parts holds more findings than a reply does, so the
+        # retrieve gets the second part, whose findings are the parts' schema errors.
         Call(
             lambda s: {"handle": s.handle()},
             "ok",
-            ("envelope.part_unshowable",),
-            payload={"tool": "record.read", "whole_status": "ok", "lossy": True},
+            ("record.schema",),
+            payload={"tool": "version.diff", "whole_status": "ok", "part": 2},
+            saved=True,
         ),
         Call(_fixed({"handle": "0" * 32}), "refused", ("envelope.handle_unknown",)),
     ),
