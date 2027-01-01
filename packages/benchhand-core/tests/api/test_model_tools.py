@@ -403,6 +403,44 @@ def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_r
     assert InspectPayload.model_validate(result.payload).root is not None
 
 
+@pytest.mark.parametrize("plugin_id", ["fdm", "sheet", "cnc"])
+def test_a_part_made_by_a_process_plugin_with_checks_is_inspected_whole_under_the_chain(
+    project: Path, plugin_id: str
+) -> None:
+    """bhn-dsmwi: a part's ``process`` in part.toml is a plugin id (``sheet``), and ``primary_process`` is the record's
+    label (``sheet_forming``): the chain must not withhold the payload of a part whose plugin has checks, and such
+    a part gets no ``process_checks``."""
+    reader = fixed_reader(project, {"LMP-0001": declared("LMP-0001", process=plugin_id)})
+
+    result = call_tool(
+        project, "model.inspect", {"version": SAVED, "parts": ["LMP-0001"]}, FakeKernel(), reader
+    )
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert result.payload is not None
+    assert "process_checks" not in result.payload["parts"][0]
+
+
+def test_a_plugin_id_outside_the_record_s_process_labels_is_inspected_under_the_label_other(
+    project: Path,
+) -> None:
+    """bhn-dsmwi: an id with no plugin is kept by part.toml and its checks are unknown; the payload names it by the
+    label ``other`` and the reason names the id the part declares."""
+    reader = fixed_reader(project, {"LMP-0004": declared("LMP-0004", process="stamping")})
+
+    result = call_tool(
+        project, "model.inspect", {"version": SAVED, "parts": ["LMP-0004"]}, FakeKernel(), reader
+    )
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert result.payload is not None
+    assert result.payload["parts"][0]["process_checks"] == {
+        "status": "not_applicable",
+        "process": "other",
+        "reason": "the process stamping of LMP-0004 has no process checks, so none applies to it",
+    }
+
+
 def test_a_tool_sends_the_provider_geometry_and_only_the_declarations_it_reads(project: Path) -> None:
     mass, section = FakeKernel(), FakeKernel()
 

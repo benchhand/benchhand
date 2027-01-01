@@ -94,6 +94,7 @@ from benchhand_core.kernel.staging import (
 )
 from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
+from benchhand_core.process.plugin import primary_process
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
 
@@ -375,11 +376,14 @@ def _process_checks(version: ResolvedVersion, pn: str) -> dict[str, str] | None:
     """The ``process_checks`` of part ``pn``: ``not_applicable`` when the process its record declares has no process
     checks (FR-038), else None. A part with no declared process gets none."""
     found = version.declarations.get(pn)
-    process = None if found is None else found.process
-    if process is None or process in PROCESS_CHECK_KINDS:
+    declared = None if found is None else found.process
+    if declared is None:
         return None
-    reason = f"the process {process} of {pn} has no process checks, so none applies to it"
-    return {"status": "not_applicable", "process": process, "reason": reason}
+    label = primary_process(declared).value
+    if declared in PROCESS_CHECK_KINDS or label in PROCESS_CHECK_KINDS:
+        return None
+    reason = f"the process {declared} of {pn} has no process checks, so none applies to it"
+    return {"status": "not_applicable", "process": label, "reason": reason}
 
 
 def _payload(answer: Answer, plan: Plan, svg: str | None, version: ResolvedVersion | None) -> dict[str, Any]:
