@@ -9,7 +9,7 @@ import "../provider/protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/freecad-versions/")
+@baseUri("${ID_PREFIX}env/freecad-versions/")
 @extension(
   "x-keyword-order",
   #["properties", "required", "additionalProperties", "items", "minItems"]
@@ -30,7 +30,7 @@ namespace Env.FreecadVersions;
 
 /** Provisional: freecad-versions.toml (spec 015, FR-001 to FR-004; ADR-0005), every FreeCAD version benchhand knows, with its status and the download of each platform. Each version appears once in the list; the loader checks that, because a schema can't (data-model.md, Supported-version list) */
 @summary("benchhand freecad-versions.toml, provisional")
-@id("https://benchhand.dev/contracts/env/freecad-versions.schema.json")
+@id("${ID_PREFIX}env/freecad-versions.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model FreecadVersions {

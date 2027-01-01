@@ -18,10 +18,11 @@ from typing import Any
 
 import jsonschema_rs
 from benchhand_contracts import violations
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import _registry  # the packaged contracts, as the validator reads them
 from jsonschema import Draft202012Validator
 
-PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json"
+PROTOCOL = contract_id("provider/protocol.schema.json")
 ITERATIONS = 200
 
 

@@ -15,7 +15,7 @@ from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.validation import I_JSON_RULE, ContractViolation, violations
 
-from .cel_scopes_model import _FILE_ACTION, FILE_INVALID, SCOPE_FILE, SCOPE_SCHEMA_ID, ScopeFileRefused
+from .cel_scopes_model import _FILE_ACTION, FILE_INVALID, SCOPE_FILE, ScopeFileRefused
 from .cel_scopes_schemas import _Schemas
 
 
@@ -93,7 +93,7 @@ def _as_json(document: Any) -> Any:
 def _contract_findings(document: Any, schemas: _Schemas) -> list[Finding]:
     """The scope file judged by the shared validator against the freshly published schemas, so the NaN and
     I-JSON boundary and the pointer are the same as at every other contract boundary."""
-    found = violations(SCOPE_SCHEMA_ID, document, registry=schemas.registry)
+    found = violations(schemas.scope_schema_id, document, registry=schemas.registry)
     return [_file_finding(violation.pointer, _contract_message(violation)) for violation in found]
 
 

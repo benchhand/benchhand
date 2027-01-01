@@ -14,7 +14,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/warm/")
+@baseUri("${ID_PREFIX}env/warm/")
 @extension(
   "x-history",
   #[
@@ -47,7 +47,7 @@ const envWarmTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of env.warm, the admin tool that benchhand doctor --warm runs (spec 009, FR-024 and FR-054). It takes none. The payload is WarmReport */
 @summary("benchhand env warm arguments, provisional")
-@id("https://benchhand.dev/contracts/env/warm.schema.json")
+@id("${ID_PREFIX}env/warm.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envWarmTool)

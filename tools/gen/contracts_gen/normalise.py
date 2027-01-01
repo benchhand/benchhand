@@ -50,7 +50,6 @@ from typing import Any
 
 from .history import HISTORY_KEY, HistoryEntry, parse_history
 
-BASE_URI = "https://benchhand.dev/contracts/"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 SCHEMA_SUFFIX = ".schema.json"
 INLINE = "x-inline"
@@ -130,12 +129,14 @@ class Source:
     """The ``x-history`` of each contract's namespace, keyed by the contract's path (``versions``). Like
     ``keyword_orders``, it is taken only from the namespace that declares the contract's root: another
     namespace with the same ``@baseUri`` that carries either is refused, so it can't supply or replace them."""
+    id_prefix: str = field(kw_only=True)
+    """The ``$id`` prefix of the tree compiled (``id_prefix.read_id_prefix``): every declaration is below it."""
 
     @classmethod
-    def from_json(cls, data: dict[str, Any]) -> Source:
+    def from_json(cls, data: dict[str, Any], id_prefix: str) -> Source:
         orders: dict[str, list[str]] = {}
         history: dict[str, tuple[HistoryEntry, ...]] = {}
-        owners = _root_namespaces(data["declarations"])
+        owners = _root_namespaces(data["declarations"], id_prefix)
         for namespace in data["namespaces"]:
             extensions = dict(namespace["extensions"])
             order = extensions.pop(KEYWORD_ORDER_KEY, None)
@@ -145,7 +146,7 @@ class Source:
                     f"{namespace['baseUri']}: the emitter writes no @extension of a namespace, only of a "
                     f"declaration; {', '.join(sorted(extensions))} would be lost"
                 )
-            rel_path = _locate(f"{namespace['baseUri']}namespace.json")[0]
+            rel_path = _locate(f"{namespace['baseUri']}namespace.json", id_prefix)[0]
             if order is None and entries is None:
                 continue
             if rel_path in owners:
@@ -155,16 +156,16 @@ class Source:
             if entries is not None:
                 history[rel_path] = parse_history(entries, rel_path)
         ids = [declaration["id"] for declaration in data["declarations"]]
-        return cls(ids, orders, _root_names(data["declarations"]), history)
+        return cls(ids, orders, _root_names(data["declarations"], id_prefix), history, id_prefix=id_prefix)
 
 
-def _root_namespaces(declarations: list[dict[str, Any]]) -> dict[str, str | None]:
+def _root_namespaces(declarations: list[dict[str, Any]], id_prefix: str) -> dict[str, str | None]:
     """The @jsonSchema namespace that declares each contract's root, or ``None`` when none encloses it, keyed by
     the contract's path."""
     return {
         rel_path: declaration.get("namespace")
         for declaration in declarations
-        for rel_path, def_name in [_locate(declaration["id"])]
+        for rel_path, def_name in [_locate(declaration["id"], id_prefix)]
         if def_name is None
     }
 
@@ -184,10 +185,10 @@ def _check_owner(namespace: dict[str, Any], rel_path: str, owner: str | None) ->
     )
 
 
-def _root_names(declarations: list[dict[str, Any]]) -> dict[str, str]:
+def _root_names(declarations: list[dict[str, Any]], id_prefix: str) -> dict[str, str]:
     names: dict[str, str] = {}
     for declaration in declarations:
-        rel_path, def_name = _locate(declaration["id"])
+        rel_path, def_name = _locate(declaration["id"], id_prefix)
         if def_name is not None:
             continue
         name = declaration.get("name")
@@ -199,17 +200,18 @@ def _root_names(declarations: list[dict[str, Any]]) -> dict[str, str]:
 
 def normalise(bundle: dict[str, Any], source: Source) -> dict[str, dict[str, Any]]:
     """The published schema of every contract in ``bundle``, keyed by path below ``contracts/``."""
-    declarations = _declarations(bundle)
+    prefix = source.id_prefix
+    declarations = _declarations(bundle, prefix)
     contracts = _contracts(declarations, source.ids)
     inlined = {schema_id: d for schema_id, d in declarations.items() if d.inline}
-    resolved = {rel: _file(contract, declarations, inlined) for rel, contract in contracts.items()}
+    resolved = {rel: _file(contract, declarations, inlined, prefix) for rel, contract in contracts.items()}
     published = {
         rel: _simplify_file(schema, _Scope(rel, resolved), source.keyword_orders.get(rel, []))
         for rel, schema in resolved.items()
     }
     homes = {rel: _take_homes(schema) for rel, schema in published.items()}
     for rel, schema in published.items():
-        _point_at_homes(schema, rel, homes)
+        _point_at_homes(schema, rel, homes, prefix)
     for rel, schema in published.items():
         _check_refs(schema, rel, published)
         for pointer in _tool_keys(schema, "", (HISTORY_KEY,)):
@@ -323,7 +325,7 @@ def _subschemas(node: dict[str, Any]) -> list[tuple[str, Any]]:
 # --- splitting the bundle ----------------------------------------------------------------------------------
 
 
-def _declarations(bundle: dict[str, Any]) -> dict[str, _Declaration]:
+def _declarations(bundle: dict[str, Any], id_prefix: str) -> dict[str, _Declaration]:
     found: dict[str, _Declaration] = {}
     for key, schema in bundle.get("$defs", {}).items():
         schema_id = schema.get("$id")
@@ -331,16 +333,16 @@ def _declarations(bundle: dict[str, Any]) -> dict[str, _Declaration]:
             raise NormaliseError(f"bundle entry {key} has no $id")
         if schema_id in found:
             raise NormaliseError(f"two declarations have the $id {schema_id}")
-        rel_path, name = _locate(schema_id)
+        rel_path, name = _locate(schema_id, id_prefix)
         body = {k: v for k, v in schema.items() if k not in ("$schema", "$id")}
         found[schema_id] = _Declaration(rel_path, name, _inline_local_defs(body, schema_id))
     return found
 
 
-def _locate(schema_id: str) -> tuple[str, str | None]:
-    if not schema_id.startswith(BASE_URI):
-        raise NormaliseError(f"{schema_id} is not below {BASE_URI}")
-    path = schema_id.removeprefix(BASE_URI)
+def _locate(schema_id: str, id_prefix: str) -> tuple[str, str | None]:
+    if not schema_id.startswith(id_prefix):
+        raise NormaliseError(f"{schema_id} is not below {id_prefix}")
+    path = schema_id.removeprefix(id_prefix)
     if path.endswith(SCHEMA_SUFFIX):
         return path, None
     directory, _, file = path.rpartition("/")
@@ -403,11 +405,14 @@ def _inline_local_defs(schema: dict[str, Any], schema_id: str) -> dict[str, Any]
 
 
 def _file(
-    contract: _Contract, declarations: dict[str, _Declaration], inlined: dict[str, _Declaration]
+    contract: _Contract,
+    declarations: dict[str, _Declaration],
+    inlined: dict[str, _Declaration],
+    id_prefix: str,
 ) -> dict[str, Any]:
     rel = contract.rel_path
     root = _resolve(contract.root or {}, rel, declarations, inlined, ())
-    schema: dict[str, Any] = {"$schema": SCHEMA_DIALECT, "$id": f"{BASE_URI}{rel}", **root}
+    schema: dict[str, Any] = {"$schema": SCHEMA_DIALECT, "$id": f"{id_prefix}{rel}", **root}
     if contract.defs:
         schema["$defs"] = {
             name: _resolve(body, rel, declarations, inlined, ()) for name, body in contract.defs.items()
@@ -483,26 +488,30 @@ def _take_homes(schema: dict[str, Any]) -> dict[str, str | None]:
     return {home: pointers[0] if len(pointers) == 1 else None for home, pointers in homes.items()}
 
 
-def _point_at_homes(schema: dict[str, Any], rel: str, homes: dict[str, dict[str, str | None]]) -> None:
+def _point_at_homes(
+    schema: dict[str, Any], rel: str, homes: dict[str, dict[str, str | None]], id_prefix: str
+) -> None:
     def walk(node: Any) -> None:
         if isinstance(node, list):
             for item in node:
                 walk(item)
         elif isinstance(node, dict):
-            _point_at_home(node, rel, homes)
+            _point_at_home(node, rel, homes, id_prefix)
             for _, value in _subschemas(node):
                 walk(value)
 
     walk(schema)
 
 
-def _point_at_home(node: dict[str, Any], rel: str, homes: dict[str, dict[str, str | None]]) -> None:
+def _point_at_home(
+    node: dict[str, Any], rel: str, homes: dict[str, dict[str, str | None]], id_prefix: str
+) -> None:
     """Rewrite the ``$ref`` of ``node``, if it names an x-inline schema, to a pointer into the schema's home."""
     ref = node.get("$ref")
     if not isinstance(ref, dict):
         return
     schema_id = ref[_ELSEWHERE]
-    home_rel, _ = _locate(schema_id)
+    home_rel, _ = _locate(schema_id, id_prefix)
     pointer = homes.get(home_rel, {}).get(schema_id)
     if pointer is None:
         raise NormaliseError(

@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/common/finding/")
+@baseUri("${ID_PREFIX}common/finding/")
 @extension(
   "x-history",
   #[
@@ -74,7 +74,7 @@ namespace Common.Finding;
 
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
-@id("https://benchhand.dev/contracts/common/finding.schema.json")
+@id("${ID_PREFIX}common/finding.schema.json")
 @extension("x-version", "2.0.1")
 @extension(
   "if",
@@ -202,7 +202,7 @@ model FindingArgument {
     severity: "error",
     argument: #{
       pointer: "/PN",
-      schema_path: "https://benchhand.dev/contracts/record/common.schema.json#/$defs/pn/pattern",
+      schema_path: "${ID_PREFIX}record/common.schema.json#/$defs/pn/pattern",
     },
     message: "argument PN 'lmp-1' does not match the part number pattern",
     action: "Pass a part number such as LMP-0001.",

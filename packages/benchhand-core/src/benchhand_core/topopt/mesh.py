@@ -24,6 +24,7 @@ from typing import Any
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import SolverGroupMap, SolverMeshOutput
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.storage.atomic import write_atomic
@@ -35,7 +36,7 @@ __all__ = ["GROUP_MAP_ROLE", "MESH_ROLE", "CoreMesh", "keep_mesh"]
 
 MESH_ROLE = "mesh"
 GROUP_MAP_ROLE = "group-map"
-_PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/"
+_PROTOCOL = contract_id("provider/protocol.schema.json#/$defs/")
 MESH_NAME = "mesh.msh"
 GROUP_MAP_NAME = "groups.json"
 

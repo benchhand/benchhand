@@ -88,6 +88,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResultSt
 from benchhand_contracts.models.project.part_schema import PartSupply
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.checks.fea import withhold_legacy_pass
@@ -159,8 +160,8 @@ READ_FILES = ("benchhand.toml", "materials.toml")
 """The project files a part's binding reads besides its own: the settings its request is planned from, and the
 material its key holds."""
 _ENTRY = "part-cache/"
-_RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
-_CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
+_RECEIPT = contract_id("store/receipt.schema.json")
+_CHECKS = contract_id("store/checks.schema.json")
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 _FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC

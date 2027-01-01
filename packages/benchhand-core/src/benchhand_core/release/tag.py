@@ -34,6 +34,7 @@ from typing import Any
 
 import pygit2
 from benchhand_contracts.models.store.release_tag_schema import ReleaseTagMessage
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_core.env.probe import ProbeLimits
@@ -66,7 +67,7 @@ __all__ = [
 ]
 
 TAG_FORMAT = "benchhand.release-tag/1"
-_TAG_SCHEMA = "https://benchhand.dev/contracts/store/release-tag.schema.json"
+_TAG_SCHEMA = contract_id("store/release-tag.schema.json")
 SIGN_LIMITS = ProbeLimits(timeout_s=120.0, max_output_bytes=64 * 1024)
 """``git tag -s``: 120 s, because gpg may ask for a passphrase, and 64 KiB of output (design-v8.7 §12)."""
 CONFIG_LIMITS = ProbeLimits(timeout_s=5.0, max_output_bytes=64 * 1024)

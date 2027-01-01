@@ -13,7 +13,7 @@ import "../project/shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/part-cache-process/")
+@baseUri("${ID_PREFIX}store/part-cache-process/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Store.PartCacheProcess;
 
 /** Provisional: process.json of a part-cache entry, the measurements the build that stored it ran for the part's process plugin over its verified outputs. A build that reuses the part runs the plugin's checks again over them, and credits one only for the request it asks now. The object is closed */
 @summary("PartCacheProcess")
-@id("https://benchhand.dev/contracts/store/part-cache-process.schema.json")
+@id("${ID_PREFIX}store/part-cache-process.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model PartCacheProcess {

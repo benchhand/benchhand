@@ -12,7 +12,7 @@ import "../server/project-open.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/project/")
+@baseUri("${ID_PREFIX}serve/project/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Serve.Project;
 
 /** Provisional: the body of GET /api/project, from a read-only open of the project that takes no lock (design-v8.8-m6 §M6.1). identity is the product identity of benchhand.toml [project]: a field it leaves out, or holds blank, is unknown and absent here, never a placeholder. The object is closed */
 @summary("ServeProject")
-@id("https://benchhand.dev/contracts/serve/project.schema.json")
+@id("${ID_PREFIX}serve/project.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/project")

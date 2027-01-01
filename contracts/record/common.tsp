@@ -8,7 +8,7 @@ import "../common/url.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/common/")
+@baseUri("${ID_PREFIX}record/common/")
 @extension(
   "x-history",
   #[
@@ -67,7 +67,7 @@ namespace Records.Common;
 
 /** Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references. */
 @summary("Definitions shared by every benchhand record document")
-@id("https://benchhand.dev/contracts/record/common.schema.json")
+@id("${ID_PREFIX}record/common.schema.json")
 @extension("x-version", "3.0.0")
 union Common {
   unknown,
@@ -197,12 +197,12 @@ model vector is float64[];
 // refer to it, so every $ref to record/common.schema.json#/$defs/quantity or #/$defs/units still resolves.
 // Each is a bare $ref, with no description: the breaking check reads a bare $ref to an equal definition as
 // unchanged (docs/contract/versioning.md).
-@id("https://benchhand.dev/contracts/record/common/units.json")
+@id("${ID_PREFIX}record/common/units.json")
 union units_alias {
   global.Common.Quantity.units,
 }
 
-@id("https://benchhand.dev/contracts/record/common/quantity.json")
+@id("${ID_PREFIX}record/common/quantity.json")
 union quantity_alias {
   global.Common.Quantity.quantity,
 }

@@ -62,6 +62,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     CadAppDocumentExportOutput,
 )
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.freecad.document_input import DOCUMENT_REFUSED
 from benchhand_core.freecad.document_tree import (
@@ -107,9 +108,7 @@ DOCUMENT_OUT: Final = "document"
 DOCUMENT_PROVIDER: Final = "freecad"
 DOCUMENT_METHOD: Final = "cad-app/document-export"
 DOCUMENT_ROLE: Final = "document"
-_OUTPUT: Final = (
-    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput"
-)
+_OUTPUT: Final = contract_id("provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput")
 _SUBJECT: Final = "project"
 _MESSAGE_MAX: Final = 4000
 _SCOPE: Final = (

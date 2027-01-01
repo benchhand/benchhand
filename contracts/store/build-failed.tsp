@@ -13,7 +13,7 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/build-failed/")
+@baseUri("${ID_PREFIX}store/build-failed/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Store.BuildFailed;
 
 /** Provisional: why a build of a version wasn't attached (design-v8.7 §5 Attach). version and version_commit are the version the build read, job_id the build job, whose job directory was job-<job_id>, and findings the errors and warnings of the build and of its attach, at most 1,000. The object is closed */
 @summary("BuildFailedLog")
-@id("https://benchhand.dev/contracts/store/build-failed.schema.json")
+@id("${ID_PREFIX}store/build-failed.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model BuildFailedLog {

@@ -13,7 +13,7 @@ import "./recovered.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/gc/")
+@baseUri("${ID_PREFIX}store/gc/")
 @extension(
   "x-history",
   #[
@@ -53,7 +53,7 @@ union GcCollectResult {
 
 /** Provisional: the arguments of gc.collect, which benchhand gc runs: folder is the project folder, the working directory or --project DIR, resolved. The result is GcCollected on ok and GcStopped on the error of a write that stopped */
 @summary("benchhand gc arguments, provisional")
-@id("https://benchhand.dev/contracts/store/gc.schema.json")
+@id("${ID_PREFIX}store/gc.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", gcCollectTool)

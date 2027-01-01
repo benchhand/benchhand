@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/sdk/describe/")
+@baseUri("${ID_PREFIX}sdk/describe/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ const SdkDescribeTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of sdk.describe, only an empty object (spec 016, FR-049). The root carries the SdkDescribeTool descriptor, and the payload is SdkDescription */
 @summary("sdk.describe arguments, provisional")
-@id("https://benchhand.dev/contracts/sdk/describe.schema.json")
+@id("${ID_PREFIX}sdk/describe.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", SdkDescribeTool)

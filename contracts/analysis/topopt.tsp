@@ -20,7 +20,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/analysis/topopt/")
+@baseUri("${ID_PREFIX}analysis/topopt/")
 @extension(
   "x-history",
   #[
@@ -48,7 +48,7 @@ const AnalysisTopoptTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of analysis.topopt, a topology run on the made part part of the build build_job of the saved version version. The load cases and the material come from that version */
 @summary("analysis.topopt arguments, provisional")
-@id("https://benchhand.dev/contracts/analysis/topopt.schema.json")
+@id("${ID_PREFIX}analysis/topopt.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", AnalysisTopoptTool)

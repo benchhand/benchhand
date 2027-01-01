@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/flow/loop-back/")
+@baseUri("${ID_PREFIX}flow/loop-back/")
 @extension(
   "x-history",
   #[
@@ -48,7 +48,7 @@ const flowLoopBackTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of flow.loop_back. op_id is the call's id, a ULID: a retry with it returns the first reply. stage is the stage to go back to, earlier in the flow than the current one. reason is why, one line, which the decision's body records. The object is closed. The payload is FlowLoopBackPayload */
 @summary("benchhand flow.loop_back arguments, provisional")
-@id("https://benchhand.dev/contracts/flow/loop-back.schema.json")
+@id("${ID_PREFIX}flow/loop-back.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowLoopBackTool)

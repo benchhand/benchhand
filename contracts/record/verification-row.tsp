@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/verification-row/")
+@baseUri("${ID_PREFIX}record/verification-row/")
 @extension(
   "x-history",
   #[
@@ -40,7 +40,7 @@ namespace Records.VerificationRow;
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
 @summary("benchhand verification matrix row (design/verification.csv)")
-@id("https://benchhand.dev/contracts/record/verification-row.schema.json")
+@id("${ID_PREFIX}record/verification-row.schema.json")
 @extension("x-version", "3.0.0")
 @extension(
   "allOf",

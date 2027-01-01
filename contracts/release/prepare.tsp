@@ -14,7 +14,7 @@ import "./view.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/release/prepare/")
+@baseUri("${ID_PREFIX}release/prepare/")
 @extension(
   "x-history",
   #[
@@ -48,7 +48,7 @@ const releasePrepareTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of release.prepare (design-v8.7 §5 Release, step 1). version names a saved version of the open project, without its tag prefix or with it. The payload is ReleasePreparePayload */
 @summary("benchhand release.prepare arguments, provisional")
-@id("https://benchhand.dev/contracts/release/prepare.schema.json")
+@id("${ID_PREFIX}release/prepare.schema.json")
 @extension("x-version", "0.1.1")
 @extension("x-status", "provisional")
 @extension("x-tool", releasePrepareTool)

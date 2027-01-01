@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/selection/assess/")
+@baseUri("${ID_PREFIX}selection/assess/")
 @extension(
   "x-history",
   #[
@@ -53,7 +53,7 @@ const selectionAssessTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of selection.assess, which takes none (spec 013, FR-006 to FR-018, FR-039, FR-064). The payload is record/selection-assessment */
 @summary("benchhand selection.assess arguments, provisional")
-@id("https://benchhand.dev/contracts/selection/assess.schema.json")
+@id("${ID_PREFIX}selection/assess.schema.json")
 @extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("x-tool", selectionAssessTool)

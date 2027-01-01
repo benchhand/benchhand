@@ -12,7 +12,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/bom/")
+@baseUri("${ID_PREFIX}serve/bom/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Serve.Bom;
 
 /** Provisional: the body of GET /api/bom, from the report/bom.csv of the version's kept build (design-v8.8-m6 §M6.1; design-v8.7 §10, C-30). One row per part number that ships, by part number. A version with no kept build is serve/error's 404 with serve.not_built. The object is closed */
 @summary("ServeBom")
-@id("https://benchhand.dev/contracts/serve/bom.schema.json")
+@id("${ID_PREFIX}serve/bom.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/bom")

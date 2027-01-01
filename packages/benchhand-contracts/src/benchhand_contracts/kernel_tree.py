@@ -15,9 +15,10 @@ from __future__ import annotations
 import functools
 from typing import Any
 
+from .schema_ids import contract_id
 from .validation import schema_at
 
-_NODE = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/ExportTreeNode"
+_NODE = contract_id("provider/protocol.schema.json#/$defs/ExportTreeNode")
 
 
 @functools.cache

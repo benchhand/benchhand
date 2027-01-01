@@ -16,7 +16,7 @@ import "../project/shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/solver/analysis/")
+@baseUri("${ID_PREFIX}solver/analysis/")
 @extension(
   "x-history",
   #[
@@ -44,7 +44,7 @@ namespace Solver.Analysis;
 
 /** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
-@id("https://benchhand.dev/contracts/solver/analysis.schema.json")
+@id("${ID_PREFIX}solver/analysis.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(

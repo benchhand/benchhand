@@ -35,6 +35,7 @@ from typing import Any
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.provider.protocol_schema import SolverDensityOutput
 from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project.ulid import new_ulid
@@ -67,7 +68,7 @@ __all__ = [
 MESH_PROVIDER = "solver-calculix"
 DENSITY_PROVIDER = "topopt-scikit"
 FIELD_ROLE = "density-field"
-_DENSITY_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityOutput"
+_DENSITY_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/SolverDensityOutput")
 _POLL_S = 0.25
 _RUN = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 """A run folder's name: a ULID."""

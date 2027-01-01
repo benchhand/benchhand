@@ -14,7 +14,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/release/compose/")
+@baseUri("${ID_PREFIX}release/compose/")
 @extension(
   "x-history",
   #[
@@ -59,7 +59,7 @@ const releaseComposeTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of release.compose (design-v8.7 §5 Release, step 3). version names a saved version of the open project whose release is approved, without its tag prefix or with it. The payload is ReleaseComposeResult */
 @summary("benchhand release.compose arguments, provisional")
-@id("https://benchhand.dev/contracts/release/compose.schema.json")
+@id("${ID_PREFIX}release/compose.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseComposeTool)

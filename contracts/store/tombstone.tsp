@@ -15,7 +15,7 @@ import "./result.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/tombstone/")
+@baseUri("${ID_PREFIX}store/tombstone/")
 @extension(
   "x-history",
   #[
@@ -37,7 +37,7 @@ namespace Store.Tombstone;
 
 /** Provisional: a deleted version, the blob that <P>/deleted/<tag-object-oid> names (design-v8.7 §5 Delete). version is the deleted version's semver, a name no save of the project takes again; tag_name the exact name its tag had, without refs/tags/; tag_object and version_commit are what its tag named and peeled to, and tag_object equals the last segment of the ref that names this blob; build_commit its build, or null with none; deleted_at when it was deleted, in UTC to the second; previous and merged its line edges, or null. The object is closed */
 @summary("TombstoneRecord")
-@id("https://benchhand.dev/contracts/store/tombstone.schema.json")
+@id("${ID_PREFIX}store/tombstone.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model TombstoneRecord {

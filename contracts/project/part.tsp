@@ -19,7 +19,7 @@ import "../store/features.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/part/")
+@baseUri("${ID_PREFIX}project/part/")
 @extension(
   "x-history",
   #[
@@ -77,7 +77,7 @@ namespace Project.Part;
 
 /** Provisional: one part.toml. model and step are exclusive, an mpn needs its manufacturer, and a features table needs step. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
-@id("https://benchhand.dev/contracts/project/part.schema.json")
+@id("${ID_PREFIX}project/part.schema.json")
 @extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })

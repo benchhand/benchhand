@@ -12,7 +12,7 @@ import "../common/quantity.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/requirements/")
+@baseUri("${ID_PREFIX}project/requirements/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Project.Requirements;
 
 /** Provisional: requirements.toml, the requirements by id. The object is closed (design-v8.3 §2) */
 @summary("RequirementsFile")
-@id("https://benchhand.dev/contracts/project/requirements.schema.json")
+@id("${ID_PREFIX}project/requirements.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("propertyNames", ProjectRequirementId)

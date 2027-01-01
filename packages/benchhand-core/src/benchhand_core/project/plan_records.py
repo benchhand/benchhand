@@ -38,6 +38,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import IntentRecord
 from benchhand_contracts.models.store.result_schema import PlanReply, RecoveredSlot, ResultRecord
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
@@ -70,7 +71,7 @@ INTENT_FILE = "intent.json"
 
 _INTENT = "benchhand.intent/1"
 _RESULT = "benchhand.result/1"
-_SCHEMA = "https://benchhand.dev/contracts/store/{}.schema.json"
+_SCHEMA = contract_id("store/{}.schema.json")
 _RESULT_CAP = 64 * 1024  # bytes of a result read; a larger reply names fewer recovered slots (_bounded)
 _INTENT_CAP = 16 * 1024 * 1024  # bytes of an intent read; it lists every path of the plan
 _SIGNATURE = ("benchhand", "benchhand@localhost")

@@ -14,8 +14,9 @@ from typing import Any
 
 import benchhand_contracts
 from benchhand_contracts import ContractViolation
+from benchhand_contracts.schema_ids import ID_PREFIX
 
-CONTRACTS_URI = "https://benchhand.dev/contracts/"
+CONTRACTS_URI = ID_PREFIX
 
 
 def schema_id(contract: str) -> str:

@@ -79,6 +79,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_entry_schema import PartCacheEntry, PartCacheOutput
 from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.kernel.part_key import part_key
@@ -122,10 +123,10 @@ PROCESS_FILE: Final = "process.json"
 """The measurements the build that stored the entry ran for the part's process plugin (``store/part-cache-process``),
 whose sha256 ``entry.json`` records as ``process_sha256``."""
 PROCESS_FORMAT: Final = "benchhand.part-cache-process/1"
-PROCESS_SCHEMA: Final = "https://benchhand.dev/contracts/store/part-cache-process.schema.json"
+PROCESS_SCHEMA: Final = contract_id("store/part-cache-process.schema.json")
 OUTPUTS_DIR: Final = "outputs"
 ENTRY_FORMAT: Final = "benchhand.part-cache-entry/1"
-ENTRY_SCHEMA: Final = "https://benchhand.dev/contracts/store/part-cache-entry.schema.json"
+ENTRY_SCHEMA: Final = contract_id("store/part-cache-entry.schema.json")
 ENTRY_DAMAGED: Final = "cache.entry_damaged"
 KEEP: Final = 5
 """The entries of one part number eviction keeps, the newest by ``at`` (design-v8.7 §9 Eviction) [E]."""

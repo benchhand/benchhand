@@ -32,6 +32,7 @@ from pathlib import Path
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.project.part_schema import LoadCase, PartFile
 from benchhand_contracts.models.provider.protocol_schema import SolverElasticMaterial
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.kernel.build_evidence import BuiltPart, copy_built_part
@@ -47,7 +48,7 @@ MAX_FEATURES_BYTES = 16 * 1024**2
 """The most bytes of a features document copied: ``solver-calculix``'s own cap on the one it reads."""
 MAX_CASES = 16
 """The most load cases of one run: ``SolverDensityInput``'s bound."""
-_FEATURES = "https://benchhand.dev/contracts/store/features.schema.json"
+_FEATURES = contract_id("store/features.schema.json")
 
 
 @dataclass(frozen=True)

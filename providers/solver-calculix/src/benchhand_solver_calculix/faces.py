@@ -38,10 +38,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from benchhand_contracts import violations
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_solver_calculix.inputs import InputError, read_regular
 
-FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
+FEATURES_SCHEMA = contract_id("store/features.schema.json")
 MAX_FEATURES_BYTES = 16 * 1024**2
 """The largest ``features.json`` the provider reads: one part holds at most 1,024 features of 4,096 patches."""
 WITNESS_TOLERANCE_MM = 1e-6

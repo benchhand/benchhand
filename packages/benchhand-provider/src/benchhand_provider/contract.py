@@ -21,8 +21,9 @@ from typing import Any
 from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.provider import protocol_schema
+from benchhand_contracts.schema_ids import contract_id
 
-PROTOCOL_SCHEMA_ID = "https://benchhand.dev/contracts/provider/protocol.schema.json"
+PROTOCOL_SCHEMA_ID = contract_id("provider/protocol.schema.json")
 ADDITIONAL_PROPERTIES = "/additionalProperties"
 
 

@@ -17,7 +17,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/jobs/tools/")
+@baseUri("${ID_PREFIX}jobs/tools/")
 @extension(
   "x-history",
   #[
@@ -111,7 +111,7 @@ const jobsCancelTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread */
 @summary("benchhand job id input, provisional")
-@id("https://benchhand.dev/contracts/jobs/tools.schema.json")
+@id("${ID_PREFIX}jobs/tools.schema.json")
 @extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 model JobIdInput {

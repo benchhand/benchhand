@@ -17,8 +17,9 @@ from typing import ClassVar
 
 from .checked import SchemaCheckedModel
 from .models.common import finding_schema
+from .schema_ids import contract_id
 
-FINDING_SCHEMA_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
+FINDING_SCHEMA_ID = contract_id("common/finding.schema.json")
 
 
 class Finding(SchemaCheckedModel, finding_schema.Finding):

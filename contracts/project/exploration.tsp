@@ -13,7 +13,7 @@ import "./decision.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/exploration/")
+@baseUri("${ID_PREFIX}project/exploration/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Project.Exploration;
 
 /** Provisional: explorations/EX-nnn-<slug>/exploration.toml, one design question explored over rounds. The object is closed */
 @summary("ExplorationFile")
-@id("https://benchhand.dev/contracts/project/exploration.schema.json")
+@id("${ID_PREFIX}project/exploration.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ExplorationFile {

@@ -12,7 +12,7 @@ import "../process/sheet.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/machines/")
+@baseUri("${ID_PREFIX}project/machines/")
 @extension(
   "x-history",
   #[
@@ -34,7 +34,7 @@ namespace Project.Machines;
 
 /** Provisional: a project's machines.toml, its overrides of library machines by id. The object is closed (design-v8.3 §7) */
 @summary("ProjectMachines")
-@id("https://benchhand.dev/contracts/project/machines.schema.json")
+@id("${ID_PREFIX}project/machines.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("propertyNames", #{ pattern: "^[a-z0-9][a-z0-9_-]*$" })

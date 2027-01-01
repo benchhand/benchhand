@@ -40,6 +40,7 @@ import yaml
 from benchhand_contracts import validation
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.profile import (
     DECLARATION_SUFFIX,
@@ -83,7 +84,7 @@ from contracts_gen.cel_proto import (
 from contracts_gen.cel_scopes import (
     FILE_INVALID,
     NOT_STRUCTURAL,
-    PROFILE_SCHEMA_ID,
+    PROFILE_SCHEMA_PATH,
     PROTO_ROOT,
     SCOPE_FILE,
     SCOPE_FILE_NAME,
@@ -1427,7 +1428,7 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
     settings = _shipped_profile()
     for scope in scopes:
         manifest = _committed_manifest(scope.name)
-        assert violations(PROFILE_SCHEMA_ID, manifest) == [], scope.name
+        assert violations(contract_id(PROFILE_SCHEMA_PATH), manifest) == [], scope.name
         EnvironmentProfile.model_validate(manifest)
         descriptor_set = (REPO_ROOT / CEL_OUT / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()
         assert manifest["descriptor_set"] == {

@@ -11,7 +11,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/shared/")
+@baseUri("${ID_PREFIX}serve/shared/")
 @extension(
   "x-history",
   #[
@@ -27,7 +27,7 @@ namespace Serve.Shared;
 
 /** Provisional: the definitions the serve read API's route bodies share. A definitions-only contract */
 @summary("ServeShared")
-@id("https://benchhand.dev/contracts/serve/shared.schema.json")
+@id("${ID_PREFIX}serve/shared.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 union ServeShared {

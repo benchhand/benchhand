@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/drawing/")
+@baseUri("${ID_PREFIX}record/drawing/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ namespace Records.Drawing;
 
 /** A library of definitions, with no document of its own: the drawing intent that the product, part and interface records state, such as sheets, views, tolerances and tolerance policies, dimension requests, fits and threads. */
 @summary("Drawing intent definitions shared by the product, part and interface records")
-@id("https://benchhand.dev/contracts/record/drawing.schema.json")
+@id("${ID_PREFIX}record/drawing.schema.json")
 @extension("x-version", "2.2.0")
 union Drawing {
   unknown,

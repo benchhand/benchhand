@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/server/contracts-describe/")
+@baseUri("${ID_PREFIX}server/contracts-describe/")
 @extension(
   "x-history",
   #[
@@ -37,7 +37,7 @@ const ContractsDescribeTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of contracts.describe, which reads a schema bundled with the installed package and writes nothing (spec 014, FR-048). The root carries the ContractsDescribeTool descriptor, and the payload is DescribePayload. An $id that isn't published, or a field that isn't an enumerated property of it, is refused with flow.guide as the next action, never a payload */
 @summary("contracts.describe arguments, provisional")
-@id("https://benchhand.dev/contracts/server/contracts-describe.schema.json")
+@id("${ID_PREFIX}server/contracts-describe.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ContractsDescribeTool)
@@ -73,24 +73,21 @@ model DescribePayload {
 }
 
 /** A published schema's $id: https://benchhand.dev/contracts/<dir>/<name>.schema.json, with no fragment */
-@pattern("^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
+@pattern("^${ID_PREFIX_PATTERN}[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
 scalar published_schema_id extends string;
 
 @@example(
   DescribeInput,
-  #{ schema_id: "https://benchhand.dev/contracts/record/product.schema.json" }
+  #{ schema_id: "${ID_PREFIX}record/product.schema.json" }
 );
 @@example(
   DescribeInput,
-  #{
-    schema_id: "https://benchhand.dev/contracts/record/common.schema.json",
-    field: "/$defs/stage",
-  }
+  #{ schema_id: "${ID_PREFIX}record/common.schema.json", field: "/$defs/stage" }
 );
 @@example(
   DescribePayload,
   #{
-    schema_id: "https://benchhand.dev/contracts/record/common.schema.json",
+    schema_id: "${ID_PREFIX}record/common.schema.json",
     version: "3.0.0",
     digest: "4408602628e6e993d2061b354421d009b8aebcd0a8f1e722eb03b2e14e4b52ee",
     values: #[

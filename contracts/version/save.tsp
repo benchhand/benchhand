@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/save/")
+@baseUri("${ID_PREFIX}version/save/")
 @extension(
   "x-history",
   #[
@@ -55,7 +55,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
-@id("https://benchhand.dev/contracts/version/save.schema.json")
+@id("${ID_PREFIX}version/save.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)

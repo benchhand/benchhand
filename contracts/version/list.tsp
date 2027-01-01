@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/list/")
+@baseUri("${ID_PREFIX}version/list/")
 @extension(
   "x-history",
   #[
@@ -55,7 +55,7 @@ const versionListTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.list, only an empty object (design-v8.7 §§3, 4; bead bhn-gp6tx.12). The root carries the versionListTool descriptor, and the payload is VersionListPayload */
 @summary("benchhand version.list arguments, provisional")
-@id("https://benchhand.dev/contracts/version/list.schema.json")
+@id("${ID_PREFIX}version/list.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionListTool)

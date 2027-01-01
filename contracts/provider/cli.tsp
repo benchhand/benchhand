@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/provider/cli/")
+@baseUri("${ID_PREFIX}provider/cli/")
 @extension(
   "x-history",
   #[
@@ -61,7 +61,7 @@ const providerCliAdmin: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both input models spread (lead decision 010-Q1). The host chooses the cli/run request's projectRoot and outDir, so the object is closed and names no path */
 @summary("benchhand provider CLI arguments, provisional")
-@id("https://benchhand.dev/contracts/provider/cli.schema.json")
+@id("${ID_PREFIX}provider/cli.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ProviderCliArguments {

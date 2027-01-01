@@ -37,6 +37,7 @@ from typing import Final
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
@@ -49,7 +50,7 @@ KERNEL_ARTIFACT_UNMATCHED = "kernel.artifact_unmatched"
 KERNEL_OUTPUT_ALIAS = "kernel.output_alias"
 KERNEL_RECORD_REFUSED = "kernel.record_refused"
 
-RECORD_SCHEMA: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
+RECORD_SCHEMA: Final = contract_id("record/part-build.schema.json")
 _RECORD_BOUNDS: Final = ArgumentBounds(max_bytes=MAX_FILE_BYTES, max_depth=64)
 """A record is read as strict JSON within the kernel's bound of one file and 64 levels deep."""
 

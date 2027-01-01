@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/requirements/")
+@baseUri("${ID_PREFIX}record/requirements/")
 @extension(
   "x-history",
   #[
@@ -43,7 +43,7 @@ namespace Records.Requirements;
 
 /** Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty. */
 @summary("benchhand requirements record (design/requirements.yaml)")
-@id("https://benchhand.dev/contracts/record/requirements.schema.json")
+@id("${ID_PREFIX}record/requirements.schema.json")
 @extension("x-version", "2.0.0")
 model Requirements {
   /** What ranks feasible options; a preference never compensates a mandatory failure */

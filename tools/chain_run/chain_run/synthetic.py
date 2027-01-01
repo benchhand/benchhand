@@ -21,6 +21,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
+from benchhand_contracts.schema_ids import ID_PREFIX
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import (
     BoundTool,
@@ -37,7 +38,7 @@ from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 
 READ, WRITE = "synthetic.read", "synthetic.write"
-CONTRACTS = "https://benchhand.dev/contracts/"
+CONTRACTS = ID_PREFIX
 INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 """Both tools take a ``kind`` and a free ``arguments`` object, so a call near 10 KB validates."""
 OUTPUT_BUNDLE = json.loads((REGISTRY_FOLDER / "jobs.status.output.schema.json").read_text(encoding="utf-8"))

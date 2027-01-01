@@ -16,7 +16,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/write-exploration/")
+@baseUri("${ID_PREFIX}record/write-exploration/")
 @extension(
   "x-history",
   #[
@@ -49,7 +49,7 @@ const recordWriteExplorationTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.write_exploration (bead bhn-bn3w.9.28). op_id is the call's id: a retry with it of a write that completed returns the first reply, and a refused call stores none. action create needs title and takes question and scale; add_round needs exploration and round and takes fates and sketches; update_round needs exploration, round, number and sha256 and takes sketches. Each action refuses the arguments only another action takes. The payload is RecordWriteExplorationPayload */
 @summary("benchhand record.write_exploration arguments, provisional")
-@id("https://benchhand.dev/contracts/record/write-exploration.schema.json")
+@id("${ID_PREFIX}record/write-exploration.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteExplorationTool)

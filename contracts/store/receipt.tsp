@@ -17,7 +17,7 @@ import "./part-key.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/receipt/")
+@baseUri("${ID_PREFIX}store/receipt/")
 @extension(
   "x-history",
   #[
@@ -57,7 +57,7 @@ namespace Store.Receipt;
 
 /** Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
-@id("https://benchhand.dev/contracts/store/receipt.schema.json")
+@id("${ID_PREFIX}store/receipt.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model BuildReceipt {

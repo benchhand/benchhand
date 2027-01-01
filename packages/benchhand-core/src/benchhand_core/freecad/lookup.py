@@ -53,6 +53,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
 from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedStatus, FreecadLookupSource
 from benchhand_contracts.models.env.freecad_versions_schema import FreecadVersionStatus
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.config import in_force
@@ -67,7 +68,7 @@ from benchhand_core.storage.inside import PathOutsideRootError, inside, read_reg
 
 FREECADCMD_VARIABLE = "FREECADCMD"
 INSTALL_RECORD = "install.json"
-INSTALL_SCHEMA_ID = "https://benchhand.dev/contracts/env/freecad-install.schema.json"
+INSTALL_SCHEMA_ID = contract_id("env/freecad-install.schema.json")
 PATH_NAMES = ("freecadcmd", "FreeCADCmd")
 MACOS_APP_COMMAND = Path("FreeCAD.app/Contents/Resources/bin/freecadcmd")
 APPIMAGE_LINK = Path(".local/bin/freecadcmd")

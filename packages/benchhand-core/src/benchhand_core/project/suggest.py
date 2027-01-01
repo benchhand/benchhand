@@ -100,6 +100,7 @@ from benchhand_contracts.models.store.manifest_schema import (
     VersionInput,
     VersionManifest,
 )
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import TypeAdapter, ValidationError
 
@@ -172,7 +173,7 @@ _SAFE_INTEGER = 2**53
 float, as the writer held it."""
 _SHORT_INTEGER = 17
 """The most characters of an integer converted with ``int``: a longer one is past ``_SAFE_INTEGER`` anyway."""
-ENTITIES_SCHEMA = "https://benchhand.dev/contracts/store/entities.schema.json"
+ENTITIES_SCHEMA = contract_id("store/entities.schema.json")
 _CONTRACT_SCHEMAS = frozenset(schema.value for schema in EntityKindSchema)
 _CONTRACT_HINTS = re.compile(r"benchhand\.hints\.[a-z][a-z0-9_]*/1")
 """The schema ids the entity contract lists: a document of one is checked against it."""

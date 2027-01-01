@@ -16,7 +16,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/model/build/")
+@baseUri("${ID_PREFIX}model/build/")
 @extension(
   "x-history",
   #[
@@ -64,7 +64,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
-@id("https://benchhand.dev/contracts/model/build.schema.json")
+@id("${ID_PREFIX}model/build.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)

@@ -28,12 +28,13 @@ from typing import Any
 
 import typst
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import ContractViolation, validate
 
 from benchhand_core import paint_worker
 from benchhand_core.drawing.guard import MAX_SHEET_BYTES, OVER_BUDGET, budget_findings, preflight
 
-SHEET_SCHEMA_ID = "https://benchhand.dev/contracts/drawing/sheet.schema.json"
+SHEET_SCHEMA_ID = contract_id("drawing/sheet.schema.json")
 PDF_STANDARDS: list[typst.PDFStandard] = ["a-3a", "ua-1"]
 METRIC_TOLERANCE_MM = 0.001
 """How far Typst's measure of a text or an image may differ from the list's box, in mm, on each side."""

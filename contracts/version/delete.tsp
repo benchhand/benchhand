@@ -12,7 +12,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/version/delete/")
+@baseUri("${ID_PREFIX}version/delete/")
 @extension(
   "x-history",
   #[
@@ -57,7 +57,7 @@ const versionDeleteTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.delete (design-v8.7 §5 Delete). version names a saved version of the open project, by its exact semver or its exact tag name; tag_object is the tag object its tag named when the caller read it, so the call deletes only that object. The payload is VersionDeleteResult */
 @summary("benchhand version.delete arguments, provisional")
-@id("https://benchhand.dev/contracts/version/delete.schema.json")
+@id("${ID_PREFIX}version/delete.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionDeleteTool)

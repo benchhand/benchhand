@@ -15,7 +15,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/server/machine-tools/")
+@baseUri("${ID_PREFIX}server/machine-tools/")
 @extension(
   "x-history",
   #[
@@ -95,7 +95,7 @@ const machineShowTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of machine.new, which adds a machine to the user's library (design-v8.7 §7). process names the process plugin, fdm or sheet, id the machine's id in the library, and fields the values known so far, any subset of the machine's fields. The root carries the machineNewTool descriptor, and the payload is MachineNewPayload. A call that leaves a required field out is refused with the missing fields and writes nothing */
 @summary("benchhand machine.new arguments, provisional")
-@id("https://benchhand.dev/contracts/server/machine-tools.schema.json")
+@id("${ID_PREFIX}server/machine-tools.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", machineNewTool)

@@ -41,6 +41,7 @@ from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmMachine
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelExportInput, KernelInspectInput
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.checks.expected import PROJECT
@@ -72,8 +73,8 @@ __all__ = ["PLATES_OUT", "PLATES_UNRUN", "PlateInputs", "PlateRun", "Plates", "f
 PLATES_OUT = "plates"
 """The folder in the job directory that holds one new folder per request of the stage."""
 PLATES_UNRUN = "build.plates_unrun"
-_INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
-_EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
+_INSPECT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
+_EXPORT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelExportOutput")
 _FORMATS = ("3mf", "step")
 _MESSAGE_MAX = 4000
 

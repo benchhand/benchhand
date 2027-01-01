@@ -9,7 +9,7 @@ import "./freecad-versions.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/freecad-probe/")
+@baseUri("${ID_PREFIX}env/freecad-probe/")
 @extension(
   "x-history",
   #[
@@ -26,7 +26,7 @@ namespace Env.FreecadProbe;
 
 /** Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD, a removed version among them, gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit and the modules Part, TechDraw and Assembly reported and imported, with no other module failed. An unlisted selection is always unknown (FR-009, FR-057). version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing */
 @summary("benchhand FreeCAD probe report, provisional")
-@id("https://benchhand.dev/contracts/env/freecad-probe.schema.json")
+@id("${ID_PREFIX}env/freecad-probe.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(

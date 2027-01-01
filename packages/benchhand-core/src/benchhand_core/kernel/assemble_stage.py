@@ -45,6 +45,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelName,
     KernelToolReachInput,
 )
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID, HostPartsKernel, PartsKernel, provider_of
 from benchhand_core.kernel.interference_stage import (
@@ -88,9 +89,7 @@ ASSEMBLE_OUT = "assemble"
 PRODUCT_STEP = "step/product.step"
 PRODUCT_GLB = "viewer/product.glb"
 ASSEMBLY_INCOMPLETE = "build.assembly_incomplete"
-_ASSEMBLE_OUTPUT = (
-    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildAssembleOutput"
-)
+_ASSEMBLE_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelBuildAssembleOutput")
 _FILES = (
     ("productStep", "product-step", "product.step"),
     ("sceneStep", "scene-step", "scene.step"),

@@ -13,7 +13,7 @@ import "./one-path-plan.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/slot/")
+@baseUri("${ID_PREFIX}store/slot/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ namespace Store.Slot;
 
 /** Provisional: the record of one slot, written before the rename that fills it. path is the displaced file's path relative to the project folder; plan_kind and direction name the plan and the way it ran: single for a one-path write, which only resumes, or the operation of a multi-file write plan, whose abort displaces too; start is the sha256 the plan expected at the path, and start_mode the permission bits the start file had; start_held_by is the commit that holds start at the path, D for a plan's resume and T for its abort, or none when no commit does, as for a one-path write; at is when the record was written, in UTC to the second. A record with no slot folder names only benchhand's own file, from a kill before the rename. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
 @summary("SlotRecord")
-@id("https://benchhand.dev/contracts/store/slot.schema.json")
+@id("${ID_PREFIX}store/slot.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model SlotRecord {

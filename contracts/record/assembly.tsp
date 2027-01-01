@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/assembly/")
+@baseUri("${ID_PREFIX}record/assembly/")
 @extension(
   "x-history",
   #[
@@ -83,7 +83,7 @@ namespace Records.Assembly;
 
 /** The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing. */
 @summary("benchhand assembly record (design/assembly.yaml)")
-@id("https://benchhand.dev/contracts/record/assembly.schema.json")
+@id("${ID_PREFIX}record/assembly.schema.json")
 @extension("x-version", "2.0.0")
 model Assembly {
   /** Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded */
@@ -309,7 +309,7 @@ model AssemblyCoupling2 {
 }
 
 /** Piecewise-linear periodic table: samples from 0 to period_deg with matching end values */
-@id("https://benchhand.dev/contracts/record/assembly/profile.json")
+@id("${ID_PREFIX}record/assembly/profile.json")
 model assembly_profile {
   input_unit: "deg";
   output_unit: "mm" | "deg";

@@ -34,12 +34,13 @@ from benchhand_contracts.models.env.freecad_versions_schema import (
     FreecadVersions,
     FreecadVersionStatus,
 )
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.record.finding import error
 
 FILE_NAME = "freecad-versions.toml"
-SCHEMA_ID = "https://benchhand.dev/contracts/env/freecad-versions.schema.json"
+SCHEMA_ID = contract_id("env/freecad-versions.schema.json")
 VERSION_LIST_INVALID = "freecad.version_list_invalid"
 """A FreeCAD version list that breaks its contract or repeats a version or a platform."""
 FIX = "reinstall benchhand; if the shipped list is refused again, report it"

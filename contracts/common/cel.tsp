@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/common/cel/")
+@baseUri("${ID_PREFIX}common/cel/")
 @extension(
   "x-history",
   #[
@@ -24,7 +24,7 @@ namespace Common.Cel;
 
 /** Provisional: the CEL expression types (ADR-0014). Every CEL field of every contract refers to CelExpression or CelExpressions here, and that $ref is how the flow interpreter finds them all */
 @summary("benchhand CEL expression types, provisional")
-@id("https://benchhand.dev/contracts/common/cel.schema.json")
+@id("${ID_PREFIX}common/cel.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union Cel {

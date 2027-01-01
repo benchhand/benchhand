@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/doctor/")
+@baseUri("${ID_PREFIX}env/doctor/")
 @extension(
   "x-history",
   #[
@@ -53,7 +53,7 @@ const envDoctorTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of env.doctor, which benchhand doctor and the MCP tool share (spec 009, FR-019 to FR-031). The payload is DoctorReport, whose status covers the required checks only */
 @summary("benchhand doctor arguments, provisional")
-@id("https://benchhand.dev/contracts/env/doctor.schema.json")
+@id("${ID_PREFIX}env/doctor.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envDoctorTool)

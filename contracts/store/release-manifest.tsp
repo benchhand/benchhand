@@ -15,7 +15,7 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/release-manifest/")
+@baseUri("${ID_PREFIX}store/release-manifest/")
 @extension(
   "x-history",
   #[
@@ -31,7 +31,7 @@ namespace Store.ReleaseManifest;
 
 /** Provisional: the handover zip's manifest.json (design-v8.7 §10). Derived from the stored approval and the build tree, and stored with the approval before the zip is composed. release_checks are the gate view's results, each with how the approval reads it: pass, or waived where the approval waived its warn and unknown pairs, never measured. The object is closed */
 @summary("ReleaseManifest")
-@id("https://benchhand.dev/contracts/store/release-manifest.schema.json")
+@id("${ID_PREFIX}store/release-manifest.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model ReleaseManifest {

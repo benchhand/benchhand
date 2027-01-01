@@ -18,7 +18,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/solver/topopt/")
+@baseUri("${ID_PREFIX}solver/topopt/")
 @extension(
   "x-history",
   #[
@@ -34,7 +34,7 @@ namespace Solver.Topopt;
 
 /** Provisional: the record beside a density field. Two runs of one request on one mesh give the same units, groups, mesh quality, density bounds and achieved fraction */
 @summary("TopoptRecord")
-@id("https://benchhand.dev/contracts/solver/topopt.schema.json")
+@id("${ID_PREFIX}solver/topopt.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension(

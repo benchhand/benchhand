@@ -19,7 +19,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/kernel/build-jobs/")
+@baseUri("${ID_PREFIX}kernel/build-jobs/")
 @extension(
   "x-history",
   #[
@@ -70,7 +70,7 @@ const KernelBuildAssembleTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor */
 @summary("A build's internal child jobs, provisional")
-@id("https://benchhand.dev/contracts/kernel/build-jobs.schema.json")
+@id("${ID_PREFIX}kernel/build-jobs.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model BuildJobResult {

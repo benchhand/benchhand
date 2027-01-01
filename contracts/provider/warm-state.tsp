@@ -10,7 +10,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/provider/warm-state/")
+@baseUri("${ID_PREFIX}provider/warm-state/")
 @extension(
   "x-history",
   #[
@@ -27,7 +27,7 @@ namespace Provider.Warm;
 
 /** Provisional: the warm-up state of one provider environment, which spec 009's doctor report reads (spec 010, FR-036; spec 009, FR-024). state is one of the four warm-up values. progress is the build tool's last output line, truncated to 512 bytes by the producer and never holding a line feed, or resolving while the environment key resolves; only a running warm-up has one, and a running one may have none yet. Availability and the failure are reported apart from it */
 @summary("benchhand provider warm-up state, provisional")
-@id("https://benchhand.dev/contracts/provider/warm-state.schema.json")
+@id("${ID_PREFIX}provider/warm-state.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension(

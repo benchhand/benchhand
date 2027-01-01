@@ -23,6 +23,7 @@ from typing import Any
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import SolverDensityOutput
 from benchhand_contracts.models.solver.topopt_schema import TopoptRecord
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.topopt.errors import Stopped
 from benchhand_core.topopt.field import Field
@@ -33,7 +34,7 @@ from benchhand_core.topopt.source import StagedSource
 
 __all__ = ["LABEL", "SCHEMA", "FieldFile", "build_record", "record_bytes"]
 
-SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
+SCHEMA = contract_id("solver/topopt.schema.json")
 LABEL = "density field; a suggestion, not a solid or a check result"
 
 

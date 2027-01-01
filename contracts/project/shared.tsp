@@ -10,7 +10,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/shared/")
+@baseUri("${ID_PREFIX}project/shared/")
 @extension(
   "x-history",
   #[
@@ -26,7 +26,7 @@ namespace Project.Shared;
 
 /** Provisional: the definitions the project files share. A definitions-only contract */
 @summary("ProjectShared")
-@id("https://benchhand.dev/contracts/project/shared.schema.json")
+@id("${ID_PREFIX}project/shared.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 union ProjectShared {

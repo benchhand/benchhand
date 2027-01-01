@@ -17,7 +17,7 @@ import "../tool/provenance.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/envelope/retrieve/")
+@baseUri("${ID_PREFIX}envelope/retrieve/")
 @extension(
   "x-history",
   #[
@@ -58,7 +58,7 @@ const resultRetrieveTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart */
 @summary("benchhand retrieve request, provisional")
-@id("https://benchhand.dev/contracts/envelope/retrieve.schema.json")
+@id("${ID_PREFIX}envelope/retrieve.schema.json")
 @extension("x-version", "0.2.2")
 @extension("x-status", "provisional")
 @extension("x-tool", resultRetrieveTool)
@@ -301,11 +301,11 @@ model RetrievedPart {
       benchhand_version: "0.3.0",
       contracts: #{
         input: #{
-          id: "https://benchhand.dev/contracts/release/compose.schema.json",
+          id: "${ID_PREFIX}release/compose.schema.json",
           version: "0.3.0",
         },
         payload: #{
-          id: "https://benchhand.dev/contracts/release/compose.schema.json#/$defs/ReleaseComposeResult",
+          id: "${ID_PREFIX}release/compose.schema.json#/$defs/ReleaseComposeResult",
           version: "0.3.0",
         },
       },

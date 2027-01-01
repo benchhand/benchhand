@@ -14,7 +14,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/approve-decision/")
+@baseUri("${ID_PREFIX}record/approve-decision/")
 @extension(
   "x-history",
   #[
@@ -47,7 +47,7 @@ const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it: a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
 @summary("benchhand record.approve_decision arguments, provisional")
-@id("https://benchhand.dev/contracts/record/approve-decision.schema.json")
+@id("${ID_PREFIX}record/approve-decision.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordApproveDecisionTool)

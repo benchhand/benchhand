@@ -15,7 +15,7 @@ import "./requirements.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/exploration-round/")
+@baseUri("${ID_PREFIX}project/exploration-round/")
 @extension(
   "x-history",
   #[
@@ -31,7 +31,7 @@ namespace Project.ExplorationRound;
 
 /** Provisional: explorations/EX-nnn-<slug>/round-NN.toml, one pass of brainstorming: the concepts on the table, optionally scored against named criteria, each ending the round with a fate. The object is closed */
 @summary("RoundFile")
-@id("https://benchhand.dev/contracts/project/exploration-round.schema.json")
+@id("${ID_PREFIX}project/exploration-round.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model RoundFile {

@@ -13,7 +13,7 @@ import "../record/drawing.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/drawing/")
+@baseUri("${ID_PREFIX}project/drawing/")
 @extension(
   "x-history",
   #[
@@ -29,7 +29,7 @@ namespace Project.Drawing;
 
 /** Provisional: the drawing tables of a project. A definitions-only contract: part.toml's [drawing] is ProjectPartDrawing and benchhand.toml's is ProjectProductDrawing */
 @summary("ProjectDrawing")
-@id("https://benchhand.dev/contracts/project/drawing.schema.json")
+@id("${ID_PREFIX}project/drawing.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 union ProjectDrawing {

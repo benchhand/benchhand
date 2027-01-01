@@ -23,6 +23,7 @@ from benchhand_contracts.models.jobs.job_schema import (
     OwnToolJobKind,
     ReRunCall,
 )
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import JsonValue
 
 from benchhand_core.jobs.finalise import ResultFinaliser
@@ -37,7 +38,7 @@ TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled
 JOB_ID_LENGTH = 26
 """A job id is a ULID, so a build job's directory, ``tmp/job-<ulid>/``, is named by the same id as its journal row
 (design-v8.7 §5 Build)."""
-JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
+JOB_CONTRACT = contract_id("jobs/job.schema.json")
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 # The kinds only their own tool starts. Every other kind is started through jobs.start, whose caller can't choose

@@ -4,6 +4,10 @@ package contracts
 
 import "embed"
 
+// SchemaBase is the $id prefix of every published schema: the $id of the schema at a path below
+// schemas/ is SchemaBase and the path.
+const SchemaBase = "https://benchhand.dev/contracts/"
+
 // Schemas holds the published schema of each contract above, by its path below schemas/, for a
 // validator that resolves $ref between them.
 //

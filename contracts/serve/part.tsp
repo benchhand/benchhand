@@ -14,7 +14,7 @@ import "../store/manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/part/")
+@baseUri("${ID_PREFIX}serve/part/")
 @extension(
   "x-history",
   #[
@@ -30,7 +30,7 @@ namespace Serve.Part;
 
 /** Provisional: the body of GET /api/parts/<PN>, from a saved version's tree (design-v8.8-m6 §M6.1). part is the part.toml as the version holds it, its parameters by the name the model reads; entities are the documents the save derived from it, the part and its parameters, inputs, hints, drawing and load cases, ordered by key. A part number the version doesn't hold is serve/error's 404. The object is closed */
 @summary("ServePart")
-@id("https://benchhand.dev/contracts/serve/part.schema.json")
+@id("${ID_PREFIX}serve/part.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/parts/<PN>")

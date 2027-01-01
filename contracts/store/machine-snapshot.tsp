@@ -14,7 +14,7 @@ import "../process/sheet.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/machine-snapshot/")
+@baseUri("${ID_PREFIX}store/machine-snapshot/")
 @extension(
   "x-history",
   #[
@@ -36,7 +36,7 @@ namespace Store.MachineSnapshot;
 
 /** Provisional: the resolved machine of one version for one process: an FDM machine, benchhand.machine.fdm/1, or a press brake, benchhand.machine.sheet/1. id is the machine's id in the library and in machines.toml. machine holds the merged field values, a complete FdmMachine or SheetMachine, the one that format and process name: an fdm snapshot has format benchhand.machine.fdm/1 and an FdmMachine, a sheet snapshot benchhand.machine.sheet/1 and a SheetMachine, and any other pairing is refused. provenance names where each field's value came from: the library entry or the project's machines.toml override. A key is a field's name, or for a field of a table such as calibrated or rules <table>.<field>, and a field the machine omits has no key. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §7) */
 @summary("MachineSnapshot")
-@id("https://benchhand.dev/contracts/store/machine-snapshot.schema.json")
+@id("${ID_PREFIX}store/machine-snapshot.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ process: #{ `const`: "fdm" } } })

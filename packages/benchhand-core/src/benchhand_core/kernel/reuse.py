@@ -85,6 +85,7 @@ from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.part_cache_process_schema import PartCacheProcess
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel
 
 from benchhand_core.checks.outputs import PlannedOutput
@@ -191,7 +192,7 @@ BOUND_PLUGINS: Final = ProcessRegistry.of(FdmPlugin())
 or another version of one, is bound to nothing."""
 _RECORD_PATHS: Final = {"step": "{pn}.step", "glb": "{pn}.glb", MANUFACTURE_ROLE: "{pn}.manufacture.step"}
 """The path below ``parts/`` a build record lists each geometry role at, as the kernel writes it."""
-_PART_BUILD: Final = "https://benchhand.dev/contracts/record/part-build.schema.json"
+_PART_BUILD: Final = contract_id("record/part-build.schema.json")
 _MEDIA: Final = "application/octet-stream"
 _FILE: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 

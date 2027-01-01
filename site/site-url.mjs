@@ -55,8 +55,13 @@ export const base = `/${docsUrl.pathname.replace(/^\/+|\/+$/g, "")}/`.replace(/^
 
 // The `$id` prefix of every published schema, on a domain the project owns (owner decision,
 // 2026-12-21; ADR-0017). The site serves each schema at `contracts/<name>` below its root, so the
-// site published at DOCS_URL=https://benchhand.dev/ resolves them.
-export const schemaIdPrefix = "https://benchhand.dev/contracts/";
+// site published at DOCS_URL=https://benchhand.dev/ resolves them. contracts/id-prefix.tsp is the one hand-written
+// copy of it (bead bhn-bimk1); tools/gen/contracts_gen/id_prefix.py reads it the same way.
+const idPrefixMatch = readFileSync(new URL("../contracts/id-prefix.tsp", import.meta.url), "utf8").match(
+  /^const ID_PREFIX = "(https:\/\/[^"\s]+\/)";$/m,
+);
+if (!idPrefixMatch) throw new Error('contracts/id-prefix.tsp has no const ID_PREFIX = "https://.../"; line');
+export const schemaIdPrefix = idPrefixMatch[1];
 
 // The repo-relative folders whose *.schema.json files the site serves. Each file is served at the path
 // of its `$id` below `schemaIdPrefix`, so the folders need not mirror that path: the public tool

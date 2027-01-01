@@ -13,7 +13,7 @@ import "../common/quantity.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/process/check-result/")
+@baseUri("${ID_PREFIX}process/check-result/")
 @extension(
   "x-history",
   #[
@@ -41,7 +41,7 @@ namespace Process.CheckResult;
 
 /** Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results) */
 @summary("CheckResult")
-@id("https://benchhand.dev/contracts/process/check-result.schema.json")
+@id("${ID_PREFIX}process/check-result.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ status: #{ `const`: "not_applicable" } } })

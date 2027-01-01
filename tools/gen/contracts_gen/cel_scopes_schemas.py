@@ -18,7 +18,8 @@ from .cel_scopes_model import (
     _SCHEMA_KEYWORDS,
     _SCHEMA_LIST_KEYWORDS,
     _SCHEMA_MAP_KEYWORDS,
-    PROFILE_SCHEMA_ID,
+    PROFILE_SCHEMA_PATH,
+    SCOPE_SCHEMA_PATH,
     Location,
     _tokens,
 )
@@ -35,6 +36,16 @@ class _Schemas:
         self.by_id = {contract.schema_id: contract for contract in contracts}
         self.by_path = {contract.rel_path: contract for contract in contracts}
         self.registry = contract_registry(list(contracts))
+
+    @property
+    def scope_schema_id(self) -> str:
+        """The ``$id`` of the scope file's contract in the tree compiled."""
+        return self.by_path[SCOPE_SCHEMA_PATH].schema_id
+
+    @property
+    def profile_schema_id(self) -> str:
+        """The ``$id`` of ``Cel.Profile`` in the tree compiled."""
+        return self.by_path[PROFILE_SCHEMA_PATH].schema_id
 
     def node(self, location: Location) -> Any:
         """The schema at ``location``, or ``_MISSING`` when the pointer leaves the schema positions of the
@@ -88,7 +99,7 @@ class _ProfileTerms:
     patterns, and CEL's reserved words (the ``not`` of ``VariableName``)."""
 
     def __init__(self, schemas: _Schemas) -> None:
-        defs = schemas.schema(PROFILE_SCHEMA_ID)["$defs"]
+        defs = schemas.schema(schemas.profile_schema_id)["$defs"]
         self.primitive_types = frozenset(defs["PrimitiveType"]["enum"])
         self.reserved_words = frozenset(
             word for clause in defs["VariableName"]["not"]["anyOf"] for word in clause.get("enum", [])

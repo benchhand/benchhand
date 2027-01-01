@@ -14,7 +14,7 @@ import "../project/shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/process/fdm/")
+@baseUri("${ID_PREFIX}process/fdm/")
 @extension(
   "x-history",
   #[
@@ -64,7 +64,7 @@ namespace Process.Fdm;
 
 /** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
 @summary("FdmProcess")
-@id("https://benchhand.dev/contracts/process/fdm.schema.json")
+@id("${ID_PREFIX}process/fdm.schema.json")
 @extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 union FdmProcess {

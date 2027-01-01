@@ -17,7 +17,9 @@ import (
 )
 
 const (
-	schemaBase = "https://benchhand.dev/contracts/"
+	// schemaBase is the $id prefix of every published schema, which the generator writes into the embedded
+	// package from the contracts it compiled (contracts.SchemaBase), so it is never spelled here.
+	schemaBase = contracts.SchemaBase
 	// profileSchema is the published schema of a manifest.
 	profileSchema = schemaBase + "cel/profile.schema.json"
 )

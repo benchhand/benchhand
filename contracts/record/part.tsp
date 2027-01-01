@@ -8,7 +8,7 @@ import "../common/cel.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/part/")
+@baseUri("${ID_PREFIX}record/part/")
 @extension(
   "x-history",
   #[
@@ -105,7 +105,7 @@ namespace Records.Part;
 
 /** One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent. */
 @summary("benchhand part record (design/parts/<PN>/part.yaml)")
-@id("https://benchhand.dev/contracts/record/part.schema.json")
+@id("${ID_PREFIX}record/part.schema.json")
 @extension("x-version", "3.0.0")
 @extension(
   "allOf",

@@ -14,7 +14,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/project/flow/")
+@baseUri("${ID_PREFIX}project/flow/")
 @extension(
   "x-history",
   #[
@@ -36,7 +36,7 @@ namespace Project.Flow;
 
 /** Provisional: one flow.toml. The save and build checks only record; the release checks are what release.approve reviews, and the approval is the one step that blocks. No flow condition refuses anything. The object is closed (design-v8.3 §§2, 5) */
 @summary("FlowFile")
-@id("https://benchhand.dev/contracts/project/flow.schema.json")
+@id("${ID_PREFIX}project/flow.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model FlowFile {

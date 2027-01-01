@@ -25,10 +25,12 @@ SCOPE_FILE_NAME = "cel/scopes.yaml"
 SCOPE_FILE = f"{CONTRACTS_DIR}/{SCOPE_FILE_NAME}"
 
 
-SCOPE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/scope.schema.json"
+SCOPE_SCHEMA_PATH = "cel/scope.schema.json"
+"""The scope file's contract, by its path below the schemas. Its ``$id`` is the compiled tree's (``_Schemas``)."""
 
 
-PROFILE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/profile.schema.json"
+PROFILE_SCHEMA_PATH = "cel/profile.schema.json"
+"""``Cel.Profile``, by its path below the schemas."""
 
 
 PROTO_ROOT = "benchhand.contracts"

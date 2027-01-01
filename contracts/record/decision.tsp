@@ -8,7 +8,7 @@ import "./bundle-manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/decision/")
+@baseUri("${ID_PREFIX}record/decision/")
 @extension(
   "x-history",
   #[
@@ -76,7 +76,7 @@ namespace Records.Decision;
 
 /** The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted */
 @summary("benchhand decision record front matter (design/decisions/DR-###-<slug>.md)")
-@id("https://benchhand.dev/contracts/record/decision.schema.json")
+@id("${ID_PREFIX}record/decision.schema.json")
 @extension("x-version", "3.0.0")
 @extension(
   "oneOf",

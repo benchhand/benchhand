@@ -13,7 +13,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/edit/")
+@baseUri("${ID_PREFIX}record/edit/")
 @extension(
   "x-history",
   #[
@@ -60,7 +60,7 @@ const recordEditTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.edit (design-v8.7 §5, One-path writes; bead bhn-gp6tx.17). The root carries the recordEditTool descriptor, and the payload is RecordEditPayload. That the path names a project file with a contract, other than a decision, and that the file exists and holds the bytes start names, are tool rules: a call that breaks one is an error, and nothing is written */
 @summary("benchhand record.edit arguments, provisional")
-@id("https://benchhand.dev/contracts/record/edit.schema.json")
+@id("${ID_PREFIX}record/edit.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordEditTool)

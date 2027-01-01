@@ -18,7 +18,7 @@ import "./result.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/save-result/")
+@baseUri("${ID_PREFIX}store/save-result/")
 @extension(
   "x-history",
   #[
@@ -46,7 +46,7 @@ namespace Store.SaveResult;
 
 /** Provisional: the stored reply of a finished named save. at is when the result was written, in UTC to the second. The object is closed */
 @summary("SaveResultRecord")
-@id("https://benchhand.dev/contracts/store/save-result.schema.json")
+@id("${ID_PREFIX}store/save-result.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model SaveResultRecord {

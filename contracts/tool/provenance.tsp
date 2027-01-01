@@ -18,7 +18,7 @@ import "./registry.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/tool/provenance/")
+@baseUri("${ID_PREFIX}tool/provenance/")
 @extension(
   "x-history",
   #[
@@ -53,7 +53,7 @@ namespace Tool.Provenance;
 
 /** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
-@id("https://benchhand.dev/contracts/tool/provenance.schema.json")
+@id("${ID_PREFIX}tool/provenance.schema.json")
 @extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 @extension(
@@ -127,12 +127,9 @@ model ProvenanceProvider {
     tool: "record.read",
     benchhand_version: "0.3.0",
     contracts: #{
-      input: #{
-        id: "https://benchhand.dev/contracts/record/read.schema.json",
-        version: "0.5.1",
-      },
+      input: #{ id: "${ID_PREFIX}record/read.schema.json", version: "0.5.1" },
       payload: #{
-        id: "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+        id: "${ID_PREFIX}record/read.schema.json#/$defs/RecordReadPayload",
         version: "0.5.1",
       },
     },
@@ -153,12 +150,9 @@ model ProvenanceProvider {
     tool: "model.build",
     benchhand_version: "0.3.0",
     contracts: #{
-      input: #{
-        id: "https://benchhand.dev/contracts/model/build.schema.json",
-        version: "0.4.0",
-      },
+      input: #{ id: "${ID_PREFIX}model/build.schema.json", version: "0.4.0" },
       payload: #{
-        id: "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+        id: "${ID_PREFIX}model/build.schema.json#/$defs/BuildPayload",
         version: "0.4.0",
       },
     },

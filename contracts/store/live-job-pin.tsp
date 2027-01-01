@@ -15,7 +15,7 @@ import "./job-owner.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/live-job-pin/")
+@baseUri("${ID_PREFIX}store/live-job-pin/")
 @extension(
   "x-history",
   #[
@@ -31,7 +31,7 @@ namespace Store.LiveJobPin;
 
 /** Provisional: the large files a live job will point to. While the process owner names runs, benchhand gc removes none of them, whatever their age; once it no longer runs, the pin is no one's. The object is closed (design-v8.7 §9) */
 @summary("LiveJobPin")
-@id("https://benchhand.dev/contracts/store/live-job-pin.schema.json")
+@id("${ID_PREFIX}store/live-job-pin.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model LiveJobPin {

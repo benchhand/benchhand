@@ -34,6 +34,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.process.fdm_schema import FdmMachine
 from benchhand_contracts.models.process.sheet_schema import SheetMachine
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.machines.rules import rule_findings
@@ -57,10 +58,10 @@ INVALID = "machine.invalid"
 NOT_FOUND = "machine.not_found"
 MISSING = "machine.missing"
 PROCESS_MISMATCH = "machine.process_mismatch"
-LIBRARY_SCHEMA = "https://benchhand.dev/contracts/config/machine-library.schema.json"
+LIBRARY_SCHEMA = contract_id("config/machine-library.schema.json")
 PROCESS_SCHEMAS = {
-    "fdm": "https://benchhand.dev/contracts/process/fdm.schema.json#/$defs/FdmMachine",
-    "sheet": "https://benchhand.dev/contracts/process/sheet.schema.json#/$defs/SheetMachine",
+    "fdm": contract_id("process/fdm.schema.json#/$defs/FdmMachine"),
+    "sheet": contract_id("process/sheet.schema.json#/$defs/SheetMachine"),
 }
 """The contract of each process's complete machine."""
 SOURCE_LIBRARY = "library"

@@ -7,7 +7,7 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/interfaces/")
+@baseUri("${ID_PREFIX}record/interfaces/")
 @extension(
   "x-history",
   #[
@@ -35,7 +35,7 @@ namespace Records.Interfaces;
 
 /** The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description. */
 @summary("benchhand interfaces record (design/interfaces.yaml)")
-@id("https://benchhand.dev/contracts/record/interfaces.schema.json")
+@id("${ID_PREFIX}record/interfaces.schema.json")
 @extension("x-version", "2.0.0")
 model Interfaces {
   interfaces: InterfacesInterfacesItem[];

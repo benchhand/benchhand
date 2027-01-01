@@ -12,7 +12,7 @@ import "../provider/protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/large-pointer/")
+@baseUri("${ID_PREFIX}store/large-pointer/")
 @extension(
   "x-history",
   #[
@@ -28,7 +28,7 @@ namespace Store.LargePointer;
 
 /** Provisional: the blob at a large output's role in an attached build tree (design-v8.7 §3 Large files). The bytes are <C>/large/<sha256>, with this sha256 and size, the receipt row's. The object is closed */
 @summary("LargePointer")
-@id("https://benchhand.dev/contracts/store/large-pointer.schema.json")
+@id("${ID_PREFIX}store/large-pointer.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model LargePointer {

@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from benchhand_contracts.schema_ids import contract_id
+
 from release_eval.budget import Cap
 from release_eval.fuzz import FORGET_SECONDS, CaseSite, Closed, Judged, first_failure
 from release_eval.oracles import (
@@ -44,7 +46,7 @@ from release_eval.oracles import (
 )
 from release_eval.runner import Breach, ContainedRun
 
-FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
+FINDING_ID = contract_id("common/finding.schema.json")
 DOCUMENTED_EXIT_CODES = (0,)
 _REFUSALS = ("refused", "error")
 

@@ -10,7 +10,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/env/setup/")
+@baseUri("${ID_PREFIX}env/setup/")
 @extension(
   "x-history",
   #[
@@ -73,7 +73,7 @@ const envSetupTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of env.setup, which benchhand setup runs (spec 009, FR-032 to FR-039, FR-067). Without apply the call returns the plan and changes nothing. An apply carries back the plan_sha256 of the plan the user reviewed; the body recomputes the plan and refuses a different digest with setup.plan_changed and the new plan, running no step. apply without consent, and download_freecad without consent, are refused by the body with setup.consent_missing, not by this contract */
 @summary("benchhand setup arguments, provisional")
-@id("https://benchhand.dev/contracts/env/setup.schema.json")
+@id("${ID_PREFIX}env/setup.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", envSetupTool)

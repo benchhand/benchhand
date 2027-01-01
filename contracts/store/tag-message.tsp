@@ -15,7 +15,7 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/tag-message/")
+@baseUri("${ID_PREFIX}store/tag-message/")
 @extension(
   "x-history",
   #[
@@ -37,7 +37,7 @@ namespace Store.TagMessage;
 
 /** Provisional: the JSON message of a version's annotated tag object. op_id is the save call's id, author who asked for the save, bump the suggested and chosen bumps, null on a line's first version, project_id the project the version belongs to, and project_path the project folder's path in the worktree where the save ran, absent in a message a 0.1.0 writer wrote. The object is closed */
 @summary("VersionTagMessage")
-@id("https://benchhand.dev/contracts/store/tag-message.schema.json")
+@id("${ID_PREFIX}store/tag-message.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model VersionTagMessage {

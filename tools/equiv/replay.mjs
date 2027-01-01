@@ -21,7 +21,11 @@ const require = createRequire(path.join(repo, "ui/shared/package.json"));
 const Ajv2020 = require("ajv/dist/2020.js").default;
 const work = process.argv[2];
 const published = path.join(repo, "packages/benchhand-contracts/src/benchhand_contracts/schemas");
-const jobId = "https://benchhand.dev/contracts/jobs/job.schema.json";
+// The `$id` prefix, from the one hand-written copy of it (contracts/id-prefix.tsp), as site/site-url.mjs reads it.
+const idPrefix = readFileSync(path.join(repo, "contracts/id-prefix.tsp"), "utf8").match(
+  /^const ID_PREFIX = "(https:\/\/[^"\s]+\/)";$/m,
+)[1];
+const jobId = `${idPrefix}jobs/job.schema.json`;
 
 function schemaFiles(dir) {
   return readdirSync(dir).flatMap((name) => {

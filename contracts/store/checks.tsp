@@ -15,7 +15,7 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/checks/")
+@baseUri("${ID_PREFIX}store/checks/")
 @extension(
   "x-history",
   #[
@@ -37,7 +37,7 @@ namespace Store.Checks;
 
 /** Provisional: the check results of one build, one per expected pair, matched. The object is closed (design-v8.7 §§2, 3) */
 @summary("BuildChecks")
-@id("https://benchhand.dev/contracts/store/checks.schema.json")
+@id("${ID_PREFIX}store/checks.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model BuildChecks {

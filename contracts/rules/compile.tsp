@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/rules/compile/")
+@baseUri("${ID_PREFIX}rules/compile/")
 @extension(
   "x-history",
   #[
@@ -48,7 +48,7 @@ const rulesCompileTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload */
 @summary("benchhand rules compile arguments, provisional")
-@id("https://benchhand.dev/contracts/rules/compile.schema.json")
+@id("${ID_PREFIX}rules/compile.schema.json")
 @extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", rulesCompileTool)

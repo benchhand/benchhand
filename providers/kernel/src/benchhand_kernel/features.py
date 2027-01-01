@@ -36,6 +36,7 @@ from benchhand_contracts.models.store.features_schema import (
     DrawingFeaturesResult,
     FeaturesDocument,
 )
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_kernel import measure
@@ -54,7 +55,7 @@ WITNESS_TOLERANCE_MM = 1e-6
 NORMAL_COSINE = 1 - 1e-6
 """How near a patch's normal must be to its face's outward normal at the witness: the cosine of the angle between
 them, within about 0.08 degrees, as the drawing layer resolves a patch (``drawing.resolve.NORMAL_COSINE``)."""
-RESULT_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json#/$defs/DrawingFeaturesResult"
+RESULT_SCHEMA = contract_id("store/features.schema.json#/$defs/DrawingFeaturesResult")
 MAX_REASON = 200
 """The most characters of a schema violation's message kept in the error, which can quote a whole feature."""
 

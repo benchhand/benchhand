@@ -16,7 +16,7 @@ import "../project/flow.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/store/result/")
+@baseUri("${ID_PREFIX}store/result/")
 @extension(
   "x-history",
   #[
@@ -50,7 +50,7 @@ namespace Store.Result;
 
 /** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
-@id("https://benchhand.dev/contracts/store/result.schema.json")
+@id("${ID_PREFIX}store/result.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 model ResultRecord {

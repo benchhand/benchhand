@@ -16,14 +16,15 @@ import json
 from pathlib import Path
 
 from benchhand_contracts import violations
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_core.project.job import Job, open_job, write_receipt
 from benchhand_core.project.named_save import Saved, SaveRequest, save_version
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.topopt import BuildSource
 
-RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
-CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
+RECEIPT = contract_id("store/receipt.schema.json")
+CHECKS = contract_id("store/checks.schema.json")
 PRODUCER = "kernel-build123d"
 MATERIALS = '[petg]\nname = "PETG"\ndensity_g_cm3 = 1.27\n\n[petg.mechanical]\ne_mpa = 2000\nnu = 0.35\n'
 """PETG with the elastic data the run takes from the saved version: 2000 MPa and 0.35."""

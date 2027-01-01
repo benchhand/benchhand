@@ -643,6 +643,7 @@ def _typespec(repo: Path, owner: list[str], sibling: list[str] | None, version: 
         (contracts / "scripts").mkdir(parents=True)
         shutil.copy(REPO_ROOT / CONTRACTS_DIR / "tspconfig.yaml", contracts)
         shutil.copy(REPO_ROOT / CONTRACTS_DIR / DECLARATIONS, contracts / DECLARATIONS)
+        shutil.copy(REPO_ROOT / CONTRACTS_DIR / "id-prefix.tsp", contracts)
         (contracts / "node_modules").symlink_to(REPO_ROOT / CONTRACTS_DIR / "node_modules")
         (repo / ".gitignore").write_text("contracts/node_modules\n")
     extra = "\n  colour?: string;" if version != "1.0.0" else ""

@@ -12,7 +12,7 @@ import "./shared.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/versions/")
+@baseUri("${ID_PREFIX}serve/versions/")
 @extension(
   "x-history",
   #[
@@ -34,7 +34,7 @@ namespace Serve.Versions;
 
 /** Provisional: the body of GET /api/versions, from version.list and each version's kept build (design-v8.8-m6 §M6.1). It reads the tags, manifests and build refs only, takes no lock, and writes nothing. The object is closed */
 @summary("ServeVersions")
-@id("https://benchhand.dev/contracts/serve/versions.schema.json")
+@id("${ID_PREFIX}serve/versions.schema.json")
 @extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/versions")

@@ -14,7 +14,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/record/write-decision/")
+@baseUri("${ID_PREFIX}record/write-decision/")
 @extension(
   "x-history",
   #[
@@ -60,7 +60,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
-@id("https://benchhand.dev/contracts/record/write-decision.schema.json")
+@id("${ID_PREFIX}record/write-decision.schema.json")
 @extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)

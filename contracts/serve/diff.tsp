@@ -17,7 +17,7 @@ import "../version/diff.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.dev/contracts/serve/diff/")
+@baseUri("${ID_PREFIX}serve/diff/")
 @extension(
   "x-history",
   #[
@@ -33,7 +33,7 @@ namespace Serve.Diff;
 
 /** Provisional: the body of GET /api/diff/<A>-<B>, the compare of two saved versions (design-v8.8-m6 §M6.1 Compare). a and b are the body's only version identities, each a saved version, never `@working`, with its kept build or null. entities is version.diff's entity diff from a to b, without its own sides. parts merges it with the kernel's per-part exact partition over the STEP files of the two kept builds, run under input.budget_s: the producer accounts for every part of the two saved trees, one row per part in either, ordered by part number. A part whose STEP data sections hash equal is unchanged by hash; a changed part gives its shared, A-only and B-only volumes. A part whose comparison exceeds the budget reads unknown with diff.budget_exceeded, never model.diff's approximate fallback, and a part whose side has no kept build or no STEP reads unknown with diff.no_geometry: a missing answer is never shown as unchanged. With either build null no comparison ran, so every row is added, removed or unknown with diff.no_geometry. complete is false exactly when a row is unknown or an error. The result measures and holds no verdict. The object is closed */
 @summary("ServeCompare")
-@id("https://benchhand.dev/contracts/serve/diff.schema.json")
+@id("${ID_PREFIX}serve/diff.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/diff/<A>-<B>")
