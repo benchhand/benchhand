@@ -7,7 +7,7 @@ Status: cut by the owner's exception, with the M4 gate failing. `gate-m4` fails 
 
 On 2026-12-31 the owner approved cutting rc.10 with `gate-m4` recorded as failing (Plannotator Inbox, thread "benchhand-next lead", message msg_01MB4V0PNDTMG442G13F97JPND). The exception waives no check. It allows the candidate to publish while the record's gaps stay open as beads. Release to a recipient is proven on `lamp-fdm` from the same wheels, by `acceptance-rc10`.
 
-`gate-m4` isn't marked passing. The other items of the gate are in [The lead's gate run](#the-leads-gate-run).
+`gate-m4` isn't marked passing for rc.10. It passes at rc.11, with the owner's declarations in their record and three waivers ([The result with the owner's declarations and waivers](#the-result-with-the-owners-declarations-and-waivers)). The other items of the gate are in [The lead's gate run](#the-leads-gate-run).
 
 Written 2026-12-30 against `main` at `3a6652f2d` (#1642), plus the branch of bead `bhn-hdcaj.24` (M4.R).
 
@@ -95,7 +95,7 @@ The M4 gate runs on `gate-test`, the same private record as the M1 to M3 gates, 
 
 ### Waivers
 
-`tests/test_gate_m4.py` states each waiver, with its subjects. Each one waives something that the record or this host lacks. None changes the record.
+`tests/test_gate_m4.py` states each waiver, with its subjects. Each one waives something that the record or this host lacks, or a result that the owner accepts. None changes the record.
 
 What the record lacks:
 
@@ -105,7 +105,9 @@ What the record lacks:
 | `fdm.enclosure`, `fdm.temperatures` | GHA-0001, GHA-0002 | `unknown`, `material.missing` | The record's material has no `[<id>.fdm]` table, because its source gives no nozzle, bed or enclosure values. |
 | `fdm.material_supported` | GHA-0001, GHA-0002 | `warn`, no code | The owner accepts the exception the design permits: the printer made from `machine.new`'s examples lists no materials, so nothing confirms that it prints the material. No temperature is checked either, because the material has no `[<id>.fdm]` table. |
 | `fdm.nozzle_layer` | GHA-0001, GHA-0002 | `unknown`, `hint.missing` | The parts' `[hints.fdm]` state no nozzle or layer height, only an orientation and supports, as the source names neither. |
-| `fdm.min_feature` | GHA-0001 | `unknown`, `wall.sampled` | The sampled thinnest wall, 1 mm, is above the 0.8 mm limit. Sampling bounds nothing, so the part is accepted on the sample. GHA-0002's pair fails, and no waiver names it. |
+| `fdm.min_feature` | GHA-0001 | `unknown`, `wall.sampled` | The sampled thinnest wall, 1 mm, is above the 0.8 mm limit. Sampling bounds nothing, so the part is accepted on the sample. |
+| `fdm.min_feature` | GHA-0002 | `warn`, no code | The owner accepts a declared ribbed feature whose tips are above the rib limit but below the plain wall limit, judged on the machine's values. |
+| `joint_sweep` | `j-001/high`, `j-001/low` | `unknown`, `sweep.clearance_unbounded` | The owner accepts the overlap at every sampled pose, which a press fit the record declares explains. The sweep can't bound the clearance between samples. |
 | `requirements_met` | REQ-002, REQ-004, REQ-005, REQ-008, REQ-009 | `unknown`, `requirement.not_measured` | The record's requirements bind no check: their source verifies them by inspection and physical test. |
 
 What this host lacks:
@@ -129,6 +131,12 @@ The same failure lists the two checks that run before it, so the run shows them.
 Steps 5 to 7 didn't run on `gate-test`. They are the M5.6 journey's steps too, which passed on `sheet-bracket` from this branch's wheels (see [How it was verified](#how-it-was-verified)). The recipient's PDF and viewer checks also passed on this run's own build of `gate-test`: its report opens as one page that names 0.1.0 and each made and bought part, and its viewer shows the four parts offline, with the first switched off and on again.
 
 IF-011 and IF-012 carry the limits that D18's rule reads. After #1653 (the rule) and #1660 (the inspection inputs) landed, `gate-m4` on `main` fails only on GHA-0002's `fdm.min_feature`, the two `no_interference` pairs (10 of 10 and 12 of 12 components unexplained, with `press_fits.resolved: false`) and the j-001 sweep. The diagnosis is in `bhn-7m48k`.
+
+### The result with the owner's declarations and waivers
+
+**It passes.** The owner added feature and timeout declarations to their private record, and waived three results: the rib-limit warning on GHA-0002's `fdm.min_feature` and the two unbounded-clearance results of the `j-001` sweep. With those, `gate-m4` on a scratch copy of the record, from the release tooling's wheels, passes at rc.11. Every waivable pair matches a stated waiver, and no waiver is unused. The copy's files matched the source record's after the run, and the scratch copy was deleted.
+
+This supersedes the failure above, which stands as the rc.10 result.
 
 ### The lead's gate run
 
