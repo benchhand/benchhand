@@ -199,16 +199,26 @@ def _sheet_intent(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) 
     )
     if orientation != "landscape":
         raise refused(UNSUPPORTED, f"orientation {orientation}: the sheet draws landscape sheets only")
-    sizes = [_text(s) for s in (own.sizes if own and own.sizes else default.sizes)]
+    sizes = _sizes(own.sizes if own and own.sizes else default.sizes)
+    if scale != AUTO:
+        _scale(scale)  # bounded before any view is drawn
+    return scale, _ordered(sizes, listed=scale == AUTO and bool(own and own.sizes))
+
+
+def _sizes(stated: Iterable[Any]) -> list[str]:
+    """The stated sheet sizes as text; ``drawing.unsupported`` for one that is no ISO A size."""
+    sizes = [_text(s) for s in stated]
     for size in sizes:
         if size not in SHEETS:
             raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only")
-    if scale == AUTO and own and own.sizes:
-        return scale, list(dict.fromkeys(sizes))  # the record's own sizes, in its order
-    if scale == AUTO:
-        return scale, sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
-    _scale(scale)  # bounded before any view is drawn
-    return scale, sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
+    return sizes
+
+
+def _ordered(sizes: list[str], listed: bool) -> list[str]:
+    """``sizes`` once each: in their order when ``listed``, the record's own for ``auto``, else the smallest first."""
+    if listed:
+        return list(dict.fromkeys(sizes))
+    return sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
 
 
 def _view_scales(drawing: ProjectPartDrawing, scale: float | None) -> None:
