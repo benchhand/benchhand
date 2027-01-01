@@ -510,7 +510,7 @@ reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load throu
 [[module]]
 path = "tests/test_lamp_mixed_record.py"
 disposition = "keep"
-reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed record loads, each part names its own process (fdm base and head, sheet links), the project names a machine for each, the sheet parts hold sheet-bracket's model, DC01 table and press brake, and the printed and bought files are lamp-fdm-full's byte for byte"
+reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed record loads, each part names its own process (fdm base and head, sheet links), the project names a machine for each, and the sheet parts are DC01 hinted to the press brake's punch and die, which are tools of flatmat's catalogue"
 
 [[module]]
 path = "tests/test_limit_measure.py"
@@ -537,6 +537,11 @@ reason = "merge queue ruleset"
 path = "tests/test_manufacturing_findings_contract.py"
 disposition = "keep"
 reason = "record/manufacturing-findings contract, which still ships: an accepted_not_verified disposition missing any part of its scope is refused by both validators; its record-store reader test retired with the store (M5.7 slice f3, PR #1672 review r1)"
+
+[[module]]
+path = "tests/test_mixed_checks.py"
+disposition = "keep"
+reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed journey's per-part assertion (tests/_mixed_checks.py) rejects each variant of a synthetic build that leaves a part unchecked by its own process's rules and machine"
 
 [[module]]
 path = "tests/test_mcp_pin.py"

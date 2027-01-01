@@ -14,7 +14,7 @@ tip_radius_mm = 0.8
 name = "v12"
 v_mm = 12
 angle_deg = 88
-shoulder_radius_mm = 1.5
+shoulder_radius_mm = 1.2
 
 [[brake-a.bends]]
 material = "dc01"

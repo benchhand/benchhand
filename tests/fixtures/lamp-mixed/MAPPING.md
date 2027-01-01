@@ -3,6 +3,11 @@
 Old paths are under `reference/examples/lamp-arm/hw/` (never edited). New paths are under this folder.
 `tests/test_lamp_fixtures.py` reads both and asserts that the pinned values agree.
 
+**In `lamp-mixed`** this file is `lamp-fdm-full`'s and describes the printed and bought parts (LMP-0001, LMP-0004,
+LMP-0008 to LMP-0010). It doesn't describe the rest of the record: LMP-0002 and LMP-0003 are new sheet-metal links,
+not the reference's (see `README.md`); there is no IF-006 and no elbow joint; `assembly.toml` gives both links an
+`at` and a `rot`. Read the LMP-0003 row, the joints and the interfaces below as the reference's, not as this record's.
+
 ## Files
 
 | Old | New | Notes |

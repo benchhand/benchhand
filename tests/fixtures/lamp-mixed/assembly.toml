@@ -17,17 +17,17 @@ pn = "LMP-0008"
 parent = "base_sub"
 
 # The lower link runs from the base pivot's side to the elbow, x 30 to 150, and the upper link from the elbow to the
-# head tilt, x 165 to 335, each 24 mm wide about the arm's line (y = 0) with its web on z = 32.
+# head tilt, x 165 to 335, each 28 mm wide about the arm's line (y = 0) with its web on z = 32.
 [occurrence.lower-link]
 pn = "LMP-0002"
 parent = "arm_sub"
-at = [150, -12, 32]
+at = [150, -14, 32]
 rot = { axis = [0, 0, 1], deg = 90 }
 
 [occurrence.upper-link]
 pn = "LMP-0003"
 parent = "arm_sub"
-at = [335, -12, 32]
+at = [335, -14, 32]
 rot = { axis = [0, 0, 1], deg = 90 }
 
 [occurrence.head]

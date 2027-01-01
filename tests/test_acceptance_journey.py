@@ -46,11 +46,14 @@ import shutil
 import subprocess
 import time
 import tomllib
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
 import pytest
+from _mixed_checks import assert_checked_by_own_process
 from _rc_candidate import Candidate, build_candidate, user_of
 from _rc_m4 import authored_steps, check_guide, check_pdfs, check_viewer, whole_prepare
 from _rc_mcp import Served
@@ -670,16 +673,8 @@ def test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_
 
 FDM_PARTS = ["LMP-0001", "LMP-0004"]
 SHEET_PARTS = ["LMP-0002", "LMP-0003"]
-SHEET_CHECKS = {
-    "sheet.unfold",
-    "sheet.k_factor",
-    "sheet.min_flange",
-    "sheet.hole_to_bend",
-    "sheet.bend_relief",
-    "sheet.bend_sequence",
-    "sheet.other_rules",
-}
-"""The seven checks of the sheet process that each sheet part gets."""
+PLATE = "print/plates/h2d-1.3mf"
+CORE_3MF = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
 
 
 @pytest.fixture(scope="module")
@@ -695,43 +690,39 @@ def test_the_mixed_lamp_release_checks_each_part_by_the_rules_and_the_machine_of
     mixed: FreeCadRun,
 ) -> None:
     """[bhn-4lbpl] The journey on ``lamp-mixed``: no release check fails and every waived pair is a waivable one of
-    the view. The build judged each printed part by ``fdm.*`` and no sheet check, each sheet part by the seven
-    ``sheet.*`` checks and no printing one, and ``cad.document`` of the whole. The sheet parts' K is the press
-    brake's coupon row, 0.42, and the printed parts' plate is the H2D's."""
+    the view. The build judged each printed part by ``fdm.*`` with ``fdm.fits_build_volume`` passed and no sheet
+    check, each sheet part by the seven ``sheet.*`` checks at the verdict the press brake's tools, coupon and bed give
+    (``tests/_mixed_checks.py``), with only the unproven bend order offered for a waiver, and ``cad.document`` of
+    the whole."""
     lamp = mixed.journey
     view = lamp.payload("prepare")["view"]
     assert view["failed"] == []
     assert lamp.replies["approve"]["status"] == "ok", lamp.replies["approve"]
-    checks = build_checks(lamp)
-    by_part = {
-        pn: {row["check"] for row in checks if row["subject"] == pn and row["check"] != "readback"}
-        for pn in (*FDM_PARTS, *SHEET_PARTS)
-    }
-    for pn in FDM_PARTS:
-        assert by_part[pn] and all(
-            name.startswith(("fdm.", "drawing.", "mass_target")) for name in by_part[pn]
-        ), (
-            pn,
-            sorted(by_part[pn]),
-        )
-    for pn in SHEET_PARTS:
-        assert {name for name in by_part[pn] if name.startswith("sheet.")} == SHEET_CHECKS, (
-            pn,
-            sorted(by_part[pn]),
-        )
-        assert not {name for name in by_part[pn] if name.startswith("fdm.")}, (pn, sorted(by_part[pn]))
+    assert_checked_by_own_process(build_checks(lamp), view["waivable"], printed=FDM_PARTS, sheet=SHEET_PARTS)
     assert_document_checked(lamp, mixed.freecadcmd)
     assert lamp.owner is not None
     code, envelope = lamp.owner
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
+def plate_parts(plate: Path) -> set[str]:
+    """The names of the objects of the 3MF ``plate``, each a part laid on it."""
+    with zipfile.ZipFile(plate) as archive:
+        model = ElementTree.fromstring(archive.read("3D/3dmodel.model"))  # noqa: S314 - the test's own build output
+    return {node.attrib["name"] for node in model.iter(f"{{{CORE_3MF}}}object")}
+
+
+def bend_ks(table: Path) -> list[float]:
+    """The K factor of each bend row of the bend table ``table``, in order."""
+    return [bend["kFactor"] for bend in json.loads(table.read_bytes())["bends"]]
+
+
 def test_the_mixed_lamp_release_holds_the_printed_parts_sheets_and_the_sheet_parts_cut_files_and_bend_tables(
     mixed: FreeCadRun,
 ) -> None:
     """[bhn-4lbpl] The zip holds a PDF sheet for each printed part that has a drawing block, a DXF and a bend table
-    of the press brake's K for each sheet part and the H2D's plate files, and it holds no cut file of a printed part
-    and no print file of a sheet part. §10's recipient test finds every entry and every link local."""
+    of the press brake's K (0.42, one row for each of the part's two bends) for each sheet part and the H2D's plate
+    files, the plate's objects the printed parts and only those, and it holds no cut file of a printed part. §10's recipient test finds every entry and every link local."""
     found = mixed.journey.recipient
     files = set(found["files"])
     drawn = _drawn(LAMP_MIXED)
@@ -739,15 +730,16 @@ def test_the_mixed_lamp_release_holds_the_printed_parts_sheets_and_the_sheet_par
     assert {f"drawings/{pn}.pdf" for pn in drawn} <= files
     cut = {f"cut/{pn}.{kind}" for pn in SHEET_PARTS for kind in ("dxf", "bends.json")}
     assert cut <= files, sorted(cut - files)
-    assert {"print/plates/h2d-1.3mf", "print/plates/h2d-1.step"} <= files
+    assert {PLATE, "print/plates/h2d-1.step"} <= files
     assert {path for path in files if path.startswith("cut/")} == cut
-    assert not {path for path in files if path.startswith("print/") and any(pn in path for pn in SHEET_PARTS)}
+    assert plate_parts(Path(found["folder"]) / PLATE) == set(FDM_PARTS)
     assert not {
         path for path in files if path.startswith("drawings/") and any(pn in path for pn in SHEET_PARTS)
     }
     assert {f"step/{pn}.step" for pn in _made(LAMP_MIXED)} <= files
     assert all(found["heads"][path].startswith(DXF_HEAD) for path in cut if path.endswith(".dxf"))
-    assert found["bends"] == {f"cut/{pn}.bends.json": [0.42] for pn in SHEET_PARTS}
+    for pn in SHEET_PARTS:
+        assert bend_ks(Path(found["folder"]) / f"cut/{pn}.bends.json") == [0.42, 0.42], pn
     assert set(found["files"]) == set(found["listed"]) | {"manifest.json", "okh.toml"}
     assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
     check_pdfs(found, "0.1.0", _shipped(LAMP_MIXED))
