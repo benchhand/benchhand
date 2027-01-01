@@ -87,6 +87,7 @@ from benchhand.cli.binding import Bound
 from benchhand.cli.edge import APP_NAME, Edge, bound_project
 from benchhand.cli.output import envelope_wire
 from benchhand.server.alongside import alongside
+from benchhand.server.autosave import ServerAutosave
 from benchhand.server.caller import CallingClient
 from benchhand.server.lifecycle import Lifecycle
 from benchhand.server.session import ClientProfile, RootsDiscovery
@@ -106,6 +107,8 @@ DISCOVERY_TIMEOUT = "server.roots_discovery_timeout_s"
 """The registered limit that fixes the root discovery's deadline (FR-026)."""
 INITIALIZED = "notifications/initialized"
 ROOTS_CHANGED = "notifications/roots/list_changed"
+PROJECT_OPEN = "project.open"
+"""The tool whose call may bind the session or open its folder again, after which the autosaver is looked at again."""
 NO_ARGUMENTS = "the request holds no arguments bytes, so the call wasn't made"
 
 
@@ -149,11 +152,17 @@ class _Handlers:
     """The server's request handlers over one edge and its root discovery. Calls run one at a time on a worker
     thread, each as a call of its client's profile."""
 
-    def __init__(
-        self, edge: Edge, discovery: RootsDiscovery, lifecycle: Lifecycle, bound: Callable[[], None]
+    def __init__(  # noqa: PLR0913 - the edge, its discovery, its shutdown and what runs after a bind or a call
+        self,
+        edge: Edge,
+        discovery: RootsDiscovery,
+        lifecycle: Lifecycle,
+        bound: Callable[[], None],
+        autosave: ServerAutosave,
     ) -> None:
         self._edge = edge
         self._bound = bound
+        self._autosave = autosave
         self._discovery = discovery
         self._lifecycle = lifecycle
         self._client = CallingClient()
@@ -224,6 +233,8 @@ class _Handlers:
                 envelope = snapshot.chain.call(name, raw, context)
         if snapshot.root is None:
             self._bound()  # a call that bound the session, ``project.open``, starts its warm-up
+        # an autosaver that ended, or one for another open of the folder after a ``project.open``, is replaced
+        self._autosave.sync(opened=name == PROJECT_OPEN)
         return envelope
 
 
@@ -262,9 +273,9 @@ def admitted(edge: Edge) -> Iterator[CallSnapshot]:
             yield CallSnapshot(binding, settings, edge.registry, edge.chain)
 
 
-def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
+def _lifecycle(edge: Edge, autosave: ServerAutosave, exit: Callable[[int], None] | None) -> Lifecycle:  # noqa: A002
     """The shutdown of ``edge``'s server: at the first end signal the job queue closes; at the end of the grace the
-    job service and the provider hosts close, each on a thread of its own (research R11)."""
+    job service, the autosaver and the provider hosts close, each on a thread of its own (research R11)."""
     runtime = edge.runtime
 
     def close_providers() -> None:
@@ -277,6 +288,7 @@ def _lifecycle(edge: Edge, exit: Callable[[int], None] | None) -> Lifecycle:  # 
 
     cleanup: list[tuple[str, Callable[[], None]]] = [
         ("serve", running.stop_all),
+        ("autosave", autosave.stop),
         ("provider", close_providers),
     ]
     if runtime is not None:
@@ -360,9 +372,15 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
     Diagnostics go to stderr, never stdout (FR-005). With ``serve_alongside``, ``benchhand mcp --serve``, the bound
     project's serve runs beside the server (:mod:`benchhand.server.alongside`); every serve ends at shutdown."""
     bound = _request_bound(edge)
-    on_bound = alongside(edge, serve=serve_alongside)
+    alongside_bound = alongside(edge, serve=serve_alongside)
+    autosave = ServerAutosave(edge.session)
+
+    def on_bound() -> None:
+        alongside_bound()
+        autosave.sync()  # the drafts of the project the session is bound to (M5.1)
+
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
-    lifecycle = _lifecycle(edge, exit)
+    lifecycle = _lifecycle(edge, autosave, exit)
     lifecycle.start()
     if signals:
         lifecycle.install_signal_handlers()  # before the warm-up starts, so no end signal finds the default disposition
@@ -370,13 +388,14 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
     if (
         serve_alongside
     ):  # a session bound at start serves before the first request; one bound later, when it binds
-        on_bound()
+        alongside_bound()
+    autosave.sync()  # a session bound at start drafts before any request too; one bound later, when it binds
 
     async def run() -> None:
         if not isinstance(edge.session, ServerSession):
             raise TypeError("benchhand mcp serves only a server's session")
         discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound))
+        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound, autosave))
         async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
             read,
             write,

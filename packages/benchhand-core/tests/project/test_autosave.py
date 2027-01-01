@@ -135,3 +135,27 @@ def test_stop_raises_what_on_pass_raised(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="the caller's handler failed"):
         autosaver.stop()
     assert not autosaver.running
+
+
+def test_on_failed_is_told_at_once_of_what_ended_the_thread(tmp_path: Path) -> None:
+    """A caller that doesn't call ``stop`` for a while still learns that the passes ended, and what ended them; an
+    ``on_failed`` that raises changes nothing, and ``stop`` still raises the failure."""
+    folder = repository(tmp_path / "project")
+    opened = open_project(folder, init=True)
+    assert isinstance(opened, Opened), opened
+    told: queue.Queue[BaseException] = queue.Queue()
+
+    def fail(_: Drafted | Finding) -> None:
+        raise RuntimeError("the caller's handler failed")
+
+    def on_failed(failure: BaseException) -> None:
+        told.put(failure)
+        raise ValueError("a failing report")
+
+    autosaver = Autosaver(opened, interval=0.001, on_pass=fail, on_failed=on_failed)
+    autosaver.start()
+    failure = told.get(timeout=_PASS_WAIT_SECONDS)
+    with pytest.raises(RuntimeError, match="the caller's handler failed") as raised:
+        autosaver.stop()
+
+    assert raised.value is failure

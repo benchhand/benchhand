@@ -13,7 +13,8 @@ again once the plan is replayed. A pass that finds the project lock busy gives `
 way. A pass that finds the folder no longer holds what was opened, another worktree or project after a
 ``git worktree move`` for one, gives ``project.stale_open`` and ends the passes: the project is opened again, and
 a new autosaver started. Any other failure, ``on_pass`` raising included, ends the thread, and
-:meth:`Autosaver.stop` raises it.
+:meth:`Autosaver.stop` raises it; ``on_failed``, when given, is told of it at once, on the thread that failed, so a
+caller that doesn't call :meth:`Autosaver.stop` for a while still learns that the passes ended.
 
 The interval is design-v4 §5's 30 s. That design drafts after 30 s *idle*; no producer reports activity yet, so a
 pass runs every 30 s, and one with nothing new costs a capture and writes nothing."""
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 
 from benchhand_contracts import Finding
 
@@ -38,7 +40,8 @@ STOP_WAIT_SECONDS = LOCK_WAIT_SECONDS + 30.0
 
 class Autosaver:
     """Automatic drafts of the project ``opened``, one pass every ``interval`` seconds. ``on_pass``, when given,
-    receives each pass's outcome on the autosaver's thread."""
+    receives each pass's outcome on the autosaver's thread, and ``on_failed`` the failure that ends it, on that thread
+    too; an exception ``on_failed`` raises is dropped."""
 
     def __init__(
         self,
@@ -46,10 +49,12 @@ class Autosaver:
         *,
         interval: float = INTERVAL_SECONDS,
         on_pass: Callable[[Drafted | Finding], None] | None = None,
+        on_failed: Callable[[BaseException], None] | None = None,
     ) -> None:
         self._opened = opened
         self._interval = interval
         self._on_pass = on_pass
+        self._on_failed = on_failed
         self._stopping = threading.Event()
         self._failed: BaseException | None = None
         self._thread = threading.Thread(target=self._run, name="benchhand-autosave", daemon=True)
@@ -82,6 +87,9 @@ class Autosaver:
                     return
         except BaseException as failed:  # noqa: BLE001 - kept for stop() to raise on the caller's thread
             self._failed = failed
+            if self._on_failed is not None:
+                with suppress(Exception):
+                    self._on_failed(failed)
 
     def _pass(self) -> bool:
         """Run one pass and report it; whether the passes go on."""
