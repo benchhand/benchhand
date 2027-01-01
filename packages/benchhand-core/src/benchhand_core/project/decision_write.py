@@ -23,9 +23,11 @@ Every write runs under the project's store lock, in this order:
    old name; a new slug is a retitle (:mod:`~benchhand_core.project.decision_rename`). An update writes the decision
    as ``proposed`` and drops its ``[approval]``, so the change waits for the user's approval again. Front matter
    that names another id than the file is ``decision.id_changed``.
-4. **Approve** writes the status the user chose and ``[approval] {by, channel, quote, at, status,
+4. **Approve** writes the status the user chose and ``[approval] {by, by_source, channel, quote, at, status,
    decision_sha256}``, when ``decision_sha256`` is the digest of the decision as it reads now; otherwise
-   ``decision.stale``. It is a one-path write whose start is the sha256 of the bytes it hashed.
+   ``decision.stale``. A call that names no ``by`` takes the user's configured name, else git's ``user.name``, and
+   ``by_source`` says which (:mod:`~benchhand_core.project.approver`); with neither it is
+   ``decision.approval_missing``, with nothing written. It is a one-path write whose start is the sha256 of the bytes it hashed.
 5. Each ends by creating the result ``<P>/results/by-id/wt-<wtid>/<op_id>`` with the reply, after the pause point
    ``decision.installed``. The reply goes into the write's ``plan.json`` before the install. A kill between the
    install and the result leaves that ``plan.json``; the next open, or the next decision write in any session,
@@ -55,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
 from benchhand_contracts.models.store.result_schema import (
     DecisionReply,
@@ -65,8 +68,10 @@ from benchhand_contracts.models.store.result_schema import (
     UndeterminedReply,
 )
 
+from benchhand_core.project.approver import resolve_approver, unset_finding
 from benchhand_core.project.decision_links import slug_words
 from benchhand_core.project.decisions import (
+    APPROVAL_MISSING,
     ID_CHANGED,
     MAX_NUMBER,
     PROPOSED,
@@ -199,9 +204,11 @@ class Approval:
     decision_id: str
     decision_sha256: str
     status: str
-    by: str
+    by: str | None
     channel: str
     quote: str
+    by_source: ProjectApprovalBySource = ProjectApprovalBySource.call
+    """Where ``by`` came from; ``approve_decision`` sets it when ``by`` is None."""
 
 
 @contextmanager
@@ -478,13 +485,31 @@ def update_in_place(call: DecisionSite, current: Current, change: DecisionChange
 # --- approve ---------------------------------------------------------------------------------------------------
 
 
-def approve_decision(call: DecisionSite, approval: Approval) -> Written:
-    """Record the user's approval of the decision, bound to its current content."""
+def approve_decision(call: DecisionSite, approval: Approval, configured_by: str | None = None) -> Written:
+    """Record the user's approval of the decision, bound to its current content. A ``by`` the call leaves None is
+    the user's ``configured_by`` name, else git's ``user.name``; a retry of a stored ``op_id`` returns its first
+    reply before any name is looked up."""
 
-    return settled_run(call, lambda: stored_reply(call.site, approval.op_id) or _approve(call, approval))
+    def run() -> Written:
+        return stored_reply(call.site, approval.op_id) or _approve(call, approval, configured_by)
+
+    return settled_run(call, run)
 
 
-def _approve(call: DecisionSite, approval: Approval) -> Written:
+def _named(call: DecisionSite, approval: Approval, configured_by: str | None) -> Approval | Finding:
+    if approval.by is not None:
+        return approval
+    found = resolve_approver(configured_by, call.site.store.repo)
+    if found is None:
+        return unset_finding(APPROVAL_MISSING, approval.decision_id)
+    return replace(approval, by=found.name, by_source=found.source)
+
+
+def _approve(call: DecisionSite, approval: Approval, configured_by: str | None) -> Written:
+    resolved = _named(call, approval, configured_by)
+    if isinstance(resolved, Finding):
+        return Written(None, (resolved,))
+    approval = resolved
     current = read_current(call.folder, approval.decision_id)
     if isinstance(current, Finding):
         return Written(None, (current,))
@@ -498,6 +523,7 @@ def _approve(call: DecisionSite, approval: Approval) -> Written:
     document["status"] = approval.status
     document["approval"] = {
         "by": approval.by,
+        "by_source": approval.by_source.value,
         "channel": approval.channel,
         "quote": approval.quote,
         "at": utc_now(),

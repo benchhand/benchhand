@@ -6,7 +6,10 @@
 zip is composed (design-v8.7 §5 Release, step 2; §10; RC-8, VC-RC8, O11, C-09; bead bhn-hdcaj.5, M4.5).
 
 The rules are the ones ``record.approve_decision`` shares: a blank ``by`` or ``quote``, or a channel other than
-``chat`` or ``app``, is ``release.approval_missing``, and nothing is written. Under the project lock the gate view is
+``chat`` or ``app``, is ``release.approval_missing``, and nothing is written. A call that omits ``by`` takes the
+user's configured name, else git's ``user.name`` for the repository, and the approval records which in ``by_source``;
+with neither set it is ``release.approval_missing`` too (:mod:`~benchhand_core.project.approver`; bead bhn-41rth).
+Under the project lock the gate view is
 recomputed (:func:`~benchhand_core.release.view.prepare`):
 
 - a version whose release tag exists is ``release.released``;
@@ -40,12 +43,12 @@ import datetime
 import enum
 import hashlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
-from benchhand_contracts.models.project.decision_schema import ProjectApprovalChannel
+from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource, ProjectApprovalChannel
 from benchhand_contracts.models.release.view_schema import (
     ReleaseCheckId,
     ReleasePair,
@@ -61,6 +64,7 @@ from benchhand_contracts.models.store.approval_schema import (
 from benchhand_contracts.models.store.release_manifest_schema import ApprovedResult, Reading, ReleaseManifest
 
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.approver import resolve_approver, unset_finding
 from benchhand_core.project.open import Opened, handle_site
 from benchhand_core.project.pause import pause
 from benchhand_core.project.refs import RefMovedError, RefSyncError, create_ref, update_ref
@@ -111,14 +115,16 @@ _LISTED = 5
 @dataclass(frozen=True)
 class Approval:
     """What the user approved: the version, the digest of the view they read, who, where, their words, and a waiver
-    for each waivable pair."""
+    for each waivable pair. ``by`` is None when the call names nobody: :func:`approve` then fills it and
+    ``by_source`` from the configured name or git."""
 
     version: str
     view_sha256: str
-    by: str
+    by: str | None
     channel: str
     quote: str
     waivers: Sequence[ReleaseWaiver] = ()
+    by_source: ProjectApprovalBySource = ProjectApprovalBySource.call
 
 
 @dataclass(frozen=True)
@@ -150,12 +156,23 @@ def _named(pairs: Sequence[ReleasePair] | Sequence[tuple[str, str]]) -> str:
 
 
 def _given(approval: Approval) -> None:
-    if not approval.by.strip() or not approval.quote.strip() or approval.channel not in CHANNELS:
+    blank_by = approval.by is not None and not approval.by.strip()
+    if blank_by or not approval.quote.strip() or approval.channel not in CHANNELS:
         message = (
             "a release needs the user's approval: who gave it (by), where (channel chat or app) and their own words "
             "(quote); a blank one, or another channel, approves nothing"
         )
         raise _refuse(APPROVAL_MISSING, message, approval.version)
+
+
+def _with_approver(approval: Approval, configured: str | None, repo: pygit2.Repository) -> Approval:
+    """``approval`` with the approver a call that omits ``by`` gets, or refused when neither name is set."""
+    if approval.by is not None:
+        return approval
+    found = resolve_approver(configured, repo)
+    if found is None:
+        raise _Refused(unset_finding(APPROVAL_MISSING, approval.version))
+    return replace(approval, by=found.name, by_source=found.source)
 
 
 def _waived(view: ReleaseView, waivers: Sequence[ReleaseWaiver]) -> dict[tuple[str, str], ReleaseWaiver]:
@@ -222,7 +239,10 @@ def _records(
 ) -> tuple[ReleaseApproval, ReleaseManifest]:
     view, pinned = prepared.view, prepared.pinned
     channel = ProjectApprovalChannel(approval.channel)
-    given = ReleaseApprovalGiven(by=approval.by, channel=channel, quote=approval.quote, at=at)
+    assert approval.by is not None  # approve() names the approver before it gets here
+    given = ReleaseApprovalGiven(
+        by=approval.by, by_source=approval.by_source, channel=channel, quote=approval.quote, at=at
+    )
     stored = ReleaseApproval(
         format="benchhand.approval/1",
         version=view.version,
@@ -365,16 +385,22 @@ def _approve_locked(
 
 
 def approve(
-    opened: Opened, approval: Approval, *, served: Callable[[str], Serving] | None = None
+    opened: Opened,
+    approval: Approval,
+    *,
+    served: Callable[[str], Serving] | None = None,
+    configured_by: str | None = None,
 ) -> Approved | Finding:
     """Store the user's ``approval`` of a release of ``opened``'s version (the module's rules), or the finding that
     refuses it, with nothing written. ``served``, when given, says whether the caller was served the gate view of a
-    digest whole; None checks nothing, as on the command line."""
+    digest whole; None checks nothing, as on the command line. ``configured_by`` is the user's configured name,
+    which a call that omits ``by`` takes before git's ``user.name``."""
     try:
         _given(approval)
         site = handle_site(opened)
         if isinstance(site, Finding):
             return site
+        approval = _with_approver(approval, configured_by, site.store.repo)
         with hold_store_lock(site.store.common_dir, opened.project_id):
             return _approve_locked(site.store, opened, approval, served)
     except _Refused as refused:

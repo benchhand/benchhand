@@ -9,6 +9,7 @@ import "@typespec/json-schema";
 import "../envelope/envelope.tsp";
 import "../jobs/job.tsp";
 import "../kernel/settings.tsp";
+import "../project/decision.tsp";
 import "../project/drawing.tsp";
 import "../provider/settings.tsp";
 import "../tool/audit.tsp";
@@ -20,6 +21,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.28.0",
+      note: """
+        `config/benchhand.schema.json` 0.28.0 adds the optional `user` table, `UserSettings`, with one optional field, `name`: who the user is, for an approval whose call omits `by` (`release.approve`, `record.approve_decision`; bead `bhn-41rth`). Only the user's own file sets it: the loader ignores a `[user]` table in a project's `benchhand.toml` with a `settings.user_only` warning, so a committed file never names the approver. The change is additive, so the minor version goes up. Migration note: none, because a `0.27.1` file holds no `user` table.
+        """,
+    },
     #{
       version: "0.27.1",
       note: """
@@ -106,7 +113,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("${ID_PREFIX}config/benchhand.schema.json")
-@extension("x-version", "0.27.1")
+@extension("x-version", "0.28.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -160,6 +167,15 @@ model BenchhandConfig {
 
   /** The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets) */
   drawing?: Project.Drawing.ProjectProductDrawing;
+
+  /** The user table, who the user is: the name an approval takes when its call gives no by. Only the user's own file sets it; a project's is ignored with a warning */
+  user?: UserSettings;
+}
+
+/** The user table of the user's benchhand.toml */
+model UserSettings {
+  /** The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used */
+  name?: Project.Decision.ProjectApprovalBy;
 }
 
 /** A machine id of the machine library or the project's machines.toml */

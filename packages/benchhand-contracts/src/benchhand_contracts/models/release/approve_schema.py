@@ -13,7 +13,7 @@ from ..store import approval_schema
 
 class ReleaseApproveArguments(ContractModel):
     """
-    Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload
+    Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused; by may be omitted (see by). waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload
     """
 
     model_config = ConfigDict(
@@ -30,14 +30,14 @@ class ReleaseApproveArguments(ContractModel):
     The digest of the gate view the user approved, as release.prepare returned it
     """
     by: Annotated[
-        str,
+        str | None,
         Field(
             max_length=200,
             pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
         ),
-    ]
+    ] = None
     """
-    Who approved it, at most 200 characters
+    Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one.
     """
     channel: decision_schema.ProjectApprovalChannel
     """

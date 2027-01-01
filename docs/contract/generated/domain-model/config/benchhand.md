@@ -30,6 +30,7 @@ Relationships in diagram 1:
 | benchhand | composition via `build` | BuildSettings | 0..1 |
 | benchhand | composition via `git` | GitSettings | 0..1 |
 | benchhand | association via `drawing` | ProjectProductDrawing (project/drawing) | 0..1 |
+| benchhand | composition via `user` | UserSettings | 0..1 |
 
 Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`project/drawing`](../project/drawing.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
@@ -56,6 +57,7 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `build` | `BuildSettings` | no | The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2) |
 | `git` | `GitSettings` | no | The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12) |
 | `drawing` | `ProjectProductDrawing` | no | The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets) |
+| `user` | `UserSettings` | no | The user table, who the user is: the name an approval takes when its call gives no by. Only the user's own file sets it; a project's is ignored with a warning |
 
 ### `FlowSettings`
 
@@ -154,6 +156,14 @@ The git table of benchhand.toml (design-v8.3 §§1, 4, 12)
 |---|---|---|---|
 | `branch` | `GitBranchMode = ask\|always\|never` | no | Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always |
 | `tag_prefix` | `string` | no | The prefix of version tags, \<prefix>\<semver>; it holds no /, and is fixed after the first version |
+
+### `UserSettings`
+
+The user table of the user's benchhand.toml
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `ProjectApprovalBy` | no | The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used |
 
 ## Enums
 

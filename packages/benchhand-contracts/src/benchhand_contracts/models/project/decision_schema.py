@@ -21,6 +21,16 @@ class ProjectNonblankText(RootModel[str]):
     """
 
 
+class ProjectApprovalBySource(Enum):
+    """
+    Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository)
+    """
+
+    call = "call"
+    config = "config"
+    git = "git"
+
+
 class ProjectDecisionStatus(Enum):
     """
     A decision's status: proposed, accepted or rejected
@@ -67,6 +77,10 @@ class ProjectDecisionApproval(ContractModel):
     ]
     """
     Who gave an approval: nonblank text of at most 200 characters
+    """
+    by_source: ProjectApprovalBySource | None = None
+    """
+    Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed
     """
     channel: ProjectApprovalChannel
     quote: Annotated[

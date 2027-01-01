@@ -25,4 +25,5 @@ CODES: Mapping[str, str] = {
     "settings.retired_key": "a settings key is retired and has no effect",
     "settings.unknown_key": "a settings key is unknown",
     "settings.unreadable": "a settings file can't be read",
+    "settings.user_only": "a project's benchhand.toml has a [user] table, which only the user's own file may set, so it is ignored",
 }

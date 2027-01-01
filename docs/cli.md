@@ -179,6 +179,7 @@ The shape of the file is one contract, [`config/benchhand`](contract/generated/c
 | `flow` | spec 001 | The flow engine's bounds. |
 | `assembly` | spec 006 | The depth of an assembly. |
 | `record` | spec 007 | The length of a quote and the largest record YAML file that the host parses. |
+| `user` | bead bhn-41rth | `name`, who the user is: the approver that `release.approve` and `record.approve_decision` record when a call gives no `by`. |
 
 A key that became a fixed constant or was removed is a retired key. Each file that has one gives the warning `settings.retired_key` with the file and the key, and the value is ignored. The warning is never an unknown-key error.
 
@@ -192,6 +193,14 @@ A setting comes from these layers, each overriding the ones before it:
 4. a `--limit` option, for a registered limit only.
 
 The rule is plain. A project's file may raise or lower any limit within the limit's range.
+
+### Who is the approver
+
+An approval call may leave out `by`. The tool then takes the name from `name` in the `[user]` table of the user's file, else from git's `user.name` for the project's repository, and records which in the approval's `by_source` (`config` or `git`). A `by` the call names always wins and is recorded as `call`. With no name from either place the call is refused (`release.approval_missing` or `decision.approval_missing`), and the message names both places.
+
+`release.prepare` returns the name as `approver`, beside the gate view and outside its digest, so the agent shows it to the user and confirms it instead of asking.
+
+Only the user's file sets `[user]`. A `[user]` table in a project's file gives the warning `settings.user_only` and is ignored, so a committed file never names the approver. The server reads the file once, at start, so a change takes effect on the next start. git's `user.name` is read as git resolves it for the repository, so the repository's own value comes before the global one. `GIT_AUTHOR_NAME` and the other identity variables belong to version saves and don't name an approver.
 
 ### Who may name a provider
 

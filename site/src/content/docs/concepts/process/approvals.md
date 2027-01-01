@@ -18,7 +18,7 @@ A decision is one Markdown file, `decisions/DR-nnn-<slug>.md`, with TOML front m
 2. It shows you the decision and asks you to accept or reject it.
 3. With your answer, it calls `record.approve_decision` with the status, who gave the answer, the channel, and your words. It passes the sha256 of the decision it showed you: a decision edited since then is refused with `decision.stale`, so you read it again.
 
-The approval is written into the decision's front matter as an `[approval]` table, with the time in UTC.
+The approval is written into the decision's front matter as an `[approval]` table, with the time in UTC and where the name came from, `by_source`.
 The channel is `chat` for an answer you gave in the conversation.
 
 A decision changed after its approval reads as `proposed` again.
@@ -27,6 +27,13 @@ The agent then asks you again.
 
 A decision can name what it `affects`, such as part numbers, requirement ids or `flow` for a move back, and the decisions it `supersedes`.
 A later decision supersedes an earlier one, and the earlier file stays.
+
+## Who approved
+
+You don't have to give your name each time. When a call names nobody, the approval takes the name from `name` in the `[user]` table of your own `benchhand.toml`, else from git's `user.name` for the project, and records which one in `by_source` (`config` or `git`). A name the call gives is recorded as `call` and wins over both.
+`release.prepare` shows this name as `approver` beside the gate view, so the agent confirms it with you instead of asking.
+With no name in either place the approval is refused, and the message names both places to set one.
+Only your own file sets `[user]`: a `[user]` table in a project's `benchhand.toml` is ignored with a warning.
 
 ## A move back
 

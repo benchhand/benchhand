@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `release/approve.schema.json` 0.2.0 makes `by` optional on `release.approve` (bead `bhn-41rth`). A call that omits it takes the name from the `[user]` table's `name` in the user's `benchhand.toml`, else git's `user.name` for the project's repository, and the stored approval records which in `by_source` (`store/approval` 0.2.0); an explicit `by` wins and is recorded as `call`. With neither name set the call is refused with `release.approval_missing`, naming both places. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.1",
       note: """
         `release/approve.schema.json` 0.1.1 changes only the description of `release.approve` (bead `bhn-06otg`): on the MCP surface it approves only a `view_sha256` whose gate view this project and session were served whole, every part retrieved with `result.retrieve` and none with an `envelope.part_unshowable` stand-in, and refuses any other with `release.view_unserved`, writing nothing. The arguments, the payload and the stored records don't change. Migration note: none.
@@ -39,7 +45,7 @@ namespace Release.Approve;
 const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
   name: "release.approve",
   title: "Record the user's approval of a release",
-  description: "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+  description: "Records the user's approval of a release: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name, and release.prepare shows which), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -53,10 +59,10 @@ const releaseApproveTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload */
+/** Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused; by may be omitted (see by). waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload */
 @summary("benchhand release.approve arguments, provisional")
 @id("${ID_PREFIX}release/approve.schema.json")
-@extension("x-version", "0.1.1")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", releaseApproveTool)
 @extension("x-tool-payload", ReleaseApprovePayload)
@@ -69,8 +75,8 @@ model ReleaseApproveArguments {
   /** The digest of the gate view the user approved, as release.prepare returned it */
   view_sha256: Provider.Protocol.Sha256;
 
-  /** Who approved it, at most 200 characters */
-  by: Project.Decision.ProjectApprovalBy;
+  /** Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. */
+  by?: Project.Decision.ProjectApprovalBy;
 
   /** Where they approved it: chat or app */
   channel: Project.Decision.ProjectApprovalChannel;

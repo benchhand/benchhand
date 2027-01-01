@@ -43,6 +43,7 @@ Who approved the release, where, their words, and when, in UTC to the second
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `by` | `ProjectApprovalBy` | yes |  |
+| `by_source` | `ProjectApprovalBySource = call\|config\|git` | no | Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed |
 | `channel` | `ProjectApprovalChannel = chat\|app` | yes |  |
 | `quote` | `ProjectApprovalQuote` | yes |  |
 | `at` | `ResultTimestamp` | yes |  |

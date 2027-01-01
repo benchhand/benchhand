@@ -37,6 +37,7 @@ The user's approval of an accepted or rejected status, as record.approve_decisio
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `by` | `ProjectApprovalBy` | yes |  |
+| `by_source` | `ProjectApprovalBySource = call\|config\|git` | no | Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed |
 | `channel` | `ProjectApprovalChannel = chat\|app` | yes |  |
 | `quote` | `ProjectApprovalQuote` | yes |  |
 | `at` | `string` | yes | The time in UTC, to the second |
@@ -49,6 +50,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `ProjectApprovalBySource` | `call`, `config`, `git` | Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository) |
 | `ProjectDecisionStatus` | `proposed`, `accepted`, `rejected` | A decision's status: proposed, accepted or rejected |
 | `ProjectApprovedStatus` | `accepted`, `rejected` | A status only the user's approval sets: accepted or rejected |
 | `ProjectApprovalChannel` | `chat`, `app` | Where the user gave an approval: chat or app; never auto |

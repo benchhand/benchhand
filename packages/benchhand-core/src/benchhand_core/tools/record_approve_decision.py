@@ -7,7 +7,9 @@
 It records the user's approval of a decision, ``accepted`` or ``rejected``, with who gave it, the channel and their
 words, bound to the decision's content by ``decision_sha256``, the digest ``record.read`` returned
 (:func:`~benchhand_core.project.decision_write.approve_decision`). A blank ``by`` or ``quote``, or a channel other
-than ``chat`` or ``app``, never reaches the body: its contract refuses it, as ``release.approve``'s does. A digest
+than ``chat`` or ``app``, never reaches the body: its contract refuses it, as ``release.approve``'s does. A call
+that omits ``by`` takes the user's configured name, else git's ``user.name``, and the approval records which
+(:mod:`~benchhand_core.project.approver`; bead bhn-41rth). A digest
 of content that changed since is ``decision.stale``, and nothing is written. A retry with the same ``op_id``
 returns the first reply. The approval records the user's attestation and catches an omitted field; it is not a
 security control (ADR-0026 decision 1) [C-39]."""
@@ -31,9 +33,12 @@ _AGAIN = (
 )
 
 
-def record_approve_decision_body(session: ProjectSession | None = None) -> ToolBody:
+def record_approve_decision_body(
+    session: ProjectSession | None = None, configured_by: str | None = None
+) -> ToolBody:
     """The body of ``record.approve_decision``; a session's folder that holds another project or worktree than
-    ``session`` bound is ``project.stale_open``."""
+    ``session`` bound is ``project.stale_open``. ``configured_by`` is the user's configured name, which a call
+    that omits ``by`` takes before git's ``user.name``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -51,6 +56,6 @@ def record_approve_decision_body(session: ProjectSession | None = None) -> ToolB
             channel=arguments.channel.value,
             quote=arguments.quote,
         )
-        return answer(approve_decision(site, approval), TOOL, _AGAIN)
+        return answer(approve_decision(site, approval, configured_by), TOOL, _AGAIN)
 
     return body

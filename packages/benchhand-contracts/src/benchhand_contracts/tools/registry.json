@@ -1013,7 +1013,7 @@
       "descriptor": {
         "name": "record.approve_decision",
         "title": "Record the user's approval of a decision",
-        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1028,11 +1028,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json#/$defs/RecordApproveDecisionPayload",
-        "version": "0.1.0"
+        "version": "0.2.0"
       },
       "input_schema": "record.approve_decision.input.schema.json",
       "output_schema": "record.approve_decision.output.schema.json"
@@ -1264,7 +1264,7 @@
       "descriptor": {
         "name": "release.approve",
         "title": "Record the user's approval of a release",
-        "description": "Records the user's approval of a release: who gave it (by), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
+        "description": "Records the user's approval of a release: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name, and release.prepare shows which), where (channel, chat or app) and their words (quote), with a reason for each waiver, each naming a (check, subject) that release.prepare listed as waivable. Call it only with the user's own answer, after they read the gate view. view_sha256 is the digest release.prepare returned; a view that changed since gives release.stale with the fresh digest, and nothing is written. Over MCP, a view_sha256 whose view this session wasn't served whole, every part of release.prepare's result retrieved and none of them lossy, gives release.view_unserved, and nothing is written. A waiver that names a pair that fails gives waiver.on_fail; a waivable pair no waiver names, or any failed pair, gives release.blocked. Under the project lock it stores approval.json and the exact manifest.json bytes in one commit named by <P>/release-pending/<version>; composing the zip comes next (release.compose). Runs at any flow stage.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1279,11 +1279,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/release/approve.schema.json",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/release/approve.schema.json#/$defs/ReleaseApprovePayload",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "input_schema": "release.approve.input.schema.json",
       "output_schema": "release.approve.output.schema.json"
@@ -1320,7 +1320,7 @@
       "descriptor": {
         "name": "release.prepare",
         "title": "Prepare a release: the gate view",
-        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes, which binds the whole view. A view over the result bound comes in parts: call result.retrieve with the handle in the next actions until no part is left, and join each list's slices in order. Show the whole view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
+        "description": "Reads a saved version and its kept build and returns the release gate view: each release check (save_checks, build_checks, outputs_present, requirements_met per must requirement, drift_accepted and machine_resolved) with the pairs it covers; waivable, each (check, subject) that is warn or unknown and needs a waiver naming it; failed, each pair that fails, which no waiver covers; and the payload, every zip entry but manifest.json with its sha256 and size. Returns view_sha256, the digest release.approve takes, which binds the whole view, and approver, the name release.approve records when its call omits by and where it came from (the user's configured name, else git's user.name): show it to the user and confirm it with them instead of asking who they are; it is absent when neither is set, and then ask for the name and pass it as by. A view over the result bound comes in parts: call result.retrieve with the handle in the next actions until no part is left, and join each list's slices in order. Show the whole view to the user and ask for their approval and a reason for each waiver. Runs at any flow stage, takes no lock and writes nothing. A version with no kept build gives release.not_built; a zip entry the build planned no role for gives release.unplanned_entry.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1335,11 +1335,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
-        "version": "0.1.1"
+        "version": "0.2.0"
       },
       "input_schema": "release.prepare.input.schema.json",
       "output_schema": "release.prepare.output.schema.json"

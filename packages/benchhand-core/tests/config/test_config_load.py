@@ -231,6 +231,8 @@ ID_FIELDS = {
     ("machines", "*"),
 }
 DISPLAY_FIELDS = {("project", "title"), ("project", "maker"), ("project", "contact"), ("project", "licensor")}
+APPROVER_FIELDS = {("user", "name")}
+"""The approver's name, recorded in an approval and never opened, run or fetched; unlike display text it is nonblank."""
 DRAWING_FIELDS = {
     ("drawing", "definition"),
     ("drawing", "projection"),
@@ -287,7 +289,7 @@ def test_a_composed_table_brings_no_path_command_or_url_into_benchhand_toml() ->
         if name != "providers":
             text_fields |= _text_fields(name, field.annotation)
 
-    assert text_fields == PATH_FIELDS | ID_FIELDS | DISPLAY_FIELDS | DRAWING_FIELDS
+    assert text_fields == PATH_FIELDS | ID_FIELDS | DISPLAY_FIELDS | APPROVER_FIELDS | DRAWING_FIELDS
 
 
 def _instance(field: tuple[str, str], value: str) -> tuple[dict[str, Any], str]:
@@ -312,6 +314,18 @@ def test_each_table_of_benchhand_toml_refuses_an_unknown_key(table: str) -> None
     assert _pointers({table: {**MINIMAL_TABLES.get(table, {}), "run_on_load": "sh -c 'touch x'"}}) == [
         f"/{table}"
     ]
+
+
+@pytest.mark.parametrize("value", ["https://example.com/about", "sh -c 'touch x'", "Ada <ada@example.com>"])
+@pytest.mark.parametrize("field", sorted(APPROVER_FIELDS), ids="-".join)
+def test_the_approver_s_name_in_benchhand_toml_is_any_nonblank_text(
+    field: tuple[str, str], value: str
+) -> None:
+    instance, _ = _instance(field, value)
+
+    assert _pointers(instance) == []
+    blank, pointer = _instance(field, " ")
+    assert _pointers(blank) == [pointer]
 
 
 @pytest.mark.parametrize("value", ["sh -c 'touch x'", "https://example.com/x", "$(touch x)"])

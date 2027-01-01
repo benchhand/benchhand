@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `record/approve-decision.schema.json` 0.2.0 makes `by` optional on `record.approve_decision` (bead `bhn-41rth`). A call that omits it takes the name from the `[user]` table's `name` in the user's `benchhand.toml`, else git's `user.name` for the project's repository, and the decision's `[approval]` records which in `by_source` (`project/decision` 0.3.0); an explicit `by` wins and is recorded as `call`. With neither name set the call is refused with `decision.approval_missing`, naming both places. The change loosens a required argument, so it is additive. Migration note: none.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `record/approve-decision.schema.json` (version `0.1.0`) is provisional and new. It holds the arguments of `record.approve_decision` and carries its write tool (`sync`, stage-gate class `none`, phase 3, `v8_layout`): `op_id`, `id`, `decision_sha256`, `status` (`accepted` or `rejected`), `by` and `quote` (nonblank, at most 200 and 4000 characters) and `channel` (`chat` or `app`). The payload is `Store.Result.DecisionReply` (design-v8.7 §5 Decisions, step 6; O18; bead `bhn-gp6tx.13`) [C-13]. Migration note: none, because the contract is new.
@@ -31,7 +37,7 @@ namespace Records.ApproveDecision;
 const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.approve_decision",
   title: "Record the user's approval of a decision",
-  description: "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+  description: "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -45,10 +51,10 @@ const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it: a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
+/** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
 @summary("benchhand record.approve_decision arguments, provisional")
 @id("${ID_PREFIX}record/approve-decision.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordApproveDecisionTool)
 @extension("x-tool-payload", RecordApproveDecisionPayload)
@@ -66,8 +72,8 @@ model RecordApproveDecisionArguments {
   /** The status the user chose */
   status: Project.Decision.ProjectApprovedStatus;
 
-  /** Who approved it, at most 200 characters */
-  by: Project.Decision.ProjectApprovalBy;
+  /** Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. */
+  by?: Project.Decision.ProjectApprovalBy;
 
   /** Where they approved it: chat or app */
   channel: Project.Decision.ProjectApprovalChannel;

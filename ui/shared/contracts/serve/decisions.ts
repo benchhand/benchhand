@@ -102,6 +102,10 @@ export interface ProjectDecisionApproval {
    */
   by: string;
   /**
+   * Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed
+   */
+  by_source?: "call" | "config" | "git";
+  /**
    * Where the user gave an approval: chat or app; never auto
    *
    * This interface was referenced by `DecisionFile`'s JSON-Schema

@@ -15,6 +15,7 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | ReleasePreparePayload | association via `view` | view (release/view) | 1 |
+| ReleasePreparePayload | composition via `approver` | ReleaseApprover | 0..1 |
 
 Types of other contracts, drawn as stubs: [`release/view`](view.md).
 
@@ -28,9 +29,27 @@ Types of other contracts, drawn as stubs: [`release/view`](view.md).
 
 ### `ReleasePreparePayload`
 
-What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes
+What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `view_sha256` | `Sha256` | yes |  |
 | `view` | `view` | yes |  |
+| `approver` | `ReleaseApprover` | no | Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set |
+
+### `ReleaseApprover`
+
+The name a release approval takes when its call omits by, and where it came from
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `ProjectApprovalBy` | yes | The name, at most 200 characters |
+| `source` | `ReleaseApproverSource = config\|git` | yes | config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `ReleaseApproverSource` | `config`, `git` | Where the approver's name came from: the user's configuration or git |

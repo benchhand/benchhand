@@ -7,12 +7,24 @@ direction: right
   shape: sql_table
   "version": "string" { constraint: "req" }
 }
-"release_prepare__ReleasePreparePayload": {
-  class: owned
-  label: "ReleasePreparePayload  «type»"
-  shape: sql_table
-  "view_sha256": "Sha256" { constraint: "req" }
-  "view": "view" { constraint: "req" }
+"aggregate__release_prepare__ReleasePreparePayload": {
+  class: aggregate
+  label: "ReleasePreparePayload"
+  "release_prepare__ReleasePreparePayload": {
+    class: owned
+    label: "ReleasePreparePayload  «type»"
+    shape: sql_table
+    "view_sha256": "Sha256" { constraint: "req" }
+    "view": "view" { constraint: "req" }
+    "approver": "ReleaseApprover"
+  }
+  "release_prepare__ReleaseApprover": {
+    class: owned
+    label: "ReleaseApprover  «type»"
+    shape: sql_table
+    "name": "ProjectApprovalBy" { constraint: "req" }
+    "source": "ReleaseApproverSource = config|git" { constraint: "req" }
+  }
 }
 "stub__release_view": {
   class: stub
@@ -20,4 +32,5 @@ direction: right
   link: "../view/view.svg"
 }
 
-"release_prepare__ReleasePreparePayload"."view" -> "stub__release_view": "view [1]" { class: association }
+"aggregate__release_prepare__ReleasePreparePayload"."release_prepare__ReleasePreparePayload"."view" -> "stub__release_view": "view [1]" { class: association }
+"aggregate__release_prepare__ReleasePreparePayload"."release_prepare__ReleasePreparePayload"."approver" -> "aggregate__release_prepare__ReleasePreparePayload"."release_prepare__ReleaseApprover": "approver [0..1]" { class: composition }

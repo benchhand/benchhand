@@ -11,6 +11,7 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.project.approver import configured_name
 from benchhand_core.tools.release_tools import (
     release_approve_body,
     release_compose_body,
@@ -19,13 +20,18 @@ from benchhand_core.tools.release_tools import (
 )
 from benchhand_core.tools.wiring.shared import built_factory
 
-_release_prepare = built_factory(release_prepare_body)
-"""``release.prepare``, the gate view of a version and its kept build, and its digest."""
+
+def _release_prepare(inputs: RunInputs) -> ToolBody:
+    """``release.prepare``, the gate view of a version and its kept build, its digest, and the approver a call
+    that omits ``by`` gets."""
+    return built_factory(lambda: release_prepare_body(configured_name(inputs.config())))(inputs)
 
 
 def _release_approve(inputs: RunInputs) -> ToolBody:
     """``release.approve``, the user's approval of a release, on the project the session bound."""
-    return built_factory(lambda: release_approve_body(inputs.session))(inputs)
+    return built_factory(lambda: release_approve_body(inputs.session, configured_name(inputs.config())))(
+        inputs
+    )
 
 
 def _release_compose(inputs: RunInputs) -> ToolBody:

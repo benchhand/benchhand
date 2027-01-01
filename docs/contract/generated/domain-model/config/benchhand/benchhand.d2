@@ -25,6 +25,7 @@ direction: right
     "build": "BuildSettings"
     "git": "GitSettings"
     "drawing": "ProjectProductDrawing"
+    "user": "UserSettings"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -104,6 +105,12 @@ direction: right
     "branch": "GitBranchMode = ask|always|never"
     "tag_prefix": "string"
   }
+  "config_benchhand__UserSettings": {
+    class: owned
+    label: "UserSettings  «type»"
+    shape: sql_table
+    "name": "ProjectApprovalBy"
+  }
 }
 "stub__envelope_envelope__EnvelopeSettings": {
   class: stub
@@ -152,3 +159,4 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."build" -> "aggregate__config_benchhand"."config_benchhand__BuildSettings": "build [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."git" -> "aggregate__config_benchhand"."config_benchhand__GitSettings": "git [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."drawing" -> "stub__project_drawing__ProjectProductDrawing": "drawing [0..1]" { class: association }
+"aggregate__config_benchhand"."config_benchhand"."user" -> "aggregate__config_benchhand"."config_benchhand__UserSettings": "user [0..1]" { class: composition }

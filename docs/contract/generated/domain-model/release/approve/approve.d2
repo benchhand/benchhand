@@ -7,7 +7,7 @@ direction: right
   shape: sql_table
   "version": "string" { constraint: "req" }
   "view_sha256": "Sha256" { constraint: "req" }
-  "by": "ProjectApprovalBy" { constraint: "req" }
+  "by": "ProjectApprovalBy"
   "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
   "quote": "ProjectApprovalQuote" { constraint: "req" }
   "waivers": "ReleaseWaiver[0..10000]"

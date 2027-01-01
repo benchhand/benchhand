@@ -76,6 +76,9 @@ SETTINGS_UNKNOWN_KEY = "settings.unknown_key"
 """A table or key the closed contract doesn't have, such as a typo."""
 SETTINGS_RETIRED_KEY = "settings.retired_key"
 """A key of ``RETIRED_KEYS``: a warning, and its value is ignored (ADR-0024 amendment; ADR-0026)."""
+SETTINGS_USER_ONLY = "settings.user_only"
+"""A ``[user]`` table in a project's file: a warning, and the table is ignored, since only the user's own file says
+who the user is (bead bhn-41rth)."""
 SETTINGS_INVALID_VALUE = "settings.invalid_value"
 """A value that breaks its key's contract, such as a string where an integer belongs."""
 SETTINGS_OUTSIDE_ROOTS = "settings.outside_roots"
@@ -502,7 +505,9 @@ def _load_source(
         )
     try:
         positions = key_positions(text)
-        retired = _without_retired(source, data, positions) if schema_id == BENCHHAND_CONFIG_SCHEMA_ID else []
+        own = schema_id == BENCHHAND_CONFIG_SCHEMA_ID
+        retired = _without_retired(source, data, positions) if own else []
+        retired += _without_user_table(source, data, positions) if own else []
         parsed = copy.deepcopy(data)
         pruner = _Pruner(data, schema_id)
         problems = pruner.run()
@@ -555,6 +560,21 @@ def _without_retired(
         if data.get(name) == {}:
             del data[name]  # an empty table says what a missing one does, and the contract may lack it
     return found
+
+
+def _without_user_table(
+    source: _Source, data: dict[str, Any], positions: dict[KeyPath, Position]
+) -> list[Finding]:
+    """Remove the ``user`` table of a project's file, and warn at its line: who the user is comes from the user's own
+    file, so a committed file never names the approver. A user's file keeps its table."""
+    if not source.in_project or "user" not in data:
+        return []
+    del data["user"]
+    at = locate(positions, ("user",))
+    place = _Place(line=at.line if at else None, column=at.column if at else None, pointer="/user")
+    what = "user is ignored in a project's file: set it in the user's own benchhand.toml"
+    finding = _finding(source, SETTINGS_USER_ONLY, what, place, Severity.warning)
+    return [Finding.model_validate({**finding.model_dump(exclude_none=True), "action": "remove the table"})]
 
 
 def _layer_values(

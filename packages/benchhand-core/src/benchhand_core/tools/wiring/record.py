@@ -11,6 +11,7 @@ from types import MappingProxyType
 
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.project.approver import configured_name
 from benchhand_core.tools.record_approve_decision import record_approve_decision_body
 from benchhand_core.tools.record_edit import record_edit_body
 from benchhand_core.tools.record_list import record_list_body
@@ -37,7 +38,9 @@ def _record_write_decision(inputs: RunInputs) -> ToolBody:
 def _record_approve_decision(inputs: RunInputs) -> ToolBody:
     """``record.approve_decision``, the user's approval of a decision (design-v8.7 §5 Decisions, O18), on the
     project the session bound."""
-    return built_factory(lambda: record_approve_decision_body(inputs.session))(inputs)
+    return built_factory(
+        lambda: record_approve_decision_body(inputs.session, configured_name(inputs.config()))
+    )(inputs)
 
 
 def _record_write_exploration(inputs: RunInputs) -> ToolBody:

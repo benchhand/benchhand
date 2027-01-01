@@ -4,7 +4,7 @@
   "title": "DecisionFile",
   "description": "Provisional: a decision's front matter. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -100,6 +100,10 @@
         "by": {
           "$ref": "#/$defs/ProjectApprovalBy"
         },
+        "by_source": {
+          "description": "Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed",
+          "$ref": "#/$defs/ProjectApprovalBySource"
+        },
         "channel": {
           "$ref": "#/$defs/ProjectApprovalChannel"
         },
@@ -127,6 +131,14 @@
       "type": "string",
       "maxLength": 200,
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "ProjectApprovalBySource": {
+      "description": "Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository)",
+      "enum": [
+        "call",
+        "config",
+        "git"
+      ]
     },
     "ProjectApprovalQuote": {
       "description": "The user's own words of an approval: nonblank text of at most 4000 characters",

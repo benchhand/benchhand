@@ -2,7 +2,7 @@
 // Source: contracts/release/approve.tsp
 
 /**
- * Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload
+ * Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused; by may be omitted (see by). waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload
  */
 export interface ReleaseApproveArguments {
   /**
@@ -14,9 +14,9 @@ export interface ReleaseApproveArguments {
    */
   view_sha256: string;
   /**
-   * Who approved it, at most 200 characters
+   * Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one.
    */
-  by: string;
+  by?: string;
   /**
    * Where they approved it: chat or app
    */
@@ -128,6 +128,10 @@ export interface ReleaseApprovalGiven {
    * Who gave an approval: nonblank text of at most 200 characters
    */
   by: string;
+  /**
+   * Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed
+   */
+  by_source?: "call" | "config" | "git";
   /**
    * Where the user gave an approval: chat or app; never auto
    */

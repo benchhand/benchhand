@@ -362,7 +362,9 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
 
 def test_decision_approval_missing_covers_a_stated_and_a_requested_status() -> None:
     """bhn-ygz0f: the old gate flow, which also raised it for a gate decision, is gone. bhn-1frvd: a write that
-    requests accepted or rejected is refused with it too, before any file is read."""
+    requests accepted or rejected is refused with it too, before any file is read. bhn-41rth: so is an approval
+    whose call names no ``by`` when neither a configured name nor git's fills it."""
     assert codes.CODES["decision.approval_missing"] == (
-        "a decision states, or a write requests, accepted or rejected without the required user approval"
+        "a decision states, or a write requests, accepted or rejected without the required user approval, "
+        "or a call names no by and no configured or git name fills it"
     )
