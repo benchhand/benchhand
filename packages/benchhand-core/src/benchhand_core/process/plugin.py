@@ -21,9 +21,36 @@ from typing import Any, Protocol, runtime_checkable
 
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.part_schema import PartFile
+from benchhand_contracts.models.record.common_schema import PrimaryProcess
 from pydantic import BaseModel
 
-__all__ = ["MeasureRequest", "MeasuresFurther", "OutputRequest", "Part", "PartMeasurements", "ProcessPlugin"]
+__all__ = [
+    "MeasureRequest",
+    "MeasuresFurther",
+    "OutputRequest",
+    "Part",
+    "PartMeasurements",
+    "ProcessPlugin",
+    "primary_process",
+]
+
+PLUGIN_LABELS: Mapping[str, PrimaryProcess] = {"sheet": PrimaryProcess.sheet_forming}
+"""The process plugins whose id differs from their record label (bhn-dsmwi). A part's ``process`` in part.toml is a
+plugin id (design-v8.7 §2, §6), the name machines.toml and flow.toml use too; the record's ``primary_process`` is a
+closed scalar label for BOM, drawings and outputs. The two agree for ``fdm`` and ``cnc`` alike; the sheet plugin's
+``sheet`` is the label ``sheet_forming``."""
+
+
+def primary_process(plugin_id: str) -> PrimaryProcess:
+    """The record's ``primary_process`` label of the process plugin id a part names in part.toml. An id with no
+    label of its own, a plugin the core doesn't know included, is ``other``: a part's process checks are then
+    unknown."""
+    if plugin_id in PLUGIN_LABELS:
+        return PLUGIN_LABELS[plugin_id]
+    try:
+        return PrimaryProcess(plugin_id)
+    except ValueError:
+        return PrimaryProcess.other
 
 
 @dataclass(frozen=True)

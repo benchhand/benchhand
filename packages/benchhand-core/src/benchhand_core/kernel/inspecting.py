@@ -25,9 +25,9 @@ What each operation reads of the version:
   version's build placed them, its scene tree (``ResolvedVersion.placements``). An occurrence whose part has none
   is left out and named in the result's ``envelope.items_left_out`` warning. A version whose placements can't be
   known is refused with their finding, and nothing is sent.
-- ``inspect`` of parts: also each part's process. A part whose declared process has no process checks gets
-  ``process_checks``, ``not_applicable`` with its reason, beside the provider's values and apart from the strict
-  Boolean report (FR-038).
+- ``inspect`` of parts: also each part's process. A part whose declared process no plugin of the core checks keeps
+  its geometry row, with no ``process_checks``, and a ``process.unsupported`` warning names the declared id: its
+  checks are unknown, never ``not_applicable`` (FR-038).
 
 Before anything is sent, the call's work is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused
 with ``kernel.job_required``, as no job service runs yet. The estimate is from metadata and comes before the bulk
@@ -68,6 +68,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from pydantic import BaseModel
 
+from benchhand_core.checks.matching import PROCESS_UNSUPPORTED
 from benchhand_core.envelope.builder import LeftOut, ResultParts, build
 from benchhand_core.kernel.common import (
     VersionReader,
@@ -94,6 +95,7 @@ from benchhand_core.kernel.staging import (
 )
 from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, Preflight, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
+from benchhand_core.process.plugin import primary_process
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.record.finding import Severity
 
@@ -371,31 +373,29 @@ def _drawing(plan: Plan, out_dir: Path, reply: KernelReply) -> VerifiedArtifact 
     return matched[SVG_ROLE][SVG_ROLE]
 
 
-def _process_checks(version: ResolvedVersion, pn: str) -> dict[str, str] | None:
-    """The ``process_checks`` of part ``pn``: ``not_applicable`` when the process its record declares has no process
-    checks (FR-038), else None. A part with no declared process gets none."""
+def _unsupported_process(version: ResolvedVersion, pn: str) -> Finding | None:
+    """A ``process.unsupported`` warning naming the process part ``pn`` declares when no plugin of the core checks it:
+    the geometry is still inspected, but its process checks are unknown, never ``not_applicable``. A part with no
+    declared process gets none."""
     found = version.declarations.get(pn)
-    process = None if found is None else found.process
-    if process is None or process in PROCESS_CHECK_KINDS:
+    declared = None if found is None else found.process
+    if declared is None:
         return None
-    reason = f"the process {process} of {pn} has no process checks, so none applies to it"
-    return {"status": "not_applicable", "process": process, "reason": reason}
+    label = primary_process(declared).value
+    if declared in PROCESS_CHECK_KINDS or label in PROCESS_CHECK_KINDS:
+        return None
+    message = f"the process {declared} of {pn} has no plugin, so its process checks are unknown"
+    return finding_of(PROCESS_UNSUPPORTED, Severity.warning, pn, message)
 
 
-def _payload(answer: Answer, plan: Plan, svg: str | None, version: ResolvedVersion | None) -> dict[str, Any]:
-    """The tool's payload from the reply's values: the drawing's project-relative path replaces the provider's, and a
-    static inspection's rows carry each part's process applicability from the version's declarations."""
+def _payload(answer: Answer, plan: Plan, svg: str | None) -> dict[str, Any]:
+    """The tool's payload from the reply's values: the drawing's project-relative path replaces the provider's."""
     values = answer.output.values.model_dump(mode="json", by_alias=True, exclude_none=True)  # type: ignore[attr-defined]
     values.pop("svg", None)
     if svg is not None:
         values["svg"] = svg
     if plan.asked == "step_query":
         return {"operation": plan.operation, "step": values}
-    if plan.operation == "inspect" and version is not None:
-        for row in values.get("parts", []):
-            checks = _process_checks(version, row["pn"])
-            if checks is not None:
-                row["process_checks"] = checks
     return {"operation": plan.operation, **values}
 
 
@@ -421,7 +421,10 @@ def _finish(
         return error_envelope(
             [finding_of(refused.code, Severity.error, tool, refused.message), *findings], reply.uses
         )
-    payload = _payload(answer, plan, relative, version)
+    payload = _payload(answer, plan, relative)
+    if plan.operation == "inspect" and plan.asked != "step_query" and version is not None:
+        unsupported = (_unsupported_process(version, row["pn"]) for row in payload.get("parts", []))
+        findings.extend(found for found in unsupported if found is not None)
     return build(
         ResultParts(
             status=EnvelopeStatus.ok,

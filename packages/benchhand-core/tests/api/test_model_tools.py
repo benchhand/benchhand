@@ -379,28 +379,47 @@ def test_a_step_file_that_grows_past_the_estimate_while_it_is_read_is_refused_as
     assert sum(got) < 400_000_000 and got[-1] > 0
 
 
-def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_reason(project: Path) -> None:
-    """FR-038: the part's measurements, no process check and the reason, from the version's record, apart from the
-    strict Boolean report; a part whose process has checks gets no such entry."""
+def test_a_part_whose_process_has_no_plugin_keeps_its_geometry_and_is_never_not_applicable(
+    project: Path,
+) -> None:
+    """bhn-dsmwi, FR-038: a process no plugin checks is unknown, not exempt: the row keeps its measurements and has no
+    ``process_checks``, and a ``process.unsupported`` finding names the declared id."""
     reader = fixed_reader(
-        project, {"LMP-0001": declared("LMP-0001"), "LMP-0004": declared("LMP-0004", process="other")}
+        project, {"LMP-0001": declared("LMP-0001"), "LMP-0004": declared("LMP-0004", process="stamping")}
     )
 
     result = call_tool(
         project, "model.inspect", {"version": SAVED, "parts": ["LMP-0001", "LMP-0004"]}, FakeKernel(), reader
     )
 
-    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert result.status == EnvelopeStatus.ok
+    assert [(f.code, f.subject, "stamping" in f.message) for f in result.findings] == [
+        ("process.unsupported", "LMP-0004", True)
+    ]
     assert result.payload is not None
     rows = {row["pn"]: row for row in result.payload["parts"]}
     assert "process_checks" not in rows["LMP-0001"]
-    assert rows["LMP-0004"]["process_checks"] == {
-        "status": "not_applicable",
-        "process": "other",
-        "reason": "the process other of LMP-0004 has no process checks, so none applies to it",
-    }
+    assert "process_checks" not in rows["LMP-0004"]
     assert rows["LMP-0004"]["strict_boolean"] == {"status": "pass", "failures": []}
     assert InspectPayload.model_validate(result.payload).root is not None
+
+
+@pytest.mark.parametrize("plugin_id", ["fdm", "sheet", "cnc"])
+def test_a_part_made_by_a_process_plugin_with_checks_is_inspected_whole_under_the_chain(
+    project: Path, plugin_id: str
+) -> None:
+    """bhn-dsmwi: a part's ``process`` in part.toml is a plugin id (``sheet``), and ``primary_process`` is the record's
+    label (``sheet_forming``): the chain must not withhold the payload of a part whose plugin has checks, and such
+    a part gets no ``process_checks``."""
+    reader = fixed_reader(project, {"LMP-0001": declared("LMP-0001", process=plugin_id)})
+
+    result = call_tool(
+        project, "model.inspect", {"version": SAVED, "parts": ["LMP-0001"]}, FakeKernel(), reader
+    )
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert result.payload is not None
+    assert "process_checks" not in result.payload["parts"][0]
 
 
 def test_a_tool_sends_the_provider_geometry_and_only_the_declarations_it_reads(project: Path) -> None:
