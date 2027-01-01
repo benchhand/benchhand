@@ -38,7 +38,7 @@ from benchhand_kernel.drawing.titleblock import Field
 class Cell:
     key: str
     box: Box
-    value: Text | None  # the projection cell holds a symbol, not a text
+    values: tuple[Text, ...]  # a value's lines, top first; the projection cell holds a symbol, not a text
 
 
 @dataclass

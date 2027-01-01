@@ -121,6 +121,7 @@ from pydantic import JsonValue, ValidationError
 from pygit2.enums import FileMode
 
 from benchhand_core.checks.result_contract import breach_reason, first_breach
+from benchhand_core.drawing import cellfit
 from benchhand_core.machines.library import Library, open_library
 from benchhand_core.machines.project import load_machine_view, resolve_in_use
 from benchhand_core.machines.resolve import ResolvedMachine
@@ -753,6 +754,9 @@ class _Save:
         if isinstance(suggestion, Finding):
             raise _Refused(suggestion)
         version = self._chosen(suggestion)
+        revision = _revision_unfit(version, derived)
+        if revision is not None:
+            raise _Refused(revision)
         tag = f"{settings.prefix}{version}"
         own = frozenset(each.name for each in (*saved.tags, *versions.own))
         self._free(tag, version, own)
@@ -1068,6 +1072,19 @@ def _checks_wire(checks: tuple[CheckResult, ...]) -> list[JsonValue]:
 
 def _checks_bytes(checks: tuple[CheckResult, ...]) -> bytes:
     return canonical_json(_checks_wire(checks))
+
+
+def _revision_unfit(version: str, derived: DerivedVersion) -> Finding | None:
+    """``drawing.cell_unfit`` when a part of the version has a ``[drawing]`` table, its ``drawing`` entity, and the
+    title block's Rev. cell, which holds the version's semver, can't hold ``version`` even at the smallest size (bead
+    bhn-h3q4z). A project that draws no sheet takes any version name."""
+    why = cellfit.revision_problem(version)
+    if why is None or not derived.entities.of_kind("drawing"):
+        return None
+    message = (
+        f"the version {version[:64]} {why}, and a part of the project has a sheet, so no version was made"
+    )
+    return error(cellfit.CELL_UNFIT, PROJECT, message, subject="revision", action="Name a shorter version.")
 
 
 def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:

@@ -876,13 +876,18 @@ def test_a_view_at_the_sheet_s_own_scale_and_instance_1_are_drawn(brk_0001: Buil
     assert draw(tmp_path, "BRK-0001", brk_0001, table)["coverage"]["status"] == "pass"
 
 
+def _painted_lines(result: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    """The value texts the sheet paints in the title block cell ``key``, top first."""
+    items = result["output"]["values"]["sheet"]["items"]
+    return [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["owner"] == key]
+
+
 def _general_tolerance(result: dict[str, Any]) -> tuple[str, str]:
     values = result["output"]["values"]["sheet"]
     fields = {f["key"]: f["value"] for f in values["fields"]}
-    painted = [
-        i["text"] for i in values["items"] if i["role"] == "value" and i["owner"] == "general_tolerances"
-    ]
-    return fields["general_tolerances"], painted[0]
+    return fields["general_tolerances"], " ".join(
+        i["text"] for i in _painted_lines(result, "general_tolerances")
+    )
 
 
 def test_the_title_block_names_the_part_s_tolerance_policy_with_its_angular_limit(
@@ -920,19 +925,81 @@ def _limits_policy(linear_mm: float, angular_deg: float) -> dict[str, Any]:
     return defaults
 
 
-def test_a_policy_s_angular_limit_is_painted_exactly_or_the_sheet_is_refused(
+def test_a_policy_s_angular_limit_is_painted_exactly_shrunk_to_fit_or_the_sheet_is_refused(
     brk_0001: Built, tmp_path: Path
 ) -> None:
-    """0.1234567 degrees is painted as it is written, where the old formatter painted 0.123457; limits too long for
-    the title block's cell refuse the sheet by that cell's name."""
+    """0.1234567 degrees is painted as it is written, where the old formatter painted 0.123457, at 3.5 mm; limits
+    too long for one line at 3.5 mm are painted smaller (bead bhn-2nqrr); limits too long even wrapped at 1.8 mm
+    refuse the sheet by that cell's name."""
     table = _table("BRK-0001")
     del table["tolerance_policy"]
     result = draw(tmp_path / "fits", "BRK-0001", brk_0001, table, defaults=_limits_policy(0.2, 0.1234567))
     assert _general_tolerance(result) == ("\u00b10.2 mm, \u00b10.1234567\u00b0",) * 2
+    assert [i["size_mm"] for i in _painted_lines(result, "general_tolerances")] == [3.5]
     result = draw(
-        tmp_path / "long", "BRK-0001", brk_0001, table, defaults=_limits_policy(0.01234567, 0.1234567)
+        tmp_path / "shrunk", "BRK-0001", brk_0001, table, defaults=_limits_policy(0.01234567, 0.1234567)
     )
+    assert _general_tolerance(result) == ("\u00b10.01234567 mm, \u00b10.1234567\u00b0",) * 2
+    assert [i["size_mm"] for i in _painted_lines(result, "general_tolerances")] == [2.5]
+    result = draw(tmp_path / "long", "BRK-0001", brk_0001, table, defaults=_limits_policy(1e-42, 1e-46))
     assert refusal(result) == [("title.overflow", "general_tolerances does not fit its cell")]
+
+
+def _words(length: int, word: int) -> str:
+    """A text of ``length`` characters, words of ``word`` letters split by single spaces."""
+    text = " ".join(["w" * word] * (length // (word + 1) + 1))
+    return text[:length].rstrip() + "w" * (length - len(text[:length].rstrip()))
+
+
+LONGEST = {
+    "title": _words(200, 9),
+    "material": f"{'m' * 63} {'m' * 63}",
+    "finish": _words(200, 9),
+    "revision": "10.100.1000-rc.12",
+}
+"""The longest title block a draw request holds that the cells fit: the title and finish at KernelLabel's 200
+characters on two lines, the material on two lines of 63, and a 17-character version on one line, all at 1.8 mm."""
+
+
+def test_the_longest_values_the_title_block_fits_are_shrunk_and_wrapped_into_their_cells(
+    brk_0001: Built, tmp_path: Path
+) -> None:
+    """Every record value at its cell's fit limit is painted inside its cell, shrunk to 1.8 mm and wrapped at a space
+    where one line doesn't hold it, and reads back as the field's value (beads bhn-it4fx, bhn-lobti, bhn-sfyrf,
+    bhn-h3q4z, bhn-2nqrr). The general tolerance is at its limit too: 49 characters on each of two lines."""
+    table = _table("BRK-0001")
+    del table["tolerance_policy"]
+    block = {**TITLE, **LONGEST}
+    result = draw(
+        tmp_path, "BRK-0001", brk_0001, table, title_block=block, defaults=_limits_policy(1e-42, 1e-45)
+    )
+    values = result["output"]["values"]["sheet"]
+    fields = {f["key"]: f["value"] for f in values["fields"]}
+    expected = {"title": 2, "material": 2, "finish": 2, "revision": 1, "general_tolerances": 2}
+    for key, count in expected.items():
+        lines = _painted_lines(result, key)
+        assert [i["size_mm"] for i in lines] == [1.8] * count, key
+        assert " ".join(i["text"] for i in lines) == fields[key]
+    assert fields["revision"] == LONGEST["revision"]
+    assert len(_general_tolerance(result)[0]) == 49 + 1 + 49
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("title", "t" * 110),  # one word: 109 characters is one line at 1.8 mm
+        ("material", f"{'m' * 63} {'m' * 64}"),
+        ("finish", "f" * 101),
+        ("revision", "10.100.1000-rc.123"),
+    ],
+)
+def test_a_value_one_past_its_cell_s_fit_limit_refuses_the_sheet_by_that_cell(
+    brk_0001: Built, tmp_path: Path, key: str, value: str
+) -> None:
+    """One character past the fit limit is painted at its field's size and refused as ``title.overflow``: the record
+    checks refuse it before any build, and the sheet's own check stays the last guard."""
+    result = draw(tmp_path, "BRK-0001", brk_0001, title_block={**TITLE, key: value})
+    assert refusal(result) == [("title.overflow", f"{key} does not fit its cell")]
 
 
 @pytest.mark.parametrize(
