@@ -27,7 +27,7 @@ The lead does this stage itself and dispatches the rework units. A rework unit i
 
 A decline or an accepted risk never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs your reason in the decision. An accepted risk is a choice of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited: a later decision that names it in `supersedes` replaces it.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json 5
+```json https://benchhand.dev/contracts/record/write-decision.schema.json 5
 ```
 
 Report the findings by disposition, the changes you made with the version that holds them, the checks you reran, and the checks you did not need to rerun, with the reason. Give every file as an absolute path on its own line.

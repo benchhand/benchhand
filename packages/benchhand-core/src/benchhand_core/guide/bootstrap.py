@@ -14,7 +14,13 @@ import functools
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.overview import brief
 
-__all__ = ["BOOTSTRAP_MESSAGE", "INSTRUCTIONS_BUDGET_BYTES", "SKILL_NAME", "render_skill", "server_instructions"]
+__all__ = [
+    "BOOTSTRAP_MESSAGE",
+    "INSTRUCTIONS_BUDGET_BYTES",
+    "SKILL_NAME",
+    "render_skill",
+    "server_instructions",
+]
 
 BOOTSTRAP_MESSAGE = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
@@ -31,6 +37,7 @@ def server_instructions() -> str:
     """The server instructions: the bootstrap message, then the agent map in brief, made from the shipped flow and
     the tool registry so it can't go stale."""
     return f"{BOOTSTRAP_MESSAGE}\n\n{brief(GuideReader(GuidePackage.shipped(), lambda _read: None))}"
+
 
 SKILL_NAME = "benchhand"
 """The folder and the ``name`` of the bootstrap skill."""

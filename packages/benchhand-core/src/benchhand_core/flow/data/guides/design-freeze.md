@@ -25,7 +25,7 @@ Only the user's explicit approval opens the way past this stage. Never take appr
 
 A change after the freeze needs a new version: save and build it, and ask the user again. An edit to an accepted decision makes it read as proposed again, though its text still says `accepted`: the approval holds only while `status` and `approval.status` both read `accepted` and `approval.decision_sha256` equals the `decision_sha256` that `record.read` returns.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json 4
+```json https://benchhand.dev/contracts/record/write-decision.schema.json 4
 ```
 
 Report the version, its build's `attach.outcome`, the build the release view is of, the checks that aren't `pass`, the decision, and whether the user agreed.

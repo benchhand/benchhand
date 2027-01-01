@@ -59,7 +59,7 @@ The route is the user's choice, and only the user's explicit approval accepts it
 
 When you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, leave the decision proposed and the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact. A move out of this stage only warns when its conditions are unmet, so the stage guard is you.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json 2
+```json https://benchhand.dev/contracts/record/write-decision.schema.json 2
 ```
 
 ## Tools

@@ -9,7 +9,7 @@ is rendered:
 
 - An empty fenced block whose info string is a language and a contract ``$id``, such as
   ``toml https://benchhand.dev/contracts/project/requirements.schema.json``, gets that contract's first example,
-  or the one a third word numbers from 0, written in the language: ``toml``, ``yaml`` or ``json``.
+  or the one a third word numbers from 0, written in the language: ``toml`` for a file the user's project holds, ``json`` for a tool's arguments.
 - An empty fenced block whose info string is a language and ``example:<name>``, such as ``python
   example:part/model.py``, gets the shipped example file ``examples/<name>`` beside the flow, less a leading
   SPDX comment block, which is the package's and not the user's.
@@ -26,7 +26,6 @@ import re
 from collections.abc import Callable
 
 import tomlkit
-import yaml
 from benchhand_contracts import UnknownSchemaError, schema_at
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 
@@ -34,7 +33,9 @@ from benchhand_core.guide.fragments import FragmentInvalid, GuideReader
 
 __all__ = ["fill"]
 
-_EMPTY_FENCE = re.compile(r"^```(?P<language>[a-z]+) (?P<source>\S+)(?: (?P<index>[0-9]+))?\n```$", re.MULTILINE)
+_EMPTY_FENCE = re.compile(
+    r"^```(?P<language>[a-z]+) (?P<source>\S+)(?: (?P<index>[0-9]+))?\n```$", re.MULTILINE
+)
 _EXAMPLE = "example:"
 _SPDX_HEADER = re.compile(r"\A(?:#[^\n]*SPDX[^\n]*\n|#\n)+\n?")
 _SUBJECT = "guide example"
@@ -48,15 +49,11 @@ def _toml(value: object) -> str:
     return tomlkit.dumps(value)
 
 
-def _yaml(value: object) -> str:
-    return yaml.safe_dump(value, sort_keys=False, allow_unicode=True, width=120)
-
-
 def _json(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
 
 
-_WRITERS: dict[str, Callable[[object], str]] = {"toml": _toml, "yaml": _yaml, "json": _json}
+_WRITERS: dict[str, Callable[[object], str]] = {"toml": _toml, "json": _json}
 
 
 def _default_kernel() -> str:

@@ -48,7 +48,9 @@ _SAVE_REASON = (
     "save a version so the user sees this round in 3D: the viewer reads saved versions, never the folder; pass a "
     "new op_id"
 )
-_SERVE_REASON = "start the viewer, or find it running, and give the user the URL it returns to compare the concepts"
+_SERVE_REASON = (
+    "start the viewer, or find it running, and give the user the URL it returns to compare the concepts"
+)
 _AGAIN = (
     "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
 )

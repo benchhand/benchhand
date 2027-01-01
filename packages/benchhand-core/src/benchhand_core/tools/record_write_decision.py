@@ -94,7 +94,9 @@ def answer(
     ``error``."""
     if written.reply is not None:
         payload = written.reply.model_dump(mode="json", exclude_none=True)
-        parts = ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=written.findings, next_actions=then)
+        parts = ResultParts(
+            status=EnvelopeStatus.ok, payload=payload, findings=written.findings, next_actions=then
+        )
         return build(parts)
     return _failed(written.findings, tool, again)
 

@@ -40,7 +40,7 @@ State material and process dependencies as proposals, not as capability or as a 
 
 Only the user's explicit approval accepts the choice. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, leave the decision proposed and the stage unchanged, and stop. Never choose a variant for the user, and never mark a concept `chosen` before the user's answer is recorded.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json 3
+```json https://benchhand.dev/contracts/record/write-decision.schema.json 3
 ```
 
 Report the exploration, the number of open and retired concepts, whether the choice is proposed or accepted with the chosen id, and the viewer URL while it runs.

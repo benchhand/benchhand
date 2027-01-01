@@ -81,7 +81,9 @@ def _family_lines(text: str, families: Mapping[str, Sequence[str]]) -> str:
     if not last:
         return text
     lines = [
-        f"- `{family}`: " + (f"{written[family]} " if family in written else "") + ", ".join(f"`{t}`" for t in tools)
+        f"- `{family}`: "
+        + (f"{written[family]} " if family in written else "")
+        + ", ".join(f"`{t}`" for t in tools)
         for family, tools in families.items()
     ]
     start, end = last[0].start(), last[-1].end()

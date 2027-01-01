@@ -21,7 +21,7 @@ The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a
 
 Cite the check result, never a summary.
 
-```yaml https://benchhand.dev/contracts/common/finding.schema.json 7
+```json https://benchhand.dev/contracts/common/finding.schema.json 7
 ```
 
 A finding names its stable code, its subject, its severity and its outcome. It also carries:
