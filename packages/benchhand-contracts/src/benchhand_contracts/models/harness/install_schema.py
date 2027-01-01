@@ -11,7 +11,7 @@ from enum import Enum, StrEnum
 
 class Registration(ContractModel):
     """
-    What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
+    What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration of a folder that holds a benchhand.toml, --project and that folder, then --serve when the install asked for it
     """
 
     model_config = ConfigDict(
@@ -24,7 +24,7 @@ class Registration(ContractModel):
 
 class Harness(Enum):
     """
-    The agent hosts that benchhand install registers with in 0.5.0
+    The agent hosts that benchhand install registers with in 0.6.0
     """
 
     claude_code = "claude-code"
@@ -56,7 +56,7 @@ class Change(Enum):
 
 class InstallInput(ContractModel):
     """
-    Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts
+    Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the folder the command names, any existing one, whose host file the registration is written in; it starts the server with --project when the folder holds a benchhand.toml, and with no folder otherwise. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts
     """
 
     model_config = ConfigDict(
@@ -67,7 +67,11 @@ class InstallInput(ContractModel):
     harness: Harness
     scope: Scope = Scope.user
     """
-    Where the registration is for. project needs the project folder the command names
+    Where the registration is for. project needs the folder in project
+    """
+    project: Annotated[str | None, Field(max_length=4096, min_length=1)] = None
+    """
+    The folder a project registration is for: an absolute path to an existing folder, which need not hold a benchhand.toml. Ignored for the user scope
     """
     dry_run: bool = False
     """
@@ -138,7 +142,11 @@ class InstallResult(ContractModel):
     """
     removed_keys: Annotated[list[str] | None, Field(min_length=1)] = None
     """
-    The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. Absent when none was removed
+    The keys install removed from the benchhand entry it replaced: an entry that chose a remote transport is made a command the host starts, and every other key of it stays. For claude-code, claude-desktop and pi they are, in this order, type, url, headers, headersHelper and oauth; for kiro, url, headers, oauth and oauthScopes; for opencode, url, headers and oauth; for codex, url, auth, bearer_token_env_var, http_headers, env_http_headers, http_headers_helper, oauth_resource, oauth and scopes, and startup_timeout_ms, which is folded into startup_timeout_sec. A project registration also removes cwd, last, from the hosts that have one (not opencode), unless it is the registered folder's absolute path. Absent when none was removed
+    """
+    removed_cwd: Annotated[str | None, Field(max_length=4096, min_length=1)] = None
+    """
+    The value of the cwd that install removed, when it was a text: the folder the host would have started the server in, which isn't the registered one. Absent when no cwd was removed, or its value wasn't a text of at most 4096 characters
     """
     skill: InstalledSkill | None = None
     """

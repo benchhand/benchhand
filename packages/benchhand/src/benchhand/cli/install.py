@@ -7,15 +7,18 @@ bhn-dvcjf.9).
 
 The command runs the admin tool ``harness.install`` through the chain on surface ``cli`` and prints its envelope
 through ``print_envelope``. The tool holds the work: it merges the ``benchhand`` server into the host's own MCP
-configuration. The command parses the arguments and decides the scope:
+configuration. The command parses the arguments, decides the scope and, for a project registration, names the folder in the tool's
+``project`` argument:
 
-- ``--project DIR`` is a registration for that project, and starts ``benchhand mcp --project DIR``. The folder is
-  resolved as ``benchhand mcp`` resolves it (``edge.resolve_server_project``): one whose ``benchhand.toml`` is a
-  regular file inside it. Any other folder is the refusal of FR-011, ``cli.project_required``, and nothing is
-  written; one that holds the prototype's layout is the edge's ``project.old_layout`` first.
-- Every host but Claude Desktop, with neither option, is a registration for the working directory, as FR-011 says a
-  project command takes it, and the same refusal outside a project. Codex's project file is ``.codex/config.toml``
-  (read only for a trusted project), OpenCode's is ``opencode.json`` and Kiro's is ``.kiro/settings/mcp.json``. Pi's project file is ``.pi/mcp.json``, and ``--user``
+- ``--project DIR`` is a registration for that folder, any existing one: it needn't hold a ``benchhand.toml``, so an
+  empty folder, or a repository root whose projects lie in subfolders, takes the host's project file too. A folder
+  that holds a ``benchhand.toml`` is registered as ``benchhand mcp --project DIR``; any other, as ``benchhand mcp``
+  alone, which binds to the project the agent opens. A path that doesn't exist or isn't a folder is a refusal
+  (``harness.no_project``) and nothing is written; a folder that holds the prototype's layout is the edge's
+  ``project.old_layout`` first.
+- Every host but Claude Desktop, with neither option, is a registration for the working directory, whatever it holds.
+  Codex's project file is ``.codex/config.toml`` (read only for a trusted project), OpenCode's is ``opencode.json`` and
+  Kiro's is ``.kiro/settings/mcp.json``. Pi's project file is ``.pi/mcp.json``, and ``--user``
   writes ``~/.pi/agent/mcp.json``; Pi reads the project file only once the user trusts the project, which the
   result's next action says.
 - Claude Code also gets the bootstrap skill, ``SKILL.md`` in the project's ``.claude/skills/benchhand/`` or, for
@@ -61,8 +64,8 @@ InstallProjectOption = Annotated[
         PROJECT_OPTION,
         metavar="DIR",
         help=(
-            "Register for this project folder, which holds benchhand.toml; the host starts benchhand mcp on it. "
-            "Default for every host but claude-desktop: the working directory."
+            "Register for this folder, any existing one: a project, an empty folder, or a repository root whose "
+            "projects lie in subfolders. Default for every host but claude-desktop: the working directory."
         ),
     ),
 ]
@@ -107,6 +110,14 @@ def scope_of(harness: Harness, *, user: bool, project: Path | None) -> Scope:
     return Scope.user
 
 
+def _folder(project: Path | None) -> str:
+    """The folder a project registration is for, absolute: ``--project`` relative to the working directory, else the
+    working directory. It is given as the user wrote it, with no ``..`` collapsed and no link followed, because
+    ``harness.install`` checks that it is an existing folder before it canonicalises it: ``removed/../workshop`` is
+    refused when ``removed`` doesn't exist."""
+    return str(Path.cwd() if project is None else Path.cwd() / project)
+
+
 def _show_change(envelope: Envelope) -> str:
     """The change in one line, the entry the host will start, and the bootstrap skill's and each agent profile's
     change on a line of its own."""
@@ -114,6 +125,9 @@ def _show_change(envelope: Envelope) -> str:
     verb = _VERBS[(result.dry_run, result.change.value)]
     started = " ".join([result.registration.command, *result.registration.args])
     text = f"{verb} {result.config_file}: benchhand starts `{started}`\n"
+    if result.removed_keys is not None and "cwd" in result.removed_keys:
+        replaced = result.removed_cwd or "a value install can't show"
+        text += f"{'would remove' if result.dry_run else 'removed'} cwd {replaced}: it isn't the registered folder\n"
     if result.skill is not None:
         text += f"{_VERBS[(result.dry_run, result.skill.change.value)]} {result.skill.file}: the bootstrap skill\n"
     for agent in result.agents or []:
@@ -144,14 +158,12 @@ def install(  # noqa: PLR0913  (each command takes --limit, --project and --json
     if edge is None:
         raise typer.Exit(USAGE_EXIT)
     scope = scope_of(harness, user=user, project=project)
-    if scope is Scope.project:
-        edge.require_project(project, tool=TOOL, as_json=json_output)
-    else:
-        edge.check_project_given(project)
+    edge.check_project_given(project)
     arguments = json.dumps(
         {
             "harness": harness.value,
             "scope": scope.value,
+            **({"project": _folder(project)} if scope is Scope.project else {}),
             "dry_run": dry_run,
             "serve": serve,
             "force": force,
