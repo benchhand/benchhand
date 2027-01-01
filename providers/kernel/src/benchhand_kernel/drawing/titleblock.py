@@ -29,6 +29,28 @@ DOCUMENT_TYPES = {
     "vendor_specification": "Vendor specification",
     "source_control": "Source control drawing",
 }
+# ISO 7200 title block, 180 mm wide: (key, x, y, width, height) from its top-left corner
+TITLE_CELLS = [
+    ("legal_owner", 0, 0, 70, 9),
+    ("creator", 70, 0, 45, 9),
+    ("approval_person", 115, 0, 65, 9),
+    ("document_type", 0, 9, 70, 9),
+    ("document_status", 70, 9, 45, 9),
+    ("date_of_issue", 115, 9, 65, 9),
+    ("material", 0, 18, 70, 9),
+    ("finish", 70, 18, 110, 9),
+    ("title", 0, 27, 120, 11),
+    ("identification_number", 120, 27, 60, 11),
+    ("revision", 0, 38, 20, 9),
+    ("sheet", 20, 38, 20, 9),
+    ("language", 40, 38, 20, 9),
+    ("scale", 60, 38, 25, 9),
+    ("general_tolerances", 85, 38, 55, 9),
+    ("projection", 140, 38, 40, 9),
+]
+TITLE_WIDTH, TITLE_HEIGHT = 180.0, 47.0
+BIG_FIELDS = {"title", "identification_number"}
+BIG_MM = 5.0  # the size of the BIG_FIELDS; the rest are layout.TEXT_MM, 3.5 mm
 LEGAL_OWNER = ""  # no contract field holds the ISO 7200 legal owner yet
 PLACEHOLDER = re.compile(
     r"^\s*$|^(tbd|tba|todo|xxx+|n/?a|\?+|-+|\u2014|none|null|unknown|review|placeholder|sample|"

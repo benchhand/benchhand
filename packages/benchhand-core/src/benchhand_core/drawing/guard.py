@@ -27,6 +27,7 @@ from typing import Any
 
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
 
+from benchhand_core.drawing.cellfit import MAX_LINES
 from benchhand_core.drawing.extent import Box, box_of, extent, name
 from benchhand_core.drawing.overlap import furniture, overlap_findings
 
@@ -137,18 +138,19 @@ def _painted_label(items: Sequence[Mapping[str, Any]], value: Mapping[str, Any])
 
 
 def _field_finding(field: Mapping[str, Any], items: Sequence[Mapping[str, Any]]) -> str | None:
-    """What is wrong with the field against the furniture, or ``None``: its value is the one value painted for it, and
-    the cell that holds that value paints its label."""
+    """What is wrong with the field against the furniture, or ``None``: its value is painted for it once, on one line
+    or on the two the kernel wraps it to at a space (``benchhand_core.drawing.cellfit``), and the one cell that holds
+    every line paints its label."""
     key = field["key"]
     values = [i for i in items if i["kind"] == "text" and i["role"] == "value" and i["owner"] == key]
     painted = [v["text"] for v in values]
-    if painted != [field["value"]]:
+    if " ".join(painted) != field["value"] or not 1 <= len(painted) <= MAX_LINES:
         return f"the field says {field['value']!r}, the sheet paints {painted!r}"
-    labels = _painted_label(items, values[0])
-    if labels is None:
+    labels = [_painted_label(items, value) for value in values]
+    if labels[0] is None or any(each != labels[0] for each in labels):
         return "its value is not in exactly one cell"
-    if labels != [field["label"]]:
-        return f"the field's label is {field['label']!r}, the cell that holds its value paints {labels!r}"
+    if labels[0] != [field["label"]]:
+        return f"the field's label is {field['label']!r}, the cell that holds its value paints {labels[0]!r}"
     return None
 
 

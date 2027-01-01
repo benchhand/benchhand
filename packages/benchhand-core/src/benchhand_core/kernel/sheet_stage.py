@@ -101,7 +101,7 @@ from benchhand_core.checks import fits
 from benchhand_core.checks.expected import Record, made_parts, part_of
 from benchhand_core.checks.matching import CHECK_NOT_RUN
 from benchhand_core.checks.outputs import Measured, PlannedOutput
-from benchhand_core.drawing import SheetRefusedError, paint_sheet
+from benchhand_core.drawing import SheetRefusedError, cellfit, paint_sheet
 from benchhand_core.kernel.build_stage import REPLY_INVALID
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import answer_inspect
@@ -258,18 +258,36 @@ def plan_sheets(
         if why is not None or dumped is None:
             run.results[pn] = why or _no_defaults(pn)
             continue
-        stated = _fits(pn, part, record)
-        drawing = _drawing_with_notes(run, pn, part, record)
-        run.planned[pn] = {
-            "operation": _OPERATION,
-            "pn": pn,
-            "drawing": drawing,
-            "defaults": dumped,
-            "title_block": _title(part, materials, version),
-            **({"fits": [each.request() for each in stated]} if stated else {}),
-        }
-        run.limits[pn] = list(fits.drawn_limits(stated, fits.fitted_sizes(part, stated)))
+        _plan_part(run, record, (pn, part), dumped, _title(part, materials, version))
     return run
+
+
+def _plan_part(
+    run: SheetRun,
+    record: Record,
+    subject: tuple[str, PartFile],
+    defaults: dict[str, Any],
+    block: dict[str, Any],
+) -> None:
+    """Plan the sheet of the part ``subject`` in ``run``, or record why none is drawn: a value no sheet holds
+    (:func:`_unfit`)."""
+    pn, part = subject
+    drawing = _drawing_with_notes(run, pn, part, record)
+    unfit = _unfit(pn, block, drawing, defaults)
+    if unfit is not None:
+        run.results[pn] = unfit
+        run.clearances.pop(pn, None)
+        return
+    stated = _fits(pn, part, record)
+    run.planned[pn] = {
+        "operation": _OPERATION,
+        "pn": pn,
+        "drawing": drawing,
+        "defaults": defaults,
+        "title_block": block,
+        **({"fits": [each.request() for each in stated]} if stated else {}),
+    }
+    run.limits[pn] = list(fits.drawn_limits(stated, fits.fitted_sizes(part, stated)))
 
 
 def _drawing_with_notes(run: SheetRun, pn: str, part: PartFile, record: Record) -> dict[str, Any]:
@@ -295,6 +313,38 @@ def _title(part: PartFile, materials: Mapping[str, Any], version: tuple[str, str
     if part.finish:
         block["finish"] = part.finish
     return block
+
+
+def _unfit(
+    pn: str, block: Mapping[str, str], drawing: Mapping[str, Any], defaults: Mapping[str, Any]
+) -> CheckResult | None:
+    """``fail`` with ``drawing.cell_unfit`` or ``drawing.over_budget`` when the sheet's request holds a value no part
+    sheet holds (``benchhand_core.drawing.cellfit``): a title block value its cell can't hold even shrunk and
+    wrapped, a stated scale the sheet doesn't draw, or notes past the annotation model's bounds. The record checks
+    refuse each where it is written; this keeps a version saved before them from failing as a drawing."""
+    texts = {key: value for key, value in block.items() if key in cellfit.CELLS}
+    policies = defaults.get("tolerance_policies") or {}
+    policy = policies.get(drawing.get("tolerance_policy") or defaults.get("general_tolerance_policy"))
+    tolerance = cellfit.tolerance_text(policy) if isinstance(policy, Mapping) else None
+    if tolerance is not None:
+        texts["general_tolerances"] = tolerance
+    for key, text in texts.items():
+        why = cellfit.cell_problem(key, text)
+        if why is not None:
+            message = f"{pn}: the sheet isn't drawn: its {cellfit.CELLS[key].label} {why}"
+            return _result(
+                pn, CheckResultStatus.fail, cellfit.CELL_UNFIT, message[:_MESSAGE_MAX], {"field": key}
+            )
+    sheet = drawing.get("sheet") or {}
+    scale = sheet.get("scale") or (defaults.get("default_sheet") or {}).get("scale")
+    why = cellfit.scale_problem(scale) if isinstance(scale, str) else None
+    if why is not None:
+        message = f"{pn}: the sheet isn't drawn: its scale {why}"
+        return _result(pn, CheckResultStatus.fail, cellfit.OVER_BUDGET, message, {"field": "scale"})
+    for _, _, why in cellfit.notes_problems(drawing.get("notes") or ()):
+        message = f"{pn}: the sheet isn't drawn: [drawing] notes {why}"
+        return _result(pn, CheckResultStatus.fail, cellfit.OVER_BUDGET, message, {"field": "notes"})
+    return None
 
 
 def _no_defaults(pn: str) -> CheckResult:

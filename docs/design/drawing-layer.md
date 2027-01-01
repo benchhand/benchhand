@@ -116,7 +116,7 @@ The lint compares painted extents: a text's box, a frame's box with half its str
 - an APPROVED sheet whose record has no `identity.legal_owner` (`title.legal_owner`);
 - a status, approver or date that gate state doesn't back (`title.unbacked`);
 - an approval word in any other field (`title.unbacked`);
-- a value that overflows its cell (`title.overflow`).
+- a value that overflows its cell (`title.overflow`). A value is shrunk first, down the ISO 3098-0 heights to 1.8 mm, then wrapped at a space onto two lines (`drawing/cellfit.py`). The core refuses a record value that fits neither way where it is written, with the same fit (`drawing.cell_unfit`), so this check is the last guard.
 
 Touching is not overlapping: each painted extent shrinks by 0.05 mm before each test. Extension and leader lines may cross a view, as in the prototype's layout check (`reference/skills/cad-drawings/tests/test_part_drawings.py`, `AnnotationClasses`). Text, frames and dimension lines may not.
 

@@ -1692,3 +1692,29 @@ def test_a_kept_build_whose_reused_parts_sheets_it_drew_again_passes_release_pre
     assert isinstance(verified, Verified), verified
     assert {each.check: each.verdict for each in verified.checks}["reuse"] == "pass", verified.findings
     assert "build.reuse_unbound" not in {each.code for each in verified.findings}
+
+
+@pytest.mark.parametrize(("length", "result"), [(109, ("pass", None)), (110, ("fail", "drawing.cell_unfit"))])
+def test_a_version_whose_title_no_title_cell_holds_plans_no_sheet_of_the_part_and_names_the_cell(
+    tmp_path: Path, length: int, result: tuple[str, str | None]
+) -> None:
+    """A version saved with a title the schema check fails on (one word of 110 characters, past the 109 the Title cell
+    holds at 1.8 mm) builds; its part's sheet is ``fail`` with ``drawing.cell_unfit`` before any request is sent, so
+    it is never a drawing failure, and the other part's sheet is drawn (bead bhn-it4fx). 109 is drawn."""
+    project = _project(tmp_path)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    part.write_text(part.read_text().replace('title = "L-bracket 2 mm"', f'title = "{"t" * length}"'))
+    version, _ = _version(project)
+
+    done, kernel = _build(project, version)
+
+    assert _sheets(done)["BRK-0001"] == result
+    assert _sheets(done)["BRK-0002"] == ("pass", None)
+    if result[0] == "pass":
+        assert kernel.drawn_parts == ["BRK-0001", "BRK-0002"]
+        return
+    assert kernel.drawn_parts == ["BRK-0002"]
+    message = _sheet_result(done, "BRK-0001")["message"]
+    assert "Title cell" in message
+    assert "110 characters" in message
+    assert "drawings/BRK-0001.pdf" not in done.planned
