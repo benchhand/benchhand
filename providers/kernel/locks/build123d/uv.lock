@@ -745,6 +745,7 @@ dependencies = [
     { name = "cadquery-ocp-novtk" },
     { name = "lib3mf", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'" },
     { name = "pin" },
+    { name = "py-lib3mf", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
     { name = "python-fcl" },
     { name = "trimesh" },
 ]
@@ -765,6 +766,7 @@ requires-dist = [
     { name = "cadquery-ocp-novtk", specifier = "==8.0.1.1.0" },
     { name = "lib3mf", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = "==2.5.0" },
     { name = "pin", specifier = "==4.1.0" },
+    { name = "py-lib3mf", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = "==2.5.0" },
     { name = "python-fcl", specifier = "==0.7.0.11" },
     { name = "trimesh", specifier = "==5.2.6" },
 ]

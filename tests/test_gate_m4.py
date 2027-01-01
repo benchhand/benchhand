@@ -24,6 +24,8 @@ none."""
 
 from __future__ import annotations
 
+import platform
+import sys
 from pathlib import Path
 
 import pytest
@@ -98,6 +100,17 @@ RECORD_WAIVERS: list[Waiver] = [
 design. GHA-0002's `fdm.min_feature` fails (bhn-3hgx2), and no waiver can clear a fail."""
 
 
+def host_waivers() -> list[Waiver]:
+    """What this host's kernel lacks for a check, so the record can't be judged on it here."""
+    if not (sys.platform == "linux" and platform.machine() in ("aarch64", "arm64")):
+        return []
+    reason = (
+        "lib3mf has no Linux arm64 wheel, so the kernel on this host can't read the print files back; no host has "
+        "read this record's print files back"
+    )
+    return _each("fdm.print_readback", MADE, "unknown", ("readback.oracle_missing",), reason)
+
+
 @pytest.mark.timeout(7200)
 def test_the_installed_server_releases_a_copy_of_the_gate_test_record_and_a_recipient_opens_it(
     tmp_path: Path,
@@ -107,7 +120,7 @@ def test_the_installed_server_releases_a_copy_of_the_gate_test_record_and_a_reci
     assert UV is not None, "the M4 gate installs the wheels with uv"
     before = record_digests(record)
     freecad, freecad_waivers = host_freecad(Host.current())
-    waivers = [*RECORD_WAIVERS, *freecad_waivers]
+    waivers = [*RECORD_WAIVERS, *host_waivers(), *freecad_waivers]
     try:
         candidate = build_candidate(tmp_path / "candidate")
         (tmp_path / "user").mkdir()

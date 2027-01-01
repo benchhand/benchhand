@@ -866,23 +866,32 @@ def test_without_lib3mf_the_readback_is_unknown_with_oracle_missing_and_never_a_
     }
 
 
-def test_a_host_with_neither_lib3mf_distribution_has_no_oracle_and_never_a_pass(
-    turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "absent",
+    [
+        pytest.param({"lib3mf", "py-lib3mf"}, id="neither-lib3mf-distribution"),
+        pytest.param({"trimesh"}, id="no-trimesh"),
+    ],
+)
+def test_a_kernel_environment_without_an_oracle_distribution_is_unknown_and_never_a_pass(
+    turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, absent: set[str]
 ) -> None:
-    """The official ``lib3mf`` and ``py-lib3mf`` are each enough, and with neither installed the readback is unknown
-    and names no failure: a kernel environment without them can't read the 3MF back (bhn-g0han)."""
+    """Each distribution is named alone: with neither ``lib3mf`` nor ``py-lib3mf``, or with no ``trimesh``, the
+    readback is unknown with no failure, whichever file is wrong (bhn-g0han)."""
     real = importlib.metadata.distribution
 
     def distribution(name: str) -> Any:
-        if name in print_readback.LIB3MF_DISTRIBUTIONS:
+        if name in absent:
             raise importlib.metadata.PackageNotFoundError(name)
         return real(name)
 
     monkeypatch.setattr(importlib.metadata, "distribution", distribution)
-    assert print_readback.oracle_available() is False
-    assert (
-        print_readback.read_back(PN, turned[0], turned[1], expected())["reason"] == "readback.oracle_missing"
-    )
+    assert print_readback.read_back(PN, turned[0], turned[1], expected()) == {
+        "pn": PN,
+        "status": "unknown",
+        "failures": [],
+        "reason": "readback.oracle_missing",
+    }
 
 
 def hinted() -> Part:

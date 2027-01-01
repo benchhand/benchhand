@@ -20,8 +20,11 @@ dependencies = [
   "python-fcl==0.7.0.11",
   "pin==4.1.0",
   # The oracles of fdm.print_readback (design-v8.7 §6 FDM, §13 Libraries; M3.20a): lib3mf reads the 3MF back and
-  # trimesh the STL. lib3mf has no Linux arm64 wheel, so the lock leaves it out there and the check is unknown.
+  # trimesh the STL. lib3mf has no Linux arm64 wheel; py-lib3mf, the same generated binding over the same lib3mf 2.5
+  # library, is the one there (build123d also requires it on that platform; declared here so a drift of build123d's
+  # requirements can't drop the oracle unseen, bhn-g0han).
   "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
+  "py-lib3mf==2.5.0; platform_machine == 'aarch64' and sys_platform == 'linux'",
   "trimesh==5.2.6",
 ]
 
