@@ -27,7 +27,7 @@ Measured on one Linux x86-64 host (Amazon Linux 2023, glibc 2.34, CPython 3.13.1
 
 The first render includes creating the EGL context. The import of PyVista and VTK, about 1 to 2 s, comes before it and isn't in these times.
 
-Determinism. On Linux x86-64 with EGL and llvmpipe, five renders in one process and one render in each of three fresh processes gave the same bytes: sha256 prefix `281572828169648b` for the fine mesh, and the same across runs for the other two. That is one host, one Mesa and one VTK. `test_two_renders_of_the_same_results_write_the_same_bytes` asserts the same on every Linux CI run, and the macOS job now runs it too. This summary has no macOS result yet: no macOS host was available to the build, so the macOS figure is the first run of `macos.yml` on this branch, to be copied here by the lead. An OSMesa build (the `vtk-osmesa` wheel) wasn't tried: VTK 9.7.3's PyPI wheel picked EGL by itself when `DISPLAY` was empty, and PyPI has no `vtk-osmesa` 9.7.3.
+Determinism. On Linux x86-64 with EGL and llvmpipe, five renders in one process and one render in each of three fresh processes gave the same bytes: sha256 prefix `281572828169648b` for the fine mesh, and the same across runs for the other two. That is one host, one Mesa and one VTK. `test_two_renders_of_the_same_results_write_the_same_bytes` asserts the same on every Linux CI run, and the macOS job now runs it too. On macOS arm64 (`macos-latest`, CPython 3.13.17, the nightly of 2026-12-31, `macos.yml` run 52953669079) all 12 cases of `tests/test_render.py` passed in 24 s, the same-bytes case among them: two renders of the same results wrote the same bytes. The run logs no hash, so there is no macOS digest to compare with the Linux one, and the test doesn't compare across hosts. An OSMesa build (the `vtk-osmesa` wheel) wasn't tried: VTK 9.7.3's PyPI wheel picked EGL by itself when `DISPLAY` was empty, and PyPI has no `vtk-osmesa` 9.7.3.
 
 Wheel size. The extra adds 26 distributions to the provider's environment on Linux x86-64 (28 on macOS arm64, with `pyobjc-core` and `pyobjc-framework-cocoa`), from `uv.lock`:
 
@@ -44,11 +44,11 @@ The trial ran as the tests do, with `uv run --project providers/solver-calculix`
 
 ## Accepted (bhn-7np5b)
 
-The owner accepted the trial on 2026-12-25 (OWNER-REVIEW Q1): FEA stress images ship in a normal install. `pyvista==0.49.3` and `vtk==9.7.3` moved from the `render` extra into the provider's `dependencies`, the extra is gone, and `lock.py` wrote them, with 28 other distributions (17 pins before, 47 now), into the shipped lock and the manifest's `sha256`. M6.8b (bhn-bn3w.9.23) wires the image into the build, the report and the zip. The macOS determinism figure is still the first run of `macos.yml`.
+The owner accepted the trial on 2026-12-25 (OWNER-REVIEW Q1): FEA stress images ship in a normal install. `pyvista==0.49.3` and `vtk==9.7.3` moved from the `render` extra into the provider's `dependencies`, the extra is gone, and `lock.py` wrote them, with 28 other distributions (17 pins before, 47 now), into the shipped lock and the manifest's `sha256`. M6.8b (bhn-bn3w.9.23) wires the image into the build, the report and the zip. The trial's own macOS step is gone from `macos.yml`; `test_render.py` runs in the provider's macOS step beside `test_mesh.py` and `test_destinations.py`.
 
 ## Known gaps
 
 - Nothing writes the image. A hook that does needs an artifact role in the contracts, and the owner's decision on the three figures first.
-- No macOS number yet, and no run on a Linux CI runner. Whether the hosted runner has Mesa's EGL is unknown: the new CI step installs it when `libEGL.so.1` is missing, and that is untested here.
+- No run on a Linux CI runner at the trial's time. Whether the hosted runner has Mesa's EGL is unknown: the new CI step installs it when `libEGL.so.1` is missing, and that is untested here.
 - The figures come from a synthetic bar of 60,000 tetrahedra with an analytic field. The trial host had no ccx, so the fea-beam solve is drawn in M6.8b.
 - PyVista and VTK pull numpy, matplotlib, pillow, pooch, requests and cyclopts into the provider's environment. The shipped lock doesn't carry them. Accepting the trial means moving the extra into `dependencies`, running `lock.py`, and passing the security job's licence and advisory scan over the new set.

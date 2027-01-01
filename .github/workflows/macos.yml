@@ -86,15 +86,12 @@ jobs:
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: task provider-flatmat
       # solver/mesh refuses an output that names its STEP, or the other output, in other capitals on a volume that
-      # ignores case (M3.15): the cases skip on Linux.
-      - name: solver/mesh's output paths on a volume that ignores case
+      # ignores case (M3.15): the cases skip on Linux. FEA stress images ship in a normal install (M6.8b), so the
+      # PyVista render's tests, with their same-bytes case, run here too.
+      - name: solver-calculix's output paths on a volume that ignores case, and its von Mises render
         run: >-
           uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
           providers/solver-calculix/tests/test_mesh.py providers/solver-calculix/tests/test_destinations.py
-      # M6.8a's trial: the von Mises render on macOS, two runs with the same bytes (providers/solver-calculix/render.py).
-      - name: solver-calculix's von Mises render with PyVista
-        run: >-
-          uv run --project providers/solver-calculix --locked pytest -p no:cacheprovider -rs
           providers/solver-calculix/tests/test_render.py
       # The host builds sheet-flatmat's environment from its shipped manifest and lock and unfolds sheet-bracket
       # (design-v8.7 §6 Sheet metal, C-15): a `wheel` test, which the default selection leaves out.
