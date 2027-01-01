@@ -76,6 +76,7 @@ from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.suggest import TAG_PREFIX_MAX
+from benchhand_core.project.write_limits import file_overruns, worsened
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
@@ -154,11 +155,31 @@ def _project_id(settings: dict[str, Any]) -> object:
 def _with_project(folder: Path, path: str, goal: bytes) -> list[Finding]:
     """The findings of ``goal`` as the file ``path`` against the project in ``folder``, read bounded: the assembly
     judged whole for an assembly file, and a new ``[build.inputs]`` path for ``benchhand.toml``."""
+    found = _overrun_findings(folder, path, goal)
     if is_assembly_file(path):
-        return _assembly(folder, path, goal)
+        return [*found, *_assembly(folder, path, goal)]
     if path == CONFIG_FILE:
-        return [*_inputs(folder, goal), *_prefix(folder, goal)]
-    return []
+        return [*found, *_inputs(folder, goal), *_prefix(folder, goal)]
+    return found
+
+
+def _overrun_findings(folder: Path, path: str, goal: bytes) -> list[Finding]:
+    """``record.over_limit`` for each value ``goal`` adds or lengthens past what a build output holds (``write_limits``).
+    The record reads a value already past its bound, so an edit that leaves it or shortens it is let through: it is how
+    the value is fixed."""
+    now = list(file_overruns(path, _toml(goal)))
+    if not now:
+        return []
+    held = read_bytes(folder, path)
+    before = [] if isinstance(held, Refused) else list(file_overruns(path, _toml(held)))
+    return [each.as_finding() for each in worsened(now, before)]
+
+
+def _toml(data: bytes) -> Mapping[str, Any]:
+    try:
+        return tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return {}
 
 
 def _assembly(folder: Path, path: str, goal: bytes) -> list[Finding]:
@@ -222,11 +243,7 @@ def _tag_prefix(data: bytes) -> str | None:
 
 
 def _input_table(data: bytes) -> Mapping[str, Any]:
-    try:
-        document = tomllib.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
-        return {}
-    build_table = document.get("build")
+    build_table = _toml(data).get("build")
     inputs = build_table.get("inputs") if isinstance(build_table, dict) else None
     return inputs if isinstance(inputs, dict) else {}
 
