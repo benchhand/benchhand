@@ -92,7 +92,7 @@ jobs:
   # `max-age-hours`); a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@e1598675507374df686fbfb61680cb5abe72acad # v3.14.0
     permissions:
       contents: read
       actions: read
@@ -134,7 +134,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+        uses: sjors-agentic/ci-workflows/actions/plan@e1598675507374df686fbfb61680cb5abe72acad # v3.14.0
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -1045,7 +1045,7 @@ jobs:
   hygiene:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).hygiene }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/hygiene.yml@e1598675507374df686fbfb61680cb5abe72acad # v3.14.0
     permissions:
       contents: read
     with:
@@ -1077,7 +1077,7 @@ jobs:
   package-contents:
     needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['package-contents'] }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/static-checks.yml@e1598675507374df686fbfb61680cb5abe72acad # v3.14.0
     permissions:
       contents: read
       actions: read # the called workflow declares it for its security part, which is off here
@@ -1141,7 +1141,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@86391e748a9ab82561ccc9273ac3cfca19a39db1 # v3.11.0
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@e1598675507374df686fbfb61680cb5abe72acad # v3.14.0
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}
