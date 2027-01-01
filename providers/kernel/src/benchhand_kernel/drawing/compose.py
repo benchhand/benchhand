@@ -41,6 +41,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, reference, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
+    EdgeFlag,
     NoteFlag,
     ProfileFrame,
     annotations_from_record,
@@ -50,7 +51,7 @@ from benchhand_kernel.drawing.annotations import (
 )
 from benchhand_kernel.drawing.checks import check_sheet
 from benchhand_kernel.drawing.detail import DetailView
-from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER, edge_notes
+from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER, edge_notes, refuse_noted_faces
 from benchhand_kernel.drawing.findings import (
     LAYOUT_UNPLACED,
     OVER_BUDGET,
@@ -71,7 +72,13 @@ from benchhand_kernel.drawing.general import (
     with_general_sizes,
 )
 from benchhand_kernel.drawing.geometry import Box, Point
-from benchhand_kernel.drawing.intent import full_diameter_lengths, noted, refuse_unhonoured, sized_features
+from benchhand_kernel.drawing.intent import (
+    MAX_ID,
+    full_diameter_lengths,
+    noted,
+    refuse_unhonoured,
+    sized_features,
+)
 from benchhand_kernel.drawing.layout import (
     FRAME_LINE_MM,
     NARROW_MM,
@@ -479,7 +486,8 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
     return block, cells, prims
 
 
-def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
+def _note_lines(annotations: Annotations) -> list[tuple[str, str]]:
+    """The notes list in its painted order, each line with its owner: its number is its place, from 1."""
     lines = [("notes", FIRST_NOTE), *(("notes", note) for note in annotations.notes)]
     if annotations.model_defined and not any(
         is_model_note(note) for note in annotations.notes
@@ -493,6 +501,11 @@ def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primiti
     if annotations.edges is not None:
         lines.append(("edges", annotations.edges.text))
     lines.extend((EDGE_NOTE_OWNER, each.text) for each in annotations.edge_notes)
+    return lines
+
+
+def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
+    lines = _note_lines(annotations)
     top = bottom - len(lines) * (TEXT_MM + 2.0)
     return [
         text_at(
@@ -541,6 +554,36 @@ def note_flags(
     )
 
 
+def _seen(shape: bd.Shape, patches: Sequence[Any], plans: Sequence[ViewPlan]) -> tuple[tuple[str, Any], ...]:
+    """Each view that sees one of ``patches``, with the points of them it sees (``detail_draw.seen_points``)."""
+    seen = tuple((p.id, detail_draw.seen_points(shape, list(patches), p.direction)) for p in plans)
+    return tuple((view, points) for view, points in seen if points)
+
+
+def edge_flags(
+    shape: bd.Shape, features_entry: Mapping[str, Any], annotations: Annotations, plans: Sequence[ViewPlan]
+) -> tuple[EdgeFlag, ...]:
+    """A flag of each line of the general note of rounds and edge breaks by each surface it sizes
+    (``edgenote.EdgePart``), holding the line's painted number, by the points of that surface a view sees: so the note
+    binds its size to the marked edges only (PR #1776 review r1). ``drawing.unsupported`` names the feature when no
+    view sees one of its surfaces, so no flag can mark it."""
+    lines = _note_lines(annotations)
+    numbers = [str(index + 1) for index, (owner, _) in enumerate(lines) if owner == EDGE_NOTE_OWNER]
+    out = []
+    for number, each in zip(numbers, annotations.edge_notes, strict=True):
+        for flag, part in enumerate(each.parts, start=1):
+            patches = features_entry[part.feature]["locator"]["patches"]
+            seen = _seen(shape, [patches[index] for index in part.patches], plans)
+            if not seen:
+                raise refused(
+                    UNSUPPORTED,
+                    f"feature {part.feature}: presentation general_note: no view sees its surface of patches "
+                    f"{', '.join(str(i) for i in part.patches)}, so no flag can mark it for note {number}",
+                )
+            out.append(EdgeFlag(number, flag, part.feature, part.patches, seen))
+    return tuple(out)
+
+
 def seen_profiles(
     shape: bd.Shape,
     features_entry: Mapping[str, Any],
@@ -549,17 +592,19 @@ def seen_profiles(
 ) -> tuple[ProfileFrame, ...]:
     """Each profile frame with the points of its surface each orthographic view sees: its witness points (which
     ``resolve.resolve_surfaces`` holds on its own faces) that face the viewer with no material between.
-    ``drawing.unsupported`` names the tolerance when no view sees its surface, so no leader can end on it."""
+    Each frame's are those of its own surface (``ProfileFrame.patches``). ``drawing.unsupported`` names the tolerance
+    when no view sees that surface, so no leader can end on it."""
     out = []
     for profile in profiles:
         name = profile.frame.feature
         patches = features_entry[name]["locator"]["patches"]
-        seen = tuple((p.id, detail_draw.seen_points(shape, patches, p.direction)) for p in plans)
-        seen = tuple((view, points) for view, points in seen if points)
+        own = [patches[index] for index in profile.patches] if profile.patches else patches
+        seen = _seen(shape, own, plans)
         if not seen:
+            where = f"surface {profile.part + 1} of {name}" if profile.surfaces > 1 else name
             raise refused(
                 UNSUPPORTED,
-                f"tolerance {profile.tolerance}: no view sees a face of {name}, so no leader can end on it",
+                f"tolerance {profile.tolerance}: no view sees a face of {where}, so no leader can end on it",
             )
         out.append(replace(profile, seen=seen))
     return tuple(out)
@@ -939,9 +984,10 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         annotations_from_record(drawing, features, fits),
         model_defined=tuple(sorted(model)),
         added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
-        profiles=profile_frames(drawing, surfaces),
+        profiles=profile_frames(drawing, surfaces, MAX_ID),
         edge_notes=edge_notes(shape, features_entry, noted(drawing)),
     )
+    refuse_noted_faces(annotations.edge_notes, {**features, **surfaces})
     prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.every_frame)
     refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
@@ -951,6 +997,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     annotations = replace(
         annotations,
         flags=note_flags(shape, features_entry, drawing, plans),
+        edge_flags=edge_flags(shape, features_entry, annotations, plans),
         profiles=seen_profiles(shape, features_entry, annotations.profiles, plans),
     )
     tolerance = general_tolerance(drawing, defaults)

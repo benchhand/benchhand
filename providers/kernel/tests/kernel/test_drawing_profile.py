@@ -8,6 +8,7 @@ part, and what the layer refuses of a profile. The head's other cases are in ``t
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import replace
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ if SUITE not in adapters.KERNELS:
 if SUITE != "build123d":
     pytest.skip("draw_sheet is kernel-build123d's", allow_module_level=True)
 
+import build123d as bd  # noqa: E402
 from benchhand_contracts.models.drawing.annotations_schema import DrawingAnnotations  # noqa: E402
 from benchhand_contracts.models.drawing.sheet_schema import DrawingSheet  # noqa: E402
 from benchhand_kernel.drawing.checks import check_sheet  # noqa: E402
@@ -34,7 +36,9 @@ from benchhand_kernel.drawing.primitives import Line, Polygon, Text  # noqa: E40
 from benchhand_kernel.drawing.profile import PROFILE_NOTE, refuse_shared_faces  # noqa: E402
 from benchhand_kernel.drawing.resolve import resolve_features, resolve_surfaces  # noqa: E402
 from benchhand_kernel.drawing.sheet import Sheet, painted_list  # noqa: E402
-from test_drawing_frame import B_HEAD, C_HEAD, D_HEAD, UNSTOOD_C, _entry, _fitted, _shifted, shapes  # noqa: E402, F401
+from test_drawing_frame import B_HEAD, C_HEAD, D_HEAD, END_VIEW, UNSTOOD_C, _entry, _fitted, _shifted, shapes  # noqa: E402, F401
+from test_drawing_general import _compose as _plate  # noqa: E402
+from test_drawing_general import _patch, _table  # noqa: E402
 
 PROFILES = ("neck_transition", "shade_profile")
 FORM_PROFILE = {
@@ -45,11 +49,20 @@ FORM_PROFILE = {
     "datum_frame": ["A", "B", "C"],
 }
 PROFILED: dict[str, Any] = C_HEAD | {
+    "views": [*C_HEAD["views"], END_VIEW],
     "features": C_HEAD["features"] | {name: {"profile": "controlled_model"} for name in PROFILES},
     "geometric_tolerances": [FORM_PROFILE],
 }
 """``C_HEAD`` with the reference block's two profiles and ``form_profile`` on them, its datums A, B and C drawn."""
 OWNERS = {name: f"form_profile_on_{name}" for name in PROFILES}
+SURFACES = {"neck_transition": 1, "shade_profile": 3}
+"""Each profile's edge-connected surfaces on the real head: the shade's outer skin, its cones and its inner skin with
+its floor lie apart (PR #1776 review r1)."""
+FRAMES = [
+    (name, part, OWNERS[name] + (f"_{part + 1}" if part else ""))
+    for name in PROFILES
+    for part in range(SURFACES[name])
+]
 MISSING = "drawing.characteristic_missing"
 
 
@@ -81,18 +94,19 @@ def test_each_surface_of_the_head_s_form_profile_gets_a_frame_on_its_own_leader_
     ending with one dot on a point of that surface a view sees, a witness of its own faces; the model note once; the
     sheet passes every check, and both the painted list and the annotation model are valid contracts."""
     assert check_sheet(profiled) == []
-    assert [(p.tolerance, p.owner, p.frame.feature) for p in profiled.model.profiles] == [
-        ("form_profile", OWNERS[name], name) for name in PROFILES
+    assert [(p.tolerance, p.owner, p.frame.feature, p.part) for p in profiled.model.profiles] == [
+        ("form_profile", owner, name, part) for name, part, owner in FRAMES
     ]
-    for name in PROFILES:
-        (profile,) = [p for p in profiled.model.profiles if p.frame.feature == name]
+    for profile in profiled.model.profiles:
+        name, owner = profile.frame.feature, profile.owner
         texts = sorted(
-            (p for p in profiled.annotations if isinstance(p, Text) and p.owner == OWNERS[name]),
+            (p for p in profiled.annotations if isinstance(p, Text) and p.owner == owner),
             key=lambda t: t.box.x0,
         )
         assert [t.text for t in texts] == ["0.4", "A", "B", "C"]
-        witnesses = {tuple(p["point_mm"]) for p in _entry("LMP-0004")[name]["locator"]["patches"]}
-        tip = _leader(profiled, OWNERS[name]).b
+        patches = _entry("LMP-0004")[name]["locator"]["patches"]
+        witnesses = {tuple(patches[i]["point_mm"]) for i in profiled.surfaces[name].parts[profile.part]}
+        tip = _leader(profiled, owner).b
         ends = [
             point
             for view in profile.views
@@ -100,9 +114,7 @@ def test_each_surface_of_the_head_s_form_profile_gets_a_frame_on_its_own_leader_
             if (profiled.views[view].to_sheet(point) - tip).length() < 1e-9
         ]
         assert ends and set(ends) <= witnesses
-        dots = [
-            p for p in profiled.annotations if isinstance(p, Polygon) and p.owner == OWNERS[name] and p.filled
-        ]
+        dots = [p for p in profiled.annotations if isinstance(p, Polygon) and p.owner == owner and p.filled]
         assert len(dots) == 1
     notes = [p.text for p in profiled.annotations if isinstance(p, Text) and p.role == "note"]
     assert [n for n in notes if n.endswith(PROFILE_NOTE)] == [f"2. {PROFILE_NOTE}"]
@@ -110,7 +122,7 @@ def test_each_surface_of_the_head_s_form_profile_gets_a_frame_on_its_own_leader_
     contract = DrawingAnnotations.model_validate(profiled.model.contract()).model_dump(mode="json")
     assert [
         (f["id"], f["feature"]) for f in contract["frames"] if f["characteristic"] == "profile_surface"
-    ] == [(OWNERS[name], name) for name in PROFILES]
+    ] == [(owner, name) for name, _, owner in FRAMES]
 
 
 def _moved_tip(sheet: Sheet, owner: str, to: Point) -> list[Any]:
@@ -133,16 +145,18 @@ def test_a_feature_s_own_profile_tolerance_draws_a_profile_frame_on_it_with_no_d
     tolerance in the table, paints one ISO 1101 profile frame on that surface, reading its zone alone, since the
     intent names no datum; the sheet passes every check and notes once that the shape is per the 3D model. About 70 s."""
     table = C_HEAD | {
+        "views": [*C_HEAD["views"], END_VIEW],
         "features": C_HEAD["features"]
         | {name: {"profile": "controlled_model", "profile_tolerance_mm": 0.3} for name in PROFILES},
     }
     sheet = _fitted(shapes, "LMP-0004", table)
     assert check_sheet(sheet) == []
-    assert [(p.tolerance, p.owner, p.frame.feature) for p in sheet.model.profiles] == [
-        (f"{name}_profile", f"{name}_profile_on_{name}", name) for name in PROFILES
+    owners = [
+        (f"{name}_profile", owner.replace("form_profile", f"{name}_profile"), name)
+        for name, _, owner in FRAMES
     ]
-    for name in PROFILES:
-        owner = f"{name}_profile_on_{name}"
+    assert [(p.tolerance, p.owner, p.frame.feature) for p in sheet.model.profiles] == owners
+    for _, owner, _ in owners:
         texts = [p.text for p in sheet.annotations if isinstance(p, Text) and p.owner == owner]
         assert texts == ["0.3"]
     notes = [p.text for p in sheet.annotations if isinstance(p, Text) and p.role == "note"]
@@ -153,7 +167,7 @@ def test_a_feature_s_own_profile_tolerance_draws_a_profile_frame_on_it_with_no_d
 
 def _other_surface_point(sheet: Sheet) -> Point:
     """A point of the shade that the view the neck's frame stands in, or another, sees."""
-    (shade,) = [p for p in sheet.model.profiles if p.frame.feature == "shade_profile"]
+    shade = next(p for p in sheet.model.profiles if p.frame.feature == "shade_profile")
     view = shade.views[0]
     return sheet.views[view].to_sheet(shade.anchors(view)[0])
 
@@ -434,14 +448,14 @@ def test_a_profile_surface_that_shares_a_face_with_another_feature_is_refused(
 
 def test_a_profile_surface_no_view_sees_is_refused(profiled: Sheet, shapes: dict[str, Any]) -> None:  # noqa: F811
     """Seen from +y, the side the knuckle faces, no witness of the shade has a clear ray: no leader can end on it."""
-    (shade,) = [p for p in profiled.model.profiles if p.frame.feature == "shade_profile"]
+    shade = next(p for p in profiled.model.profiles if p.frame.feature == "shade_profile")
     side = cast(ViewPlan, SimpleNamespace(id="side", direction=(0.0, 1.0, 0.0)))
     with pytest.raises(DrawingRefused) as refusal:
         seen_profiles(shapes["LMP-0004"], _entry("LMP-0004"), [replace(shade, seen=())], [side])
     assert [(f.code, f.message) for f in refusal.value.findings] == [
         (
             "drawing.unsupported",
-            "tolerance form_profile: no view sees a face of shade_profile, so no leader can end on it",
+            "tolerance form_profile: no view sees a face of surface 1 of shade_profile, so no leader can end on it",
         )
     ]
 
@@ -472,8 +486,10 @@ def test_a_record_note_of_the_profile_note_s_text_stands_for_it_but_two_fail(pro
 
 
 def _profiled(table: dict[str, Any], datums: list[str]) -> dict[str, Any]:
-    """``table`` with ``form_profile`` on the head's two profiles, referring to ``datums``."""
+    """``table`` with ``form_profile`` on the head's two profiles, referring to ``datums``, and ``END_VIEW``, which
+    sees the shade's cones."""
     return table | {
+        "views": [*table["views"], END_VIEW],
         "features": table["features"] | {name: {"profile": "controlled_model"} for name in PROFILES},
         "geometric_tolerances": [
             *table.get("geometric_tolerances", []),
@@ -486,9 +502,9 @@ def _drawn_with(key: str) -> list[tuple[str, str]]:
     return [
         (
             "drawing.layout_unplaced",
-            f"tolerance {OWNERS[name]}: its frame is drawn with {key}, which has no place",
+            f"tolerance {owner}: its frame is drawn with {key}, which has no place",
         )
-        for name in PROFILES
+        for _, _, owner in FRAMES
     ]
 
 
@@ -542,8 +558,8 @@ def test_an_axis_datum_whose_axis_isn_t_proven_is_refused_with_the_profile_frame
             "whose wall goes once round its axis and each face of which turns about its line, so it holds no axis",
         ),
         *(
-            ("drawing.unsupported", f"tolerance {OWNERS[name]}: datum D isn't drawn, so neither is its frame")
-            for name in PROFILES
+            ("drawing.unsupported", f"tolerance {owner}: datum D isn't drawn, so neither is its frame")
+            for _, _, owner in FRAMES
         ),
     ]
 
@@ -574,7 +590,84 @@ def test_an_axis_datum_on_an_added_diameter_no_place_takes_is_refused_with_its_p
     assert _refused(shapes, table) == [
         *UNSTOOD_C,
         *(
-            ("drawing.unsupported", f"tolerance {OWNERS[name]}: datum C isn't drawn, so neither is its frame")
-            for name in PROFILES
+            ("drawing.unsupported", f"tolerance {owner}: datum C isn't drawn, so neither is its frame")
+            for _, _, owner in FRAMES
         ),
+    ]
+
+
+HALF = math.sqrt(0.5)
+SINKS = bd.Box(40, 30, 10) - bd.Cylinder(4, 10)
+for _x in (-12.0, 12.0):
+    SINKS = SINKS - bd.Pos(_x, 0, 0) * bd.Cylinder(2, 10) - bd.Pos(_x, 0, 4) * bd.Cone(2, 4, 2)
+"""``test_drawing_general``'s plate with two countersunk holes apart from each other, at x = ±12."""
+SINKS_FEATURES: dict[str, Any] = {
+    "top": _patch("plane", (10.0, 10.0, 5.0), (0.0, 0.0, 1.0)),
+    "bottom": _patch("plane", (10.0, 10.0, -5.0), (0.0, 0.0, -1.0)),
+    "right": _patch("plane", (20.0, 5.0, 0.0), (1.0, 0.0, 0.0)),
+    "bore": _patch("cylinder", (4.0, 0.0, 0.0), (-1.0, 0.0, 0.0)),
+    "sinks": {
+        "kind": "surface",
+        "locator": {
+            "patches": [
+                {"support_type": "cone", "point_mm": [x + 3.0, 0.0, 4.0], "normal": [-HALF, 0.0, HALF]}
+                for x in (-12.0, 12.0)
+            ]
+        },
+    },
+}
+"""One ``controlled_model`` feature on both countersinks' cones, two surfaces that share no edge."""
+SINK_OWNERS = ["sinks_profile_on_sinks", "sinks_profile_on_sinks_2"]
+
+
+@pytest.fixture(scope="module")
+def sinks() -> Sheet:
+    table = _table(
+        features={
+            "bore": {"size": "general"},
+            "sinks": {"profile": "controlled_model", "profile_tolerance_mm": 0.3},
+        }
+    )
+    return _plate(SINKS, SINKS_FEATURES, table)
+
+
+def test_a_profile_of_two_surfaces_apart_gets_a_frame_on_each(sinks: Sheet) -> None:
+    """PR #1776 review r1: one leader for the whole feature would leave the other cone with no indication. Each cone
+    gets a frame of its own, reading 0.3, whose leader ends on that cone's witness; the sheet passes every check,
+    and with either frame gone it fails."""
+    assert check_sheet(sinks) == []
+    assert [(p.owner, p.part, p.patches) for p in sinks.model.profiles] == [
+        (SINK_OWNERS[0], 0, (0,)),
+        (SINK_OWNERS[1], 1, (1,)),
+    ]
+    view = sinks.views["plan"]
+    for owner, patch in zip(SINK_OWNERS, SINKS_FEATURES["sinks"]["locator"]["patches"], strict=True):
+        assert [t.text for t in sinks.annotations if isinstance(t, Text) and t.owner == owner] == ["0.3"]
+        assert (_leader(sinks, owner).b - view.to_sheet(tuple(patch["point_mm"]))).length() < 1e-9
+    for owner, surface in zip(SINK_OWNERS, ("sinks", "sinks (surface 2)"), strict=True):
+        dropped = replace(sinks, annotations=[p for p in sinks.annotations if p.owner != owner])
+        assert [f.message for f in check_sheet(dropped) if f.code == MISSING][:1] == [
+            f"tolerance sinks_profile: its frame on {surface}: the sheet paints no frame reading 0.3"
+        ]
+
+
+def test_the_profile_note_pasted_into_a_table_with_no_profile_tolerance_is_refused(sinks: Sheet) -> None:
+    """PR #1776 review r1: the profile note means something only beside a profile frame. A record note of its text on
+    a table with none is refused by name, and a sheet painting it with no profile tolerance fails its checks."""
+    with pytest.raises(DrawingRefused) as refusal:
+        _plate(SINKS, SINKS_FEATURES, _table(notes=[{"kind": "inspection", "text": PROFILE_NOTE}]))
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "note 1: it is the profile note, which the sheet paints only with a profile tolerance's frame; the "
+            "table has none, so give the surface a profile_tolerance_mm or remove the note",
+        )
+    ]
+    plain = _plate(SINKS, SINKS_FEATURES, _table())
+    pasted = replace(
+        plain, annotations=[*plain.annotations, *(p for p in sinks.annotations if p.owner == "profile")]
+    )
+    assert check_sheet(plain) == []
+    assert f"profiles: the sheet doesn't paint the note {PROFILE_NOTE!r} exactly once, and only then" in [
+        f.message for f in check_sheet(pasted)
     ]

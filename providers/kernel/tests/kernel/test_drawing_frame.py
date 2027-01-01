@@ -111,6 +111,10 @@ def _compose(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
     return compose(shapes[pn], _entry(pn), asked, title)
 
 
+END_VIEW: dict[str, Any] = {"id": "end", "kind": "orthographic", "normal_to": "neck_end"}
+"""The view ``lamp-fdm-full`` adds to LMP-0004's block (its MAPPING.md): the only one that sees ``shade_profile``'s
+cones, the second of its three edge-connected surfaces, so ``form_profile`` frames each (PR #1776 review r1)."""
+
 REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
     "LMP-0001": {
         "type": "detail",
@@ -215,6 +219,7 @@ REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
             {"id": "section_mid", "kind": "section", "through": "C"},
             {"id": "side", "kind": "orthographic", "along_axis": "B", "toward": "knuckle_seating_face"},
             {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+            END_VIEW,
         ],
         "features": {
             "knuckle_seating_face": {"size": "general"},
@@ -1161,10 +1166,28 @@ def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
     seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
     (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1). LMP-0001's
-    block draws and passes every check (batch C), and so does LMP-0004's, its profiles under ``form_profile``'s two
-    frames (batch G). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
+    block draws and passes every check (batch C), and so does LMP-0004's, as ``lamp-fdm-full`` states it, its profiles
+    under ``form_profile``'s frames on each of their surfaces (batch G, PR #1776 review r1). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
     for pn in ("LMP-0001", "LMP-0004"):
         assert check_sheet(fitted_lamps[pn].sheet) == [], pn
+
+
+def test_lmp_0004_s_verbatim_block_is_refused_for_the_shade_s_cones_that_no_view_sees(
+    shapes: dict[str, Any],
+) -> None:
+    """PR #1776 review r1: ``form_profile`` frames each edge-connected surface of ``shade_profile``, and none of the
+    verbatim block's views sees the second, its cones, so no leader can indicate it: the block is refused by name
+    before layout. ``REFERENCE_BLOCKS`` holds the block as ``lamp-fdm-full`` states it, with ``END_VIEW``."""
+    block = REFERENCE_BLOCKS["LMP-0004"]
+    verbatim = block | {"views": [view for view in block["views"] if view != END_VIEW]}
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", verbatim)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "tolerance form_profile: no view sees a face of surface 2 of shade_profile, so no leader can end on it",
+        )
+    ]
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:
@@ -2308,6 +2331,8 @@ LAMP_VIEWS = {
         "datum_C": "section_mid",
         "form_profile_on_neck_transition": "plan",
         "form_profile_on_shade_profile": "plan",
+        "form_profile_on_shade_profile_2": "end",
+        "form_profile_on_shade_profile_3": "underside",
     },
 }
 """The golden of (characteristic, view) on the verbatim blocks with their fits: each placed dimension and frame, each

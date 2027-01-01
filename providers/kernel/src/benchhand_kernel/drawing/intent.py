@@ -45,7 +45,7 @@ from typing import Any
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
 
 from benchhand_kernel.drawing import detail, profile
-from benchhand_kernel.drawing.annotations import CLOCKING, centre_id
+from benchhand_kernel.drawing.annotations import CLOCKING, centre_id, through
 from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
@@ -93,9 +93,9 @@ def noted(drawing: ProjectPartDrawing) -> set[str]:
 
 
 def noted_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
-    """A general note on a feature that a dimension, a geometric tolerance or a datum of the table names too: an edge
-    the general note sizes gets no individual dimension, and the sheet resolves it only to measure it for the
-    note."""
+    """A general note on a feature that a dimension, a geometric tolerance, a datum or a view of the table names too:
+    an edge the general note sizes gets no individual dimension, and the sheet resolves it only to measure it for the
+    note, so no view is drawn from it either."""
     names = noted(drawing)
     named: list[tuple[str, str]] = [
         *(
@@ -108,9 +108,20 @@ def noted_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
             (datum.feature, f"datum {label}")
             for label, datum in sorted((drawing.datum_features or {}).items())
         ),
+        *(
+            (name, f"view {view.id}")
+            for view in drawing.views or ()
+            for name in (view.normal_to, view.feature, *through(view))
+            if isinstance(name, str)
+        ),
     ]
     for name, where in named:
-        if name in names:
+        if name in names and where.startswith("view "):
+            yield (
+                f"feature {name}: presentation general_note: {where} names it too; the sheet resolves an edge the "
+                "general note sizes only to measure it, so no view can be drawn from it"
+            )
+        elif name in names:
             yield (
                 f"feature {name}: presentation general_note: {where} names it too; an edge the general note sizes "
                 "gets no individual dimension"

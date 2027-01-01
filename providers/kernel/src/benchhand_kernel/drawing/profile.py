@@ -16,8 +16,9 @@ faces (``resolve.resolve_surfaces``) and shares none with another feature the ta
 
 What the sheet doesn't draw is refused before anything is resolved (``intent_messages``): a profile with a size, a
 profile no ``profile_surface`` frame controls, a profile surface that a dimension, a datum, another frame or a view
-names too, a ``profile_surface`` frame on a feature whose profile the model doesn't define, and a frame id that is
-another id of the table's or too long for the painted list. A profile surface no orthographic view sees is refused
+names too, a ``profile_surface`` frame on a feature whose profile the model doesn't define, a frame id that is
+another id of the table's or too long for the painted list, and the note :data:`PROFILE_NOTE` on a table with no
+profile tolerance. A feature's surfaces that lie apart each get a frame of their own (``profile_frames``). A profile surface no orthographic view sees is refused
 when the views are planned (``compose.seen_profiles``). The module imports no kernel."""
 
 from __future__ import annotations
@@ -184,6 +185,21 @@ def intent_messages(drawing: ProjectPartDrawing, max_id: int) -> Iterator[str]:
     controlled = {name for t in profile_tolerances(drawing) for name in t.features}
     yield from _feature_messages(drawing, controlled)
     yield from _frame_messages(drawing, max_id)
+    yield from _note_messages(drawing)
+
+
+def _note_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
+    """A record note of :data:`PROFILE_NOTE`'s text on a table with no profile tolerance: the note says the model is
+    the true profile of each surface a profile tolerance controls, so without one it instructs nothing the sheet
+    draws, and a supplier would read it as a blanket shape rule (PR #1776 review r1)."""
+    if profile_tolerances(drawing):
+        return
+    for number, note in enumerate(drawing.notes or (), start=1):
+        if note.text.strip() == PROFILE_NOTE:
+            yield (
+                f"note {number}: it is the profile note, which the sheet paints only with a profile tolerance's "
+                "frame; the table has none, so give the surface a profile_tolerance_mm or remove the note"
+            )
 
 
 def _checked(tolerance: Any, drawing: ProjectPartDrawing, surfaces: Mapping[str, SurfaceFeature]) -> None:
@@ -205,23 +221,55 @@ def _checked(tolerance: Any, drawing: ProjectPartDrawing, surfaces: Mapping[str,
             )
 
 
-def record_frame(tolerance: Any, name: str) -> ToleranceFrame:
+def record_frame(tolerance: Any, name: str, part: int = 0) -> ToleranceFrame:
     """The frame a ``profile_surface`` tolerance of the record asks for on its surface ``name``, read from the record
     alone as ``annotations.requested_frame`` reads any frame, with its own id (``profile_frame_id``) and that
-    surface: ``checks`` holds the painted frame to it."""
-    return replace(requested_frame(tolerance), id=profile_frame_id(tolerance.id, name), feature=name)
+    surface, on its edge-connected surface ``part``: ``checks`` holds the painted frame to it."""
+    return replace(requested_frame(tolerance), id=profile_frame_id(tolerance.id, name, part), feature=name)
+
+
+def surface_parts(surface: SurfaceFeature | None) -> range:
+    """The edge-connected surfaces of a profile surface, by index, one at least."""
+    return range(max(1, len(surface.parts) if surface is not None else 1))
+
+
+def _part_ids(drawing: ProjectPartDrawing, frames: list[ProfileFrame], max_id: int) -> None:
+    """``drawing.table_invalid`` when the id of a frame on a feature's later surface is another id of the table's or
+    of a frame, or longer than ``max_id``: those ids exist only once the surfaces are resolved."""
+    ids = {d.id for d in drawing.dimensions or ()} | {t.id for t in drawing.geometric_tolerances or ()}
+    owners = [frame.owner for frame in frames]
+    for frame in frames:
+        owner = frame.owner
+        if frame.part and (owner in ids or owners.count(owner) > 1 or len(owner) > max_id):
+            raise refused(
+                TABLE_INVALID,
+                f"tolerance {frame.tolerance}: {frame.frame.feature}: its frame's id {owner} is another id of the "
+                f"table's or longer than {max_id} characters",
+            )
 
 
 def profile_frames(
-    drawing: ProjectPartDrawing, surfaces: Mapping[str, SurfaceFeature]
+    drawing: ProjectPartDrawing, surfaces: Mapping[str, SurfaceFeature], max_id: int
 ) -> tuple[ProfileFrame, ...]:
-    """A frame on each surface of each ``profile_surface`` tolerance of the table, in the table's order, each reading
-    the tolerance's zone as the record writes it and its datums in order. ``DrawingRefused`` names the first rule one
-    breaks (``_checked``)."""
+    """A frame on each edge-connected surface of each feature of each ``profile_surface`` tolerance of the table, in
+    the table's order, each reading the tolerance's zone as the record writes it and its datums in order: a feature
+    whose surfaces lie apart gets a frame with its own leader on each, never one leader for them all (PR #1776
+    review r1). ``DrawingRefused`` names the first rule one breaks (``_checked``, ``_part_ids``)."""
     frames = []
     for tolerance in profile_tolerances(drawing):
         _checked(tolerance, drawing, surfaces)
-        frames += [ProfileFrame(tolerance.id, record_frame(tolerance, name)) for name in tolerance.features]
+        frames += [
+            ProfileFrame(
+                tolerance.id,
+                record_frame(tolerance, name, part),
+                part=part,
+                patches=surfaces[name].parts[part] if surfaces[name].parts else (),
+                surfaces=len(surface_parts(surfaces[name])),
+            )
+            for name in tolerance.features
+            for part in surface_parts(surfaces[name])
+        ]
+    _part_ids(drawing, frames, max_id)
     return tuple(frames)
 
 

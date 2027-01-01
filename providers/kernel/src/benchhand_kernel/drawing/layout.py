@@ -38,6 +38,7 @@ from benchhand_kernel.drawing.annotations import (
     RUNOUT,
     Annotations,
     Dimension,
+    EdgeFlag,
     NoteFlag,
     ProfileFrame,
     ToleranceFrame,
@@ -1214,7 +1215,9 @@ def _items(annotations: Annotations, views: dict[str, View], features: dict[str,
         for f in annotations.frames
         if f.characteristic in RUNOUT
     ]
-    items += [_flag_item(flag, best((flag.feature,))) for flag in annotations.flags]
+    items += [
+        _flag_item(flag, best((flag.feature,))) for flag in (*annotations.flags, *annotations.edge_flags)
+    ]
     linear = sorted((d for d in dimensions if d.operation not in LEADER_OPERATIONS), key=lambda d: d.value)
     items += [_linear_item(d, features, best(d.features)) for d in linear]
     return items + [_profile_item(p, best((p.frame.feature,), (p.frame,))) for p in annotations.profiles]
@@ -1301,7 +1304,7 @@ def _datum_item(
     )
 
 
-def note_flag(flag: NoteFlag, place: FlagPlace, view: View) -> Layout:
+def note_flag(flag: NoteFlag | EdgeFlag, place: FlagPlace, view: View) -> Layout:
     """A note's flag (ruling D4): the note's painted number in a square frame of ISO 7083's proportions, two
     lettering heights a side, centred at ``place`` from the point of the feature it stands by."""
     angle = math.radians(place.angle_deg)
@@ -1324,7 +1327,7 @@ def note_flag(flag: NoteFlag, place: FlagPlace, view: View) -> Layout:
 
 
 def _seen_places(
-    seen: NoteFlag | ProfileFrame, views: dict[str, View], distances: Sequence[float]
+    seen: NoteFlag | EdgeFlag | ProfileFrame, views: dict[str, View], distances: Sequence[float]
 ) -> Iterator[Place]:
     """Each place by a point of a feature a view sees: in each view, at each of ``distances``, round each of up to
     ``MAX_FLAG_ANCHORS`` seen points, at each of ``FLAG_ANGLES``."""
@@ -1336,7 +1339,7 @@ def _seen_places(
                     yield FlagPlace(view_id, angle, distance, anchor)
 
 
-def _flag_item(flag: NoteFlag, views: dict[str, View]) -> Item:
+def _flag_item(flag: NoteFlag | EdgeFlag, views: dict[str, View]) -> Item:
     def places() -> Iterator[Place]:
         return _seen_places(flag, views, FLAG_DISTANCES)
 
@@ -1344,7 +1347,7 @@ def _flag_item(flag: NoteFlag, views: dict[str, View]) -> Item:
         assert isinstance(place, FlagPlace)
         return note_flag(flag, place, placed[place.view])
 
-    return Item(f"note {flag.note}: flag", places, draw)
+    return Item(flag.label, places, draw)
 
 
 def surface_dot(centre: Point, owner: str) -> Polygon:

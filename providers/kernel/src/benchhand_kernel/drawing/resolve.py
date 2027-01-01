@@ -949,7 +949,7 @@ def _surface(name: str, faces: list[bd.Face], entry: Mapping[str, Any] | None) -
     if entry is None:
         raise _Unresolved(FEATURE_UNKNOWN, f"feature {name}: features.json names no such feature of the part")
     patches = entry["locator"]["patches"]
-    held: set[int] = set()
+    on: list[int] = []
     for index, patch in enumerate(patches):
         support = patch["support_type"]
         if support not in SURFACE_SUPPORTS:
@@ -958,8 +958,8 @@ def _surface(name: str, faces: list[bd.Face], entry: Mapping[str, Any] | None) -
                 f"feature {name}: patch {index} is on a {support}; a profile the sheet draws lies on B-spline, "
                 "revolution, cone and plane faces",
             )
-        held.add(_face(name, faces, index, patch, bd.GeomType[support.upper()]))
-    numbers = sorted(held)
+        on.append(_face(name, faces, index, patch, bd.GeomType[support.upper()]))
+    numbers = sorted(set(on))
     kinds = tuple(faces[number].geom_type.name.lower() for number in numbers)
     if not kinds or set(kinds) == {"plane"}:
         raise _Unresolved(
@@ -970,8 +970,27 @@ def _surface(name: str, faces: list[bd.Face], entry: Mapping[str, Any] | None) -
         (float(p["point_mm"][0]), float(p["point_mm"][1]), float(p["point_mm"][2])) for p in patches
     )
     return SurfaceFeature(
-        name, tuple(numbers), kinds, witnesses, _centre([faces[number] for number in numbers])
+        name,
+        tuple(numbers),
+        kinds,
+        witnesses,
+        _centre([faces[number] for number in numbers]),
+        patch_parts(faces, on),
     )
+
+
+def patch_parts(faces: Sequence[bd.Face], on: Sequence[int]) -> tuple[tuple[int, ...], ...]:
+    """The patches of one feature by the edge-connected surfaces their faces make: ``on`` gives the face of the part
+    each patch lies on, by its index into ``faces``, and each part lists the patches on one such surface, the part of
+    the first patch first. A surface a leader or a flag stands on is one of these, never the whole feature, whose
+    surfaces may lie apart (PR #1776 review r1)."""
+    numbers = sorted(set(on))
+    groups = _groups([faces[number] for number in numbers])
+    of_face = {numbers[index]: group for group, members in enumerate(groups) for index in members}
+    parts: dict[int, list[int]] = {}
+    for patch, face in enumerate(on):
+        parts.setdefault(of_face[face], []).append(patch)
+    return tuple(tuple(patches) for patches in parts.values())
 
 
 def resolve_surfaces(

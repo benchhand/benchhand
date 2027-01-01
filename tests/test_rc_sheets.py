@@ -42,8 +42,16 @@ from _rc_sheets import (
 LAMP_SHEETS = Path(__file__).resolve().parent / "fixtures" / "lamp-fdm-sheets"
 DRAWN = Path(__file__).resolve().parent / "fixtures" / "lamp-fdm-sheets-drawn" / "LMP-0004"
 HEAD_SHEET: dict[str, Any] = json.loads((DRAWN / "sheet.json").read_text(encoding="utf-8"))
-"""LMP-0004's painted list as the rc.10 acceptance's verbatim build drew it from the installed wheels at 0e44feae,
-each view's SVG cut to a stub (tests/fixtures/lamp-fdm-sheets-drawn/README.md)."""
+"""LMP-0004's painted list as the build123d kernel suite's `draw_sheet` draws the head's block as `lamp-fdm-full`
+states it, with the build's fits and IF-006's note, each view's SVG cut to a stub: not installed-wheel output
+(tests/fixtures/lamp-fdm-sheets-drawn/README.md)."""
+DRAWN_FEATURES = DRAWN.parent / "LMP-0004-features"
+FEATURES_SHEET: dict[str, Any] = json.loads((DRAWN_FEATURES / "sheet.json").read_text(encoding="utf-8"))
+FEATURES_TABLE: dict[str, Any] = json.loads((DRAWN_FEATURES / "drawing.json").read_text(encoding="utf-8"))
+"""The head's block with rc.12's drawing features, and its painted list as the kernel suite draws it: the two profiles
+under their own `profile_tolerance_mm` in place of `form_profile`, and the rounds and chamfers in the general note
+(beads bhn-3w8cg, bhn-xpml3; the fixture's README)."""
+NOTED = ("bore_entry_chamfers", "cap_roll", "knuckle_rounds", "rim_round")
 HEAD_FEATURES: dict[str, Any] = json.loads((DRAWN / "features.json").read_text(encoding="utf-8"))["parts"][
     "LMP-0004"
 ]["features"]
@@ -323,7 +331,7 @@ def _flat_symbol(each: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_lmp_0004_s_real_sheet_paints_each_profile_by_its_frame_on_a_witness_of_its_own_surface() -> None:
-    """LMP-0004's painted list as the installed wheels drew it paints its whole verbatim block: each profile by
+    """LMP-0004's painted list as the kernel suite drew it paints its whole verbatim block: each profile by
     `form_profile`'s frame on it, reading 0.4 | A | B | C with the profile symbol, its leader ending with one dot on a
     witness of that surface a view projects, and the profile note once (ruling D6). Without the `features.json` it was
     drawn from no profile is painted, and without the note, or with it twice, neither profile is."""
@@ -625,3 +633,29 @@ def test_with_nothing_listed_the_acceptance_builds_the_verbatim_blocks_alone(
     _rc_sheets.KNOWN_UNSUPPORTED = ()  # the fixture's monkeypatch restores it
 
     assert set(versions({pn: block(pn) for pn in SHEETS})) == {"verbatim"}
+
+
+def _without(sheet: dict[str, Any], gone: Any) -> dict[str, Any]:
+    """`sheet` without each item `gone` holds true of."""
+    return {**sheet, "items": [each for each in sheet["items"] if not gone(each)]}
+
+
+def test_the_head_s_own_profiles_and_noted_edges_are_painted_by_their_frames_lines_and_flags() -> None:
+    """PR #1776 review r1: an acceptance case for rc.12's inputs, on a real painted list. A profile under its own
+    `profile_tolerance_mm` is painted by its frame on each surface it paints one on, and a round or chamfer of
+    `presentation = "general_note"` by its edge line and a flag of that line's number by it, never by the model note:
+    without the flags, without the edge lines, or without the neck's frame, the features they paint aren't."""
+    features = [f"feature {name}" for name in FEATURES_TABLE["features"] if name in NOTED]
+
+    assert unpainted("LMP-0004", FEATURES_TABLE, FEATURES_SHEET, HEAD_FEATURES) == []
+    assert clearance_unpainted("LMP-0004", FEATURES_TABLE, FEATURES_SHEET) == []
+    assert any(each["owner"].startswith("edge_flag_") for each in FEATURES_SHEET["items"])
+    unflagged = _without(FEATURES_SHEET, lambda each: each["owner"].startswith("edge_flag_"))
+    assert unpainted("LMP-0004", FEATURES_TABLE, unflagged, HEAD_FEATURES) == features
+    unlined = _without(FEATURES_SHEET, lambda each: each["owner"] == "edge_notes")
+    assert any(MODEL_NOTE_PREFIX in str(each.get("text", "")) for each in unlined["items"])
+    assert unpainted("LMP-0004", FEATURES_TABLE, unlined, HEAD_FEATURES) == features
+    unframed = _without(
+        FEATURES_SHEET, lambda each: each["owner"] == "neck_transition_profile_on_neck_transition"
+    )
+    assert unpainted("LMP-0004", FEATURES_TABLE, unframed, HEAD_FEATURES) == ["feature neck_transition"]

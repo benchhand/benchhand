@@ -103,6 +103,15 @@ class SurfaceFeature:
     supports: tuple[str, ...]
     witnesses: tuple[Vector, ...]
     centre: Vector
+    parts: tuple[tuple[int, ...], ...] = ()
+    """The witnesses by the edge-connected surfaces their faces make, as indices into ``witnesses``
+    (``resolve.patch_parts``): a profile frame's leader stands on each (PR #1776 review r1)."""
+
+    def part_witnesses(self, part: int) -> tuple[Vector, ...]:
+        """The witness points of surface ``part``, none for a part it doesn't have."""
+        if part >= len(self.parts):
+            return ()
+        return tuple(self.witnesses[index] for index in self.parts[part])
 
 
 DrawnFeature = Feature | SurfaceFeature

@@ -280,6 +280,7 @@ def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum
         frames=(),
         datums=datums,
         flags=(),
+        edge_flags=(),
         profiles=(),
         cited=ordinary.every_frame,
     )

@@ -54,6 +54,9 @@ views = [
   { id = "section_mid", kind = "section", through = "C" },
   { id = "side", kind = "orthographic", along_axis = "B", toward = "knuckle_seating_face" },
   { id = "underside", kind = "orthographic", opposite = "plan" },
+  # Not the reference's: the one view that sees shade_profile's cones, so form_profile can frame each of its surfaces.
+  # See MAPPING.md, Drawing.
+  { id = "end", kind = "orthographic", normal_to = "neck_end" },
 ]
 dimensions = [
   { id = "counterbore_depth", operation = "location", features = ["counterbore_floor"], tolerance = { deviation_mm = [0.0, 0.1] } },

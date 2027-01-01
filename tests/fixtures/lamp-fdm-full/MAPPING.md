@@ -163,6 +163,13 @@ engraving, LMP-0001's third note names the text the fixture engraves, `LP`, not 
 states `basis = "full_diameter"`, the record intent the lead's ruling D10 gives it (batch D2, #1595), as the kernel
 suite's `REFERENCE_BLOCKS` state it: without it, the length keeps square ends the cable entry doesn't have.
 
+This fixture departs from `lamp-fdm-sheets` in one more value, on purpose. LMP-0004's `views` add `end`, an
+orthographic view normal to `neck_end`. A profile tolerance's frame stands on each edge-connected surface of the
+features it controls (PR #1776 review r1). `shade_profile`'s witnesses lie on three such surfaces, and none of the
+reference's views sees the second, its cones. The verbatim block is therefore refused, and `lamp-fdm-sheets` keeps that
+refusal in `tests/_rc_sheets.py`'s `KNOWN_UNSUPPORTED`. With `end`, the journey and the gates still release the head's
+sheet, with `form_profile` and its datums as the reference states them.
+
 The layer doesn't draw every item of the blocks yet (bead bhn-hdcaj.36). `tests/_rc_sheets.py` lists each one with
 the batch that owns it, and the rc.10 acceptance (`tests/test_acceptance_rc10.py`) holds that list to what the
 installed wheels draw.

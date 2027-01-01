@@ -202,7 +202,9 @@ Review r1 of #1716 found three ways the gate's own checker could credit a step i
 From this gate:
 
 - **`gate-m6` fails** on `gate-test`: the sheet, and IF-011, j-001 and GHA-0002's ribs. bhn-gaqnh (rc.12) fixes IF-011 and j-001, and bhn-3hgx2 waits on its rib rule.
-- **The sheet layer's refusals of the source's ring block**, grouped by cause: `profile_tolerance_mm` (6 features), a `controlled_model` profile without a `profile_surface` frame (8), `general_note` presentation (2), and `multi_sheet` (1, bhn-ap1t7, after 0.3.0). The first three are bhn-3w8cg, bhn-m5pef and bhn-xpml3, after 0.3.0. They are rc.12 gaps of M6.4's "every dimension a part needs can be stated on its sheet".
+- **The sheet layer's refusals of the source's ring block, as the gate run of 2026-12-31 found them** ([above](#the-result-on-gate-test)), grouped by cause: `profile_tolerance_mm` (6 features), a `controlled_model` profile without a `profile_surface` frame (8), `general_note` presentation (2), and `multi_sheet` (1, bhn-ap1t7, after 0.3.0). That result is historical. Since then, PR #1776 (bhn-3w8cg, bhn-m5pef and bhn-xpml3) draws the first two causes and names what to add for the third. Nobody has rerun `gate-m6` on gate-test since, so whether the ring block now draws is unknown. `multi_sheet` is still refused.
+- **A profile frame stands on each surface it controls** (PR #1776 review r1). Each edge-connected surface of a `controlled_model` feature gets a frame, and the sheet refuses a surface that no orthographic view sees: no frame or leader is drawn from a section yet. The lamp head's verbatim block is refused for `shade_profile`'s cones, which none of its views sees. `tests/_rc_sheets.py` lists the refusal, so `acceptance-rc10` fails on it. `lamp-fdm-full` adds an `end` view that sees the cones (its MAPPING.md), so the journey and the gates still release the head's sheet.
+- **A general-note edge is marked, not implied**: each line of the general note of rounds and edge breaks names its sizes, and a flag with its number stands by each surface it sizes. No line says that every other edge takes the same size.
 - **The load case doesn't converge** at five levels, and its Poisson's ratio is assumed.
 - **The reach of the push tube** is a new figure, 7 mm, and the placing step cites no interface, where the source cites IF-012.
 - **macOS arm64 not run** (D22).
@@ -219,7 +221,7 @@ From the beads' pull requests, the gaps that still stand, in short. Each bead's 
   - only Chromium on Linux was tried, and no real device.
 - **Viewer** (#1456, #1477): the companion doesn't show the joint sliders yet; a joint on a subassembly path gets none.
 - **Sheets** (#1492, #1509, #1520, #1687):
-  - `general_note` presentation, and a solid shaft's outside diameter, aren't drawn;
+  - a solid shaft's outside diameter isn't drawn (`general_note` presentation is, since PR #1776);
   - one datum axis only, and no runout about a common axis;
   - slanted values stand upright;
   - auxiliary views come after 0.3.0.
