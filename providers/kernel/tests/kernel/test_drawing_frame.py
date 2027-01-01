@@ -827,7 +827,7 @@ BASE_PLATE: dict[str, Any] = {
     "dimensions": [{"id": "seat_diameter", "operation": "diameter", "features": ["seat"]}],
     "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
-    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # stated, so the test draws no other scale or size
 }
 """LMP-0001's block with its frame and views, its datums B and C named by their features, as the layer draws no axis
 or clocking datum yet, the one dimension of the seat's size it places on these views, and two of the block's general
@@ -918,7 +918,7 @@ HEAD: dict[str, Any] = {
     ],
     "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
-    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # stated, so the test draws no other scale or size
 }
 """LMP-0004's block with its frame and views, datums B and C named by their features. The head's z, its plan and its
 section are taken along the cap, as the reference block takes them: a groove splits the cap's two faces, and they are
@@ -1007,9 +1007,11 @@ SEAT_FIT = Fit("seat", "IF-001", None, 7.77, -0.04, 0.04)  # lamp/interfaces.yam
 
 @pytest.fixture(scope="module")
 def section_plate(shapes: dict[str, Any]) -> Sheet:
-    """About 35 s: auto scale tries 1:1 before 1:2 draws. It runs in the kernel suites, never on a pull request."""
+    """About 35 s: auto scale on A3 tries 1:1 before 1:2 draws; on A2, auto takes 1:1 (bead bhn-rhf4e), so the table
+    lists A3 alone. It runs in the kernel suites, never on a pull request."""
     title = Title("LMP-0001", "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
-    asked = Asked(ProjectPartDrawing.model_validate(SECTION_PLATE), DEFAULTS, (SEAT_FIT,))
+    table = SECTION_PLATE | {"sheet": {"sizes": ["A3"], "scale": "auto"}}
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, (SEAT_FIT,))
     return compose(shapes["LMP-0001"], _entry("LMP-0001"), asked, title)
 
 
@@ -1233,7 +1235,7 @@ D_HEAD: dict[str, Any] = HEAD | {
         d for d in copy.deepcopy(REFERENCE_BLOCKS["LMP-0004"]["dimensions"]) if d["id"] != "cable_entry_depth"
     ],
     "features": HEAD["features"] | {"insert_hole": {"size": "interface"}},
-    "sheet": {"sizes": ["A2"], "scale": "1:2"},  # where auto puts it
+    "sheet": {"sizes": ["A2"], "scale": "1:2"},  # stated, so the test draws no other scale or size
 }
 """``HEAD`` with datum A, the block's dimensions but the cable entry's depth, and the block's interface size of the
 insert hole (batch D)."""

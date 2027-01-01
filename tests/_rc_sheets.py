@@ -44,7 +44,7 @@ SHEETS = ("LMP-0001", "LMP-0004")
 MODEL_NOTE_PREFIX = "Undimensioned features"
 """How the general note starts that the layer draws for the sizes the model defines (lead's D1(a), batch H(a);
 `benchhand_kernel.drawing.general.MODEL_NOTE`)."""
-PROFILE_NOTE = "The 3D model is the true profile of each surface a profile tolerance controls."
+PROFILE_NOTE = "Shape per 3D model: it is the true profile of each surface a profile tolerance controls."
 """The general note the layer draws once on a sheet with a profile frame (ruling D6, batch G;
 `benchhand_kernel.drawing.profile.PROFILE_NOTE`)."""
 PROFILE = "profile_surface"

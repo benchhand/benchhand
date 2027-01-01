@@ -61,6 +61,7 @@ from benchhand_kernel.drawing.annotations import (
     stated_tolerance,
 )
 from benchhand_kernel.drawing.detail import DetailView, holds
+from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
@@ -88,6 +89,7 @@ from benchhand_kernel.drawing.geometry import (
     runs,
     segment_hits_box,
 )
+from benchhand_kernel.drawing.intent import noted
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
     CENTRE_OVERSHOOT_MM,
@@ -1205,6 +1207,32 @@ def _flag_findings(sheet: Sheet) -> list[Finding]:
     return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
 
 
+def _edge_note_findings(sheet: Sheet) -> list[Finding]:
+    """The general note of undimensioned rounds and edge breaks (bead bhn-xpml3): each feature the record puts in
+    it is on one of the note's lines, each line is painted once as the annotation model words it, and no dimension
+    the sheet paints names such a feature, as an edge the note sizes gets none of its own."""
+    wanted = noted(sheet.record)
+    lines = sheet.model.edge_notes
+    covered = {name for line in lines for name in line.features}
+    messages = [
+        f"feature {name}: presentation general_note: no line of the general note covers it"
+        for name in sorted(wanted - covered)
+    ]
+    painted = [text.partition(". ")[2] for text in _texts(sheet, EDGE_NOTE_OWNER, "note")]
+    if painted != [line.text for line in lines] or covered - wanted:
+        texts = " and ".join(repr(line.text) for line in lines) or "no line"
+        messages.append(
+            f"edges: the sheet doesn't paint the general note {texts} as the record's features state it"
+        )
+    messages += [
+        f"dimension {d.id}: it names {name}, whose presentation general_note puts its size in the general note"
+        for d in sheet.dimensions
+        for name in d.features
+        if name in wanted
+    ]
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages]
+
+
 def reconcile(sheet: Sheet) -> list[Finding]:
     """Each ``[drawing]`` requirement in the painted list, on its own feature, with its value and its tolerance; the
     findings of each one that isn't."""
@@ -1215,6 +1243,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)
+        + _edge_note_findings(sheet)
         + _flag_findings(sheet)
         + _field_findings(sheet)
     )

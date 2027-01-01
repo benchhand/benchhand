@@ -126,6 +126,31 @@ def _moved_tip(sheet: Sheet, owner: str, to: Point) -> list[Any]:
     return out
 
 
+def test_a_feature_s_own_profile_tolerance_draws_a_profile_frame_on_it_with_no_datums(
+    shapes: dict[str, Any],  # noqa: F811
+) -> None:
+    """Bead bhn-3w8cg: ``profile_tolerance_mm`` on a ``controlled_model`` feature, with no ``profile_surface``
+    tolerance in the table, paints one ISO 1101 profile frame on that surface, reading its zone alone, since the
+    intent names no datum; the sheet passes every check and notes once that the shape is per the 3D model. About 70 s."""
+    table = C_HEAD | {
+        "features": C_HEAD["features"]
+        | {name: {"profile": "controlled_model", "profile_tolerance_mm": 0.3} for name in PROFILES},
+    }
+    sheet = _fitted(shapes, "LMP-0004", table)
+    assert check_sheet(sheet) == []
+    assert [(p.tolerance, p.owner, p.frame.feature) for p in sheet.model.profiles] == [
+        (f"{name}_profile", f"{name}_profile_on_{name}", name) for name in PROFILES
+    ]
+    for name in PROFILES:
+        owner = f"{name}_profile_on_{name}"
+        texts = [p.text for p in sheet.annotations if isinstance(p, Text) and p.owner == owner]
+        assert texts == ["0.3"]
+    notes = [p.text for p in sheet.annotations if isinstance(p, Text) and p.role == "note"]
+    assert [n for n in notes if n.endswith(PROFILE_NOTE)] == [f"2. {PROFILE_NOTE}"]
+    assert PROFILE_NOTE.startswith("Shape per 3D model")
+    DrawingSheet.model_validate(painted_list(sheet))
+
+
 def _other_surface_point(sheet: Sheet) -> Point:
     """A point of the shade that the view the neck's frame stands in, or another, sees."""
     (shade,) = [p for p in sheet.model.profiles if p.frame.feature == "shade_profile"]
@@ -269,8 +294,8 @@ def _with(**changes: Any) -> dict[str, Any]:
         (
             {key: value for key, value in PROFILED.items() if key != "geometric_tolerances"},
             [
-                f"feature {name}: profile controlled_model: no profile_surface frame controls it, and the sheet draws "
-                "the profile only under one"
+                f"feature {name}: profile controlled_model: no profile tolerance controls it, so its shape is "
+                "undefined (ISO 1101); give it a profile_tolerance_mm, or name it in a profile_surface tolerance"
                 for name in PROFILES
             ],
         ),
@@ -335,6 +360,28 @@ def test_a_profile_the_sheet_doesn_t_draw_is_refused_before_anything_is_resolved
     found = _refused(shapes, table)
 
     assert [m for code, m in found if code == "drawing.unsupported" and ("profile" in m)] == expected
+
+
+def test_a_feature_s_own_profile_tolerance_whose_id_the_table_uses_is_invalid(
+    shapes: dict[str, Any],  # noqa: F811
+) -> None:
+    """Bead bhn-3w8cg: a feature's own profile tolerance takes the id ``<feature>_profile``, so a table id of that
+    text refuses the table before anything is resolved."""
+    table = _with(
+        features=PROFILED["features"]
+        | {"shade_profile": {"profile": "controlled_model", "profile_tolerance_mm": 0.2}},
+        dimensions=[
+            *PROFILED["dimensions"],
+            {"id": "shade_profile_profile", "operation": "length", "features": ["cap_inner_wall"]},
+        ],
+    )
+    assert _refused(shapes, table) == [
+        (
+            "drawing.table_invalid",
+            "feature shade_profile: profile_tolerance_mm: its tolerance's id shade_profile_profile is another id of "
+            "the table's",
+        )
+    ]
 
 
 @pytest.mark.parametrize(

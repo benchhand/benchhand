@@ -9,16 +9,19 @@ is ever dropped and drawn as a plain dimension.
 
 - a feature's intent in ``[drawing.features]``: only ``size = "general"``, which the title block's general
   tolerance covers, ``size = "interface"`` on a feature that one of the request's fits names, whose size is followed
-  by that fit (M4.15), and ``presentation = "auto"``. Either size holds only for a feature that one of the table's
+  by that fit (M4.15), and ``presentation = "auto"`` or ``"general_note"``, which puts a round's or chamfer's size
+  in the sheet's general note (``edgenote``, bead bhn-xpml3) and which no dimension of the table may name too. Either size holds only for a feature that one of the table's
   size dimensions measures (a diameter or radius of it, or a distance between planes that names it), because the
   sheet paints a size only as a dimension, which the reconciliation then requires on the sheet; a feature that none
   measures is refused by its ``size``, but for a ``size = "general"`` feature that ``general.model_defined`` hands
   over (batch H(a)): the 3D model defines it, and the sheet's one general note says so. Sizes check the table as
   ``general`` has added the diameter of each whole bore or shaft to it, of a ``size = "general"`` feature (M4.15b)
   and of a fitted one (bead bhn-hdcaj.36, D2). ``profile = "controlled_model"`` is drawn under the
-  ``profile_surface`` frame that controls it, and ``profile`` refuses what it doesn't draw of one (batch G).
-  ``size = "interface"`` on a feature no fit names, a thread, a profile tolerance of its own, a location scheme, an
-  axial location, a tolerance policy, a texture or edges of its own are refused;
+  ``profile_surface`` frame that controls it, or the one its own ``profile_tolerance_mm`` states
+  (``profile.with_feature_profiles``, bead bhn-3w8cg), and ``profile`` refuses what it doesn't draw of one (batch G).
+  ``size = "interface"`` on a feature no fit names, a thread, a profile tolerance of its own on a feature whose
+  profile the model doesn't define, a location scheme, an axial location, a tolerance policy, a texture or edges of
+  its own are refused;
 - two views of one id, or a view id past ``drawing/sheet``'s 64 characters;
 - a view's selectors beyond ``normal_to``, ``along_axis`` with its ``toward``, and ``opposite`` (M4.15b), more than
   one of those three on one view, and a ``toward`` without an ``along_axis`` (a section view's ``through`` and
@@ -48,7 +51,6 @@ from benchhand_kernel.drawing.fits import FIT_DIAMETER, sized_by
 
 FEATURE_FIELDS = (
     "location",
-    "profile_tolerance_mm",
     "axial_location_from",
     "tolerance_policy",
     "thread",
@@ -73,11 +75,46 @@ STANDARDS = {"dimensioning": "ISO", "tolerancing": "ISO"}
 DATUM_ROLES = {"plane", "axis", "clocking_feature"}
 """The datum roles the sheet draws: a plane's indicator on its edge, an axis's on its feature's diameter (M6.4b), and
 a clocking feature's none: it only gives a ``coordinate_frame`` axis its sense (ruling D3 (b))."""
+GENERAL_NOTE = "general_note"  # a round's or chamfer's size in the general note (``edgenote``)
 MAX_ID = 64  # drawing/sheet's SheetSlug: the longest id the painted list holds
 
 
 def _value(item: object) -> str:
     return str(getattr(item, "value", item))
+
+
+def noted(drawing: ProjectPartDrawing) -> set[str]:
+    """The features whose intent puts their size in the general note."""
+    return {
+        name
+        for name, intent in (drawing.features or {}).items()
+        if intent.presentation is not None and _value(intent.presentation) == GENERAL_NOTE
+    }
+
+
+def noted_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
+    """A general note on a feature that a dimension, a geometric tolerance or a datum of the table names too: an edge
+    the general note sizes gets no individual dimension, and the sheet resolves it only to measure it for the
+    note."""
+    names = noted(drawing)
+    named: list[tuple[str, str]] = [
+        *(
+            (name, f"dimension {d.id}")
+            for d in drawing.dimensions or ()
+            for name in (*d.features, *([d.at] if d.at else []))
+        ),
+        *((name, f"tolerance {t.id}") for t in drawing.geometric_tolerances or () for name in t.features),
+        *(
+            (datum.feature, f"datum {label}")
+            for label, datum in sorted((drawing.datum_features or {}).items())
+        ),
+    ]
+    for name, where in named:
+        if name in names:
+            yield (
+                f"feature {name}: presentation general_note: {where} names it too; an edge the general note sizes "
+                "gets no individual dimension"
+            )
 
 
 def sized_features(drawing: ProjectPartDrawing, axes: Collection[str] = ()) -> set[str]:
@@ -91,11 +128,19 @@ def _features(
 ) -> Iterator[str]:
     for name, intent in (drawing.features or {}).items():
         yield from _size_messages(name, intent, name in sized, name in fitted, fit_diameters)
-        if intent.presentation is not None and _value(intent.presentation) != "auto":
-            yield f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto only"
+        if intent.presentation is not None and _value(intent.presentation) not in {"auto", GENERAL_NOTE}:
+            yield (
+                f"feature {name}: presentation {_value(intent.presentation)}: the sheet draws auto and general_note "
+                "only"
+            )
         for field in FEATURE_FIELDS:
             if getattr(intent, field) is not None:
                 yield f"feature {name}: {field}: the sheet draws no feature {field} yet"
+        if intent.profile_tolerance_mm is not None:
+            yield (
+                f"feature {name}: profile_tolerance_mm: the sheet draws a profile tolerance of its own only on a "
+                f'surface whose true profile the 3D model defines; give it profile = "{profile.CONTROLLED_MODEL}"'
+            )
 
 
 def _size_messages(name: str, intent: Any, sized: bool, fitted: bool, fit_diameters: bool) -> Iterator[str]:
@@ -310,6 +355,7 @@ def refuse_unhonoured(
     findings = [
         *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters, sized)),
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
+        *(Finding(TABLE_INVALID, m) for m in noted_messages(drawing)),
         *(
             Finding(UNSUPPORTED, m)
             for m in (

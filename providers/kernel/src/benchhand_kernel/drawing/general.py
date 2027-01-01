@@ -45,7 +45,7 @@ from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 
 from benchhand_kernel.drawing.findings import UNSUPPORTED, DrawingRefused, Finding
 from benchhand_kernel.drawing.fits import axis_features
-from benchhand_kernel.drawing.intent import sized_features
+from benchhand_kernel.drawing.intent import noted, sized_features
 from benchhand_kernel.drawing.resolve import _not_one_solid, resolve_ringed_axes, resolve_whole_axes
 
 MODEL_NOTE = "Undimensioned features: per the 3D model, general tolerance applies"
@@ -81,7 +81,7 @@ def _unsized(
 ) -> set[str]:
     """The features that no size dimension of the table sizes (``fits.sized_by``, with ``axes`` the part's bores and
     shafts), whose added id is free, and that :func:`_addable` admits."""
-    sized = sized_features(drawing, axes)
+    sized = sized_features(drawing, axes) | noted(drawing)
     taken = {dimension.id for dimension in drawing.dimensions or ()}
     return {
         name
@@ -153,7 +153,7 @@ def model_defined(
     them: the caller refuses it (``resolve.refuse_unlocated``) before the note may cover it."""
     if _value(defaults.definition) != MODEL_DEFINITION or _not_one_solid(shape) is not None:
         return frozenset()
-    sized = sized_features(drawing, axis_features(features_entry))
+    sized = sized_features(drawing, axis_features(features_entry)) | noted(drawing)
     general = {
         name
         for name, intent in (drawing.features or {}).items()

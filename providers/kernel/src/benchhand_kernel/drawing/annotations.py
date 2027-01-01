@@ -305,6 +305,10 @@ class Annotations:
     profiles: tuple[ProfileFrame, ...] = ()
     """The frames of each profile tolerance, one on each surface it controls (ruling D6), which ``compose`` adds
     (``profile``). The contract's annotation model lists each among its frames."""
+    edge_notes: tuple[Any, ...] = ()
+    """The general note's lines for the rounds and chamfers whose ``presentation`` is ``general_note``
+    (``edgenote.EdgeNote``), which ``compose`` adds from the part. Not part of the contract's annotation model: the
+    note is in the painted list, and the reconciliation holds the sheet to painting each line once."""
     cited: tuple[ToleranceFrame, ...] = ()
     """The sheet's frames and its profile frames (``every_frame``), on the annotations only the section views hold,
     which have none of their own (``section_layout``): a refusal to place a datum there names the frames that refer
