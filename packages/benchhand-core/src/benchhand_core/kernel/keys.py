@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -94,12 +95,21 @@ class InputCheck(Protocol):
 
 
 @runtime_checkable
+class Admitting(Protocol):
+    """The host's admission barrier, as ``ProviderHost.admit`` serves it (bead bhn-krsec): a build runs inside one
+    admission, so the host adopts no change to how a provider starts until the build ends, and every lease, lookup,
+    store and solver credit of the build is of one launch of each provider."""
+
+    def admit(self) -> AbstractContextManager[None]:
+        """One admission for the block; raises ``ProviderFailure`` when the host refuses it."""
+        ...
+
+
+@runtime_checkable
 class ProviderLaunches(Protocol):
     """The launch digest of each runnable provider of the host's snapshot now, as ``ProviderHost.launch_digests``
-    serves it (``providers/snapshot.py``). The host takes a valid settings or manifest change live (bead
-    bhn-krsec), so ``check_inputs`` passes after it: a build reads the digests once at its start, before any
-    preflight, and again before each lookup, publication and store of a part, so a provider whose launch changed
-    while the build ran credits nothing under the key the build gave at its start."""
+    serves it (``providers/snapshot.py``). A build reads them once inside its admission (``Admitting``), which they
+    hold for, and keys each part with the digests of the providers it names (``part_key.KeyInputs.launches``)."""
 
     def launch_digests(self) -> Mapping[str, str]:
         """The launch digest of each runnable provider, by name."""

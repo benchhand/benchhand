@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import csv
 import io
-from collections.abc import Sequence
+import os
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from packaging.utils import canonicalize_name
@@ -29,6 +30,9 @@ SAFE_PATH_PYTHON = (3, 11)
 """The first CPython that honours ``PYTHONSAFEPATH``."""
 MODULE_INTERPRETERS = ("python", "python3")
 """The bare interpreter names a ``uv`` environment's ``bin`` folder holds, which the host resolves in it."""
+IMPORT_PATH_VARIABLES = frozenset({"PYTHONPATH", "PYTHONHOME", "PYTHONUSERBASE", "PYTHONPLATLIBDIR"})
+"""The variables that change where the interpreter imports from: passed through to a launch with a value, they can
+put other code in front of the pinned wheel's (bead bhn-krsec)."""
 RECORD_MAX_BYTES = 16 * 1024 * 1024
 """The most of a ``RECORD`` or ``top_level.txt`` read: a larger one establishes nothing."""
 
@@ -39,6 +43,13 @@ def launched_module(command: Sequence[str]) -> str | None:
     if len(command) == 3 and command[0] in MODULE_INTERPRETERS and command[1] == "-m" and command[2]:  # noqa: PLR2004
         return command[2]
     return None
+
+
+def overrides_import_path(passthrough: Iterable[str], environ: Mapping[str, str] | None = None) -> bool:
+    """Whether ``[providers] env_passthrough`` hands a launch an import-path variable (``IMPORT_PATH_VARIABLES``)
+    that ``environ``, this process's environment by default, sets: its code may then not be the pinned wheel's."""
+    source = os.environ if environ is None else environ
+    return any(name in IMPORT_PATH_VARIABLES and name in source for name in passthrough)
 
 
 def honours_safe_path(command: Sequence[str], target: tuple[str, str] | None) -> bool:

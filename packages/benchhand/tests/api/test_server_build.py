@@ -664,10 +664,10 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     build succeeds. An edit that sets it out of range is refused, naming ``benchhand.toml``, and a provider manifest
     broken in the session fails the build's job with ``infra.provider.manifest_changed``, which names the manifest
     and the error, and the job's log says so: neither fix says to restart. Once each file is fixed, the next build
-    succeeds in the same session. A deadline of 1 s then ends the build of a kernel that never answers with
-    ``infra.provider.timeout``: the edited deadline is the one in force.
+    succeeds in the same session. That the edited deadline is the one in force on the running provider is
+    ``test_host_reload``'s to prove.
 
-    Over 1 s: four build jobs. PR-justified: it is the one run of an invalid edit and its repair through
+    Over 1 s: three build jobs. PR-justified: it is the one run of an invalid edit and its repair through
     ``benchhand mcp``'s wiring, which a user otherwise only recovers from with a restart."""
     _initialised(world, served)
     server = _bound_server(world, served, "by_project_open")
@@ -684,15 +684,6 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     broken = _built(server, version)
     manifest.write_text(_manifest(), encoding="utf-8")
     fixed = _built(server, version)
-    settings.write_text(original + "\n[providers]\nhook_timeout_s = 1\n", encoding="utf-8")
-    deaf = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER, "deaf"])
-    manifest.write_text(
-        _manifest().replace(
-            f"command = {json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])}", f"command = {deaf}"
-        ),
-        encoding="utf-8",
-    )
-    timed = _built(server, version)
 
     assert (live["status"], live["result"]["status"]) == ("succeeded", "ok"), live
     assert out_of_range["status"] != "pending", out_of_range
@@ -709,8 +700,6 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     row = next(each for each in _builds(world.lamp) if each["jobId"] == broken["jobId"])
     assert "infra.provider.manifest_changed" in Path(row["logPath"]).read_text(encoding="utf-8")
     assert (fixed["status"], fixed["result"]["status"]) == ("succeeded", "ok"), fixed
-    assert timed["status"] == "failed", timed
-    assert "infra.provider.timeout" in _codes(timed), _codes(timed)
 
 
 FAKE_SOLVER = FAKE_KERNEL.with_name("fake_solver_provider.py")

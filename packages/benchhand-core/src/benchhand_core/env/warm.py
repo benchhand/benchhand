@@ -41,22 +41,28 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
 
     def body(call: CallState) -> Envelope:
         try:
-            runnable, opened = opened_runnable(host, call.report)
-            start = host.warm(opened)
+            with host.admit():  # the warm-up, its uses and its report are of one launch of each provider
+                return _warmed(host, call)
         except ProviderFailure as failure:
             finding = failure_finding(failure, HOST_SUBJECT)
             return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
-        covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
-        uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
-        for use in uses:
-            call.report.provider(use.name)
-        host.record_uses(call.context.call_id, uses)
-        payload = _report(runnable_environments(host), start).model_dump(
-            mode="json", by_alias=True, exclude_none=True
-        )
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, provider_uses=uses))
 
     return body
+
+
+def _warmed(host: ProviderHost, call: CallState) -> Envelope:
+    """Start or reuse the warm-up and report it, inside the call's admission. Raises ``ProviderFailure``."""
+    runnable, opened = opened_runnable(host, call.report)
+    start = host.warm(opened)
+    covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
+    uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
+    for use in uses:
+        call.report.provider(use.name)
+    host.record_uses(call.context.call_id, uses)
+    payload = _report(runnable_environments(host), start).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, provider_uses=uses))
 
 
 def _report(environments: list[ProviderInspection], start: WarmStart) -> WarmReport:

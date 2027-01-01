@@ -13,7 +13,7 @@ or its path leads to another file, the host loads the settings again and runs di
   naming the file and the error. The host keeps what it had, and the next call tries again, so the server is usable
   again once the file is fixed.
 - ``restart_names``: the running providers whose launch digest changed (``snapshot.launch_digest``), which the
-  host stops once their running calls end and starts again at their next lease. Every other setting applies live.
+  host stops when it adopts the change and starts again at their next lease. Every other setting applies live.
 
 Which setting is which (``restart_names``):
 
@@ -33,14 +33,16 @@ Which setting is which (``restart_names``):
   FR-040, FR-056): the chain and the transport take them at the start or the bind, and an edit of them applies
   from the next start or bind, never live.
 
-A restart waits for the running leases of each provider it stops, all within one ``RELOAD_WAIT_SECONDS``. When the
-wait runs out for one of them, the reload is refused and the host keeps its snapshot, but a provider of the same
-reload whose wait had already ended stays stopped: its next lease starts it again, under the snapshot the host kept.
+A launch change goes through the host's admission barrier (``ProviderHost.admit``). The host queues the validated
+snapshot, admits no new build, lease or warm-up under the old launch, and adopts the change once the work it
+admitted before has ended, nested leases, cache writes and solver credit included. A caller held back longer than
+``RELOAD_WAIT_SECONDS`` is refused with ``held_back``, and the queued change is still adopted when the running
+work ends. No build, lease or warm-up spans two launches.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -57,8 +59,8 @@ if TYPE_CHECKING:
     from benchhand_core.providers.discovery import Discovery
 
 RELOAD_WAIT_SECONDS = 60.0
-"""How long a reload waits for the running calls of a provider it restarts to end, and how long a lease of that
-provider waits for the restart: past it the call is refused and the provider runs on as it was started."""
+"""How long the admission barrier holds a caller back while a queued launch change waits for the work admitted
+under the old launch to end: past it the call is refused, and the change stays queued."""
 
 
 def invalid_settings(
@@ -86,54 +88,37 @@ def restart_names(held: Mapping[str, str], found: Mapping[str, str]) -> frozense
 
 
 def launch_changed(name: str) -> ProviderFailure:
-    """The refusal of a lease whose call opened the inputs of another launch of ``name`` than the host holds now: a
-    reload took a change to how ``name`` starts while the call opened its files, so the call's bytes aren't the ones
-    the host validated."""
+    """The refusal of a lease or a warm-up whose call opened the inputs of another launch of ``name`` than the host
+    holds now: the host adopted a change to how ``name`` starts between the call's opening of its files and its
+    admission, so the call's bytes aren't the ones the host holds."""
     return host_failure(
         MANIFEST_CHANGED,
-        f"the settings changed how {name} starts while the call opened its files, so the call is refused",
+        f"the host adopted a change to how {name} starts while the call opened its files, so the call is refused",
         detail={"fix": RELOAD_ACTION},
     )
 
 
-def restart_unfinished(name: str, seconds: float) -> ProviderFailure:
-    """The refusal of a reload or a lease that waited ``seconds`` for the restart of ``name`` and gave up."""
+def held_back(names: Collection[str], seconds: float) -> ProviderFailure:
+    """The refusal of a call the admission barrier held back for ``seconds``: a change to how ``names`` start is
+    queued, and work admitted under their old launch still runs. The queued change is adopted once that work ends."""
+    listed = ", ".join(sorted(names)) or "a provider"
+    verb = "starts" if len(names) <= 1 else "start"
     return host_failure(
         MANIFEST_CHANGED,
-        f"the settings changed how {name} starts, and its running calls didn't end within {seconds:g} s, so the "
-        f"call is refused and {name} runs on as it was started",
-        detail={"fix": f"Call again once the running calls of {name} end: the next call restarts it."},
-    )
-
-
-def relaunched(name: str) -> ProviderFailure:
-    """The refusal of a reuse or a publication when the host took a change to how ``name`` starts since its build
-    began: the key the build gave at its start no longer names the provider that would run now."""
-    return host_failure(
-        MANIFEST_CHANGED,
-        f"the host took a change to how {name} starts since the build began, so no key the build gave at its start "
-        f"names {name} as it runs now",
-        detail={"fix": "Build again: the next build keys its parts to the provider as it runs now."},
-    )
-
-
-def snapshot_moved() -> ProviderFailure:
-    """The refusal of a check that began on one of the host's snapshots and would judge another: the host took a
-    changed settings or manifest file while the caller ran, so its result names no one snapshot."""
-    return host_failure(
-        MANIFEST_CHANGED,
-        "the host took a changed settings or manifest file while the check ran, so it judges none of them",
-        detail={"fix": "Run the check again: it judges the settings and manifests the host holds then."},
+        f"the settings changed how {listed} {verb}, and work admitted under the old launch still runs after "
+        f"{seconds:g} s, so the call is refused: the change applies when the running build ends",
+        detail={"fix": "Call again when the running build ends: the change applies then."},
     )
 
 
 def reload_unfinished(seconds: float) -> ProviderFailure:
-    """The refusal of a call that waited ``seconds`` for another call's reload of the settings and gave up."""
+    """The refusal of a call that waited ``seconds`` for another call's load of the changed settings and gave up:
+    nothing of it is queued yet."""
     return host_failure(
         MANIFEST_CHANGED,
         f"another call is loading the changed settings and didn't finish within {seconds:g} s, so the call is "
         "refused",
-        detail={"fix": "Call again once the running calls end."},
+        detail={"fix": "Retry after the build finishes."},
     )
 
 

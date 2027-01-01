@@ -241,34 +241,50 @@ class EnvironmentWarmer:
 
     # ---- the warm-up
 
-    def start(self, discovery: Discovery, accepted: Callable[[], None] | None = None) -> WarmStart:
+    def start(
+        self,
+        discovery: Discovery,
+        accepted: Callable[[], None] | None = None,
+        *,
+        ended: Callable[[], None] | None = None,
+    ) -> WarmStart:
         """Start warming the missing environments of the runnable providers, and return at once. A warm-up that
         runs is reused, and nothing more starts, ``accepted`` not called: it covers each provider it warms under the
         launch digest ``discovery`` gives it too, and no other. ``accepted`` is called once, under the
         lock and before the warm-up's thread starts, when this start begins a warm-up: it must not block or call
         back into the warmer. The providers the start covers are read under the lock, before the warm-up's thread
-        can end and clear them."""
+        can end and clear them. ``ended`` is called once for a start that reuses none: when the warm-up it began
+        ends, after its event is set, or at once when the warmer is closed."""
         wanted = {each.name: launch_digest(each, discovery.settings) for each in discovery.providers}
         with self._lock:
             if self._warm_up is not None:
                 running = self._warm_launches
                 covered = frozenset(name for name, launch in wanted.items() if running.get(name) == launch)
                 return WarmStart(True, self._warm_up, covered)
-            ended = threading.Event()
-            if self._closed:
-                ended.set()
-                return WarmStart(False, ended)
-            self._warm_up = ended
-            self._warm_launches = dict(wanted)
-            self._warming = dict(wanted)
-            if accepted is not None:
-                accepted()
-            self._spawn(self._warm, (discovery.providers, dict(wanted), ended), "environment-warm-up")
-            return WarmStart(False, ended, frozenset(wanted))
+            event = threading.Event()
+            closed = self._closed
+            if not closed:
+                self._warm_up = event
+                self._warm_launches = dict(wanted)
+                self._warming = dict(wanted)
+                if accepted is not None:
+                    accepted()
+                self._spawn(
+                    self._warm, (discovery.providers, dict(wanted), (event, ended)), "environment-warm-up"
+                )
+                return WarmStart(False, event, frozenset(wanted))
+        event.set()  # closed: nothing starts, and ``ended`` is called outside the lock
+        if ended is not None:
+            ended()
+        return WarmStart(False, event)
 
     def _warm(
-        self, providers: tuple[DiscoveredProvider, ...], launches: Mapping[str, str], ended: threading.Event
+        self,
+        providers: tuple[DiscoveredProvider, ...],
+        launches: Mapping[str, str],
+        ends: tuple[threading.Event, Callable[[], None] | None],
     ) -> None:
+        ended, then = ends
         held: list[_Job] = []
         try:
             for index, provider in enumerate(providers):
@@ -290,6 +306,8 @@ class EnvironmentWarmer:
                 self._warm_launches = {}
                 self._warm_up = None
             ended.set()
+            if then is not None:
+                then()
 
     def _stop_unasked(self, providers: tuple[DiscoveredProvider, ...], launches: Mapping[str, str]) -> None:
         """The close came before the warm-up asked for these providers: each reads ``stopped``, as the ones it had

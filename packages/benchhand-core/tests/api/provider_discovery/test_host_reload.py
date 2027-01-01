@@ -4,8 +4,9 @@
 
 """A provider host's live reload over real provider processes (bead bhn-krsec): a changed settings or manifest file
 is loaded again and validated at the next call. A setting the host enforces, such as a hook deadline, applies live
-to the process that runs; a setting fixed when the process starts, such as its manifest, restarts the provider once
-its running leases end; an invalid file is refused and the host keeps what it had until the file is fixed."""
+to the process that runs; a change to how a provider starts, such as its manifest, is queued at the admission
+barrier and adopted once the work admitted under the old launch ends; an invalid file is refused and the host keeps
+what it had until the file is fixed."""
 
 from __future__ import annotations
 
@@ -17,10 +18,10 @@ from typing import Any
 import pytest
 from benchhand_core.providers import ProviderHost
 from benchhand_core.providers import host as host_module
-from benchhand_core.providers.residency import ManagedProvider
+from benchhand_core.providers.diagnostics import ProviderFailure
 from job_support import running, wait_until
 
-from api.host_support import call_lease
+from api.host_support import call_lease, call_report
 
 from .support import (
     WAIT_SECONDS,
@@ -45,6 +46,13 @@ def _host(tmp_path: Path, site: Path, project: str = "", **options: Any) -> Prov
 
 def _built(lease: Any) -> Any:
     return lease.call("kernel/build", build_params()).result(WAIT_SECONDS)
+
+
+def _versions(lease: Any) -> list[str]:
+    """The versions of the providers a build on ``lease`` used, once it ended."""
+    call = lease.call("kernel/build", build_params())
+    call.result(WAIT_SECONDS)
+    return [each.version for each in call.uses]
 
 
 def _manifest(tmp_path: Path) -> Path:
@@ -133,70 +141,122 @@ def test_an_invalid_manifest_is_refused_naming_it_and_the_host_runs_on_once_it_i
     assert built.coverage == "pass"
 
 
-def test_a_restart_waits_for_the_running_lease_which_keeps_the_bytes_it_opened(
+def test_a_launch_change_waits_for_the_running_lease_which_keeps_the_bytes_it_opened(
     tmp_path: Path, site: Path, pids: Any
 ) -> None:
     """The lease that runs when its manifest changes keeps the process its call's bytes started, and its build
-    ends as it would have: the reload waits for it, then stops the provider, and the next lease starts the new
-    one. A concurrency test: run it 10 times on a change to the reload."""
+    ends as it would have: the check queues the change and returns at once, the host holds the old launch while the
+    lease runs, and the lease's release adopts the change, so the next lease starts the new provider."""
     folder = write_resident_synth(tmp_path)
     host = _host(tmp_path, site)
-    reloaded: list[Any] = []
-    retiring = threading.Event()
-    real_retire = ManagedProvider.retire
-
-    def retire(self: ManagedProvider, timeout: float) -> bool:
-        retiring.set()  # the reload reached the stop of the provider, which waits for the lease
-        return real_retire(self, timeout)
-
     try:
         lease, _ = lease_resident(host, pids, "synth")
         old = lease.identity
+        launch = host.launch_digests()["synth"]
         held = hold_a_build(lease, folder)
         _bump(tmp_path)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(ManagedProvider, "retire", retire)
-            checker = threading.Thread(target=lambda: reloaded.append(host.check_inputs()), daemon=True)
-            checker.start()
-            assert retiring.wait(WAIT_SECONDS)
-            waiting = not reloaded  # the lease is held: the stop can't end, so the reload hasn't returned
-            (folder / "release" / "held").touch()
-            outcome = held.result(WAIT_SECONDS)
-            lease.release()
-            checker.join(WAIT_SECONDS)
+        checked = host.check_inputs()
+        queued, kept = host.queued(), host.launch_digests()["synth"]
+        (folder / "release" / "held").touch()
+        outcome = held.result(WAIT_SECONDS)
+        lease.release()
+        adopted = not host.queued() and host.launch_digests()["synth"] != launch
         with call_lease(host, "synth") as after:
             assert after.identity is not None, after.failure
             pids.known.append(after.identity.pid)
             new = after.identity
     finally:
         host.close()
-    assert waiting
+    assert checked is None and queued and kept == launch  # queued: the running lease's launch stays held
     assert outcome.coverage == "pass"  # the running build ended on the process its bytes started
-    assert reloaded == [None]
+    assert adopted  # the release of the last admitted work adopted the change
     assert old is not None and new != old
 
 
-def test_a_restart_whose_lease_outlasts_the_wait_is_refused_and_the_lease_runs_on(
+def test_a_call_held_back_past_the_wait_is_refused_and_the_change_applies_when_the_lease_ends(
     tmp_path: Path, site: Path, pids: Any
 ) -> None:
+    """A call that the barrier holds back longer than ``reload_wait_s`` is refused, saying the change applies when
+    the running build ends and never to restart the server, and the change stays queued: the running lease's
+    release adopts it, with no other call."""
     folder = write_resident_synth(tmp_path)
     host = _host(tmp_path, site, reload_wait_s=0.5)
     try:
         lease, _ = lease_resident(host, pids, "synth")
+        launch = host.launch_digests()["synth"]
         held = hold_a_build(lease, folder)
         _bump(tmp_path)
-        refused = host.check_inputs()
+        assert host.check_inputs() is None
+        refused: ProviderFailure | None = None
+        try:
+            call_lease(host, "synth")  # its opening waits at the barrier, which holds it back past the wait
+        except ProviderFailure as failure:
+            refused = failure
         (folder / "release" / "held").touch()
         outcome = held.result(WAIT_SECONDS)
         lease.release()
-        retried = host.check_inputs()
+        adopted = host.launch_digests()["synth"]
     finally:
         host.close()
     assert refused is not None and refused.code == CHANGED
-    assert "didn't end within 0.5 s" in refused.message
-    assert "server" not in str(refused.detail).lower()
+    assert "the change applies when the running build ends" in refused.message
+    assert "server" not in (refused.message + str(refused.detail)).lower()
     assert outcome.coverage == "pass"
-    assert retried is None  # the next call, with no lease running, takes the change
+    assert adopted != launch  # the queued change was adopted as the lease ended
+
+
+def test_a_lease_nested_in_admitted_work_neither_waits_for_a_queued_change_nor_mixes_launches(
+    tmp_path: Path, site: Path, pids: Any
+) -> None:
+    """PR #1771 fix2: work the host admitted, such as a build, takes its leases while a change to how its
+    provider starts is queued. Its nested lease is admitted with it, so it never waits at the barrier (no
+    deadlock), and it takes the launch the work began under, from the bytes the work opened, though the file on
+    disk now holds the change. A call outside the work waits at the barrier, and once the work ends it runs the new
+    launch. The wait is an event the barrier sets; no sleep. A concurrency test: run it 10 times on a change to the
+    barrier."""
+    write_resident_synth(tmp_path)
+    host = _host(tmp_path, site)
+    report = call_report(host)
+    waiting = threading.Event()
+    real_pass = host._pass_barrier
+    outside: list[Any] = []
+
+    def pass_barrier(*, enter: bool) -> Any:
+        if threading.current_thread().name == "outside":
+            waiting.set()
+        return real_pass(enter=enter)
+
+    try:
+        with host.admit():
+            with call_lease(host, "synth", report) as first:
+                assert first.identity is not None, first.failure
+                pids.known.append(first.identity.pid)
+                before = _versions(first)
+            _bump(tmp_path)
+            assert host.check_inputs() is None and host.queued()
+            host._pass_barrier = pass_barrier  # type: ignore[method-assign]
+            caller = threading.Thread(
+                target=lambda: outside.append(call_lease(host, "synth")), name="outside"
+            )
+            caller.start()
+            assert waiting.wait(WAIT_SECONDS)  # the outside call reached the barrier
+            with call_lease(
+                host, "synth", report
+            ) as nested:  # nested: admitted at once, under the old launch
+                assert nested.identity is not None, nested.failure
+                during = _versions(nested)
+            assert not outside  # the outside call is still held back
+        caller.join(WAIT_SECONDS)
+        (later,) = outside
+        with later:
+            assert later.identity is not None, later.failure
+            pids.known.append(later.identity.pid)
+            after = _versions(later)
+    finally:
+        host.close()
+    assert before == ["1.0.0"]
+    assert during == ["1.0.0"]  # no launch is mixed into the admitted work
+    assert after == ["1.0.1"]
 
 
 @pytest.mark.usefixtures("nothing_runs")
@@ -212,14 +272,15 @@ def test_a_host_with_no_reload_still_refuses_a_changed_file(tmp_path: Path, site
     assert refused is not None and refused.code == CHANGED
 
 
-def test_a_lease_validated_before_a_reload_took_a_new_manifest_never_serves_the_new_one(
+def test_a_lease_validated_before_a_launch_change_keeps_its_launch_and_the_next_serves_the_new_one(
     tmp_path: Path, site: Path, pids: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #1771 review r1 (P1): a call validates manifest 1.0.0 and pauses before its lease registers the provider.
-    A reload takes 1.0.1 meanwhile, with no process up to stop. The paused lease must not start 1.0.0's process for
-    the host that now holds 1.0.1: it is refused, and a call over 1.0.1 runs 1.0.1. On the old code the paused lease
-    started 1.0.0, and the next call's lease got that process and reported 1.0.0. The pause is an event at the last
-    check before the registration; a concurrency test: run it 10 times on a change to the lease."""
+    A check finds 1.0.1 meanwhile. The paused lease is admitted work, so the change is queued, not adopted: the
+    lease starts and reports 1.0.0, the launch the host still holds, and a call after its release runs 1.0.1. On
+    the old code the reload adopted 1.0.1 at once and the paused lease installed 1.0.0's process for the host that
+    held 1.0.1, whose next lease then reported 1.0.0. The pause is an event at the last check before the
+    registration; a concurrency test: run it 10 times on a change to the lease."""
     write_resident_synth(tmp_path)
     host = _host(tmp_path, site)
     paused, resume = threading.Event(), threading.Event()
@@ -239,21 +300,25 @@ def test_a_lease_validated_before_a_reload_took_a_new_manifest_never_serves_the_
         caller.start()
         assert paused.wait(WAIT_SECONDS)  # the call validated 1.0.0 and waits before the registration
         _bump(tmp_path)
-        assert host.check_inputs() is None  # the reload takes 1.0.1: no process is up to stop
+        assert host.check_inputs() is None  # queued: the paused lease is admitted under 1.0.0
+        queued = host.queued()
         resume.set()
         caller.join(WAIT_SECONDS)
-        (stale,) = leased
-        if stale.identity is not None:
-            pids.known.append(stale.identity.pid)
+        (paused_lease,) = leased
+        with paused_lease:
+            assert paused_lease.identity is not None, paused_lease.failure
+            pids.known.append(paused_lease.identity.pid)
+            kept = paused_lease.call("kernel/build", build_params())
+            kept.result(WAIT_SECONDS)
         with call_lease(host, "synth") as current:
             assert current.identity is not None, current.failure
             pids.known.append(current.identity.pid)
             built = current.call("kernel/build", build_params())
             built.result(WAIT_SECONDS)
-        stale.release()
     finally:
         host.close()
-    assert stale.failure is not None and stale.failure.code == CHANGED, stale.failure
+    assert queued
+    assert [each.version for each in kept.uses] == ["1.0.0"]
     assert [each.version for each in built.uses] == ["1.0.1"]
 
 

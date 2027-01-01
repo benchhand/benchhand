@@ -125,7 +125,7 @@ _LOCATION_CODES = {
 }
 _CHANGED_REASON = (
     "A settings or manifest file changed and the host couldn't take it: it no longer validates, or a provider "
-    "restart it needs didn't finish, so this session refuses the providers' calls."
+    "start it changes waits for the running build to end, so this session refuses the providers' calls."
 )
 _CHANGED_FIX = (
     "Fix the file the finding names, or let the running calls end, then run benchhand doctor again."

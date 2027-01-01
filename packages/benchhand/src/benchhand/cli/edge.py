@@ -1103,13 +1103,20 @@ class _Search:
     found: Callable[[], discovery.Discovery]
 
 
+def _taken(providers: ProviderHost) -> discovery.Discovery:
+    """The provider host's discovery once its input check took any change (bead bhn-krsec), so the ``provider``
+    root of a ``rules.compile`` call and the manifests its body judges come from the same refreshed snapshot."""
+    providers.check_inputs()  # a refusal keeps the snapshot held, and the body reports it
+    return providers.discover()
+
+
 def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: ProviderHost | None) -> _Search:
     """The run's discovery of ``loaded`` in the host's built-in providers' folder and its site-packages folders: the
     provider host's, or outside a project, which has none, one run once when first asked. It starts nothing (spec 010,
     FR-074)."""
     roots = tuple(_resolved(each) for each in host.provider_dirs)
     if providers is not None:
-        return _Search(roots, providers.discover)
+        return _Search(roots, functools.partial(_taken, providers))
     builtin_root = _resolved(host.builtin_dir)
 
     def found() -> discovery.Discovery:

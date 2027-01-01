@@ -343,6 +343,15 @@ export interface PartKeyDocument {
   sheet?: string;
   exporter?: PartKeyExporter;
   /**
+   * The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   */
+  launches?: {
+    /**
+     * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+     */
+    [k: string]: string;
+  };
+  /**
    * The version of the part's process plugin, by its id
    */
   processes: {

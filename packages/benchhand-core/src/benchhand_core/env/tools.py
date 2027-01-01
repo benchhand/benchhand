@@ -22,7 +22,9 @@ read the manifests through the host's inspection, so the body reports each manif
 the root the host places it in (``provider`` for an installed one) with the digest of the bytes discovery
 validated: a change to a manifest changes the stamp. Once a settings or manifest file no longer holds the bytes
 discovery read, a later call of the same session, whose provider checks fail with ``infra.provider.manifest_changed``,
-carries no stamp. This opens no provider input for a lease and starts nothing.
+carries no stamp. The checks and the stamp run inside one admission of the host (``ProviderHost.admit``): the host
+adopts no change to how a provider starts while they run, so every check reads one launch of each provider, and a
+change queued meanwhile leaves the call unstamped. This opens no provider input for a lease and starts nothing.
 
 The provider checks are those of the run's provider host, which the edge gives (``providers``), or, for a server
 bound after start, of the host its ``hosts`` gives for the call's project, with the names of the CLI's core commands
@@ -37,6 +39,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import replace
 from pathlib import Path
 from typing import Protocol
@@ -56,7 +59,6 @@ from benchhand_core.middleware.build import RunInputs
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
 from benchhand_core.providers.inspection import Inspection
-from benchhand_core.providers.reload import snapshot_moved
 
 from .checks import CheckSource, ConfigCheck, phase3_sources
 from .doctor import DoctorService
@@ -74,10 +76,14 @@ class DoctorProviders(ProviderView, Protocol):
         """Each settings and manifest file the host read, with its root, path and the digest it validated."""
         ...
 
-    @property
-    def generation(self) -> int:
-        """The generation of the snapshot the host holds now (``ProviderHost.generation``): the same number before
-        the checks and after the stamp's files were read means they all read one snapshot."""
+    def admit(self) -> AbstractContextManager[None]:
+        """One admission of the host for the doctor's run (``ProviderHost.admit``): no launch change is adopted
+        until it ends. Raises ``ProviderFailure`` for a changed file that doesn't validate or a queued change that
+        didn't clear in time."""
+        ...
+
+    def queued(self) -> bool:
+        """Whether a change to how a provider starts waits at the host's admission barrier."""
         ...
 
 
@@ -129,8 +135,9 @@ def _report_manifests(
     input check run here found it: nothing is registered then, since discovery's digest is no longer that of the
     bytes the checks judged. So does a settings file the host holds with other bytes than the run's report names,
     as once the host took the server's own write of ``benchhand.toml`` (bead bhn-9v7xw): the provider checks judged
-    the host's bytes, and the stamp would name the run's. So does a host that took another snapshot since the
-    checks began (``generation``, bead bhn-krsec): the checks then judged a snapshot the stamp's files aren't of."""
+    the host's bytes, and the stamp would name the run's. So does a call the host didn't admit, or one during which
+    a change to how a provider starts was queued (bead bhn-krsec): the checks judged a launch the files on disk no
+    longer give."""
     if host is None:
         return
     if (watched is not None and watched.changed) or host.check_inputs() is not None:
@@ -138,10 +145,12 @@ def _report_manifests(
             "a provider manifest or settings file changed since the host discovered the providers"
         )
         return
-    files = host.input_files()
-    if watched is None or host.generation != watched.generation:
-        call.report.unstampable = "the provider host took changed settings or manifests while the doctor ran"
+    if watched is None or not watched.admitted or host.queued():
+        call.report.unstampable = (
+            "the provider host has changed settings or manifests the doctor didn't check"
+        )
         return
+    files = host.input_files()
     if not _same_settings(files, config):
         call.report.unstampable = "the provider host holds other settings files than the ones this run loaded"
         return
@@ -164,27 +173,29 @@ def _same_settings(files: Sequence[InputFile], config: Sequence[ConfigRead]) -> 
 
 
 class _Watched:
-    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them. Once
-    ``pin`` names the generation the checks began on, a check that finds the host holding another snapshot is
-    refused (``reload.snapshot_moved``) and counts as a change, so no check judges a snapshot the others don't."""
+    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them and
+    whether the host admitted the call (``admitted``)."""
 
     def __init__(self, host: DoctorProviders) -> None:
         self._host = host
         self.changed = False
-        self.generation: int | None = None
+        self.admitted = False
 
-    def pin(self) -> None:
-        """Take any change first, then hold the generation the checks begin on."""
-        self.check_inputs()
-        self.generation = self._host.generation
+    def admit(self, stack: ExitStack) -> None:
+        """Enter the host's admission for the rest of the call, taking any change first; a refusal is kept as a
+        change, and the checks then report it themselves."""
+        try:
+            stack.enter_context(self._host.admit())
+        except ProviderFailure:
+            self.changed = True
+            return
+        self.admitted = True
 
     def inspect(self) -> Inspection:
         return self._host.inspect()
 
     def check_inputs(self) -> ProviderFailure | None:
         failure = self._host.check_inputs()
-        if failure is None and self.generation is not None and self._host.generation != self.generation:
-            failure = snapshot_moved()
         self.changed = self.changed or failure is not None
         return failure
 
@@ -228,14 +239,18 @@ def env_doctor_body(
     project and was bound by ``project.open`` has no start host, and its doctor still checks the providers."""
 
     def body(call: CallState) -> Envelope:
+        host = _host_of(call, providers, hosts)
+        watched = None if host is None else _Watched(host)
+        with ExitStack() as stack:
+            if watched is not None:  # take a change first, so the checks enumerate the launches they judge
+                watched.admit(stack)
+            return _run(call, watched, host)
+
+    def _run(call: CallState, watched: _Watched | None, host: DoctorProviders | None) -> Envelope:
         arguments = _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
         places = Places(call.context.project_root, inputs.home)
-        host = _host_of(call, providers, hosts)
-        watched = None if host is None else _Watched(host)
-        if watched is not None:  # take a change first, so the checks enumerate the snapshot they judge
-            watched.pin()
         provider_sources, names = _providers(watched, reserved, places)
         # a project bound after start: its binding's own load, the findings and the files its limits came from
         config = ConfigCheck(

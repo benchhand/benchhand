@@ -36,6 +36,7 @@ Relationships in diagram 1:
 | `solver` | `Sha256` | no | The environment key of solver-calculix, for a part with load cases |
 | `sheet` | `Sha256` | no | The environment key of sheet-flatmat, for a sheet part |
 | `exporter` | `PartKeyExporter` | no | The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files |
+| `launches` | `Sha256 by key` | no | The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values |
 | `processes` | `PluginVersion by key` | yes | The version of the part's process plugin, by its id |
 | `benchhand_version` | `PluginVersion` | yes | The version of benchhand that wrote the request and converts the results |
 

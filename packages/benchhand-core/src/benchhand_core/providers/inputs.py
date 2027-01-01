@@ -58,7 +58,7 @@ MANIFEST_CHANGED = "manifest-changed"
 """The refusal of a call over a settings or manifest file that differs from the one the host validated:
 ``infra.provider.manifest_changed``. A host with a reload takes a valid change at the next call
 (``ProviderHost.check_inputs``, bead bhn-krsec), so this refuses a file that changed as a call opened it, one that
-no longer validates, or a restart that didn't finish."""
+no longer validates, or a change to how a provider starts that the admission barrier still holds back."""
 RELOAD_ACTION = "Call again: the next call loads the changed file, checks it and takes it when it is valid."
 """The finding's ``action`` for a file that changed since the host validated it."""
 INPUTS_UNOPENED = "inputs-unopened"
@@ -260,24 +260,48 @@ def _open_one(report: ToolReport, file: InputFile, within: Path | None) -> bytes
     return data
 
 
-def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
+def open_inputs(
+    report: ToolReport, files: Iterable[InputFile], kept: dict[Path, bytes] | None = None
+) -> OpenedInputs:
     """Open each of ``files`` through ``report``, each once and to its end, and keep its bytes with the file.
+    ``kept`` holds the bytes an earlier call of the same admitted work opened through ``report``
+    (``ProviderHost.admit``): a settings or manifest file whose kept bytes hash to its sha256, and a lock kept, is
+    taken from there and not opened again, and each file opened is added to it.
     Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file that is gone or
     whose bytes differ from the discovery's, and ``provider-environment-failed`` for a lock that carries a refusal,
     which is never opened, one that can't be read, or one over ``MAX_INPUT_BYTES``. A file outside every root
     raises the opener's ``InputOutsideRoots``. The files opened before a failure stay reported."""
     files = list(files)
     opened: dict[Path, bytes] = {}
-    kept: list[InputFile] = []
+    chosen: list[InputFile] = []
     for file in files:
-        if any(each.real == file.real and each.owner == file.owner for each in kept):
+        if any(each.real == file.real and each.owner == file.owner for each in chosen):
             continue
         if file.refusal is not None:  # of every owner, though the path is read once
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
         if file.real not in opened:  # one read of a path, though each owner keeps its file
-            opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
-        kept.append(file)
-    return OpenedInputs(opened, tuple(kept), report)
+            opened[file.real] = _bytes_of(report, file, files, kept)
+        chosen.append(file)
+    return OpenedInputs(opened, tuple(chosen), report)
+
+
+def _bytes_of(
+    report: ToolReport, file: InputFile, files: list[InputFile], kept: dict[Path, bytes] | None
+) -> bytes:
+    """The bytes of ``file``: those ``kept`` holds for it, else opened through ``report`` and added to ``kept``."""
+    held = None if kept is None else _kept(kept, file)
+    data = held if held is not None else _open_one(report, file, _narrowest(files, file.real))
+    if kept is not None:
+        kept[file.real] = data
+    return data
+
+
+def _kept(kept: dict[Path, bytes], file: InputFile) -> bytes | None:
+    """The bytes of ``file`` an earlier call of the same work opened, when they are the ones it was chosen by."""
+    data = kept.get(file.real)
+    if data is None or (file.kind != "lock" and hashlib.sha256(data).hexdigest() != file.sha256):
+        return None
+    return data
 
 
 def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:

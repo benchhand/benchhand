@@ -68,7 +68,7 @@ import json
 import os
 import shutil
 import stat
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -489,12 +489,13 @@ def _read_as(folder: int, relative: str, sha256: str, size: int | None, cap: int
     return data
 
 
-def store(cache: PartCache, result: KernelResult) -> Stored:
+def store(cache: PartCache, result: KernelResult, *, commit: Callable[[], bool] | None = None) -> Stored:
     """Store ``result`` as the entry of its key. ``ValueError`` for a result no entry can hold, such as an empty
     output, two outputs of one name or role, or outputs other than the roles its key document lists: the caller's
     bug. ``LinkedFolderError`` when a folder on the way to ``part-cache/`` is a link or not a folder, and
     ``StorageBusyError`` when the store lock isn't free in time, each with nothing written. A failure leaves no
-    partial entry under the key."""
+    partial entry under the key. ``commit``, when given, is asked under the store lock once the entry is written
+    aside, just before it is placed: False places nothing, and the outcome is ``refused``."""
     key = part_key(result.document)
     entry = _entry(key, result)
     root = cache.open(create=True)
@@ -507,6 +508,8 @@ def store(cache: PartCache, result: KernelResult) -> Stored:
             _write_entry(folder, cache.folder / temporary, entry, result)
             _cross(f"cache.entry_written({entry.pn})")
             with hold_store_lock(cache.common_dir, cache.project_id):
+                if commit is not None and not commit():
+                    return Stored(key, "refused")
                 outcome = _place(root, temporary, entry, result.document)
             sync_fd(root)
             _cross(f"cache.renamed({entry.pn})")
