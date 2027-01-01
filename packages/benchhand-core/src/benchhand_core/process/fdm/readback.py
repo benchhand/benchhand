@@ -13,7 +13,7 @@ the export request, and :func:`print_readback` turns the part's readback into th
 
 - ``pass`` only for one readback of the part that passed with no failure and no reason;
 - ``fail`` for one that failed, naming each field found wrong;
-- ``unknown`` with ``readback.oracle_missing`` on a host without lib3mf, whatever status the row claims short of a
+- ``unknown`` with ``readback.oracle_missing`` on a kernel environment without lib3mf or trimesh, whatever status the row claims short of a
   failure found, with ``readback.not_compared`` when the kernel couldn't hold the files' bodies to the STEP within
   its bounded comparison, with ``readback.missing`` when the part has no readback (a part exported in one format has none), and
   with ``readback.inconsistent`` for a readback that contradicts itself, such as a pass with a reason, or a part read
@@ -95,7 +95,7 @@ def _step(found: KernelPrintReadback) -> Step:
         return _failed(found)  # a failure found is never softened, whatever the row also says
     if found.reason == READBACK_ORACLE_MISSING:
         return unknown(
-            "the kernel host has no lib3mf or trimesh to read the print files back",
+            "the kernel environment has no lib3mf (py-lib3mf on Linux arm64) or trimesh, or lib3mf doesn't load, to read the print files back",
             READBACK_ORACLE_MISSING,
         )
     if found.reason == READBACK_NOT_COMPARED and found.status is not KernelReadbackStatus.pass_:

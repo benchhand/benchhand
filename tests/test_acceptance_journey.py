@@ -550,6 +550,22 @@ def test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
 
 
+def test_the_lamp_fdm_full_build_reads_the_weighted_base_s_print_files_back_on_every_host(
+    full: FullLamp,
+) -> None:
+    """bhn-g0han: from the installed wheels, ``fdm.print_readback`` of LMP-0001 passes on every host, Linux arm64
+    included, where the kernel's py-lib3mf reads the files: the release needs no waiver for it. LMP-0004's is the one
+    the readback's reach can't judge at the fixture's shade wall (``readback.not_compared``, bhn-iradr), and it is
+    the only ``fdm.print_readback`` the release waives."""
+    waivable = full.journey.payload("prepare")["view"]["waivable"]
+    readback = {
+        (pair["subject"], pair["status"], tuple(pair["reasons"]))
+        for pair in waivable
+        if pair["check"] == "fdm.print_readback"
+    }
+    assert readback == {("LMP-0004", "unknown", ("readback.not_compared",))}, readback
+
+
 def test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made(full: FullLamp) -> None:
     """[K-7] With a FreeCAD on the host, ``cad.document`` passes unwaived and the zip holds
     ``cad/lamp-fdm-full.FCStd``, a zip archive as every FCStd is, with the manifest's sha256 and size. Without one

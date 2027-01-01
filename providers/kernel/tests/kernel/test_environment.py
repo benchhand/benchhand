@@ -52,23 +52,29 @@ def test_the_other_kernel_is_not_in_the_environment() -> None:
 
 
 @pytest.mark.skipif(SUITE != "build123d", reason="lib3mf and trimesh are in the build123d lock only")
-def test_the_print_readback_oracles_load_on_every_host_but_linux_arm64() -> None:
+def test_the_print_readback_oracles_load_on_every_host() -> None:
     """fdm.print_readback reads the 3MF with lib3mf and the STL with trimesh (design-v8.7 §6 FDM, M3.20a). lib3mf has
-    no Linux arm64 wheel, so the lock leaves the official distribution out there, and build123d's py-lib3mf may give a
-    module of the same name with another interface: the readback isn't available. On macOS arm64 and Linux x86-64 the
-    official distribution must load, or CI fails."""
+    no Linux arm64 wheel, so the lock leaves the official distribution out there and build123d's ``py-lib3mf``, the
+    same binding over the same library, gives the module: the readback opens a model with either, on every host, or
+    CI fails (bhn-g0han)."""
     import trimesh
     from benchhand_kernel import print_readback
 
     pins = manifest_pins()
     assert trimesh.__version__ == pins["trimesh"]
-    if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
-        with pytest.raises(importlib.metadata.PackageNotFoundError):
-            importlib.metadata.distribution("lib3mf")
-        assert print_readback.oracle_available() is False
-        return
-    assert importlib.metadata.version("lib3mf") == pins["lib3mf"]
-    import lib3mf
-
-    assert lib3mf.get_wrapper().GetLibraryVersion() == tuple(int(part) for part in pins["lib3mf"].split("."))
+    arm64 = sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}
+    installed = {name for name in print_readback.LIB3MF_DISTRIBUTIONS if _installed(name)}
+    assert installed == ({"py-lib3mf"} if arm64 else {"lib3mf"})
+    assert importlib.metadata.version(next(iter(installed))) == pins["lib3mf"]
     assert print_readback.oracle_available() is True
+    lib3mf, wrapper, _ = print_readback.oracles()
+    assert wrapper.GetLibraryVersion() == tuple(int(part) for part in pins["lib3mf"].split("."))
+    assert wrapper.CreateModel().GetUnit() == lib3mf.ModelUnit.MilliMeter
+
+
+def _installed(name: str) -> bool:
+    try:
+        importlib.metadata.distribution(name)
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True

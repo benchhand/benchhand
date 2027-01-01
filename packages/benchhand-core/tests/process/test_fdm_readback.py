@@ -53,7 +53,7 @@ def test_a_host_without_lib3mf_gives_unknown_with_oracle_missing() -> None:
     assert outcome([row("unknown", reason="readback.oracle_missing")]) == (
         "unknown",
         "readback.oracle_missing",
-        "the kernel host has no lib3mf or trimesh to read the print files back",
+        "the kernel environment has no lib3mf (py-lib3mf on Linux arm64) or trimesh, or lib3mf doesn't load, to read the print files back",
     )
 
 

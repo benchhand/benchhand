@@ -31,9 +31,8 @@ never on prose:
    (`Consumed`), `version.save` of C and its build: that part misses and is built under another key, and every
    other keyed part is reused. A part with a load case has no key on a host without gmsh and ccx, whose probe keys
    its solves, so it is built in every build;
-5. in every build: each built FDM part's `fdm.print_readback` passes, or is `unknown` with `readback.oracle_missing`
-   on a host without lib3mf; a part the caller names for that build (`check_m3`'s `not_compared`) is `unknown` with
-   `readback.not_compared` where lib3mf reads its files, as the readback can't bound its mesh (bhn-iradr); a reused
+5. in every build: each built FDM part's `fdm.print_readback` passes on every host (Linux arm64 reads the files with py-lib3mf, bhn-g0han); a part the caller names for that build (`check_m3`'s `not_compared`) is `unknown` with
+   `readback.not_compared`, as the readback can't bound its mesh (bhn-iradr); a reused
    part's `fdm.*` results are those of build A, which stored it, status and reason (bhn-lykus: its checks run again
    over its entry's measurements and print files); each joint's `joint_sweep` gives one result per side, a
    fixed one `not_applicable`, and a pass only with its measured travel; each load case's `fea.strength` is never
@@ -50,9 +49,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import shutil
-import sys
 import time
 import tomllib
 from collections.abc import Mapping
@@ -105,11 +102,6 @@ STRENGTH_OUTCOMES = {
     "fea.strength_ineligible",
 }
 """The reasons an `unknown` `fea.strength` may give: FEA credits no whole-part strength (bead bhn-1n1pz)."""
-
-
-def lib3mf_missing() -> bool:
-    """Whether the build123d environment has no lib3mf: it has no Linux arm64 wheel (M3.20)."""
-    return sys.platform == "linux" and platform.machine() in ("aarch64", "arm64")
 
 
 def solver_on_path(env: dict[str, str]) -> bool:
@@ -458,13 +450,11 @@ def _check_readback(run: M3Run, build: Build, not_compared: frozenset[str], firs
     fdm = sorted(pn for pn, process in run.facts.made.items() if process == "fdm")
     assert sorted(found) == fdm, found
     reused = {pn for pn, row in build.rows().items() if row["source"] == "reused"}
-    expected = ("unknown", "readback.oracle_missing") if lib3mf_missing() else ("pass", None)
+    expected = ("pass", None)
     for pn, row in found.items():
         if pn in reused:
             continue
-        wanted = (
-            ("unknown", "readback.not_compared") if pn in not_compared and not lib3mf_missing() else expected
-        )
+        wanted = ("unknown", "readback.not_compared") if pn in not_compared else expected
         assert (row["status"], row.get("reason")) == wanted, (pn, row)
         assert sorted(row["report"]["files"]) == list(PRINT_FILES), (pn, row["report"])
     stored = {(row["check"], row["subject"]): row for row in first.checks}

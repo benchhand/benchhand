@@ -97,7 +97,7 @@ CODES: Mapping[str, str] = {
     "readback.invalid": "the shape the kernel read back from a part's STEP file isn't valid, so readback fails",
     "readback.missing": "no print-file readback came back for a part, as for a part exported in one format only, so fdm.print_readback has nothing to judge and is unknown",
     "readback.not_compared": "the kernel couldn't hold a part's print files to its STEP in space, as the meshes were past its bounded comparison, the STEP's reference mesh lay beyond its budget, or the export's own mesh of the STEP lay farther from it than the readback's reach at some point, as it can at a thin rounded rim, so fdm.print_readback is unknown (docs/design/print-readback-reach.md)",
-    "readback.oracle_missing": "the kernel host lacks lib3mf or trimesh, the libraries that read print files back, as lib3mf is missing on Linux arm64, so fdm.print_readback is unknown",
+    "readback.oracle_missing": "the kernel environment lacks lib3mf (py-lib3mf on Linux arm64) or trimesh, the libraries that read print files back, or lib3mf doesn't load, so fdm.print_readback is unknown",
     "readback.record_unread": "a part's build record can't be read as this build's own, because the build holds none, it breaks its contract, names another part or doesn't list the one STEP the build verified, so readback is unknown",
     "readback.solids_mismatch": "the solid count the kernel read back from a part's STEP file isn't the count its request expects, so readback fails",
     "sheet.provider_outdated": "a cad-app/unfold request gives the K table, DIN 6935 or the check block to a provider that doesn't list rich-unfold, so it isn't sent and every check it would have needed is unknown",

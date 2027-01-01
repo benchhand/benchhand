@@ -26,8 +26,6 @@ it blocks step 3's approval too."""
 
 from __future__ import annotations
 
-import platform
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -96,17 +94,9 @@ owner's decision on them is pending."""
 
 
 def host_waivers() -> list[Waiver]:
-    """What this host's kernel lacks for a check: on Linux arm64 lib3mf, as the M4 gate states it, for every made
-    part; elsewhere the readback's reach on the two parts from the source's STEP (docs/design/print-readback-reach.md),
+    """What this host's kernel lacks for a check: on every host, including Linux arm64 where py-lib3mf reads the files
+    (bhn-g0han), the readback's reach on the two parts from the source's STEP (docs/design/print-readback-reach.md),
     whose print files lib3mf reads but can't hold to the STEP. The push tube's are read back and pass."""
-    if sys.platform == "linux" and platform.machine() in ("aarch64", "arm64"):
-        reason = (
-            "lib3mf has no Linux arm64 wheel, so the kernel on this host can't read the print files back; the "
-            "readback runs on Linux x86-64"
-        )
-        return [
-            Waiver("fdm.print_readback", pn, "unknown", ("readback.oracle_missing",), reason) for pn in MADE
-        ]
     reason = (
         "lib3mf reads the print files back, but the export's own mesh of the STEP lies too far from it to tell a "
         "correct file from a wrong one (readback.not_compared, docs/design/print-readback-reach.md)"
