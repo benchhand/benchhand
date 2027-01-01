@@ -6,7 +6,8 @@
       "valid": [
         {
           "harness": "claude-code",
-          "scope": "project"
+          "scope": "project",
+          "project": "/home/user/projects/lamp"
         },
         {
           "harness": "claude-desktop",
@@ -14,11 +15,13 @@
         },
         {
           "harness": "pi",
-          "scope": "project"
+          "scope": "project",
+          "project": "/home/user/projects/lamp"
         },
         {
           "harness": "codex",
           "scope": "project",
+          "project": "/home/user/projects/lamp",
           "dry_run": true
         },
         {
@@ -27,7 +30,8 @@
         },
         {
           "harness": "kiro",
-          "scope": "project"
+          "scope": "project",
+          "project": "/home/user/projects"
         }
       ],
       "invalid": [
@@ -36,7 +40,8 @@
           "mutation": "remove-property",
           "pointer": "/harness",
           "instance": {
-            "scope": "project"
+            "scope": "project",
+            "project": "/home/user/projects/lamp"
           }
         },
         {
@@ -46,6 +51,7 @@
           "instance": {
             "harness": "claude-code",
             "scope": "project",
+            "project": "/home/user/projects/lamp",
             "x-conformance-unknown": true
           }
         },
@@ -55,7 +61,8 @@
           "pointer": "/harness",
           "instance": {
             "harness": 12345,
-            "scope": "project"
+            "scope": "project",
+            "project": "/home/user/projects/lamp"
           }
         },
         {
@@ -92,6 +99,7 @@
           "instance": {
             "harness": "pi",
             "scope": "project",
+            "project": "/home/user/projects/lamp",
             "x-conformance-unknown": true
           }
         },
@@ -101,6 +109,7 @@
           "pointer": "/harness",
           "instance": {
             "scope": "project",
+            "project": "/home/user/projects/lamp",
             "dry_run": true
           }
         },
@@ -111,6 +120,7 @@
           "instance": {
             "harness": "codex",
             "scope": "project",
+            "project": "/home/user/projects/lamp",
             "dry_run": true,
             "x-conformance-unknown": true
           }
@@ -122,6 +132,7 @@
           "instance": {
             "harness": 12345,
             "scope": "project",
+            "project": "/home/user/projects/lamp",
             "dry_run": true
           }
         },
@@ -154,12 +165,32 @@
         },
         {
           "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/harness",
+          "instance": {
+            "scope": "project",
+            "project": "/home/user/projects"
+          }
+        },
+        {
+          "example": 5,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
             "harness": "kiro",
             "scope": "project",
+            "project": "/home/user/projects",
             "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/harness",
+          "instance": {
+            "harness": 12345,
+            "scope": "project",
+            "project": "/home/user/projects"
           }
         }
       ]

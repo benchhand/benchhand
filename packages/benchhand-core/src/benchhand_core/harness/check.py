@@ -57,6 +57,7 @@ from benchhand_core.harness.hosts import (
     benchhand_executable,
     config_file,
     file_label,
+    holds_project,
 )
 from benchhand_core.harness.install import CONFIG_UNREADABLE, Refused, read_document, refusal
 from benchhand_core.harness.opencode_chain import (
@@ -84,7 +85,6 @@ _SKIPPED = "No agent host has a benchhand registration that benchhand install wr
 _SKIP_FIX = (
     "Run benchhand install --harness HOST, with --user or --project DIR for every host but claude-desktop."
 )
-_MARKER = "benchhand.toml"
 _FIX_TRUST = "Fix the user's Codex config.toml so it is one TOML table, then run benchhand doctor again."
 OnRead = Callable[[str, bytes], None]
 
@@ -445,12 +445,10 @@ def _a_project(text: str, project: Path | None) -> bool:
     if not folder.is_absolute():
         return False
     try:
-        root = folder.resolve()
-        marker = (root / _MARKER).resolve()
-        here = project is None or root == project.resolve()
+        here = project is None or folder.resolve() == project.resolve()
     except (OSError, RuntimeError):
         return False
-    return here and marker.is_relative_to(root) and marker.is_file()
+    return here and holds_project(folder)
 
 
 def _starts_mcp(args: list[str], project: Path | None) -> bool:

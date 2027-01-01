@@ -11,14 +11,16 @@ validated before the file is written, so nothing can fail once it is: an entry i
 ``args`` the result can't hold, such as an empty command, is left out of ``previous``. A run that changes the file,
 or reports the change under ``dry_run``, is ``ok`` with the change; one that finds nothing to change is ``ok`` with
 ``unchanged``. A refusal is a ``refused`` envelope with its finding, and writes nothing: a project registration with
-no project, no program to register, a host file with no folder, a Pi project file whose folder is a link out of the project, or a file that is a link or can't be read, parsed,
+no existing folder, no program to register, a host file with no folder, a Pi project file whose folder is a link out of the project, or a file that is a link or can't be read, parsed,
 kept exactly or written. For Claude Code, Codex, OpenCode and Kiro the bootstrap skill (``harness.skill``) is planned
 with the registration and written after it, and Codex, OpenCode and Kiro also get one agent profile for each role
 (``harness.agents``), written after the skill by the skill's recovery-backed writer (``harness.profiles``): a profile
 that differs from what an earlier install wrote is refused before anything is written, unless ``force``, which replaces it
 and keeps its old bytes; a skill or profile that refuses once the registration is written says
 that the registration stays, and the skill write's warnings, such as a slot that kept an editor's save, go on the
-``ok`` envelope. A project registration refuses a configuration folder that resolves outside the project, for every
+``ok`` envelope. A project registration is for any existing folder: one that holds a ``benchhand.toml`` starts
+``benchhand mcp --project DIR``, and any other, such as an empty one or a repository root whose projects lie in
+subfolders, starts ``benchhand mcp`` alone, which binds to the project the agent opens. A project registration refuses a configuration folder that resolves outside the project, for every
 host. The merge of each host's own file format is ``harness.shapes``."""
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from benchhand_core.harness.hosts import (
     benchhand_executable,
     config_file,
     file_label,
+    holds_project,
     skill_file,
 )
 from benchhand_core.harness.install import Merge, Refused, plan_install, publish, refusal
@@ -111,14 +114,7 @@ def harness_install_body(inputs: RunInputs, executable: Executable = benchhand_e
 def _install(
     inputs: RunInputs, call: CallState, arguments: InstallInput, executable: Executable
 ) -> tuple[InstallResult, tuple[Finding, ...]]:
-    project = call.context.project_root if arguments.scope is Scope.project else None
-    if arguments.scope is Scope.project and project is None:
-        raise refusal(
-            _NO_PROJECT,
-            "--project",
-            "A project registration needs a project folder, one with a benchhand.toml.",
-            "Run benchhand install with --project DIR, naming a folder that holds a benchhand.toml.",
-        )
+    project = _project_folder(arguments) if arguments.scope is Scope.project else None
     program = executable()
     if program is None:
         raise refusal(
@@ -141,7 +137,8 @@ def _install(
         file = _inside(file, label, project)  # Claude Desktop's file is the user's, whatever the scope
     shape = shape_of(arguments.harness)
     _refuse_jsonc(arguments.harness, file, label)
-    plan = plan_install(file, label, shape.desired(program, project, arguments.serve), shape)
+    named = project if project is not None and holds_project(project) else None
+    plan = plan_install(file, label, shape.desired(program, named, arguments.serve), shape)
     skill = _skill_plan(arguments, places)
     agents = _agent_plans(arguments, places, plan.merge.entry)
     result = _result(arguments, label, plan.merge, skill, [] if agents is None else list(agents.plans))
@@ -154,6 +151,24 @@ def _install(
         profile_warnings = publish_profiles(agents, lambda write: _after(registered, write))
         warnings = (*warnings, *profile_warnings)
     return result, warnings
+
+
+def _project_folder(arguments: InstallInput) -> Path:
+    """The folder a project registration is for: the absolute path ``project`` names, which must be an existing
+    folder. It needn't hold a ``benchhand.toml``."""
+    folder = None if arguments.project is None else Path(arguments.project)
+    try:
+        usable = folder is not None and folder.is_absolute() and folder.is_dir()
+    except (OSError, ValueError):  # ValueError: a path that holds a NUL
+        usable = False
+    if folder is None or not usable:
+        raise refusal(
+            _NO_PROJECT,
+            "--project",
+            "A project registration needs an existing folder, and the one given doesn't exist or isn't a folder.",
+            "Run benchhand install with --project DIR, naming an existing folder, or from one.",
+        )
+    return folder
 
 
 def _refuse_jsonc(harness: Harness, file: Path, label: str) -> None:

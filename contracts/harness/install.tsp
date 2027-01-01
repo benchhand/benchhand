@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        Adds `InstallInput.project` (bead `bhn-ueddc`): the folder a project registration is for, an absolute path to an existing folder, which the command resolves from `--project DIR` or the working directory. `scope: project` now needs it. A project registration is for any existing folder, not only one that holds a `benchhand.toml`: an empty folder, or a repository root whose projects lie in subfolders, takes the host's project file too. A folder that holds a `benchhand.toml` is registered as before, with `--project DIR` in `Registration.args`; any other folder is registered as `mcp` alone (then `--serve` when asked), and the server binds to the project the agent opens. A path that doesn't exist or isn't a folder is refused (`harness.no_project`), with nothing written. An older client that sends no `project` with `scope: project` is refused the same way. Migration note: a client that registers a project sends the new field; every other call is unchanged.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         Adds `codex`, `opencode` and `kiro` to `Harness` (bead `bhn-spbi9`): `benchhand install --harness codex` merges `[mcp_servers.benchhand]` into `<project>/.codex/config.toml` or `$CODEX_HOME/config.toml` (`~/.codex/config.toml`), with `startup_timeout_sec` and `tool_timeout_sec` of at least 120 s; `opencode` merges `mcp.servers.benchhand` into `<project>/opencode.json` or `~/.config/opencode/opencode.json`; `kiro` merges `mcpServers.benchhand` into `<project>/.kiro/settings/mcp.json` or `~/.kiro/settings/mcp.json`. Each of the three also writes the bootstrap skill, in `.agents/skills`, `.opencode/skills` or `.kiro/skills`, and one agent profile for each role the flow names, in `.codex/agents/*.toml`, `.opencode/agents/*.md` or `.kiro/agents/*.json`. Adds `InstallResult.agents`, present for those three only: the profiles' `file` and `change`, as `InstallResult.skill` reports the skill. `InstallResult.skill` is now present for them as well as for `claude-code`. A Codex project install's result carries a `needs_user` next action, since Codex reads a project's `.codex/config.toml` only when the project is trusted. Adds `InstallInput.force`, false by default: an agent profile that differs from what an earlier install wrote, such as one the user edited, is refused (`harness.profile_edited`) with nothing written, and `force` replaces it, keeps its old bytes in the agents folder's `.benchhand/recovered/` and says so (`harness.profile_replaced`). A profile's old bytes are kept whenever it is replaced. An older client that never sends the new values is unaffected, and a client that validates `harness` against the old list refuses them. Migration note: none, because the new values and the new field are additive.
@@ -53,7 +59,7 @@ namespace Harness.Install;
 const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
   name: "harness.install",
   title: "Register benchhand with an agent host",
-  description: "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for one project. Merges into the existing file: it keeps every other server and key, makes a remote benchhand entry a command, writes through a temporary file and a rename, and refuses a file that is a link or that it can't parse or keep exactly. A second run changes nothing. With dry_run it reports the change and writes nothing.",
+  description: "Adds the benchhand server to the host's own MCP configuration, so the host starts `benchhand mcp` with the installed program's absolute path, and with --project when the registration is for a folder that holds a benchhand.toml. A project registration is for any existing folder. Merges into the existing file: it keeps every other server and key, makes a remote benchhand entry a command, writes through a temporary file and a rename, and refuses a file that is a link or that it can't parse or keep exactly. A second run changes nothing. With dry_run it reports the change and writes nothing.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -67,18 +73,23 @@ const harnessInstallTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
+/** Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the folder the command names, any existing one, whose host file the registration is written in; it starts the server with --project when the folder holds a benchhand.toml, and with no folder otherwise. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts */
 @summary("benchhand install arguments, provisional")
 @id("https://benchhand.dev/contracts/harness/install.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension("x-tool", harnessInstallTool)
 @extension("x-tool-payload", InstallResult)
 model InstallInput {
   harness: Harness;
 
-  /** Where the registration is for. project needs the project folder the command names */
+  /** Where the registration is for. project needs the folder in project */
   scope?: Scope = Scope.user;
+
+  /** The folder a project registration is for: an absolute path to an existing folder, which need not hold a benchhand.toml. Ignored for the user scope */
+  @minLength(1)
+  @maxLength(4096)
+  project?: string;
 
   /** Report the change and write nothing */
   dry_run?: boolean = false;
@@ -137,7 +148,7 @@ model InstalledAgent {
   change: Change;
 }
 
-/** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it */
+/** What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration of a folder that holds a benchhand.toml, --project and that folder, then --serve when the install asked for it */
 model Registration {
   @minLength(1)
   command: string;
@@ -145,7 +156,7 @@ model Registration {
   args: string[];
 }
 
-/** The agent hosts that benchhand install registers with in 0.5.0 */
+/** The agent hosts that benchhand install registers with in 0.6.0 */
 union Harness {
   "claude-code",
   "claude-desktop",
@@ -168,15 +179,33 @@ union Change {
   "unchanged",
 }
 
-@@example(InstallInput, #{ harness: "claude-code", scope: Scope.project });
-@@example(InstallInput, #{ harness: "claude-desktop", dry_run: true });
-@@example(InstallInput, #{ harness: "pi", scope: Scope.project });
 @@example(
   InstallInput,
-  #{ harness: "codex", scope: Scope.project, dry_run: true }
+  #{
+    harness: "claude-code",
+    scope: Scope.project,
+    project: "/home/user/projects/lamp",
+  }
+);
+@@example(InstallInput, #{ harness: "claude-desktop", dry_run: true });
+@@example(
+  InstallInput,
+  #{ harness: "pi", scope: Scope.project, project: "/home/user/projects/lamp" }
+);
+@@example(
+  InstallInput,
+  #{
+    harness: "codex",
+    scope: Scope.project,
+    project: "/home/user/projects/lamp",
+    dry_run: true,
+  }
 );
 @@example(InstallInput, #{ harness: "opencode", scope: Scope.user });
-@@example(InstallInput, #{ harness: "kiro", scope: Scope.project });
+@@example(
+  InstallInput,
+  #{ harness: "kiro", scope: Scope.project, project: "/home/user/projects" }
+);
 @@example(
   InstallResult,
   #{

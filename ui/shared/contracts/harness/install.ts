@@ -2,7 +2,7 @@
 // Source: contracts/harness/install.tsp
 
 /**
- * The agent hosts that benchhand install registers with in 0.5.0
+ * The agent hosts that benchhand install registers with in 0.6.0
  */
 export type Harness = "claude-code" | "claude-desktop" | "pi" | "codex" | "opencode" | "kiro";
 /**
@@ -15,14 +15,18 @@ export type Change = "created" | "updated" | "unchanged";
 export type Scope = "user" | "project";
 
 /**
- * Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the project the command names, whose folder the registration starts the server in with --project. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts
+ * Provisional: the arguments of harness.install, which benchhand install runs (spec 009, FR-003; spec 41, FR-003). scope is where the registration is for: user is the host's own user-level configuration, and project is the folder the command names, any existing one, whose host file the registration is written in; it starts the server with --project when the folder holds a benchhand.toml, and with no folder otherwise. A host whose only configuration is the user's, such as claude-desktop, writes that file for both, and the project scope adds --project to what it starts
  */
 export interface InstallInput {
   harness: Harness;
   /**
-   * Where the registration is for. project needs the project folder the command names
+   * Where the registration is for. project needs the folder in project
    */
   scope?: "user" | "project";
+  /**
+   * The folder a project registration is for: an absolute path to an existing folder, which need not hold a benchhand.toml. Ignored for the user scope
+   */
+  project?: string;
   /**
    * Report the change and write nothing
    */
@@ -102,7 +106,7 @@ export interface InstalledSkill1 {
   change: Change;
 }
 /**
- * What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration, --project and the project folder, then --serve when the install asked for it
+ * What a host starts for the benchhand server: the program, which is the installed benchhand's absolute path, and its arguments, which are mcp and, for a project registration of a folder that holds a benchhand.toml, --project and that folder, then --serve when the install asked for it
  */
 export interface Registration2 {
   command: string;

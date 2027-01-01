@@ -68,6 +68,7 @@ __all__ = [
     "PI_AGENT_DIR_VARIABLE",
     "PI_PROJECT_FILE",
     "PROJECT_FILE",
+    "PROJECT_MARKER",
     "REMOTE_KEYS",
     "SERVERS_KEY",
     "SERVER_KEY",
@@ -80,6 +81,7 @@ __all__ = [
     "config_file",
     "file_label",
     "desired_entry",
+    "holds_project",
     "entry_command",
     "remote_keys",
     "skill_file",
@@ -90,6 +92,8 @@ SERVER_KEY = "benchhand"
 """The name of the server in the host's ``mcpServers`` object."""
 SERVERS_KEY = "mcpServers"
 PROJECT_FILE = ".mcp.json"
+PROJECT_MARKER = "benchhand.toml"
+"""The file that marks a folder benchhand project: ``benchhand mcp --project DIR`` starts only on a folder that holds it."""
 SERVE_FLAG = "--serve"
 """The option of ``benchhand mcp`` a registration ends with when the install asked for the serve beside it."""
 PI_PROJECT_FILE = ".pi/mcp.json"
@@ -233,9 +237,21 @@ def benchhand_executable() -> Path | None:
     return found if found.is_file() else None
 
 
+def holds_project(folder: Path) -> bool:
+    """Whether ``benchhand mcp --project folder`` can start: ``folder``'s ``benchhand.toml``, with links resolved, is a
+    regular file inside it. The file isn't read. A folder without it is still one a host's project file may lie in."""
+    try:
+        root = folder.resolve()
+        marker = (root / PROJECT_MARKER).resolve()
+        return marker.is_relative_to(root) and marker.is_file()
+    except (OSError, RuntimeError, ValueError):  # ValueError: a path that holds a NUL
+        return False
+
+
 def desired_entry(executable: Path, project_root: Path | None, *, serve: bool = False) -> dict[str, object]:
     """The ``command`` and ``args`` that start ``benchhand mcp``, with ``--project`` for a project registration and
-    then ``--serve`` when ``serve`` is set, so the server starts the bound project's serve beside it."""
+    then ``--serve`` when ``serve`` is set, so the server starts the bound project's serve beside it. ``project_root``
+    is None for a registration that names no folder: the server then binds to the project the agent opens."""
     args = ["mcp"] if project_root is None else ["mcp", "--project", str(project_root)]
     if serve:
         args.append(SERVE_FLAG)
