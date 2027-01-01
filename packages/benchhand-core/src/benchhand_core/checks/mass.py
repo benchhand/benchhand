@@ -6,9 +6,11 @@
 
 The mass the check reports is the nominal solid mass, the CAD volume times the density. For a made part of a process
 that models infill below 100 % it is an upper bound, because the printed part holds less, and the message says so. The
-status judges that nominal figure against the part's ``mass_target_g`` within the flow's ``tolerance_pct``: a bound
-isn't a measurement, so ``measured`` keeps the value and the message keeps the caveat, and a requirement reading the
-value as a lower limit gets ``requirement.bound_one_sided`` (the ``references`` save check)."""
+status judges that nominal figure against the part's ``mass_target_g`` within the flow's ``tolerance_pct``. A bound
+isn't a measurement: an upper bound below the band fails, since the printed part weighs less still, and any other is
+``unknown`` with ``mass.upper_bound``, never a pass, since the printed mass may lie below the band (bead bhn-b8h6v).
+``measured`` keeps the value and the message keeps the caveat, and a requirement reading the value as a lower limit
+gets ``requirement.bound_one_sided`` (the ``references`` save check)."""
 
 from __future__ import annotations
 
@@ -27,11 +29,19 @@ from benchhand_contracts.models.project.part_schema import PartFile
 
 from benchhand_core.checks.limits import within
 
-__all__ = ["LIMIT_MISSING", "MEASUREMENT_MISSING", "mass_is_upper_bound", "mass_target", "within_tolerance"]
+__all__ = [
+    "LIMIT_MISSING",
+    "MASS_UPPER_BOUND",
+    "MEASUREMENT_MISSING",
+    "mass_is_upper_bound",
+    "mass_target",
+    "within_tolerance",
+]
 
 MASS_TARGET = "mass_target"
 LIMIT_MISSING = "limit.missing"
 MEASUREMENT_MISSING = "measurement.missing"
+MASS_UPPER_BOUND = "mass.upper_bound"
 
 
 def mass_is_upper_bound(part: PartFile) -> bool:
@@ -128,9 +138,26 @@ def mass_target(
     if tolerance is None:
         message = f"{shown}, and the flow gives no tolerance_pct to judge it by"
         return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, (shown_g, exact))
-    within = within_tolerance(exact, target, tolerance)
-    status = CheckResultStatus.pass_ if within else CheckResultStatus.fail
-    word = "within" if within else "outside"
-    message = f"{shown}, {word} {float(tolerance):g} %"
-    judged = _result(pn, status, message, mass_g=(shown_g, exact))
+    status, code, message = _verdict(exact, target, tolerance, upper_bound=mass_is_upper_bound(part))
+    judged = _result(pn, status, f"{shown}, {message}", code, mass_g=(shown_g, exact))
     return judged.model_copy(update={"limit": _limit(target, tolerance)})
+
+
+def _verdict(
+    mass_g: Fraction, target_g: float, tolerance_pct: Fraction, *, upper_bound: bool
+) -> tuple[CheckResultStatus, str | None, str]:
+    """The status, reason and wording of ``mass_g`` against the band. A nominal mass that is only an upper bound
+    (bead bhn-b8h6v) fails only when it is below the band, since the printed part weighs less still; otherwise the
+    printed mass may lie anywhere below it, so the band is neither met nor missed and the result is ``unknown``."""
+    band = f"{float(tolerance_pct):g} %"
+    lower, _ = _bounds(target_g, tolerance_pct)
+    if upper_bound and mass_g >= lower:
+        return (
+            CheckResultStatus.unknown,
+            MASS_UPPER_BOUND,
+            f"so the printed part, which weighs less than this, can't be shown to be within {band}. Weigh a "
+            "printed part, or state infill_pct = 100 in [hints.fdm] if it prints solid",
+        )
+    if within_tolerance(mass_g, target_g, tolerance_pct):
+        return CheckResultStatus.pass_, None, f"within {band}"
+    return CheckResultStatus.fail, None, f"outside {band}"

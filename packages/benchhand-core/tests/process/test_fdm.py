@@ -728,17 +728,29 @@ def test_bom_columns_hold_the_process_material_nozzle_layer_and_the_most_filamen
     }
 
 
-def test_mass_target_reports_the_nominal_solid_mass_and_says_an_infill_part_is_an_upper_bound() -> None:
+@pytest.mark.parametrize(
+    ("mass_g", "expected"),
+    [
+        # Within the 54 to 66 g band: the printed part weighs less, so it may lie below the band (bead bhn-b8h6v).
+        (58.2, ("unknown", "mass.upper_bound")),
+        (54.0, ("unknown", "mass.upper_bound")),
+        # Above the band: the printed part may still lie within it.
+        (70.0, ("unknown", "mass.upper_bound")),
+        # Below the band: the printed part, lighter still, is below it too.
+        (50.0, ("fail", None)),
+    ],
+)
+def test_mass_target_of_an_infill_part_never_passes_on_its_upper_bound(
+    mass_g: float, expected: tuple[str, str | None]
+) -> None:
     infill = part_file(infill_pct=25).model_copy(update={"mass_target_g": 60.0})
-    found = mass_target(PN, infill, 58.2, 10)
+    found = mass_target(PN, infill, mass_g, 10)
     assert found.measured is not None
-    assert (found.status.value, found.measured.value, found.measured.unit.value) == ("pass", 58.2, "g")
-    assert (
-        found.message
-        == "58.2 g nominal solid mass (an upper bound: infill is below 100 %), target 60 g, within 10 %"
-    )
+    assert (found.measured.value, found.measured.unit.value) == (mass_g, "g")
+    assert (found.status.value, found.reason) == expected
+    assert "upper bound" in found.message
     solid = part_file(infill_pct=100).model_copy(update={"mass_target_g": 60.0})
-    assert "upper bound" not in mass_target(PN, solid, 58.2, 10).message
+    assert "upper bound" not in mass_target(PN, solid, mass_g, 10).message
 
 
 def test_mass_target_types_the_band_it_judged_the_mass_by_and_gives_none_without_a_tolerance() -> None:

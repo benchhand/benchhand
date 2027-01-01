@@ -39,7 +39,7 @@ from pydantic import ValidationError
 _STEPS = CHECKOUT / "tests" / "fixtures" / "lamp-fdm-steps"
 _VOLUMES = {"LMP-0001": 246457.0, "LMP-0004": 48819.0}
 """The volume in mm³ the stand-in kernel's record gives each lamp part with a ``mass_target_g``: at PETG's 1.27 g/cm³
-313 g and 62 g, their targets, so ``mass_target`` passes and the gate view lists only what the lamp's own record leaves
+313 g and 62 g, their targets, so no ``mass_target`` fails and the gate view lists only what the lamp's own record leaves
 unsettled."""
 
 
