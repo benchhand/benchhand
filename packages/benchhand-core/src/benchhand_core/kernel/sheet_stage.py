@@ -621,7 +621,7 @@ def _request(
     try:
         return out_dir, KernelDrawSheetInput.model_validate(value)
     except ValidationError as failure:
-        message = f"{pn}'s sheet can't be sent to its kernel: {failure.errors()[0]['msg']}"
+        message = f"{pn}'s sheet can't be sent to the CAD kernel to draw: {failure.errors()[0]['msg']}"
         return error(REQUEST_INVALID, part_file(pn), message[:_MESSAGE_MAX], subject=pn)
 
 
@@ -960,7 +960,7 @@ def _refused(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:
 
 
 def _invalid(provider: str, subject: str, why: str) -> Finding:
-    message = f"the kernel/inspect draw_sheet reply of {provider} has {why}"
+    message = f"the part sheet {provider} drew has {why}"
     return error(REPLY_INVALID, provider, message[:_MESSAGE_MAX], subject=subject)
 
 

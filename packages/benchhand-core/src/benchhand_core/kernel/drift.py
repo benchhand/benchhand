@@ -242,7 +242,10 @@ def drift_check(drift: Drift | None, expected: ExpectedSet, built: BuiltParts) -
     expected = expected.built(DRIFT_CHECK)
     base = _base_report(baseline)
     if baseline.receipt is None:
-        message = f"the base build, of {baseline.previous[0]}, can't be read: {baseline.why}"
+        message = (
+            f"drift isn't judged: the build of the previous version, {baseline.previous[0]}, can't be read "
+            f"({baseline.why}). Build {baseline.previous[0]} again, or waive drift_accepted at release"
+        )
         found = result(pair, CheckResultStatus.unknown, BASELINE_UNAVAILABLE, message, {"base": base})
         return Drifted(expected, (found,))
     survey = _survey(baseline, baseline.receipt, built)
@@ -251,7 +254,9 @@ def drift_check(drift: Drift | None, expected: ExpectedSet, built: BuiltParts) -
     if survey.parts and all(each.kind in ("changed", "new") for each in survey.parts.values()):
         return Drifted(_declared(expected, NOTHING_COMPARABLE), (), findings)
     if not survey.parts:
-        message = "no part of this build was built or reused, so none is compared with the base build"
+        message = (
+            "no part was built or reused in this build, so none is compared with the previous version's build"
+        )
         found = result(pair, CheckResultStatus.unknown, NOT_COMPARED, message, {"base": base})
         return Drifted(expected, (found,), findings)
     report = {
@@ -278,13 +283,18 @@ def _judged(
         codes = {parts[pn].code for pn in unknown}
         code = BASELINE_UNAVAILABLE if BASELINE_UNAVAILABLE in codes else NOT_COMPARED
         also = f"; {', '.join(drifted)} drifted" if drifted else ""
-        message = f"drift against {version} isn't known for {', '.join(unknown)}{also}"
+        message = f"whether {', '.join(unknown)} changed shape since {version} isn't known{also}"
         return result(pair, CheckResultStatus.unknown, code, message, report)
     if drifted:
-        message = f"{', '.join(drifted)} drifted from the build of {version} outside v4's tolerances"
+        message = (
+            f"{', '.join(drifted)} changed shape since the build of {version}: the solids, size or volume differ by "
+            "more than the drift tolerance, though the source didn't change. Check the part, then waive "
+            "drift_accepted at release if the change is expected"
+        )
         return result(pair, CheckResultStatus.warn, MEASURED, message, report)
     message = (
-        f"no measured drift from the build of {version} on {', '.join(compared)}, which isn't shape equality"
+        f"{', '.join(compared)} keep the solids, size and volume of the build of {version}, within the drift "
+        "tolerance"
     )
     return passed(pair, message, report)
 

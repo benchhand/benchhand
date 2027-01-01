@@ -200,7 +200,7 @@ def test_a_perturbed_step_the_current_reader_measures_within_tolerance_passes_as
     found = _drift(done)
     assert (found.status.value, found.reason) == ("pass", None)
     assert _outcomes(found) == {**dict.fromkeys(LAMP, "same"), "LMP-0004": "within"}
-    assert "isn't shape equality" in found.message
+    assert "within the drift tolerance" in found.message
     assert len(_drift_requests(kernel)) == 4  # noqa: PLR2004 - inspect and mass_props on both sides
 
 
