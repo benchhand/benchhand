@@ -108,17 +108,7 @@ class Server:
     def serving_children(self) -> list[str]:
         """The command line of each process the server started that runs ``serve``: its provider processes run no
         serve (Linux's ``/proc``; none read elsewhere)."""
-        tasks = Path(f"/proc/{self.process.pid}/task")
-        if not tasks.is_dir():
-            return []
-        found = []
-        for task in tasks.iterdir():
-            for pid in (task / "children").read_text().split():
-                with contextlib.suppress(OSError):
-                    line = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
-                    if "serve" in line.split() or "'serve'" in line:
-                        found.append(line)
-        return found
+        return serving_command_lines(Path("/proc"), self.process.pid)
 
     def end_input(self) -> int:
         """Close the client's end of stdin, as a client that goes away does, and give the exit status."""
@@ -130,6 +120,27 @@ class Server:
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait(WAIT_S)
+
+
+def serving_command_lines(proc: Path, pid: int) -> list[str]:
+    """The command line of each child of ``pid`` under ``proc`` that runs ``serve``. A task or process that exits
+    mid-walk (``ENOENT``, ``ESRCH``) has no children, and is skipped."""
+    tasks = proc / str(pid) / "task"
+    if not tasks.is_dir():
+        return []
+    found = []
+    with contextlib.suppress(OSError):
+        for task in tasks.iterdir():
+            try:
+                children = (task / "children").read_text().split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            for child in children:
+                with contextlib.suppress(OSError):
+                    line = (proc / child / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+                    if "serve" in line.split() or "'serve'" in line:
+                        found.append(line)
+    return found
 
 
 @pytest.fixture
