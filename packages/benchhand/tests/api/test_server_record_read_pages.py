@@ -37,9 +37,8 @@ def grown(tmp_path: Path) -> Path:
     shutil.copytree(LAMP_FDM, copy)
     part = copy / PART
     text = part.read_text(encoding="utf-8")
-    while len(text.encode("utf-8")) < GROWN_BYTES:
-        text += LINE
-    part.write_bytes(text.encode("utf-8"))
+    lines = -(-(GROWN_BYTES - len(text.encode("utf-8"))) // len(LINE.encode("utf-8")))
+    part.write_bytes((text + LINE * lines).encode("utf-8"))
     return copy.resolve()
 
 
@@ -84,6 +83,8 @@ def test_a_file_past_the_bound_reads_in_pages_that_join_to_its_exact_bytes(
     assert {payload["total_size"] for payload in payloads} == {len(data)}
     starts = [payload["offset"] for payload in payloads]
     assert starts == [0, *(payload["next_offset"] for payload in payloads[:-1])]
+    last = replies[-1]
+    assert (codes(last), last["next_actions"], "next_offset" in last["payload"]) == ([], [], False)
     assert [len(p["text"].encode("utf-8")) for p in payloads] == [p["length"] for p in payloads]
     for reply in replies:  # every page fits the bound whole: no cut, no stand-in
         assert reply["status"] == "ok"
@@ -103,8 +104,6 @@ def test_the_first_page_of_a_whole_file_read_names_the_next_call(client: Client)
     assert [(a["tool"], a["arguments"]) for a in first["next_actions"]] == [
         ("record.read", {"path": PART, "offset": next_offset})
     ]
-    last = pages(client, PART)[-1]
-    assert (codes(last), last["next_actions"], "next_offset" in last["payload"]) == ([], [], False)
 
 
 def test_a_page_boundary_inside_a_character_ends_the_page_before_it(client: Client, grown: Path) -> None:
@@ -113,26 +112,49 @@ def test_a_page_boundary_inside_a_character_ends_the_page_before_it(client: Clie
     bolt = data.index("🔩".encode())
 
     before_euro = client.call("record.read", {"path": PART, "offset": 0, "length": euro + 2})
-    one_bolt = client.call("record.read", {"path": PART, "offset": bolt, "length": 1})
     inside = client.call("record.read", {"path": PART, "offset": bolt + 1})
 
     assert before_euro["payload"]["text"].encode("utf-8") == data[:euro]
     assert (before_euro["payload"]["length"], before_euro["payload"]["next_offset"]) == (euro, euro)
-    assert (one_bolt["payload"]["text"], one_bolt["payload"]["next_offset"]) == ("🔩", bolt + 4)
     assert (inside["status"], codes(inside)) == ("error", ["record.read_range"])
     assert "payload" not in inside
 
 
-def test_an_edit_between_pages_is_seen_as_a_new_sha256(client: Client, grown: Path) -> None:
+def test_a_length_under_a_character_is_refused_and_the_length_that_holds_it_gives_exactly_it(
+    client: Client, grown: Path
+) -> None:
+    (grown / "bolt.txt").write_text("A🔩B", encoding="utf-8")
+
+    short = client.call("record.read", {"path": "bolt.txt", "offset": 1, "length": 1})
+    exact = client.call("record.read", {"path": "bolt.txt", "offset": 1, "length": 4})
+
+    assert (short["status"], codes(short)) == ("error", ["record.read_range"])
+    assert "payload" not in short
+    assert "length 4 or more" in short["findings"][0]["message"]
+    payload = exact["payload"]
+    assert (exact["status"], payload["text"], payload["length"], payload["next_offset"]) == ("ok", "🔩", 4, 5)
+
+
+def test_an_edit_between_pages_is_seen_as_a_new_sha256_and_the_page_is_the_disk_text(
+    client: Client, grown: Path
+) -> None:
     first = client.call("record.read", {"path": PART})
     part = grown / PART
-    part.write_bytes(part.read_bytes().replace(b"90\xc2\xb0 bend", b"45\xc2\xb0 bend", 1))
+    start = first["payload"]["next_offset"]
+    data = part.read_bytes()
+    at = data.index(b"90\xc2\xb0 bend", start)  # an edit inside the second page
+    part.write_bytes(data[:at] + b"45\xc2\xb0 bend" + data[at + len(b"90\xc2\xb0 bend") :])
+    edited = part.read_bytes()
 
-    second = client.call("record.read", {"path": PART, "offset": first["payload"]["next_offset"]})
+    second = client.call("record.read", {"path": PART, "offset": start})
 
+    payload = second["payload"]
     assert second["status"] == "ok"
-    assert second["payload"]["sha256"] != first["payload"]["sha256"]
-    assert second["payload"]["sha256"] == hashlib.sha256(part.read_bytes()).hexdigest()
+    assert payload["sha256"] != first["payload"]["sha256"]
+    assert payload["sha256"] == hashlib.sha256(edited).hexdigest()
+    assert payload["total_size"] == len(edited)
+    assert "45° bend" in payload["text"]
+    assert payload["text"].encode("utf-8") == edited[start : start + payload["length"]]
 
 
 def test_an_offset_past_the_end_is_an_error(client: Client, grown: Path) -> None:

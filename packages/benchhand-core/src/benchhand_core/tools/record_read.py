@@ -29,9 +29,10 @@ file that exists: the agent's own editor creates a new one (C-29).
 
 A large file reads in pages (bead bhn-j971k). ``offset`` and ``length`` count bytes of the file's UTF-8 text, the
 bytes ``total_size`` and ``sha256`` measure, so a page joins the next one at ``next_offset`` with no count to
-convert. A page ends before a character it would split, and holds at least one character, so it may hold a few bytes
-less than ``length``, or more when ``length`` is less than its first character. An ``offset`` past the end or inside a
-character is ``record.read_range``. On the MCP surface a page whose envelope wouldn't fit the reply's room
+convert. A page ends before a character it would split, so it may hold a few bytes less than ``length``, never more.
+An ``offset`` past the end or inside a character is ``record.read_range``, and so is a ``length`` under the bytes of
+the character at ``offset``, which the finding names, since a page holds at most ``length`` bytes and no byte beyond
+the range asked for is given. On the MCP surface a page whose envelope wouldn't fit the reply's room
 (``CallState.reply``) is cut to its longest first part that does, with the warning ``record.read_paged`` and a
 ``record.read`` next action at ``next_offset``, so no text reaches the chain's cut as a stand-in: ``result.retrieve``
 never splits one string. Every page carries the whole file's ``sha256``, so a caller sees a change between pages as a
@@ -79,6 +80,11 @@ _PAGED = "record.read_paged"
 _RANGE = "record.read_range"
 _PAST_END = "has no byte at offset {offset}: the file holds {total} bytes"
 _INSIDE = "has no character that starts at offset {offset}: it falls inside one"
+_TOO_SHORT = (
+    "has a character at offset {offset} of {needed} bytes, more than the length {length} asked for: a page holds at "
+    "most length bytes, so pass length {needed} or more"
+)
+_TOO_SHORT_ACTION = "Call record.read again with a length of at least the bytes the finding names."
 _RANGE_ACTION = "Pass a next_offset that record.read gave, or read from offset 0 again if the file changed."
 _PAGED_MESSAGE = (
     "is past the result bound, so this page holds bytes {offset} to {end} of {total}; call record.read with "
@@ -145,18 +151,28 @@ def _starts_character(data: bytes, index: int) -> bool:
     return index >= len(data) or data[index] & _CONTINUATION != _CONTINUATION_BITS
 
 
-def _page_end(data: bytes, offset: int, wanted: int) -> int:
-    """The end of a page from ``offset`` of at most ``wanted`` bytes, moved back to the start of the character it
-    would split; a page that would then be empty ends after its first character."""
+def _floor(data: bytes, wanted: int) -> int:
+    """``wanted`` capped at the end of ``data``, moved back to the start of the character it would split."""
     end = min(len(data), wanted)
     while not _starts_character(data, end):
         end -= 1
-    if end > offset:
-        return end
-    end = offset + 1
+    return end
+
+
+def _first_end(data: bytes, offset: int) -> int:
+    """The end of the character that starts at ``offset``, or ``offset`` at the end of ``data``."""
+    end = min(len(data), offset + 1)
     while not _starts_character(data, end):
         end += 1
-    return min(end, len(data))
+    return end
+
+
+def _page_end(data: bytes, offset: int, wanted: int) -> int:
+    """The end of a page from ``offset`` of at most ``wanted`` bytes, moved back to the start of the character it
+    would split; a page that would then be empty ends after its first character. The caller holds ``wanted`` to at
+    least that character, so a page never passes it."""
+    end = _floor(data, wanted)
+    return end if end > offset else _first_end(data, offset)
 
 
 @dataclass(frozen=True)
@@ -179,6 +195,15 @@ class _File:
         else:
             return None
         return error(_RANGE, self.path, message, action=_RANGE_ACTION)
+
+    def length_error(self, offset: int, length: int) -> Finding | None:
+        """``record.read_range`` for a ``length`` under the bytes of the character at ``offset``, which no page of at
+        most ``length`` bytes can hold, or None. It names the length that does."""
+        needed = _first_end(self.data, offset) - offset
+        if needed <= length:
+            return None
+        message = _TOO_SHORT.format(offset=offset, needed=needed, length=length)
+        return error(_RANGE, self.path, message, action=_TOO_SHORT_ACTION)
 
     def page(self, offset: int, end: int, *, paged: bool) -> Envelope:
         """The envelope of the page of bytes from ``offset`` to ``end``; ``paged`` adds the warning and next action
@@ -265,8 +290,13 @@ def _answer(call: CallState, read: _File, arguments: RecordReadInput) -> Envelop
     refused = read.range_error(offset)
     if refused is not None:
         return _error([refused])
-    total = len(read.data)
-    end = total if arguments.length is None else _page_end(read.data, offset, offset + arguments.length)
+    length = arguments.length
+    if length is None:
+        end = len(read.data)
+    elif (short := read.length_error(offset, length)) is not None:
+        return _error([short])
+    else:
+        end = _page_end(read.data, offset, offset + length)
     reply = call.reply
     if reply is None or call.context.surface is not Surface.mcp:
         return read.page(offset, end, paged=False)

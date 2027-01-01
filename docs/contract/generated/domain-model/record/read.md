@@ -20,7 +20,7 @@ Diagram 1 has no relationships.
 |---|---|---|---|
 | `path` | `string` | yes | The file to read, such as parts/LMP-0001/part.toml |
 | `offset` | `integer` | no | Where the page starts, in bytes of the file's UTF-8 text from its start; 0 when left out. It must start a character: pass a next_offset a page gave |
-| `length` | `integer` | no | The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, and on the MCP surface it holds no more than fits the result bound |
+| `length` | `integer` | no | The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, never more: a length under the bytes of the character at offset is record.read_range, which names the length that holds it. On the MCP surface it holds no more than fits the result bound |
 
 ### `RecordReadPayload`
 
@@ -30,7 +30,7 @@ What record.read returns: the file's path as the call named it, the text of the 
 |---|---|---|---|
 | `path` | `string` | yes | The path the call named |
 | `text` | `string` | yes | The page's text, the bytes from offset to offset + length decoded as UTF-8, with its line endings as written: the whole file when the call named no range and it fits the result bound (20,000 bytes by default, spec 008 FR-037) |
-| `sha256` | `sha256` | yes | The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, and a change between pages means the file changed |
+| `sha256` | `sha256` | yes | The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, with the whole file's text joined from every page, never one page's; a change between pages means the file changed |
 | `total_size` | `integer` | yes | The size of the whole file in bytes |
 | `offset` | `integer` | yes | Where the page starts in the file, in bytes |
 | `length` | `integer` | yes | How many bytes of the file the page holds: the length of text as UTF-8 |

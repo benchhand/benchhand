@@ -21,7 +21,7 @@ CODES: Mapping[str, str] = {
     "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, a folder, a FIFO or another entry that isn't a file, or another file has its name",
     "record.project_id_changed": "an edit of benchhand.toml would change or remove its [project] id, which identifies the project, so nothing was written",
     "record.read_paged": "record.read returned the first page of a text past the result bound; the next record.read at next_offset reads on",
-    "record.read_range": "record.read's offset is past the end of the file or falls inside a character, so no page starts there",
+    "record.read_range": "record.read's offset is past the end of the file or falls inside a character, or its length is under the bytes of the character at offset, so no page of that range exists",
     "record.schema": "a record document breaks its contract at the pointer shown",
     "record.too_large": "a record document or folder is past a size limit",
     "record.unit_dimension_mismatch": "a quantity's unit has a dimension that its field doesn't take",

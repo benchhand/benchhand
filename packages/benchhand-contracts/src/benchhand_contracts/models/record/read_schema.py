@@ -33,7 +33,7 @@ class RecordReadInput(ContractModel):
     """
     length: Annotated[int | None, Field(ge=1, le=4194304)] = None
     """
-    The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, and on the MCP surface it holds no more than fits the result bound
+    The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, never more: a length under the bytes of the character at offset is record.read_range, which names the length that holds it. On the MCP surface it holds no more than fits the result bound
     """
 
 
@@ -61,7 +61,7 @@ class RecordReadPayload(ContractModel):
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
-    The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, and a change between pages means the file changed
+    The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, with the whole file's text joined from every page, never one page's; a change between pages means the file changed
     """
     total_size: Annotated[int, Field(ge=0, le=4194304)]
     """

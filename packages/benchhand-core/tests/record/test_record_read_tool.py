@@ -20,6 +20,7 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.read_schema import RecordReadInput, RecordReadPayload
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
@@ -35,7 +36,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.project.read import read_text
+from benchhand_core.project.read import TOML_CAP_BYTES, read_text
 from benchhand_core.tools import record_read, wiring
 from recheck_support import FLAGS_FILE
 
@@ -493,6 +494,42 @@ def test_a_range_that_fits_the_bound_is_that_page_with_no_warning(root: Path) ->
     assert (payload["offset"], payload["total_size"], payload["sha256"]) == (0, size, sha256_of(LARGE))
     assert payload["text"].encode() == LARGE.encode()[: payload["length"]]
     assert 497 <= payload["length"] <= 500 and payload["next_offset"] == payload["length"]
+
+
+def test_a_length_under_the_first_character_is_refused_not_overrun(root: Path) -> None:
+    (root / "notes.md").write_bytes("A🔩B".encode())
+
+    short = call(root, {"path": "notes.md", "offset": 1, "length": 1})
+    fits = call(root, {"path": "notes.md", "offset": 1, "length": 4})
+
+    assert (short.status, codes(short), "payload" in shown(short)) == (
+        EnvelopeStatus.error,
+        ["record.read_range"],
+        False,
+    )
+    assert "pass length 4 or more" in short.findings[0].message
+    payload = shown(fits)["payload"]
+    assert (fits.status, payload["text"], payload["offset"], payload["length"], payload["next_offset"]) == (
+        EnvelopeStatus.ok,
+        "🔩",
+        1,
+        4,
+        5,
+    )
+
+
+def test_one_declared_limit_bounds_the_reader_and_every_byte_count_of_the_wire() -> None:
+    schemas = (RecordReadInput.model_json_schema(), RecordReadPayload.model_json_schema())
+    maxima = {
+        field["maximum"]
+        for schema in schemas
+        for field in (
+            option for each in schema["properties"].values() for option in (each, *each.get("anyOf", []))
+        )
+        if "maximum" in field
+    }
+
+    assert maxima == {TOML_CAP_BYTES}
 
 
 def test_off_the_mcp_surface_a_file_past_the_bound_reads_whole(root: Path) -> None:

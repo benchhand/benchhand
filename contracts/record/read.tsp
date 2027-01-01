@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.6.0",
       note: """
-        `record/read.schema.json` 0.6.0 reads a file in pages (bead `bhn-j971k`). `RecordReadInput` takes the optional `offset` and `length`, counted in bytes of the file's UTF-8 text, each at most 4 MiB, the size bound of a project file; with neither, the call reads the whole file, as before. `RecordReadPayload` gains the required `total_size`, the file's size in bytes, `offset` and `length`, the range of bytes that `text` holds, and the optional `next_offset`, where the next page starts, absent at the end of the file. `sha256` stays the digest of the whole file's bytes on every page, so a caller that sees it change between pages knows the file changed and reads it again from the start. That a page never splits a character, that an offset inside a character or past the end is an error with `record.read_range`, and that on the MCP surface a page past the result bound is cut to its first part that fits, with the warning `record.read_paged` and a `record.read` next action at `next_offset`, are tool rules. Before, a text past the result bound couldn't be read on the MCP surface at all, because `result.retrieve` doesn't split one string. A 0.5.1 payload lacks the required `total_size`, `offset` and `length`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new keys and follows `next_offset` until it is absent; a 0.5.1 call stays valid.
+        `record/read.schema.json` 0.6.0 reads a file in pages (bead `bhn-j971k`). `RecordReadInput` takes the optional `offset` and `length`, counted in bytes of the file's UTF-8 text, each at most 4 MiB, the size bound of a project file; with neither, the call reads the whole file, as before. `RecordReadPayload` gains the required `total_size`, the file's size in bytes, `offset` and `length`, the range of bytes that `text` holds, and the optional `next_offset`, where the next page starts, absent at the end of the file. `sha256` stays the digest of the whole file's bytes on every page, so a caller that sees it change between pages knows the file changed and reads it again from the start. That a page never splits a character and never holds more than `length` bytes, that an offset inside a character or past the end, or a `length` too short for the character at `offset`, is an error with `record.read_range`, and that on the MCP surface a page past the result bound is cut to its first part that fits, with the warning `record.read_paged` and a `record.read` next action at `next_offset`, are tool rules. Before, a text past the result bound couldn't be read on the MCP surface at all, because `result.retrieve` doesn't split one string. A 0.5.1 payload lacks the required `total_size`, `offset` and `length`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new keys and follows `next_offset` until it is absent; a 0.5.1 call stays valid.
         """,
     },
     #{
@@ -61,7 +61,7 @@ namespace Records.Read;
 const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.read",
   title: "Read a record file",
-  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of the whole file's bytes, which record.edit takes as start, and doesn't check it against its contract. Reads a large file in pages: offset and length count bytes of the UTF-8 text, and a page never splits a character, so it may hold a few bytes less than length. Every reply gives total_size, the range it holds as offset and length, and next_offset, where the next page starts, absent at the end. A read whose text is past the result bound returns its first page with the warning record.read_paged: call record.read again with offset set to next_offset until next_offset is absent, and join the texts. Each page gives the whole file's sha256: when it differs between pages, the file changed meanwhile, so read it again from offset 0. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+  description: "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of the whole file's bytes, which record.edit takes as start, and doesn't check it against its contract. Reads a large file in pages: offset and length count bytes of the UTF-8 text, and a page never splits a character, so it may hold a few bytes less than length but never more: a length too short for the character at offset is an error with record.read_range, which names the length that holds it. Every reply gives total_size, the range it holds as offset and length, and next_offset, where the next page starts, absent at the end. A read whose text is past the result bound returns its first page with the warning record.read_paged: call record.read again with offset set to next_offset until next_offset is absent, and join the texts. Each page gives the whole file's sha256: when it differs between pages, the file changed meanwhile, so read it again from offset 0. A page is not the whole file: to edit with record.edit, join every page into the whole text first. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -70,16 +70,21 @@ const recordReadTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
-// A position in a file, in bytes: at most 4 MiB, the size bound of a project file.
+// The size bound of a project file, 4 MiB: the one limit that every byte count below takes its maximum from. The
+// reader's own cap (benchhand_core.project.read.TOML_CAP_BYTES) is taken from the generated maximum of total_size, so
+// no copy of it can drift from the wire.
+const projectFileBytes = 4194304;
+
+// A position in a file, in bytes: at most the size bound of a project file.
 @extension("x-inline", true)
 @minValue(0)
-@maxValue(4194304)
+@maxValue(projectFileBytes)
 scalar read_offset extends integer;
 
-// A count of bytes of a page, at least one and at most 4 MiB, the size bound of a project file.
+// A count of bytes of a page, at least one and at most the size bound of a project file.
 @extension("x-inline", true)
 @minValue(1)
-@maxValue(4194304)
+@maxValue(projectFileBytes)
 scalar read_length extends integer;
 
 // A project-relative path of a file in the project folder: one or more segments, each neither . nor .. and holding
@@ -102,7 +107,7 @@ model RecordReadInput {
   /** Where the page starts, in bytes of the file's UTF-8 text from its start; 0 when left out. It must start a character: pass a next_offset a page gave */
   offset?: read_offset;
 
-  /** The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, and on the MCP surface it holds no more than fits the result bound */
+  /** The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, never more: a length under the bytes of the character at offset is record.read_range, which names the length that holds it. On the MCP surface it holds no more than fits the result bound */
   length?: read_length;
 }
 
@@ -114,7 +119,7 @@ model RecordReadPayload {
   /** The page's text, the bytes from offset to offset + length decoded as UTF-8, with its line endings as written: the whole file when the call named no range and it fits the result bound (20,000 bytes by default, spec 008 FR-037) */
   text: string;
 
-  /** The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, and a change between pages means the file changed */
+  /** The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, with the whole file's text joined from every page, never one page's; a change between pages means the file changed */
   sha256: Records.Common.sha256;
 
   /** The size of the whole file in bytes */
