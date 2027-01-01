@@ -669,7 +669,8 @@ def test_a_declared_build_input_a_save_would_refuse_is_that_finding_against_work
 
 
 DECISION = (
-    '+++\nid = "DR-001"\ntitle = "Print the bracket"\nstatus = "proposed"\n+++\nThe bracket is printed.\n'
+    '+++\nid = "DR-001"\ntitle = "Print the bracket"\nstatus = "proposed"\ndate = "2026-12-22"\n+++\n'
+    "The bracket is printed.\n"
 )
 
 
@@ -788,7 +789,7 @@ def test_a_diff_side_is_a_saved_version_with_its_commit_or_working_with_none(
     assert (violations(SIDE, side) == []) is valid
 
 
-def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_the_next_save_follows(
+def test_version_list_gives_each_version_with_its_summary_and_bump_and_the_one_the_next_save_follows(
     world: World,
 ) -> None:
     first = _ok(world.save("the first bracket"))
@@ -805,7 +806,7 @@ def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_t
             each["tag"],
             each["version_commit"],
             each["previous"],
-            each["message"],
+            each["summary"],
             each["author"],
         )
         for each in versions
@@ -814,12 +815,12 @@ def test_version_list_gives_each_version_with_its_message_and_bump_and_the_one_t
         ("0.1.1", "v0.1.1", second["version_commit"], "0.1.0", "a wider bracket", "agent"),
     ]
     assert "bump" not in versions[0]
-    assert versions[1]["bump"] == {"suggested": "patch", "chosen": "patch", "reasons": [PARAMETER_REASON]}
-    assert _ok(listed)["previous"] == "0.1.1"
+    assert versions[1]["bump"] == {"suggested": "patch", "chosen": "patch", "reasons": 1}  # bead bhn-bpgpx
+    assert (_ok(listed)["previous"], _ok(listed)["total"]) == ("0.1.1", 2)
 
 
 def test_version_list_of_a_project_with_no_version_is_empty(world: World) -> None:
-    assert _ok(world.call("version.list", {})) == {"versions": [], "previous": None}
+    assert _ok(world.call("version.list", {})) == {"versions": [], "total": 0, "previous": None}
 
 
 def test_a_save_retried_with_its_op_id_returns_the_first_reply_and_makes_no_second_version(

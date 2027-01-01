@@ -51,7 +51,7 @@ from benchhand_core.report import INDEX_PATH, JSON_PATH, PDF_PATH, render_report
 from benchhand_core.viewer import INDEX_PATH as VIEWER_PATH
 from freecad.test_freecad_document_joints import moved_parent, turned
 from git_support import LAMP_FDM
-from project.save_support import H2D_TOML, World, saved, world
+from project.save_support import H2D_TOML, World, saved, saving_failed_checks, world
 
 from kernel.test_build_job import LAMP_PARTS, FakeKernel, step_of
 
@@ -633,7 +633,8 @@ def test_a_part_whose_material_isnt_in_materials_toml_sends_no_request_and_keeps
     project = world(tmp_path, subfolder="lamp-fdm", lamp=True)
     part = project.folder / "parts" / "LMP-0001" / "part.toml"
     part.write_text(part.read_text().replace('material = "petg"', 'material = "pla"'))
-    version = saved(project.save("a built-in material")).version
+    with saving_failed_checks():  # a version an older benchhand saved over its failed save checks
+        version = saved(project.save("a built-in material")).version
     freecad = FakeFreeCAD()
 
     done = built(project, version, freecad)

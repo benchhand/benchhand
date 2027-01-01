@@ -29,7 +29,7 @@ from benchhand_core.envelope import builder, first_actionable_finding, order_fin
 from benchhand_core.envelope.builder import (
     ITEMS_LEFT_OUT,
     JOB_FOLLOW_UP_TOOL,
-    NOTHING_BLOCKS,
+    NO_ERROR,
     QUOTE_MAX_CHARS,
     LeftOut,
     ResultParts,
@@ -454,7 +454,7 @@ def test_the_guidance_names_the_first_finding_by_identity_subject_and_message() 
     assert "check.min_wall" in envelope.guidance
     assert quoted(envelope.guidance)[:2] == ["P-1", "thin"]
     assert "test.w" not in envelope.guidance
-    assert NOTHING_BLOCKS not in envelope.guidance
+    assert NO_ERROR not in envelope.guidance
 
 
 LOCATIONS: dict[str, tuple[Finding, str | None]] = {
@@ -495,21 +495,21 @@ def test_location_of_the_whole_arguments_names_them() -> None:
 
 
 def test_nothing_blocks() -> None:
-    """FR-036: with no error, the guidance says nothing blocks and still names the first warning; with information
-    findings alone, it says nothing blocks."""
+    """FR-036: with no error, the guidance says no finding is an error and still names the first warning; with information
+    findings alone, it says so too."""
     warnings = build(
         ResultParts(status=OK, findings=[finding("i", INFO), finding("w1", WARNING), finding("w2", WARNING)])
     )
     assert warnings.guidance is not None
-    assert warnings.guidance.startswith(NOTHING_BLOCKS)
+    assert warnings.guidance.startswith(NO_ERROR)
     assert "test.w1" in warnings.guidance
     assert "test.w2" not in warnings.guidance
     information = build(ResultParts(status=OK, findings=[finding("i1", INFO), finding("i2", INFO)]))
     assert information.guidance is not None
-    assert information.guidance.startswith(NOTHING_BLOCKS)
+    assert information.guidance.startswith(NO_ERROR)
     errors = build(ResultParts(status=FAILED, findings=[finding("w", WARNING), finding("e", ERROR)]))
     assert errors.guidance is not None
-    assert NOTHING_BLOCKS not in errors.guidance
+    assert NO_ERROR not in errors.guidance
 
 
 def test_no_findings_and_no_user_step_give_no_guidance() -> None:
@@ -572,13 +572,13 @@ def test_refresh_guidance_follows_a_finding_added_after_the_build() -> None:
     refreshed, and the refreshed guidance names it."""
     envelope = build(ResultParts(status=OK, findings=[finding("w", WARNING)]))
     assert envelope.guidance is not None
-    assert envelope.guidance.startswith(NOTHING_BLOCKS)
+    assert envelope.guidance.startswith(NO_ERROR)
     added = envelope.model_copy(update={"findings": [*envelope.findings, finding("e", ERROR)]})
     refreshed = refresh_guidance(added)
     assert [item.code for item in refreshed.findings] == ["test.e", "test.w"]
     assert refreshed.guidance is not None
     assert "test.e" in refreshed.guidance
-    assert NOTHING_BLOCKS not in refreshed.guidance
+    assert NO_ERROR not in refreshed.guidance
     rest = {"findings", "guidance"}
     assert {key: value for key, value in refreshed.to_wire().items() if key not in rest} == {
         key: value for key, value in envelope.to_wire().items() if key not in rest

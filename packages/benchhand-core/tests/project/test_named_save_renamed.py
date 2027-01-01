@@ -30,7 +30,7 @@ from benchhand_core.tools.flow_guide import OpenProjectSource
 from benchhand_core.tools.ports import ProjectBinding, ProjectSession
 from git_support import git, plain_git
 
-from .save_support import BRACKET, World, branched, saved, stopped, tags, world
+from .save_support import BRACKET, World, branched, saved, saving_failed_checks, stopped, tags, world
 
 __all__ = ["plain_git"]
 
@@ -569,7 +569,8 @@ def test_the_guide_reads_a_versions_save_checks_where_its_tag_found_it_never_ano
     assert isinstance(own, Opened), own
     other.git("add", "-A")
     other.git("commit", "-qm", "a second project")
-    version = _save(own, other)
+    with saving_failed_checks():  # as an older benchhand saved it, over its failed checks
+        version = _save(own, other)
     assert ("references", "fail") in {
         (check["check"], check["status"]) for check in _checks(other, version, "hw/a")
     }

@@ -15,7 +15,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = ["REQUIRED", "REQUIRED_FDM", "REQUIRED_SHEET", "MissingField", "calibrated", "missing_fields"]
+__all__ = [
+    "RECOMMENDED",
+    "REQUIRED",
+    "REQUIRED_FDM",
+    "REQUIRED_SHEET",
+    "MissingField",
+    "calibrated",
+    "missing_fields",
+    "unset_fields",
+]
 
 
 @dataclass(frozen=True)
@@ -72,6 +81,30 @@ REQUIRED_SHEET = (
 )
 REQUIRED = {"fdm": REQUIRED_FDM, "sheet": REQUIRED_SHEET}
 """The required fields of each process's machine."""
+
+RECOMMENDED_FDM = (
+    MissingField(
+        "bed_max_c",
+        "number",
+        "The bed's highest temperature, from the vendor's spec sheet; without it fdm.temperatures reads unknown",
+        120,
+        "degC",
+    ),
+    MissingField(
+        "materials",
+        "list of material ids",
+        "The materials the machine prints, as materials.toml names them; without it fdm.material_supported warns",
+        ["petg", "pla"],
+    ),
+)
+RECOMMENDED = {"fdm": RECOMMENDED_FDM, "sheet": ()}
+"""The optional fields of each process's machine that a check reads, so a machine without one leaves that check
+unknown or warning (bead bhn-cx23l: the rc.11 walkthrough's h2d, made from the required fields' examples alone)."""
+
+
+def unset_fields(process: str, machine: dict[str, Any]) -> list[MissingField]:
+    """The recommended fields of a ``process`` machine that ``machine``, its values so far, doesn't hold."""
+    return [each for each in RECOMMENDED.get(process, ()) if each.field not in machine]
 
 
 def missing_fields(process: str, machine: dict[str, Any]) -> list[MissingField]:

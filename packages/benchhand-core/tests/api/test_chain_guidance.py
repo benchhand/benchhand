@@ -168,7 +168,7 @@ def added_before_the_body_findings(registry: ToolRegistry, surface: Surface) -> 
 def assert_warning_first_and_named(result: Envelope) -> None:
     assert [item.code for item in result.findings] == [WARNING.code, *BODY_CODES]
     assert result.guidance is not None
-    assert result.guidance.startswith("Nothing blocks: no finding is an error. The first warning: ")
+    assert result.guidance.startswith("No finding is an error. The first warning: ")
     assert WARNING.code in result.guidance
     assert '"benchhand.toml"' in result.guidance
     assert INFO.code not in result.guidance

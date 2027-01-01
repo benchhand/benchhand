@@ -1626,7 +1626,7 @@
       "descriptor": {
         "name": "version.list",
         "title": "List the saved versions",
-        "description": "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, its message, who asked for it, when it was saved and the bump its save chose, with the reasons. Also names the version the next save follows. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
+        "description": "Lists the saved versions of the open project, oldest first: each version's name, tag and commit, the version it follows, the first line of its message, who asked for it, when it was saved and the bump its save chose, with how many reasons it had (version.diff gives each change). Also names the version the next save follows. Reads a long list in pages: limit counts versions, and cursor is the version of the last entry of the page before. Every reply gives total, the versions of the whole list, and next_cursor, the version of its last entry, absent at the end. A list past the result bound returns the most versions that fit, with the warning version.list_paged: call version.list again with cursor set to next_cursor until it is absent, and join the versions. A project with more than 10,000 saved versions lists its newest 10,000, with the warning version.list_capped naming how many it left out. A tag that names this project and isn't what a save writes is left out, with a warning naming it. Reads the tags and manifests only, takes no lock, and writes nothing.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1641,11 +1641,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/list.schema.json#/$defs/VersionListPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "version.list.input.schema.json",
       "output_schema": "version.list.output.schema.json"
@@ -1710,7 +1710,7 @@
       "descriptor": {
         "name": "version.save",
         "title": "Save a version",
-        "description": "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+        "description": "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and with save.checks_failed when a save check fails, followed by that check's error findings: fix what they name and save again with a new op_id; the capture is kept as a draft. Makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1726,11 +1726,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
-        "version": "0.3.0"
+        "version": "0.3.1"
       },
       "input_schema": "version.save.input.schema.json",
       "output_schema": "version.save.output.schema.json"

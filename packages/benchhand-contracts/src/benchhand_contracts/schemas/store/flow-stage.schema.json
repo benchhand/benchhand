@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/flow-stage.schema.json",
+  "title": "FlowStageRecord",
+  "description": "Provisional: the stage a flow move last set, in .benchhand/flow-stage.json. format is benchhand.flow-stage/1 and stage a stage id of the project's flow. The object is closed (bead bhn-b6st8)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "stage"
+  ],
+  "properties": {
+    "format": {
+      "const": "benchhand.flow-stage/1"
+    },
+    "stage": {
+      "description": "The stage id, as [flow] stage holds it: a stage name of project/flow, at most 1,024 characters",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "moving_to": {
+      "description": "The stage a move began to set, recorded before it wrote benchhand.toml, and absent once it recorded its end: a [flow] stage that holds it is that move's, stopped before it recorded the stage",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    }
+  },
+  "examples": [
+    {
+      "format": "benchhand.flow-stage/1",
+      "stage": "specify"
+    },
+    {
+      "format": "benchhand.flow-stage/1",
+      "stage": "layout"
+    },
+    {
+      "format": "benchhand.flow-stage/1",
+      "stage": "intent",
+      "moving_to": "specify"
+    }
+  ]
+}

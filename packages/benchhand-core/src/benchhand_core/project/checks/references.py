@@ -14,17 +14,19 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.project.part_schema import PartFile
 
 from benchhand_core.project.checks.existing import existing_issues
 from benchhand_core.project.checks.explorations import exploration_references_issues
 from benchhand_core.project.checks.links import assembly_reference_issues, interface_end_issues
-from benchhand_core.project.checks.loaded import LoadedProject
+from benchhand_core.project.checks.loaded import PARTS_DIR, LoadedProject
 from benchhand_core.project.checks.requirements import requirement_issues
 from benchhand_core.project.checks.sourcing import sourcing_issues
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, WARN, Issue, issue
 from benchhand_core.project.decisions import status_finding
 from benchhand_core.project.load import Loaded, part_file
+from benchhand_core.project.model_kernel import DEFAULT_KERNEL, model_kernel_mismatch
 
 
 def references_issues(project: LoadedProject) -> list[Issue]:
@@ -96,3 +98,21 @@ def _part_issues(
                 message = f"{pn} binds {parameter} to input {name}, which [build.inputs] doesn't hold"
                 yield issue(FAIL, "part.input_unknown", part_file(pn), message, subject=pn)
     yield from sourcing_issues(pn, part)
+    mismatch = _kernel_mismatch(pn, part, project)
+    if mismatch is not None:
+        yield Issue(FAIL, mismatch)
+
+
+def _kernel_mismatch(pn: str, part: PartFile, project: LoadedProject) -> Finding | None:
+    """``part.kernel_mismatch`` for a model whose imports name another kernel than the part builds on (bead
+    bhn-l7ke0); a model outside its part's folder, or one that can't be read, is judged by no import."""
+    if part.model is None:
+        return None
+    folder = (project.root / PARTS_DIR / pn).resolve()
+    model = (folder / part.model).resolve()
+    if not model.is_relative_to(folder):
+        return None
+    config = project.settings.model
+    default = config.build.kernel if config is not None and config.build is not None else None
+    kernel = part.kernel or default
+    return model_kernel_mismatch(pn, model, kernel or DEFAULT_KERNEL, named=kernel is not None)

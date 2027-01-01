@@ -52,8 +52,8 @@ among an occurrence's placements; removing a part no interface names; a machine 
 Removing a part an interface names is a major, as v4 has it.
 
 **Not here.** ``capability.changed`` reads ``previous``'s build receipt, and no build is attached before M4.3, so
-the rule doesn't apply yet (design-v8.7 §4: without a build of ``previous`` it doesn't). The suggestion says so in
-a ``semver.capability_not_assessed`` note, and ``save.no_change`` in its message. A variant line (M6), taken names
+the rule doesn't apply yet (design-v8.7 §4: without a build of ``previous`` it doesn't). ``save.no_change`` says so
+in its message; a note on every save that said it too asked for no action, so it is gone (bead bhn-cx23l). A variant line (M6), taken names
 (``save.version_taken``) and choosing ``previous`` are the named save's (M2.8).
 
 **The entity diff** (:func:`diff_entities`; design-v8.7 §4, design-v4 §8 ``entity`` level; bead bhn-gp6tx.17) is
@@ -111,10 +111,9 @@ from benchhand_core.project.explorations import EXPLORATIONS_DIR, exploration_pa
 from benchhand_core.project.manifest import ENTITIES_DIR, DerivedVersion
 from benchhand_core.project.placement import Fit, Placements, Sources, placements
 from benchhand_core.project.settings import CONFIG_FILE
-from benchhand_core.record.finding import error, info
+from benchhand_core.record.finding import error
 
 __all__ = [
-    "CAPABILITY_NOT_ASSESSED",
     "DOCUMENT_CAP_BYTES",
     "ENTITIES_DAMAGED",
     "FIRST_VERSION",
@@ -149,7 +148,6 @@ PREVIOUS_DAMAGED = "save.previous_damaged"
 ENTITIES_DAMAGED = "version.entities_damaged"
 MACHINE_CHANGED = "machine.changed"
 EXPLORATION_CHANGED = "exploration.changed"
-CAPABILITY_NOT_ASSESSED = "semver.capability_not_assessed"
 FIRST_VERSION = "0.1.0"
 PROJECT = "."
 VERSION_CAP = 256
@@ -429,14 +427,7 @@ def suggest(
             f"{VERSION_NAME_MAX} a version name may have, so no version is suggested after it"
         )
         return error(VERSION_TOO_LONG, PROJECT, message, subject=_excerpt(previous.version))
-    note = info(
-        CAPABILITY_NOT_ASSESSED,
-        PROJECT,
-        f"no build of {previous.version} was read, so whether this host has an optional capability that build "
-        "lacked isn't assessed, and capability.changed isn't applied",
-        subject=previous.version,
-    )
-    return Suggestion(previous.version, suggested, bump, found, (note,))
+    return Suggestion(previous.version, suggested, bump, found)
 
 
 def diff_entities(before: Mapping[str, bytes], after: Mapping[str, bytes]) -> EntityDiff | Finding:

@@ -24,6 +24,7 @@ The library folder is :func:`~benchhand_core.machines.library.library_dir` of th
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,7 @@ from benchhand_contracts.models.server.machine_tools_schema import (
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.machines.edit import EXISTS, Planned, plan_edit, plan_new
-from benchhand_core.machines.fields import calibrated, missing_fields
+from benchhand_core.machines.fields import MissingField, calibrated, missing_fields, unset_fields
 from benchhand_core.machines.library import Library, busy_finding, open_library, write_library
 from benchhand_core.machines.project import (
     PROCESSES,
@@ -71,6 +72,7 @@ __all__ = [
 
 LIBRARY_UNAVAILABLE = "machine.library_unavailable"
 FIELD_MISSING = "machine.field_missing"
+FIELD_UNSET = "machine.field_unset"
 NO_PROJECT = "machine.no_project"
 NEW, EDIT = "machine.new", "machine.edit"
 Directory = Callable[[], Path | None]
@@ -150,14 +152,19 @@ def _also(library: Library, findings: Sequence[Finding]) -> list[Finding]:
 
 
 def _written(
-    library: Library, planned: Planned, retry: EnvelopeNextAction, payload: Callable[[], dict[str, Any]]
+    library: Library,
+    planned: Planned,
+    retry: EnvelopeNextAction,
+    payload: Callable[[], dict[str, Any]],
+    unset: Sequence[Finding] = (),
 ) -> Envelope:
-    """Write ``planned`` and answer: ok with ``payload`` when the file holds the goal, ``refused`` with the call as
-    its retry on a ``write.conflict``, an error for any other refusal."""
+    """Write ``planned`` and answer: ok with ``payload`` and the warnings ``unset`` of the fields a check would miss
+    when the file holds the goal, ``refused`` with the call as its retry on a ``write.conflict``, an error for any
+    other refusal."""
     assert planned.goal is not None
     result = write_library(library, planned.goal)
     if result.written:
-        return _ok(payload(), _also(library, result.findings))
+        return _ok(payload(), [*_also(library, result.findings), *unset])
     if any(each.code == CONFLICT for each in result.findings):
         reason = "machines.toml changed since it was read, so nothing was written; its bytes stay as they are"
         return _refused(reason, retry, _also(library, result.findings))
@@ -201,14 +208,34 @@ def machine_new_body(directory: Directory) -> ToolBody:
             raise TypeError("machine.new runs only on its validated arguments")
         given = _dumped(arguments.fields) if arguments.fields else {}
         given.pop("process", None)
-        if missing := missing_fields(arguments.process.value, given):
-            return _missing_answer(arguments, missing)  # before the library is read or its lock taken
-        return _with_library(directory, lambda library: _new(library, arguments, given))
+        missing = missing_fields(arguments.process.value, given)
+        unset = _unset(arguments.id, unset_fields(arguments.process.value, given))
+        if missing:
+            return _missing_answer(arguments, missing, unset)  # before the library is read or its lock taken
+        return _with_library(directory, lambda library: _new(library, arguments, given, unset))
 
     return body
 
 
-def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) -> Envelope:
+def _unset(name: str, unset: Sequence[MissingField]) -> list[Finding]:
+    """A warning for each recommended field a new machine leaves out, naming the check it leaves unknown or
+    warning and an example, so the agent asks the user for it (bead bhn-cx23l)."""
+    return [
+        Finding(
+            code=FIELD_UNSET,
+            severity=Severity.warning,
+            subject=f"machine {name}",
+            message=f"fields.{each.field} is unset: {each.help}",
+            action=f"Ask the user, or read the spec sheet, then call machine.edit with fields.{each.field}, "
+            f"such as {json.dumps(each.example)}" + ("" if each.unit is None else f" ({each.unit})"),
+        )
+        for each in unset
+    ]
+
+
+def _new(
+    library: Library, arguments: MachineNewInput, given: dict[str, Any], unset: Sequence[Finding] = ()
+) -> Envelope:
     name = arguments.id
     planned = plan_new(library, name, arguments.process.value, given)
     echo = _dumped(arguments)
@@ -219,12 +246,16 @@ def _new(library: Library, arguments: MachineNewInput, given: dict[str, Any]) ->
             return _refused(reason, action, _also(library, planned.findings))
         return _error(_also(library, planned.findings))
     retry = _action(NEW, echo, "make the call again on the library as it is now")
-    return _written(library, planned, retry, lambda: _new_payload(name, arguments.process.value, planned))
+    return _written(
+        library, planned, retry, lambda: _new_payload(name, arguments.process.value, planned), unset
+    )
 
 
-def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envelope:
-    """``refused`` with each required field the call left out, and the call to make again: nothing was read or
-    written."""
+def _missing_answer(
+    arguments: MachineNewInput, missing: Sequence[Any], unset: Sequence[Finding] = ()
+) -> Envelope:
+    """``refused`` with each required field the call left out, the warnings ``unset`` of the recommended ones, and
+    the call to make again: nothing was read or written."""
     name = arguments.id
     payload = {
         "id": name,
@@ -243,7 +274,7 @@ def _missing_answer(arguments: MachineNewInput, missing: Sequence[Any]) -> Envel
         )
         for each in missing
     ]
-    return _refused(reason, action, findings, payload)
+    return _refused(reason, action, [*findings, *unset], payload)
 
 
 def _missing(each: Any) -> dict[str, Any]:

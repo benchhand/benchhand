@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.1",
+      note: """
+        `version/save.schema.json` moves from 0.3.0 to 0.3.1, a description change (bead `bhn-v9chz`). A save whose own save check fails makes no version: it is refused with `save.checks_failed`, the error findings of the failed checks follow it, the capture is kept as a draft, and a `version.save` next action follows, so no tag holds a version whose `references` or `schema` check failed. The description said the save checks record and never block. Migration note: none, because no instance changes; a caller that saved over a failed check fixes what the findings name and saves again.
+        """,
+    },
+    #{
       version: "0.3.0",
       note: """
         `version/save.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (bead `bhn-if30t`; bead `bhn-bj34o`). The `version` argument is bounded to 32 characters, from 256. A saved version's name reaches a sheet's `revision` (`kernel/inspect`'s `KernelSheetTitle`, at most 32) and the FreeCAD document's version name (at most 64), and its tag, with the prefix, is at most 250 bytes, so a longer name saved a version that no build could carry or no tag could hold. Migration note: a caller that chose a version of 33 to 256 characters is refused at `/version` with `chain.validation.argument_invalid`, where `save.version_order` or `save.write_failed` refused it before; no tool made such a version that a build could use. Choose a shorter one, or leave `version` out for the suggestion, which is never longer than 32.
@@ -44,7 +50,7 @@ namespace Version.Save;
 const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.save",
   title: "Save a version",
-  description: "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, which record and never block, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
+  description: "Saves the open project as a named version: captures the project folder, derives its entities, resolves its machines from the machine library and the project's machines.toml, runs the save checks, and publishes the version under the tag <prefix><semver>. Without a version it takes the suggested one, the previous version bumped by the largest change since; a chosen version must be a valid semver above the previous one. Refuses with save.no_change when the source and the machine snapshots equal the previous version's, and with save.checks_failed when a save check fails, followed by that check's error findings: fix what they name and save again with a new op_id; the capture is kept as a draft. Makes no version on any refusal. op_id is a ULID you make for each new save: a retry with the same op_id after a lost reply returns the first reply and makes no second version, and an op_id another call used is refused before any tag is made. On an error the save gives, the payload's published says whether the version's tag exists: false means no version was made; true means the version is saved and its settlement waits, and a retry with the same op_id finishes it. An error before the save runs, such as project.not_opened or a busy project lock, carries no payload. With [git] branch = \"always\" the branch, the managed files and the index move to the version too. Takes the project lock and HEAD.lock while it runs.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -62,7 +68,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
 @id("${ID_PREFIX}version/save.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.3.1")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)
 @extension("x-tool-payload", VersionSavePayload)
