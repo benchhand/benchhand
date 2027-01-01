@@ -131,12 +131,17 @@ def mass_target(
     exact = _exact(mass_g)
     shown_g = None if exact is None else _shown(exact)
     if exact is None or shown_g is None:
-        return _result(pn, CheckResultStatus.unknown, f"{pn} has no measured mass", MEASUREMENT_MISSING)
+        return _result(
+            pn,
+            CheckResultStatus.unknown,
+            f"{pn}'s mass wasn't measured: its material states no density, or its volume wasn't measured",
+            MEASUREMENT_MISSING,
+        )
     caveat = " (an upper bound: infill is below 100 %)" if mass_is_upper_bound(part) else ""
     shown = f"{shown_g:g} g nominal solid mass{caveat}, target {target:g} g"
     tolerance = _exact(tolerance_pct)
     if tolerance is None:
-        message = f"{shown}, and the flow gives no tolerance_pct to judge it by"
+        message = f"{shown}, but flow.toml gives no tolerance_pct under [args.mass_target] to judge it by"
         return _result(pn, CheckResultStatus.unknown, message, LIMIT_MISSING, (shown_g, exact))
     status, code, message = _verdict(exact, target, tolerance, upper_bound=mass_is_upper_bound(part))
     judged = _result(pn, status, f"{shown}, {message}", code, mass_g=(shown_g, exact))

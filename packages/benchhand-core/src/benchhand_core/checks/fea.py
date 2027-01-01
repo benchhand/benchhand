@@ -322,11 +322,23 @@ def unknown_results(
     """Both checks of the case ``unknown`` with ``code``, a report's or one before any solve, saying ``why``, and no
     ``measured``."""
     subject = load_case_subject(pn, case)
-    message = f"{subject} has no measured value: {why}"[:4000]
+    message = f"{subject} wasn't measured: {why}"[:4000]
     unknown = CheckResultStatus.unknown
     return [
         _result(check, subject, unknown, message, code=code, report=report) for check in (STRENGTH, STIFFNESS)
     ]
+
+
+def _unsolved(report: AnalysisReport) -> str:
+    """Why a report that didn't converge sets no value, with its values per level."""
+    levels = _levels_text(report) or "no mesh level ran"
+    if report.status.value == "not_converged":
+        return (
+            f"the analysis didn't converge: the displacement or the stress still changed by {CRITERION_PCT:g} % or "
+            f"more between the finest meshes ({levels}). A sharp inner corner often causes this; round it with a "
+            "fillet"
+        )
+    return f"the analysis {report.status.value} ({levels})"
 
 
 def _levels_text(report: AnalysisReport) -> str:
@@ -345,7 +357,7 @@ def results(
     displacement limits ``fea.stiffness`` is judged by (:func:`_stiffness`)."""
     pn, case = report.part, report.load_case
     if report.status.value != "converged" or report.displacement_mm is None:
-        why = f"the solve is {report.status.value} ({_levels_text(report) or 'no level ran'})"
+        why = _unsolved(report)
         return unknown_results(pn, case, report.code or NOT_CONVERGED, why, report)
     subject = load_case_subject(pn, case)
     limits = requirement_limits(requirements, STIFFNESS, DISPLACEMENT, subject)
@@ -397,22 +409,25 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
     finest = report.levels[-1]
     unknown = CheckResultStatus.unknown
     if strength_mpa is None:
-        message = f"{subject}: the material states no strength_mpa, so no safety factor is judged"
+        message = (
+            f"{subject}: no safety factor is judged: the material states no strength_mpa. Add it to the material's "
+            "[mechanical] table in materials.toml"
+        )
         return _result(STRENGTH, subject, unknown, message, code=MATERIAL_MISSING, report=report)
     region = _region(report)
     eligible = report.eligibility
     if eligible is None or not eligible.eligible:
         why = eligible.reason.value if eligible is not None and eligible.reason is not None else "unknown"
         message = (
-            f"{subject}: the converged stress of {finest.max_von_mises_mpa:.4g} MPa in {region} isn't evidence "
-            f"even of that region's strength ({why}), so no safety factor is credited{_bands_text(report)}"
+            f"{subject}: no safety factor is given: the stress of {finest.max_von_mises_mpa:.4g} MPa measured "
+            f"{region} isn't reliable enough to judge its strength ({why}){_bands_text(report)}"
         )
         return _result(STRENGTH, subject, unknown, message, code=INELIGIBLE, report=report)
     factor = report.regional_safety_factor
     if factor is not None and factor < 1 and _exceeds(report, strength_mpa):
         message = (
             f"{subject}: regional safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises "
-            f"stress {finest.max_von_mises_mpa:.4g} MPa in {region}: a region that fails fails the part"
+            f"stress {finest.max_von_mises_mpa:.4g} MPa {region}, below 1, so the part is too weak there"
             f"{_bands_text(report)} ({LABEL})"
         )
         measured = CheckResultMeasured(quantity="safety_factor", value=factor, unit=Units.dimensionless)
@@ -424,16 +439,17 @@ def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) 
         f"regional safety factor {factor:.4g}, {strength_mpa:g} MPa over the largest von Mises stress "
         f"{finest.max_von_mises_mpa:.4g} MPa"
         if factor is not None
-        else f"largest von Mises stress {finest.max_von_mises_mpa:.4g} MPa, with no regional safety factor"
+        else f"largest von Mises stress {finest.max_von_mises_mpa:.4g} MPa, with no safety factor"
     )
     near = (
-        f", which is within the {CRITERION_PCT:g} % convergence band of the strength, so neither pass nor fail"
+        f", within the {CRITERION_PCT:g} % the analysis can resolve, so it neither passes nor fails"
         if factor is not None and factor < 1
         else ""
     )
     message = (
-        f"{subject}: no whole-part safety factor: FEA reads the stress only in {region}, and a stress raiser "
-        f"inside a zone can govern unseen. In that region alone: {figure}{near}{_bands_text(report)} ({LABEL})"
+        f"{subject}: no safety factor for the whole part: the analysis measures the stress only {region}, so a "
+        f"stress peak closer to them, such as at a notch by a held face, isn't seen. Away from them: "
+        f"{figure}{near}{_bands_text(report)} ({LABEL})"
     )
     return _result(STRENGTH, subject, unknown, message, code=REGIONAL, report=report)
 
@@ -490,7 +506,8 @@ def regional_findings(rows: Sequence[Mapping[str, Any]]) -> list[Finding]:
             code=REGIONAL,
             severity=Severity.info,
             subject=str(row.get("subject")),
-            message=f"FEA reports regional strength only, a stated limitation that is neither a pass nor a blocker: "
+            message=f"the analysis judges strength only away from the held and loaded faces, a known limit that "
+            f"neither passes nor blocks: "
             f"{_row_message(row)}",
         )
         for row in rows
@@ -512,14 +529,14 @@ def _held_region(row: Mapping[str, Any]) -> str:
     size = zone.get("exclude_mm") if isinstance(zone, Mapping) else None
     features = zone.get("features") if isinstance(zone, Mapping) else None
     if not isinstance(size, int | float) or not isinstance(features, list) or not features:
-        return "outside the zones"
-    return f"in the region outside the {size:g} mm zones round {', '.join(str(each) for each in features)}"
+        return "away from the held and loaded faces"
+    return f"farther than {size:g} mm from the held and loaded faces ({', '.join(str(each) for each in features)})"
 
 
 def _region(report: AnalysisReport) -> str:
     """The region a stress was read in: outside the zones, named by their size and features."""
     features = ", ".join(report.zone.features)
-    return f"the region outside the {report.zone.exclude_mm:g} mm zones round {features}"
+    return f"farther than {report.zone.exclude_mm:g} mm from the held and loaded faces ({features})"
 
 
 def _bands_text(report: AnalysisReport) -> str:
@@ -537,8 +554,8 @@ def _bands_text(report: AnalysisReport) -> str:
     peak = report.levels[-1].max_von_mises_mpa
     found = rising([Band(each.feature, each.nodes, each.max_von_mises_mpa) for each in bands], peak)
     toward = (
-        f", above {BAND_SHARE:.0%} of the peak by {', '.join(found)}, so the stress rises toward those zones"
+        f", above {BAND_SHARE:.0%} of the peak by {', '.join(found)}, so the stress rises toward those faces"
         if found
         else ""
     )
-    return f"; just outside each zone: {shown}{toward}"
+    return f"; just beyond that distance: {shown}{toward}"

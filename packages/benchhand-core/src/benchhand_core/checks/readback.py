@@ -60,27 +60,36 @@ def readback_result(pn: str, record: PartBuildRecord | str, glb_unbound: str | N
     there is none that can be read as the build's own. ``glb_unbound`` is why the GLB the record's agreement is of
     isn't the one the build verified, so that agreement credits nothing; None when it is."""
     if isinstance(record, str):
-        message = f"the build record of {pn} can't be read as this build's own, so its read-back isn't judged: {record}"
+        message = f"{pn}'s build record can't be read as this build's own, so its STEP model isn't confirmed: {record}. Build again"
         return _result(pn, CheckResultStatus.unknown, RECORD_UNREAD, message)
     read = record.readback
     if not read.valid:
         return _result(
-            pn, CheckResultStatus.fail, INVALID, f"the shape read back from the STEP file of {pn} isn't valid"
+            pn,
+            CheckResultStatus.fail,
+            INVALID,
+            f"{pn}'s STEP model was read back and isn't a valid solid. Check the model for gaps or self-intersections",
         )
     if not read.solids_match:
         message = (
-            f"the STEP file of {pn} reads back with {record.metrics.solids} solid(s), which isn't the count "
-            "its request expects"
+            f"{pn}'s STEP model reads back with {record.metrics.solids} solid(s), not the number the model is "
+            "expected to have"
         )
         return _result(pn, CheckResultStatus.fail, SOLIDS_MISMATCH, message)
     if read.agreement is not Agreement.agree:
-        message = f"the STEP file of {pn} reads back valid, but the agreement of its GLB with it abstained"
+        message = (
+            f"{pn}'s STEP model reads back valid, but whether its 3D preview (GLB) matches it couldn't be decided, "
+            "so it isn't confirmed"
+        )
         return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
     if glb_unbound is not None:
-        message = f"the STEP file of {pn} reads back valid, but its record's GLB agreement credits nothing: {glb_unbound}"
+        message = (
+            f"{pn}'s STEP model reads back valid, but it was compared with another 3D preview (GLB) than the one "
+            f"the build kept, so it isn't confirmed: {glb_unbound}"
+        )
         return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
     message = (
-        f"the STEP file of {pn} reads back valid with the {record.metrics.solids} solid(s) its request expects, "
-        "and its GLB agrees"
+        f"{pn}'s STEP model reads back valid with the {record.metrics.solids} solid(s) expected, and its 3D "
+        "preview (GLB) matches it"
     )
     return _result(pn, CheckResultStatus.pass_, None, message)

@@ -155,7 +155,8 @@ def unsendable(
     ]
     if bare:
         message = (
-            f"motion case {case.id} declares no friction_nm for {', '.join(bare)}, so nothing holds the joint"
+            f"motion case {case.id} gives no friction_nm for {', '.join(bare)}, so nothing holds the joint and the "
+            "case isn't run. Add friction_nm for each held joint, from a measurement or a datasheet"
         )
         return Blocked(FRICTION_MISSING, message)
     return None
@@ -286,7 +287,7 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
     if raw is None or found:
         where = f" at {found[0].pointer or '/'}" if found else ""
         return DynamicsHold(
-            name, why=f"the {HOLD_HOOK} reply of {name} has no output its contract accepts{where}"
+            name, why=f"the motion simulation ({name}) gave a reply that can't be read{where}"
         )
     return DynamicsHold(name, DynamicsHoldOutput.model_validate(raw))
 
@@ -297,12 +298,16 @@ def _unusable(name: str, hooked: HookOutcome) -> DynamicsHold | None:
     :data:`NOT_RUN`."""
     if hooked.failure is not None:
         code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
-        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
+        return DynamicsHold(
+            name, why=f"the motion simulation ({name}) failed: {hooked.failure.message}", code=code
+        )
     if hooked.coverage == "pass":
         return None
     reason = hooked.reason or "no reason"
     code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
-    return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
+    return DynamicsHold(
+        name, why=f"the motion simulation ({name}) gave {hooked.coverage}: {reason}", code=code
+    )
 
 
 def hold_results(
@@ -318,12 +323,15 @@ def hold_results(
     if blocked is not None:
         return _unknown_all(case, blocked.code, blocked.message)
     if hold is None or hold.output is None:
-        why = "no dynamics provider was asked" if hold is None else hold.why or "it gave no output"
+        why = "no motion simulation provider was asked" if hold is None else hold.why or "it gave no output"
         code = NOT_RUN if hold is None else hold.code
         return _unknown_all(case, code, f"motion case {case.id} wasn't run: {why}")
     problem = _contradiction(case, joints, hold.output)
     if problem is not None:
-        message = f"the {HOLD_HOOK} reply of {hold.provider} contradicts the request: {problem}, so nothing is credited"
+        message = (
+            f"the motion simulation's reply doesn't match the case it was sent ({problem}), so nothing is credited. "
+            "Build again"
+        )
         return _unknown_all(case, REPLY_INCONSISTENT, message)
     drifts = {drift.joint: drift for drift in hold.output.drift}
     return [
@@ -371,8 +379,8 @@ def estimated_results(
     lows = {each.subject: each for each in low or []}
     parts = ", ".join(estimated)
     why = (
-        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density; a mass "
-        "its part.toml declares, weighed or reported for the print settings, is known"
+        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density. Weigh a "
+        "printed part, or take its mass from the slicer, and state it as mass in its part.toml"
     )
     found: list[CheckResult] = []
     for result in nominal:
@@ -483,7 +491,7 @@ def _limits(requirements: RequirementsFile | None, subject: str) -> list[tuple[s
 
 
 def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit | None]]) -> CheckResult:
-    shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} over motion case {case}"
+    shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} in motion case {case}"
     measured = CheckResultMeasured(quantity=QUANTITY, value=drift.value, unit=Units(drift.unit.value))
     verdicts = [(req_id, lies_within(drift.value, drift.unit.value, limit)) for req_id, limit in limits]
     beyond = [req_id for req_id, verdict in verdicts if verdict is False]
@@ -494,9 +502,10 @@ def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit |
         return _limited(_result(subject, CheckResultStatus.fail, None, message, measured), limits, verdicts)
     if unjudged or not verdicts:
         note = (
-            f"and {', '.join(unjudged)} gives no limit that can bound it"
+            f"but {', '.join(unjudged)} gives no drift limit in a unit that fits the joint, so it isn't judged"
             if unjudged
-            else "and no requirement of drift gives a limit to judge it by"
+            else "but no requirement sets a drift limit for it, so whether it holds isn't judged. Add a requirement "
+            f"with quantity drift and a limit, verified by motion.hold on {subject}"
         )
         return _result(subject, CheckResultStatus.unknown, LIMIT_MISSING, f"{shown}, {note}", measured)
     message = f"{shown}, within the limit of {', '.join(req for req, _ in verdicts)}"

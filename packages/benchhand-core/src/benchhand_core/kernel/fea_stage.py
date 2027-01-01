@@ -258,7 +258,8 @@ def tools_changed_results(pn: str, part: PartFile) -> list[CheckResult]:
     """Both checks of each case of ``pn`` unknown with ``fea.solver_failed``, for a build whose probe after the
     solves found other tools than the one before them: no level of it may be credited."""
     why = (
-        "the solver's tools changed while the build solved it, so its levels may come from two installations"
+        "the FEA solver was updated while the build ran, so its mesh levels may come from two versions. Build "
+        "again"
     )
     return [
         each for case in part.load_case or [] for each in unknown_results(pn, case.id, SOLVER_FAILED, why)
@@ -356,10 +357,13 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
     files, cancelled = ports
     pn = part.pn
     if material is None or material.e_mpa is None or material.nu is None:
-        why = "its material states no e_mpa and nu under [<id>.mechanical], which a solve needs"
+        why = "its material states no e_mpa and nu in its [mechanical] table in materials.toml, which the analysis needs"
         return unknown_results(pn, case.id, MATERIAL_MISSING, why), None
     if part.step is None or part.features is None or part.diagonal_mm is None:
-        why = "its build gave no verified STEP, no features.json or no bounds, so its features resolve to no face"
+        why = (
+            "the build gave no verified STEP model, features.json or size for the part, so the load case's faces "
+            "can't be found. Fix the part's build first"
+        )
         return unknown_results(pn, case.id, FEATURE_UNKNOWN, why), None
     exclude = case.exclude_mm if case.exclude_mm is not None else DEFAULT_EXCLUDE_MM
     study = Study(pn, case.id, exclude, _features(case), material.strength_mpa, [])
@@ -368,7 +372,11 @@ def _case(  # noqa: PLR0913 - one case of one part, with the stage's ports
         solved, kept = _levels(solver, study, (inputs, case, material, part.diagonal_mm), files, cancelled)
     except _Stop as stop:
         if stop.code == SOLVER_MISSING:  # no solve ran, so there is no report (``solver/analysis``)
-            return unknown_results(pn, case.id, SOLVER_MISSING, str(stop)), None
+            why = (
+                f"the FEA solver (gmsh and CalculiX) isn't available: {stop}. Run `benchhand doctor` to see what is "
+                "missing, then `benchhand setup` to install it"
+            )
+            return unknown_results(pn, case.id, SOLVER_MISSING, why), None
         return study.failed(stop.code), None
     report = study.report(_loads(case, solved), solved["reactionN"])
     if not images:

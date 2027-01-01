@@ -593,7 +593,7 @@ def test_two_meshes_straddling_the_strength_within_the_convergence_band_give_unk
         "fea.strength_regional",
         None,
     )
-    assert "convergence band" in strength.message
+    assert "the analysis can resolve" in strength.message
     report = strength.report or {}
     assert report["regional_safety_factor"] == pytest.approx(40 / 40.1)
 
