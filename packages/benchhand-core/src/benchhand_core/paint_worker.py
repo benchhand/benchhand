@@ -36,13 +36,13 @@ def _limit(kind: int, value: int) -> None:
     resource.setrlimit(kind, (value if hard == resource.RLIM_INFINITY else min(value, hard), hard))
 
 
-def limits_address_space(platform: str = sys.platform) -> bool:
-    """Whether the child limits its own address space on ``platform``. On macOS it doesn't, and the parent watches its
-    resident size instead."""
-    return platform != "darwin"
+def limits_address_space(platform: str | None = None) -> bool:
+    """Whether the child limits its own address space on ``platform`` (default: this one). On macOS it doesn't, and the
+    parent watches its resident size instead."""
+    return (sys.platform if platform is None else platform) != "darwin"
 
 
-def apply_limits(memory_bytes: int, cpu_seconds: int, platform: str = sys.platform) -> None:
+def apply_limits(memory_bytes: int, cpu_seconds: int, platform: str | None = None) -> None:
     """Limit this process: the address space where ``platform`` can hold one, then the CPU time."""
     if limits_address_space(platform):
         _limit(resource.RLIMIT_AS, memory_bytes)

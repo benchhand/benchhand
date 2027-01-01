@@ -19,12 +19,14 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
 import json
 import os
 import re
 import resource
 import subprocess
 import sys
+import time
 import zlib
 from pathlib import Path
 from types import SimpleNamespace
@@ -436,18 +438,40 @@ def test_a_render_past_its_memory_limit_is_refused(sheet: dict[str, Any]) -> Non
     assert _codes(refused) == ["sheet.render_limit"]
 
 
-def _recorded_limits(monkeypatch: pytest.MonkeyPatch, platform: str) -> list[int]:
-    """The resource kinds ``apply_limits`` limits on ``platform``, with no limit really set."""
-    kinds: list[int] = []
-    monkeypatch.setattr(paint_worker, "_limit", lambda kind, value: kinds.append(kind))
-    paint_worker.apply_limits(6 * 1024**3, 122, platform)
-    return kinds
+def _run_worker_main(monkeypatch: pytest.MonkeyPatch, platform: str) -> list[tuple[int, int]]:
+    """The ``(kind, soft limit)`` pairs that the worker's ``main`` sets on ``platform``, with no limit really set and
+    no sheet painted."""
+    calls: list[tuple[int, int]] = []
+    fake = SimpleNamespace(
+        RLIMIT_AS=resource.RLIMIT_AS,
+        RLIMIT_CPU=resource.RLIMIT_CPU,
+        RLIM_INFINITY=resource.RLIM_INFINITY,
+        getrlimit=lambda kind: (0, resource.RLIM_INFINITY),
+        setrlimit=lambda kind, pair: calls.append((kind, pair[0])),
+    )
+    stdout = io.StringIO()
+    monkeypatch.setattr(
+        paint_worker,
+        "sys",
+        SimpleNamespace(platform=platform, stdin=SimpleNamespace(buffer=io.BytesIO(b"{}")), stdout=stdout),
+    )
+    monkeypatch.setattr(paint_worker, "resource", fake)
+    monkeypatch.setattr(paint_module, "render", lambda text: b"%PDF-")
+    monkeypatch.setenv(paint_worker.MEMORY_ENV, str(6 * 1024**3))
+    monkeypatch.setenv(paint_worker.CPU_ENV, "122")
+    assert paint_worker.main() == 0
+    assert "pdf" in json.loads(stdout.getvalue())
+    return calls
 
 
-def test_the_worker_limits_the_address_space_and_the_cpu_time_where_the_platform_can(
+def test_the_worker_limits_the_address_space_and_the_cpu_time_on_linux(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert _recorded_limits(monkeypatch, "linux") == [resource.RLIMIT_AS, resource.RLIMIT_CPU]
+    assert _run_worker_main(monkeypatch, "linux") == [
+        (resource.RLIMIT_AS, 6 * 1024**3),
+        (resource.RLIMIT_CPU, 122),
+    ]
+    assert paint_module._resident_limit(RenderLimits()) is None
 
 
 def test_the_worker_on_macos_sets_no_address_space_limit_which_the_kernel_refuses(
@@ -455,10 +479,12 @@ def test_the_worker_on_macos_sets_no_address_space_limit_which_the_kernel_refuse
 ) -> None:
     """Darwin refuses ``RLIMIT_AS`` below the map's size, so the child would end with code 1 (bhn-4x22w): the CPU limit
     alone is set there, and the parent watches the resident size."""
-    assert _recorded_limits(monkeypatch, "darwin") == [resource.RLIMIT_CPU]
+    assert _run_worker_main(monkeypatch, "darwin") == [(resource.RLIMIT_CPU, 122)]
+    assert paint_module._resident_limit(RenderLimits(memory_bytes=7)) == 7
 
 
 def test_the_parent_reads_the_resident_size_of_a_running_process_and_none_of_one_that_is_gone() -> None:
+    """The one real ``ps``: the platform's own flags and output."""
     resident = paint_module._resident_bytes(os.getpid())
     assert resident is not None
     assert 1024**2 < resident < 64 * 1024**3
@@ -467,7 +493,163 @@ def test_the_parent_reads_the_resident_size_of_a_running_process_and_none_of_one
     assert paint_module._resident_bytes(gone.pid) is None
 
 
-def test_a_child_past_its_resident_limit_is_refused_while_it_runs_and_reaped() -> None:
+def _macos_parent(monkeypatch: pytest.MonkeyPatch, probe: Any, script: Path | None = None) -> list[int]:
+    """Paint as on macOS: the parent reads the child's size with ``probe``, in place of ``ps``, and the child is
+    ``script`` (a Python program that stands for the worker) when given. The pids the parent kills are returned."""
+    monkeypatch.setattr(paint_worker, "limits_address_space", lambda platform=None: False)
+    monkeypatch.setattr(paint_module, "_resident_bytes", probe)
+    monkeypatch.setattr(paint_module, "_WATCH_S", 0.05)
+    killed: list[int] = []
+    real = os.killpg
+
+    def spy(pid: int, sig: int) -> None:
+        killed.append(pid)
+        real(pid, sig)
+
+    monkeypatch.setattr(paint_module.os, "killpg", spy)
+    if script is not None:
+        monkeypatch.setattr(paint_module, "sys", SimpleNamespace(executable=str(script)))
+    return killed
+
+
+def _worker(tmp_path: Path, body: str) -> Path:
+    """A stand-in for the worker: an executable that ignores its arguments and runs ``body``, which may call
+    ``reply()`` to write a valid reply."""
+    script = tmp_path / "worker"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import base64, json, os, sys, time\n"
+        "def reply():\n"
+        "    sys.stdout.write(json.dumps({'pdf': base64.b64encode(b'%PDF-1.7 stand-in').decode()}))\n"
+        "    sys.stdout.flush()\n"
+        f"{body}\n"
+    )
+    script.chmod(0o755)
+    return script
+
+
+def test_on_macos_a_live_child_with_no_readable_size_is_refused_and_reaped_before_its_deadline(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Every read fails while the child lives, and it would later give a valid PDF: the monitor may not fall silent."""
+    calls: list[int] = []
+    killed = _macos_parent(
+        monkeypatch, lambda pid, timeout=5.0: calls.append(pid), _worker(tmp_path, "time.sleep(30); reply()")
+    )
+    monkeypatch.setattr(paint_module, "_BLIND_S", 0.3)
+    started = time.monotonic()
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_sheet(sheet, RenderLimits(timeout_s=60))
+    assert time.monotonic() - started < 20
+    assert _codes(refused) == ["sheet.render_limit"]
+    assert "couldn't be read" in refused.value.findings[0].message
+    assert len(calls) > 1
+    assert len(killed) == 1
+    with pytest.raises(ProcessLookupError):
+        os.kill(killed[0], 0)
+
+
+def test_on_macos_a_reading_over_the_limit_counts_though_the_child_ends_with_a_valid_pdf_before_the_check(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The read was of a living child; the child then ended cleanly, and its PDF may not be published."""
+
+    def probe(pid: int, timeout: float = 5.0) -> int:
+        time.sleep(0.5)  # the stand-in has written its PDF and ended by now
+        return 8 * 1024**3
+
+    _macos_parent(monkeypatch, probe, _worker(tmp_path, "reply()"))
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_sheet(sheet, RenderLimits(memory_bytes=6 * 1024**3))
+    assert _codes(refused) == ["sheet.render_limit"]
+    assert "passed its" in refused.value.findings[0].message
+
+
+def test_on_macos_a_child_that_has_ended_is_no_failed_read(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A read that fails because the child is gone, after more than the blind time, refuses nothing."""
+
+    def probe(pid: int, timeout: float = 5.0) -> None:
+        time.sleep(0.5)
+
+    _macos_parent(monkeypatch, probe, _worker(tmp_path, "reply()"))
+    monkeypatch.setattr(paint_module, "_BLIND_S", 0.1)
+    assert paint_sheet(sheet).startswith(b"%PDF-")
+
+
+def test_on_macos_a_render_within_its_memory_limit_is_painted_and_its_size_was_read(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pids: list[int] = []
+
+    def probe(pid: int, timeout: float = 5.0) -> int:
+        pids.append(pid)
+        return 1024**2
+
+    _macos_parent(monkeypatch, probe, _worker(tmp_path, "time.sleep(0.3); reply()"))
+    assert paint_sheet(sheet, RenderLimits(memory_bytes=6 * 1024**3)).startswith(b"%PDF-")
+    assert len(pids) >= 2
+    assert len(set(pids)) == 1
+
+
+def test_the_size_is_read_on_the_clock_and_not_once_per_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads: list[int] = []
+
+    def probe(pid: int, timeout: float = 5.0) -> int:
+        reads.append(pid)
+        return 1
+
+    monkeypatch.setattr(paint_module, "_resident_bytes", probe)
+    monkeypatch.setattr(paint_module, "_WATCH_S", 60.0)
+    watch = paint_module._ResidentWatch(SimpleNamespace(pid=1, poll=lambda: None), 1024)  # type: ignore[arg-type]
+    for _ in range(1000):
+        watch.step(time.monotonic() + 60)
+    assert reads == [1]
+
+
+def test_the_size_is_read_with_no_more_time_than_the_deadline_leaves_and_until_the_child_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After the pipes end the child may live on, and is still watched; a read started near the deadline is short."""
+    timeouts: list[float] = []
+
+    def probe(pid: int, timeout: float = 5.0) -> int:
+        timeouts.append(timeout)
+        return 1024**2
+
+    monkeypatch.setattr(paint_module, "_resident_bytes", probe)
+    monkeypatch.setattr(paint_module, "_WATCH_S", 0.05)
+    code = "import os, time; os.close(1); os.close(2); time.sleep(1.0)"
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as process:
+        try:
+            paint_module._exchange(process, b"", 30.0, resident_limit=1024**3)
+        finally:
+            paint_module._reap(process)
+    assert len(timeouts) >= 5
+    assert max(timeouts) <= 5.0
+    timeouts.clear()
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    ) as process:
+        try:
+            with pytest.raises(subprocess.TimeoutExpired):
+                paint_module._exchange(process, b"", 0.4, resident_limit=1024**3)
+        finally:
+            paint_module._reap(process)
+    assert timeouts
+    assert max(timeouts) <= 0.4
+
+
+def test_a_child_past_its_resident_limit_is_refused_while_it_runs_and_the_caller_reaps_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(paint_module, "_resident_bytes", lambda pid, timeout=5.0: 8 * 1024**3)
     with subprocess.Popen(  # noqa: S603
         [sys.executable, "-c", "import time; time.sleep(60)"],
         stdin=subprocess.PIPE,
@@ -477,30 +659,12 @@ def test_a_child_past_its_resident_limit_is_refused_while_it_runs_and_reaped() -
     ) as process:
         try:
             with pytest.raises(SheetRefusedError) as refused:
-                paint_module._exchange(process, b"", 30.0, resident_limit=1024**2)
+                paint_module._exchange(process, b"", 30.0, resident_limit=6 * 1024**3)
             assert process.poll() is None  # the caller reaps it, as ``_child`` does
         finally:
             paint_module._reap(process)
     assert _codes(refused) == ["sheet.render_limit"]
     assert "resident memory" in refused.value.findings[0].message
-
-
-def test_on_macos_the_parent_holds_the_child_to_its_memory_limit(
-    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(paint_worker, "limits_address_space", lambda platform="": False)
-    monkeypatch.setattr(paint_module, "_resident_bytes", lambda pid: 8 * 1024**3)
-    with pytest.raises(SheetRefusedError) as refused:
-        paint_sheet(sheet, RenderLimits(memory_bytes=6 * 1024**3))
-    assert _codes(refused) == ["sheet.render_limit"]
-    assert "resident memory" in refused.value.findings[0].message
-
-
-def test_on_macos_a_render_within_its_memory_limit_is_painted(
-    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(paint_worker, "limits_address_space", lambda platform="": False)
-    assert paint_sheet(sheet).startswith(b"%PDF-")
 
 
 def test_the_last_words_of_a_child_that_ended_badly_are_kept_past_a_traceback() -> None:
@@ -790,15 +954,16 @@ def test_the_text_of_a_list_within_its_bound_is_the_text_without_one(sheet: dict
 
 
 def test_the_worker_is_outside_the_drawing_package_and_limits_itself_before_it_imports_typst() -> None:
-    """Python runs ``drawing/__init__`` before a module in the package, and that imports Typst, so the entry module is
-    outside the package. The address-space limit is already set when ``import typst`` begins."""
+    """Python runs ``drawing/__init__`` before a module in the package, so the entry module is outside the package, and
+    its limits are already set when ``import typst`` begins: the address space and the CPU time on Linux, the CPU time
+    alone on macOS, which leaves the address space as it found it and is held by the parent's watch instead."""
     probe = (
         "import builtins, resource, runpy, sys\n"
         "seen = []\n"
         "real = builtins.__import__\n"
         "def spy(name, *args, **kwargs):\n"
         "    if name.split('.')[0] == 'typst' and not seen:\n"
-        "        seen.append(resource.getrlimit(resource.RLIMIT_AS)[0])\n"
+        "        seen.append([resource.getrlimit(resource.RLIMIT_AS)[0], resource.getrlimit(resource.RLIMIT_CPU)[0]])\n"
         "    return real(name, *args, **kwargs)\n"
         "builtins.__import__ = spy\n"
         "try:\n"
@@ -818,7 +983,14 @@ def test_the_worker_is_outside_the_drawing_package_and_limits_itself_before_it_i
         timeout=120,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stderr.decode().strip().endswith(f"[{limit}]")
+    cpu_hard = resource.getrlimit(resource.RLIMIT_CPU)[1]
+    cpu = 120 if cpu_hard == resource.RLIM_INFINITY else min(120, cpu_hard)
+    own_address_space = resource.getrlimit(resource.RLIMIT_AS)[0]
+    expected_address_space = limit if sys.platform != "darwin" else own_address_space
+    assert done.stderr.decode().strip().endswith(f"[[{expected_address_space}, {cpu}]]")
+    assert paint_module._resident_limit(RenderLimits(memory_bytes=limit)) == (
+        None if sys.platform != "darwin" else limit
+    )
     assert "pdf" in json.loads(done.stdout)
 
 
