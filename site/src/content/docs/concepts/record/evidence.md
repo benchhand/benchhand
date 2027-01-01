@@ -94,7 +94,7 @@ At release, `requirements_met` judges each `must` requirement on the build's res
   - the requirement has no `quantity`, or one that no check establishes;
   - `verified_by` is empty, or names a check that doesn't establish the quantity;
   - a scalar has no `limit`, or its limit is in a unit of another dimension;
-  - a `min` on a value that its check reports only as an upper bound, `requirement.bound_one_sided`. The nominal solid mass of a part printed below 100 % infill is such a bound;
+  - a `min` on a value that its check reports only as an upper bound, or such a bound above the `max`, `requirement.bound_one_sided`. The nominal solid mass of a part printed below 100 % infill is such a bound. A bound below the `min` still fails the requirement, and the part's own target band doesn't decide it;
   - a pair is `unknown` or `warn`, or has no result.
 
 The value and the limit are compared exactly, in the dimension's canonical unit.

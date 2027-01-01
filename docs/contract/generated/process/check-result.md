@@ -90,7 +90,7 @@ Example:
     "value": 0.8,
     "unit": "mm"
   },
-  "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive fdm.min_feature at release"
+  "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, and waive fdm.min_feature at release only if they print as intended"
 }
 ```
 

@@ -135,7 +135,7 @@ def test_a_0_6_mm_floor_at_0_2_mm_layers_adds_no_fail_and_reads_the_wall_rule(wo
     assert (found.status.value, found.basis.value if found.basis else None) == ("warn", "machine")
     assert (
         found.message
-        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it may print with fewer than two perimeters"
     )
 
 
@@ -185,7 +185,7 @@ def test_a_thin_upright_wall_beside_a_passing_floor_fails_by_its_calibrated_limi
     assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
     assert (
         warned.message
-        == "a wall measures 0.65 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+        == "a wall measures 0.65 mm, under 0.8 mm (two nozzle widths), so it may print with fewer than two perimeters"
     )
 
 

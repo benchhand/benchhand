@@ -130,7 +130,7 @@ def _rib_step(i: Inputs, ribs: measured.Ribs | None) -> tuple[Step | None, dict[
         return unknown_of(under, "the crush rib thickness can't be judged"), report
     if not under:
         return None, report
-    message = f"a crush rib measures {ribs.min_mm:g} mm, under the {limit.quantity.value:g} mm the machine prints as a rib"
+    message = f"a crush rib measures {ribs.min_mm:g} mm, under the {limit.quantity.value:g} mm set as the least rib this machine prints"
     return Step(CheckResultStatus.fail, message, limit.basis), report
 
 
@@ -144,11 +144,11 @@ def _thin(wall_mm: float, fail: Limit | None, warn: Limit | None) -> tuple[Step 
     one it is under, else the last it was compared with and cleared, None when it was compared with none."""
     cleared: Limit | None = None
     for limit, status, word in (
-        (fail, CheckResultStatus.fail, "under the {limit} mm the machine can print"),
+        (fail, CheckResultStatus.fail, "under the {limit} mm set as the least feature this machine prints"),
         (
             warn,
             CheckResultStatus.warn,
-            "under {limit} mm (two nozzle widths), so it prints with fewer than two perimeters",
+            "under {limit} mm (two nozzle widths), so it may print with fewer than two perimeters",
         ),
     ):
         under = _below(wall_mm, limit)
@@ -212,7 +212,9 @@ def _skin_step(i: Inputs, skins: tuple[measured.Skin, ...]) -> Step | None:
     # In full, as the layers were counted: 0.74999999975 mm holds 2 layers of 0.25 mm, where ``:g`` would print 0.75.
     message = f"the thinnest horizontal skin is {thinnest!r} mm, {layers} layers of {layer[1]}"
     return Step(
-        CheckResultStatus.fail, f"{message}, fewer than the {required} layers it needs to print solid", basis
+        CheckResultStatus.fail,
+        f"{message}, fewer than the {required} layers set as the least a skin needs to print solid",
+        basis,
     )
 
 
@@ -230,8 +232,8 @@ def _wall_step(i: Inputs, wall: measured.Wall) -> tuple[Step, Limit | None]:
     if step is None:
         step = unknown(
             f"no thin wall was found ({_lowest(wall)}), but walls between the sample points weren't measured, so "
-            "a thin wall isn't ruled out. Check the thin areas in your slicer's preview, then waive "
-            "fdm.min_feature at release",
+            "a thin wall isn't ruled out. Check the thin areas in your slicer's preview, and waive "
+            "fdm.min_feature at release only if they print as intended",
             WALL_SAMPLED,
         )
     return step, limit
@@ -282,8 +284,8 @@ def min_feature(i: Inputs) -> CheckResult:
     if not wall.sampled:
         message = (
             f"the wall thickness couldn't be measured reliably ({_lowest(wall)}): a face got no sample point, or "
-            "under 95 % of them found an opposite wall. Check the thin areas in your slicer's preview, then waive "
-            "fdm.min_feature at release"
+            "under 95 % of them found an opposite wall. Check the thin areas in your slicer's preview, and waive "
+            "fdm.min_feature at release only if they print as intended"
         )
         return finish(pn, MIN_FEATURE, [unknown(message, WALL_INDETERMINATE)], report)
     if wall.skins:

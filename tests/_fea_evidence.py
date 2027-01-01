@@ -13,8 +13,9 @@ the report's levels, here and not with the core's own function, and checks each 
   ``measured``.
 - A report ``converged`` has at least two levels, and the largest displacement and the largest stress outside the
   zone each changed by less than 3 % of the later value between its last two. ``fea.stiffness`` measures the
-  finest level's displacement in mm, and passes or fails only with the limit of a requirement that judged it; with
-  none it is ``unknown`` with ``limit.missing`` (bead bhn-s25t2). ``fea.strength`` is never ``pass``: FEA reads no
+  finest level's displacement in mm, and its outcome is the one the project's authored bindings give
+  (:func:`stiffness_bindings`, bead bhn-s25t2): ``fail`` when the displacement lies outside any requirement's limit,
+  else ``unknown`` with ``limit.missing`` when one gives no limit in a length unit or none binds it, else ``pass``. ``fea.strength`` is never ``pass``: FEA reads no
   stress inside the exclusion zones, so it credits only the region outside them (bead bhn-1n1pz). When the stress is eligible, the report's
   ``regional_safety_factor`` is the material's strength over the finest level's stress, and the report holds no
   whole-part ``safety_factor``: below 1 the result is ``fail`` with that factor measured, and otherwise ``unknown``
@@ -36,7 +37,9 @@ Each fault is a pair: the check it is of, or ``report`` for the report both shar
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+import tomllib
+from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, TypeGuard
 
 from benchhand_contracts import violations
@@ -51,9 +54,13 @@ KEPT_NODES = 1000
 CHECK_RESULT = "https://benchhand.dev/contracts/process/check-result.schema.json"
 ANALYSIS = "https://benchhand.dev/contracts/solver/analysis.schema.json"
 REL = 1e-9
+_MM = {"mm": 1.0, "cm": 10.0, "m": 1000.0}
+"""The length units a displacement limit may be authored in, as mm each."""
 """The relative tolerance of a value the report states against the one recomputed from it."""
 
 Fault = tuple[str, str]
+Bound = tuple[float | None, float | None]
+"""A displacement limit as (min, max) in mm, either side None when it has none."""
 
 
 def _number(value: object) -> TypeGuard[float]:
@@ -130,17 +137,58 @@ def _not_converged_faults(report: Mapping[str, Any], rows: Mapping[str, Mapping[
     return faults
 
 
-def _stiffness_faults(report: Mapping[str, Any], row: Mapping[str, Any]) -> list[Fault]:
-    finest = report["levels"][-1]
+def stiffness_bindings(project: Path, subject: str) -> list[Bound | None]:
+    """The displacement limit, as (min, max) in mm, of each requirement in the ``requirements.toml`` of ``project``
+    that ``fea.stiffness`` on ``subject`` verifies; None for one whose limit is missing or in no length unit."""
+    path = project / "requirements.toml"
+    requirements = tomllib.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    found: list[Bound | None] = []
+    for requirement in requirements.values():
+        pairs = requirement.get("verified_by", []) if isinstance(requirement, dict) else []
+        if (
+            requirement.get("quantity") == "displacement"
+            and {"check": STIFFNESS, "subject": subject} in pairs
+        ):
+            found.append(_bound(requirement.get("limit")))
+    return found
+
+
+def _bound(limit: object) -> Bound | None:
+    if not isinstance(limit, dict):
+        return None
+    unit = limit.get("unit")
+    scale = _MM.get(unit) if isinstance(unit, str) else None
+    if scale is None or ("min" not in limit and "max" not in limit):
+        return None
+    low, high = limit.get("min"), limit.get("max")
+    return (None if low is None else low * scale, None if high is None else high * scale)
+
+
+def _expected_stiffness(displacement_mm: float, bindings: Sequence[Bound | None]) -> tuple[str, str | None]:
+    """The outcome the bindings give a converged displacement, by the rule in the module's docstring."""
+    verdicts = [None if bound is None else not _outside(displacement_mm, bound) for bound in bindings]
+    if False in verdicts:
+        return "fail", None
+    if None in verdicts or not verdicts:
+        return "unknown", "limit.missing"
+    return "pass", None
+
+
+def _outside(value: float, bound: Bound) -> bool:
+    low, high = bound
+    return (low is not None and value < low) or (high is not None and value > high)
+
+
+def _stiffness_faults(
+    report: Mapping[str, Any], row: Mapping[str, Any], bindings: Sequence[Bound | None]
+) -> list[Fault]:
+    finest = float(report["levels"][-1]["max_displacement_mm"])
     stated = report.get("displacement_mm")
     faults: list[Fault] = []
-    if not _close(stated, float(finest["max_displacement_mm"])):
+    if not _close(stated, finest):
         faults.append(("report", "displacement_misreported"))
-    outcome = (row.get("status"), row.get("reason"))
-    if outcome in {("pass", None), ("fail", None)} and row.get("limit") is None:
-        faults.append((STIFFNESS, "judged_without_limit"))
-    elif outcome not in {("pass", None), ("fail", None), ("unknown", "limit.missing")}:
-        faults.append((STIFFNESS, "status_unexpected"))
+    if (row.get("status"), row.get("reason")) != _expected_stiffness(finest, bindings):
+        faults.append((STIFFNESS, "status_disagrees_with_bindings"))
     return faults + _measured_faults(STIFFNESS, row.get("measured"), "displacement", "mm", stated)
 
 
@@ -190,21 +238,27 @@ def _strength_faults(report: Mapping[str, Any], row: Mapping[str, Any], strength
 
 
 def _converged_faults(
-    report: Mapping[str, Any], rows: Mapping[str, Mapping[str, Any]], strength_mpa: float
+    report: Mapping[str, Any],
+    rows: Mapping[str, Mapping[str, Any]],
+    judged: tuple[float, Sequence[Bound | None]],
 ) -> list[Fault]:
+    strength_mpa, bindings = judged
     levels = report.get("levels") or []
     if len(levels) < 2:
         return [("report", "levels_too_few")]
     faults: list[Fault] = []
     if any(value >= CRITERION_PCT for value in _changes(levels[-2], levels[-1]).values()):
         faults.append(("report", "change_not_under_criterion"))
-    faults += _stiffness_faults(report, rows[STIFFNESS])
+    faults += _stiffness_faults(report, rows[STIFFNESS], bindings)
     return faults + _strength_faults(report, rows[STRENGTH], strength_mpa)
 
 
-def fea_faults(rows: Mapping[str, Mapping[str, Any]], strength_mpa: float) -> list[Fault]:
+def fea_faults(
+    rows: Mapping[str, Mapping[str, Any]], strength_mpa: float, bindings: Sequence[Bound | None]
+) -> list[Fault]:
     """Each fault of ``rows``, the two ``fea.*`` results of one load case by check id, with ``strength_mpa`` the
-    material's strength; none when their outcome is evidence."""
+    material's strength and ``bindings`` the authored displacement limits of the load case
+    (:func:`stiffness_bindings`); none when their outcome is evidence."""
     if sorted(rows) != [STIFFNESS, STRENGTH]:
         return [("report", "checks")]
     report = rows[STRENGTH].get("report") or {}
@@ -220,5 +274,5 @@ def fea_faults(rows: Mapping[str, Mapping[str, Any]], strength_mpa: float) -> li
     if status == "not_converged":
         return faults + _not_converged_faults(report, rows)
     if status == "converged":
-        return faults + _converged_faults(report, rows, strength_mpa)
+        return faults + _converged_faults(report, rows, (strength_mpa, bindings))
     return [*faults, ("report", f"status_{status}")]

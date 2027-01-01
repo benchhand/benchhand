@@ -503,7 +503,7 @@ def test_a_ray_across_a_web_between_two_ribs_keeps_the_wall_limit(tmp_path: Any)
     found = min_feature(Inputs(Part(RING, part), None, machine, {"wall": row}))
     assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "machine")
     assert found.message.startswith(
-        f"a wall measures {row['sampled_min_mm']:g} mm, under the 0.4 mm the machine can print"
+        f"a wall measures {row['sampled_min_mm']:g} mm, under the 0.4 mm set as the least feature this machine prints"
     )
 
 

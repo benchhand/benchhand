@@ -15,7 +15,9 @@ gets ``requirement.bound_one_sided`` (the ``references`` save check)."""
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from fractions import Fraction
+from typing import Any
 
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
@@ -35,6 +37,7 @@ __all__ = [
     "MEASUREMENT_MISSING",
     "mass_is_upper_bound",
     "mass_target",
+    "withheld_mass",
     "within_tolerance",
 ]
 
@@ -51,6 +54,24 @@ def mass_is_upper_bound(part: PartFile) -> bool:
         return False
     fdm = part.hints.fdm if part.hints is not None else None
     return (fdm.infill_pct if fdm is not None else None) != 100
+
+
+def withheld_mass(row: Mapping[str, Any], part: PartFile | None) -> dict[str, Any] | None:
+    """A copy of the ``checks.json`` row ``row`` turned ``unknown`` with ``mass.upper_bound``, when it is a
+    ``mass_target`` pass an older build published for a part whose pinned record ``part`` makes the nominal solid
+    mass only an upper bound; else None. Before bead bhn-b8h6v such a bound passed within the band, but the printed
+    part weighs less and may lie below it. The row's ``measured`` and ``limit`` stay."""
+    if row.get("check") != MASS_TARGET or row.get("status") != "pass":
+        return None
+    if part is None or not mass_is_upper_bound(part):
+        return None
+    message = (
+        f"{row.get('subject')}: an older build marked mass_target as passed on the nominal solid mass, but the part "
+        "record doesn't state infill_pct = 100, so that mass is only an upper bound and the printed part may weigh "
+        "less than the band; it counts as unknown. Weigh a printed part, or state infill_pct = 100 in [hints.fdm] "
+        "if it prints solid, then build again"
+    )
+    return {**row, "status": "unknown", "reason": MASS_UPPER_BOUND, "message": message}
 
 
 def _result(

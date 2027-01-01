@@ -37,22 +37,21 @@ from benchhand_contracts.models.release.view_schema import ReleaseResult, Releas
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from pydantic import ValidationError
 
+from benchhand_core.checks.credit import credited_rows
 from benchhand_core.checks.result_contract import first_breach
 from benchhand_core.kernel.attach import AttachedBuild, attached_build
 from benchhand_core.kernel.build_evidence import unbound_part, unbound_rows
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.middleware.digest import canonical_sha256
-from benchhand_core.project.committed import committed_assembly, load_committed, read_blob
+from benchhand_core.project.committed import committed_assembly, committed_parts, load_committed, read_blob
 from benchhand_core.project.job import materialise_version
 from benchhand_core.project.load import (
     FLOW,
     FLOW_FILE,
     INTERFACES,
     INTERFACES_FILE,
-    PART,
     REQUIREMENTS,
     REQUIREMENTS_FILE,
-    part_file,
 )
 from benchhand_core.project.named_save import CHECKS_FILE
 from benchhand_core.project.open import Opened, handle_site
@@ -201,16 +200,21 @@ def _pin(store: Store, opened: Opened, version: str) -> Pinned:
     return Pinned(tag, commit, manifest, tree, build, hashlib.sha256(receipt).hexdigest())
 
 
-def _results(data: bytes, what: str, version: str, *, document: bool = False) -> list[CheckResult]:
-    """The check results of a ``checks.json``: a bare array on the save path, or (``document``) the
-    ``store/checks`` document of a build that ``attached_build`` has already validated. Each is held
-    to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
+def _results(
+    data: bytes, what: str, version: str, *, credit: Mapping[str, PartFile] | None = None
+) -> list[CheckResult]:
+    """The check results of a ``checks.json``: a bare array on the save path, or, given the version's parts
+    (``credit``), the ``store/checks`` document of a build that ``attached_build`` has already validated, read through
+    the credit policy every consumer of a kept build reads it by (:func:`~benchhand_core.checks.credit.credited_rows`).
+    Each is held to the published ``process/check-result`` schema first: the generated model leaves its ``if`` and
     ``dependentRequired`` out, so a result with a ``limit`` and no ``measured`` value passes the model alone."""
     try:
         parsed = json.loads(data)
-        listed = parsed["checks"] if document and isinstance(parsed, dict) else parsed
+        listed = parsed["checks"] if credit is not None and isinstance(parsed, dict) else parsed
         if not isinstance(listed, list) or first_breach(listed) is not None:
             raise ValueError(what)
+        if credit is not None:
+            listed = credited_rows(listed, credit)
         return [CheckResult.model_validate(each) for each in listed]
     except (KeyError, ValueError, ValidationError):
         raise _stop(
@@ -219,12 +223,7 @@ def _results(data: bytes, what: str, version: str, *, document: bool = False) ->
 
 
 def _parts(pinned: Pinned) -> dict[str, PartFile]:
-    found: dict[str, PartFile] = {}
-    for pn in sorted(pinned.manifest.parts):
-        loaded = load_committed(pinned.tree, part_file(pn), PART)
-        if loaded.model is not None:
-            found[pn] = loaded.model
-    return found
+    return committed_parts(pinned.tree, pinned.manifest.parts)
 
 
 def _snapshots(pinned: Pinned) -> dict[str, str | None]:
@@ -281,7 +280,7 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
     save = _results(_blob(repo, pinned.tree, CHECKS_FILE, "save checks", version), "save checks", version)
     build_tree = repo[pinned.build.commit].peel(pygit2.Tree)
     build = _results(
-        _blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, document=True
+        _blob(repo, build_tree, _BUILD_CHECKS, "build's", version), "build checks", version, credit=parts
     )
     expected = [(row["check"], row["subject"]) for row in pinned.build.receipt.get("expected", [])]
     return ReleaseFacts(

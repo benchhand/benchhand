@@ -15,7 +15,8 @@ from typing import Any
 import pytest
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
-from benchhand_core.checks.fea import LABEL, results, withhold_legacy_pass
+from benchhand_core.checks.credit import credited_rows
+from benchhand_core.checks.fea import LABEL, results
 
 SUBJECT = "BEAM-0001/tip"
 
@@ -108,7 +109,7 @@ def test_a_stored_stiffness_pass_with_no_limit_reads_unknown_and_one_with_a_limi
         "limit": {"quantity": "displacement", "comparison": "at_most", "value": 5, "unit": "mm"},
     }
 
-    withheld, kept = withhold_legacy_pass([unjudged, judged])
+    withheld, kept = credited_rows([unjudged, judged], {})
 
     assert (withheld["status"], withheld["reason"]) == ("unknown", "limit.missing")
     assert kept == judged
@@ -123,6 +124,6 @@ def test_a_stored_strength_pass_still_reads_unknown() -> None:
         "message": "m",
     }
 
-    (withheld,) = withhold_legacy_pass([row])
+    (withheld,) = credited_rows([row], {})
 
     assert (withheld["status"], withheld["reason"]) == ("unknown", "fea.strength_regional")

@@ -21,7 +21,7 @@ A requirement is credited only by measurement: ``status = "met"`` is its author'
   doesn't establish the quantity (``requirement.check_mismatch``); a scalar with no limit
   (``requirement.no_limit``, "mass measured, criterion not assessed"); a limit in a unit of another dimension than
   the measured value (``requirement.unit_mismatch``); a ``min`` on a quantity its check reports only as an upper
-  bound (``requirement.bound_one_sided``) [C-16]; and a pair that is ``unknown``, ``warn`` or has no result, or
+  bound, or such a bound above the ``max`` (``requirement.bound_one_sided``) [C-16]; and a pair that is ``unknown``, ``warn`` or has no result, or
   passed without measuring the quantity (``requirement.pair_unknown``).
 
 Only build-milestone results count (:mod:`~benchhand_core.release.checks` passes no other). A pair with more than
@@ -49,6 +49,8 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import (
     ProjectRequirement,
+    ProjectRequirementLimit1,
+    ProjectRequirementLimit2,
     ProjectRequirementPriority,
     ProjectRequirementStatus,
     RequirementsFile,
@@ -215,10 +217,12 @@ def _exact(measured: CheckResultMeasured) -> float | Fraction | None:
 @dataclass(frozen=True)
 class _Judged:
     """A scalar pair's value against the limit: ``outside`` when it lies past a side that can be judged, ``unit``
-    when its unit has another dimension than the limit's."""
+    when its unit has another dimension than the limit's, and ``unsettled`` when it is an upper bound above the
+    limit's maximum, which the real value may lie below."""
 
     outside: bool = False
     unit: bool = False
+    unsettled: bool = False
 
 
 def _judge(measured: CheckResultMeasured, requirement: ProjectRequirement, *, upper_only: bool) -> _Judged:
@@ -234,9 +238,11 @@ def _judge(measured: CheckResultMeasured, requirement: ProjectRequirement, *, up
         or (low is None and high is None)
     ):
         return _Judged(unit=True)
-    below = low is not None and not upper_only and value[1] < low[1]
+    # An upper bound: the real value lies at or below it. One below the minimum shows the real value is below it
+    # too; one above the maximum shows nothing, as the real value may lie under it (bead bhn-b8h6v).
+    below = low is not None and value[1] < low[1]
     above = high is not None and value[1] > high[1]
-    return _Judged(outside=below or above)
+    return _Judged(outside=below or (above and not upper_only), unsettled=above and upper_only)
 
 
 def _upper_only(requirement: ProjectRequirement, pair: _Pair, parts: Mapping[str, PartFile]) -> bool:
@@ -247,9 +253,12 @@ def _upper_only(requirement: ProjectRequirement, pair: _Pair, parts: Mapping[str
 def _failed(
     requirement: ProjectRequirement, req_id: str, pairs: Sequence[_Pair], parts: Mapping[str, PartFile]
 ) -> _Verdict | None:
-    """*measured, not met*: a failing pair, or a scalar pair whose value lies outside the limit."""
+    """*measured, not met*: a failing pair, or a scalar pair whose value lies outside the limit. A pair that reports
+    only an upper bound is judged by the requirement's own limit, not by its status: that status judges the part's
+    target band, another criterion than the requirement's."""
+    scalar = (requirement.quantity or "") in SCALAR_DIMENSIONS and requirement.limit is not None
     for pair in pairs:
-        if pair.status is _FAIL:
+        if pair.status is _FAIL and not (scalar and _upper_only(requirement, pair, parts)):
             message = capped(f"{req_id}: {pair.check} on {pair.subject} fails: {pair.message}")
             return _Verdict(_FAIL, NOT_MET, message, RequirementCredit.measured, pair.measured)
     quantity = requirement.quantity or ""
@@ -315,13 +324,37 @@ def _criterion(
         if measured is not None:
             message = f"{req_id}: {pair.subject}'s {quantity} in {measured.unit.value} can't be judged in {limit.unit.value}"
             return _Verdict(_UNKNOWN, UNIT_MISMATCH, message, credit, measured)
-        if found and upper_only and limit.min is not None:
-            measured = found[0]
-            message = (
-                f"{req_id}: {pair.check} reports only an upper bound of {pair.subject}'s {quantity}, so "
-                f"at least {_number(limit.min)} {limit.unit.value} can't be judged"
-            )
-            return _Verdict(_UNKNOWN, BOUND_ONE_SIDED, message, credit, measured)
+        if found and upper_only:
+            verdict = _one_sided((requirement, limit), req_id, pair, found)
+            if verdict is not None:
+                return verdict
+    return None
+
+
+def _one_sided(
+    judged: tuple[ProjectRequirement, ProjectRequirementLimit1 | ProjectRequirementLimit2],
+    req_id: str,
+    pair: _Pair,
+    found: Sequence[CheckResultMeasured],
+) -> _Verdict | None:
+    """*unknown* with ``requirement.bound_one_sided``: an upper bound can't show a minimum is met, nor that a
+    maximum it lies above is missed."""
+    requirement, limit = judged
+    quantity, credit = requirement.quantity or "", _asserted(requirement)
+    above = next((each for each in found if _judge(each, requirement, upper_only=True).unsettled), None)
+    if above is not None:
+        message = (
+            f"{req_id}: {pair.check} reports only an upper bound of {pair.subject}'s {quantity}, "
+            f"{_number(above.value)} {above.unit.value}, above at most {_number(limit.max or 0)} "
+            f"{limit.unit.value}, and the real {quantity} may lie below it, so it can't be judged"
+        )
+        return _Verdict(_UNKNOWN, BOUND_ONE_SIDED, capped(message), credit, above)
+    if limit.min is not None:
+        message = (
+            f"{req_id}: {pair.check} reports only an upper bound of {pair.subject}'s {quantity}, so "
+            f"at least {_number(limit.min)} {limit.unit.value} can't be judged"
+        )
+        return _Verdict(_UNKNOWN, BOUND_ONE_SIDED, message, credit, found[0])
     return None
 
 

@@ -91,7 +91,7 @@ __all__ = [
     "results",
     "rising",
     "unknown_results",
-    "withhold_legacy_pass",
+    "withheld_fea",
 ]
 
 STRENGTH: Final = "fea.strength"
@@ -465,13 +465,13 @@ def _exceeds(report: AnalysisReport, strength_mpa: float) -> bool:
     return report.levels[-1].max_von_mises_mpa > strength_mpa * (1 + CRITERION_PCT / 100)
 
 
-def withhold_legacy_pass(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The ``checks.json`` rows a verified build holds, each FEA ``pass`` an older build published turned ``unknown``:
-    a ``fea.strength`` pass from before bead bhn-1n1pz, with ``fea.strength_regional`` and no ``measured``, as FEA
-    never credits the whole part's strength; and a ``fea.stiffness`` pass with no ``limit``, from before bead
-    bhn-s25t2, with ``limit.missing``, as no displacement limit judged it. The row stays, as a copy; the receipted
-    bytes aren't touched."""
-    return [_withheld(row) if _legacy_pass(row) else row for row in rows]
+def withheld_fea(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A copy of the ``checks.json`` row ``row`` turned ``unknown``, when it is an FEA ``pass`` an older build
+    published that FEA no longer credits; else None. A ``fea.strength`` pass from before bead bhn-1n1pz gets
+    ``fea.strength_regional`` and no ``measured``, as FEA never credits the whole part's strength; a ``fea.stiffness``
+    pass with no ``limit``, from before bead bhn-s25t2, gets ``limit.missing``, as no displacement limit judged it.
+    The read-time credit policy (:func:`~benchhand_core.checks.credit.credited_rows`) applies it."""
+    return _withheld(row) if _legacy_pass(row) else None
 
 
 def _legacy_pass(row: Mapping[str, Any]) -> bool:

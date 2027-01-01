@@ -95,7 +95,7 @@ def _step(found: KernelPrintReadback) -> Step:
         return _failed(found)  # a failure found is never softened, whatever the row also says
     if found.reason == READBACK_ORACLE_MISSING:
         return unknown(
-            "the print files couldn't be read back to confirm them: the build123d kernel environment is missing "
+            "the print files couldn't be read back to confirm them: the kernel environment is missing "
             "lib3mf or trimesh, the libraries that read 3MF and STL files, or lib3mf doesn't load. Run `benchhand "
             "doctor` to see what is missing, then `benchhand setup` to install it",
             READBACK_ORACLE_MISSING,

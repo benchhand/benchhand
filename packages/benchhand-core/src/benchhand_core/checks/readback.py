@@ -84,8 +84,8 @@ def readback_result(pn: str, record: PartBuildRecord | str, glb_unbound: str | N
         return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
     if glb_unbound is not None:
         message = (
-            f"{pn}'s STEP model reads back valid, but it was compared with another 3D preview (GLB) than the one "
-            f"the build kept, so it isn't confirmed: {glb_unbound}"
+            f"{pn}'s STEP model reads back valid, but the 3D preview (GLB) it was compared with can't be shown to "
+            f"be the one the build kept, which may be missing, so it isn't confirmed: {glb_unbound}"
         )
         return _result(pn, CheckResultStatus.unknown, AGREEMENT_UNKNOWN, message)
     message = (

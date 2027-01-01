@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _fea_evidence import STIFFNESS, STRENGTH, fea_faults
+from _fea_evidence import STIFFNESS, STRENGTH, Bound, fea_faults, stiffness_bindings
 
 RECORDED = Path(__file__).parent / "fixtures" / "fea-reports" / "lamp-fdm-fea-linux-aarch64.json"
 STRENGTH_MPA = 40.0
@@ -31,6 +31,9 @@ LOADS = [{"feature": "seat", "applied_n": [0.0, 0.0, -7.85], "resultant_n": [0.0
 """The load check of lamp-fdm-fea's ``head``: 7.85 N down on ``seat``, all of it on the mesh."""
 REACTION_N = [0.0, 0.0, 7.85]
 """The reaction at the held faces that balances it."""
+LAMP_FEA = Path(__file__).parent / "fixtures" / "lamp-fdm-fea"
+BINDINGS = stiffness_bindings(LAMP_FEA, "LMP-0001/head")
+"""The displacement limits lamp-fdm-fea authors for its load case: none, so its stiffness isn't judged."""
 
 Rows = dict[str, dict[str, Any]]
 
@@ -235,7 +238,8 @@ def _a_failed_solve(rows: Rows) -> Rows:
 
 
 def test_the_recorded_study_not_converged_after_five_levels_is_evidence_of_its_outcome() -> None:
-    assert fea_faults(_recorded(), STRENGTH_MPA) == []
+    assert BINDINGS == []
+    assert fea_faults(_recorded(), STRENGTH_MPA, BINDINGS) == []
 
 
 @pytest.mark.parametrize(
@@ -247,7 +251,7 @@ def test_a_converged_study_is_evidence_with_its_strength_regional_failed_or_with
     eligible: bool, strength_mpa: float
 ) -> None:
     rows = _converged(_recorded(), eligible=eligible, strength_mpa=strength_mpa)
-    assert fea_faults(rows, strength_mpa) == []
+    assert fea_faults(rows, strength_mpa, BINDINGS) == []
 
 
 @pytest.mark.parametrize(
@@ -255,7 +259,7 @@ def test_a_converged_study_is_evidence_with_its_strength_regional_failed_or_with
     [
         (_stopped_after_two_levels, None, ("report", "levels_not_exhausted")),
         (_labelled_converged, None, ("report", "change_not_under_criterion")),
-        (_stiffness_passed_without_limit, True, (STIFFNESS, "judged_without_limit")),
+        (_stiffness_passed_without_limit, True, (STIFFNESS, "status_disagrees_with_bindings")),
         (_stiffness_in_metres, True, (STIFFNESS, "measured_quantity_or_unit")),
         (_stiffness_off_the_report, True, (STIFFNESS, "measured_disagrees_with_report")),
         (_strength_measured_while_ineligible, False, (STRENGTH, "judged_without_eligibility")),
@@ -275,4 +279,66 @@ def test_a_build_s_results_that_aren_t_evidence_of_their_outcome_are_named_by_th
     defect: Callable[[Rows], Rows], eligible: bool | None, fault: tuple[str, str]
 ) -> None:
     rows = _recorded() if eligible is None else _converged(_recorded(), eligible=eligible)
-    assert fault in fea_faults(defect(rows), STRENGTH_MPA)
+    assert fault in fea_faults(defect(rows), STRENGTH_MPA, BINDINGS)
+
+
+def _stiffness(rows: Rows, status: str, limit_mm: float | None) -> Rows:
+    """The converged stiffness row as ``status``, with an ``at_most`` limit of ``limit_mm`` when given."""
+    row = rows[STIFFNESS]
+    row.update(status=status)
+    row.pop("reason", None)
+    if limit_mm is not None:
+        row["limit"] = {"quantity": "displacement", "comparison": "at_most", "value": limit_mm, "unit": "mm"}
+    return rows
+
+
+_FAR, _NEAR = 1000.0, 1e-6
+"""A displacement limit in mm the lamp's converged head clears, and one it lies far beyond."""
+
+
+@pytest.mark.parametrize(
+    ("status", "limit_mm", "bindings"),
+    [
+        pytest.param("pass", _FAR, [(None, _FAR)], id="a-pass-within-its-one-limit"),
+        pytest.param(
+            "fail", None, [(None, _FAR), (None, _NEAR)], id="a-fail-of-two-requirements-with-no-display-limit"
+        ),
+        pytest.param("fail", _NEAR, [(None, _NEAR)], id="a-fail-beyond-its-limit"),
+    ],
+)
+def test_a_stiffness_outcome_the_authored_bindings_give_is_evidence(
+    status: str, limit_mm: float | None, bindings: list[Bound | None]
+) -> None:
+    rows = _stiffness(_converged(_recorded(), eligible=True), status, limit_mm)
+    assert fea_faults(rows, STRENGTH_MPA, bindings) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "limit_mm", "bindings"),
+    [
+        pytest.param("pass", _NEAR, [(None, _NEAR)], id="a-pass-beyond-its-own-limit"),
+        pytest.param("pass", _FAR, [(None, _FAR), (None, _NEAR)], id="a-pass-beyond-a-second-requirement"),
+        pytest.param("pass", _FAR, [], id="a-pass-no-requirement-binds"),
+        pytest.param("pass", _FAR, [None], id="a-pass-of-a-limit-in-no-length-unit"),
+    ],
+)
+def test_a_stiffness_pass_the_authored_bindings_contradict_is_no_evidence(
+    status: str, limit_mm: float, bindings: list[Bound | None]
+) -> None:
+    """The review's negative control (PR #1817 r1): a planted pass whose displacement lies beyond a limit the
+    fixture authors, or that no limit bounds, names its fault, whatever limit the row itself displays."""
+    rows = _stiffness(_converged(_recorded(), eligible=True), status, limit_mm)
+    assert (STIFFNESS, "status_disagrees_with_bindings") in fea_faults(rows, STRENGTH_MPA, bindings)
+
+
+def test_the_bindings_are_read_from_the_project_s_requirements(tmp_path: Path) -> None:
+    (tmp_path / "requirements.toml").write_text(
+        '[REQ-1]\ntext = "stiff"\nquantity = "displacement"\nlimit = { max = 0.5, unit = "cm" }\n'
+        'verified_by = [{ check = "fea.stiffness", subject = "P/c" }]\n'
+        '[REQ-2]\ntext = "bare"\nquantity = "displacement"\n'
+        'verified_by = [{ check = "fea.stiffness", subject = "P/c" }]\n'
+        '[REQ-3]\ntext = "other"\nquantity = "displacement"\nlimit = { max = 1, unit = "mm" }\n'
+        'verified_by = [{ check = "fea.stiffness", subject = "Q/c" }]\n',
+        encoding="utf-8",
+    )
+    assert stiffness_bindings(tmp_path, "P/c") == [(None, 5.0), None]

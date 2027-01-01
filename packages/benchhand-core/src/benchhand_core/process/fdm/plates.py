@@ -185,7 +185,7 @@ def _plate_step(pn: str, plate: str, readback: Mapping[str, Any] | None) -> Step
         return Step(CheckResultStatus.pass_, f"the print plate {plate} reads back and matches its layout")
     if readback.get("reason") == READBACK_ORACLE_MISSING:
         return unknown(
-            f"the print plate {plate} couldn't be read back to confirm it: the build123d kernel environment is "
+            f"the print plate {plate} couldn't be read back to confirm it: the kernel environment is "
             "missing lib3mf, the library that reads 3MF files. Run `benchhand doctor` to see what is missing, then "
             "`benchhand setup` to install it",
             READBACK_ORACLE_MISSING,

@@ -53,7 +53,7 @@ from xml.etree import ElementTree
 import _rc_candidate
 import pytest
 import tomlkit
-from _fea_evidence import fea_faults
+from _fea_evidence import fea_faults, stiffness_bindings
 from _rc_candidate import Candidate, user_of
 from _rc_candidate import build_candidate as _candidate
 from _rc_mcp import Served
@@ -975,7 +975,7 @@ def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_f
         assert (result["result"]["status"], payload["assembly"]) == ("ok", "built"), result["result"]
         assert {row["pn"]: row["state"] for row in payload["parts"]} == dict.fromkeys(LAMP_ALL, "built")
         found = _fea_checks(job)
-        assert fea_faults(found, LAMP_FEA_STRENGTH_MPA) == [], found
+        assert fea_faults(found, LAMP_FEA_STRENGTH_MPA, stiffness_bindings(LAMP_FEA, FEA_CASE)) == [], found
 
 
 @pytestmark_fea
@@ -987,7 +987,10 @@ def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
     both, and both are evidence of that outcome, so two equal truncated or misreported studies don't pass."""
     first, second = (_fea_checks(job) for _, job in lamp_fea)
 
-    assert [fea_faults(each, LAMP_FEA_STRENGTH_MPA) for each in (first, second)] == [[], []]
+    assert [
+        fea_faults(each, LAMP_FEA_STRENGTH_MPA, stiffness_bindings(LAMP_FEA, FEA_CASE))
+        for each in (first, second)
+    ] == [[], []]
     for check in ("fea.strength", "fea.stiffness"):
         assert first[check]["report"] == second[check]["report"]
         outcome = [

@@ -21,6 +21,7 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.flow.guide_schema import Result
+from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
 from benchhand_contracts.models.release.view_schema import ReleaseWaiver
 from benchhand_contracts.models.store.approval_schema import ReleaseApproval
@@ -123,6 +124,10 @@ def test_the_lamp_s_gate_view_lists_each_pair_that_needs_a_waiver_and_its_digest
     assert sourcing.reasons == ["part.sourcing_unresolved"] and "LMP-0010" in sourcing.message
     assert waivable[("fdm.min_feature", "LMP-0001")].reasons == ["wall.sampled"]
     assert waivable[("requirements_met", "REQ-004")].reasons == ["requirement.not_measured"]
+    # The FDM base and head print below 100 % infill, so their nominal solid mass only bounds the print from above.
+    for pn in ("LMP-0001", "LMP-0004"):
+        pair = waivable[("mass_target", pn)]
+        assert (pair.status, pair.reasons) == (CheckResultStatus.unknown, ["mass.upper_bound"])
     assert ("drift_accepted", "project") in waivable
     paths = {entry.path for entry in view.payload}
     assert {

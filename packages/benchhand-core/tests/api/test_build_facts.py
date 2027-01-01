@@ -496,6 +496,60 @@ def test_a_whole_part_strength_pass_an_older_build_published_reads_as_unknown_ne
     assert (server.job_dir(job_id) / "checks.json").read_bytes() == stored
 
 
+_HEAD, _LINK = "LMP-0004", "LMP-0003"
+"""The lamp's head, an FDM part whose record states no infill, and its upper link, an existing aluminium part."""
+
+
+def _legacy_bounds(document: dict[str, Any]) -> None:
+    """The rows a build before PR #1817 published: an unbounded stiffness pass and a mass pass on the head's nominal
+    solid mass, beside a bounded stiffness pass and the solid link's mass pass."""
+    dropped = {("mass_target", _HEAD), ("mass_target", _LINK)}
+    rows = [each for each in document["checks"] if (each["check"], each["subject"]) not in dropped]
+    stiffness = {
+        "milestone": "build",
+        "check": "fea.stiffness",
+        "status": "pass",
+        "message": "stiffness passed",
+    }
+    bounded = {
+        "limit": {"quantity": "displacement", "comparison": "at_most", "value": 5, "unit": "mm"},
+        "measured": {"quantity": "displacement", "value": 1.5, "unit": "mm"},
+    }
+    mass = {"milestone": "build", "check": "mass_target", "status": "pass", "message": "mass passed"}
+    document["checks"] = [
+        *rows,
+        {**stiffness, "subject": f"{_HEAD}/drop"},
+        {**stiffness, **bounded, "subject": f"{_LINK}/drop"},
+        {**mass, "subject": _HEAD, "measured": {"quantity": "mass", "value": 58.2, "unit": "g"}},
+        {**mass, "subject": _LINK, "measured": {"quantity": "mass", "value": 138, "unit": "g"}},
+    ]
+
+
+def test_an_older_build_s_unbounded_passes_read_as_unknown_in_the_build_facts(server: Server) -> None:
+    """Over 1 s: a build through a provider process. The review's P1 (PR #1817 r1): the build facts read a kept
+    build through the credit policy ``release.prepare`` and the saved preview use, judged against the version's
+    ``part.toml`` files: an unbounded stiffness pass is ``limit.missing`` and a mass pass on a part that doesn't print
+    solid is ``mass.upper_bound``, while the bounded pass and the solid part's pass stay passes."""
+    job_id = _built(server)
+    _rewrite_checks(server, job_id, _legacy_bounds)
+    _bind(server)
+    opened = open_project(server.folder)
+    assert isinstance(opened, Opened), opened
+    assert server.service is not None
+    facts = read_facts(
+        server.folder, opened.project_id, opened.project_path, "parts", build_reader(Port(server.service))
+    )
+    assert not isinstance(facts, list), facts
+    rows = {
+        (each["check"], each["subject"]): (each["status"], each.get("reason"))
+        for each in facts.activation["build"]["checks"]
+    }
+    assert rows[("fea.stiffness", f"{_HEAD}/drop")] == ("unknown", "limit.missing")
+    assert rows[("mass_target", _HEAD)] == ("unknown", "mass.upper_bound")
+    assert rows[("fea.stiffness", f"{_LINK}/drop")] == ("pass", None)
+    assert rows[("mass_target", _LINK)] == ("pass", None)
+
+
 def _made_once(job_id: str) -> Callable[[], str]:
     """The next parent job's id ``job_id``; every later id, its children's, is a real one."""
     real = service_journal.new_ulid

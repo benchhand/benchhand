@@ -281,7 +281,10 @@ def test_an_axis_with_a_small_off_axis_component_is_no_exact_quarter_turn(tmp_pa
 def test_the_0_3_mm_fin_fails_fdm_min_feature(tmp_path: Path) -> None:
     found = one(tmp_path, part_file(), measured(wall=thin(0.3)))["fdm.min_feature"]
     assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "machine")
-    assert found.message == "a wall measures 0.3 mm, under the 0.4 mm the machine can print"
+    assert (
+        found.message
+        == "a wall measures 0.3 mm, under the 0.4 mm set as the least feature this machine prints"
+    )
 
 
 def test_the_2_4_mm_box_is_unknown_with_wall_sampled_and_never_pass(tmp_path: Path) -> None:
@@ -395,7 +398,7 @@ def test_a_0_4_mm_floor_at_a_0_2_mm_layer_fails_naming_2_layers_against_3(tmp_pa
     found = judged(tmp_path, skinned(0.4, 0.4))
     assert statuses(found) == ("fail", "generic", None)
     assert found.message.startswith(
-        "the thinnest horizontal skin is 0.4 mm, 2 layers of 0.2 mm, fewer than the 3 layers it needs to print solid; "
+        "the thinnest horizontal skin is 0.4 mm, 2 layers of 0.2 mm, fewer than the 3 layers set as the least a skin needs to print solid; "
     )
     assert found.report is not None and found.report["skins"] == {"count": 1, "thinnest_mm": 0.4}
 
@@ -407,7 +410,7 @@ def test_a_0_6_mm_floor_at_a_0_2_mm_layer_adds_no_fail_and_reads_the_wall_rule(t
     assert statuses(found) == ("warn", "machine", None)
     assert (
         found.message
-        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it may print with fewer than two perimeters"
     )
 
 
@@ -416,7 +419,10 @@ def test_a_calibrated_min_skin_layers_of_4_fails_the_0_6_mm_floor_with_the_calib
 ) -> None:
     found = judged(tmp_path, skinned(0.6, 0.6), machine(calibrated={"min_skin_layers": 4}))
     assert statuses(found) == ("fail", "calibrated", None)
-    assert "3 layers of 0.2 mm, fewer than the 4 layers it needs to print solid" in found.message
+    assert (
+        "3 layers of 0.2 mm, fewer than the 4 layers set as the least a skin needs to print solid"
+        in found.message
+    )
 
 
 def test_a_skin_short_of_three_layers_by_any_amount_fails(tmp_path: Path) -> None:
@@ -431,7 +437,7 @@ def test_a_skin_with_enough_layers_adds_nothing_to_the_wall_rule(tmp_path: Path)
     assert statuses(found) == ("warn", "machine", None)
     assert (
         found.message
-        == "a wall measures 0.4 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+        == "a wall measures 0.4 mm, under 0.8 mm (two nozzle widths), so it may print with fewer than two perimeters"
     )
 
 
@@ -441,7 +447,10 @@ def test_a_thin_upright_wall_beside_a_passing_floor_is_judged_as_a_wall(tmp_path
     wall = skinned(0.65, 0.65, 20.0, unskinned=0.7, across=50)
     failed = judged(tmp_path, wall, machine(calibrated={"min_feature_mm": 0.75}))
     assert statuses(failed) == ("fail", "calibrated", None)
-    assert "a wall measures 0.65 mm, under the 0.75 mm the machine can print" in failed.message
+    assert (
+        "a wall measures 0.65 mm, under the 0.75 mm set as the least feature this machine prints"
+        in failed.message
+    )
     assert statuses(judged(tmp_path, wall)) == ("warn", "machine", None)
 
 
@@ -453,7 +462,10 @@ def test_an_upright_wall_a_hair_under_the_nozzle_beside_a_passing_skin_fails(tmp
 def test_a_thin_wall_beside_a_passing_skin_is_still_judged_as_a_wall(tmp_path: Path) -> None:
     found = judged(tmp_path, skinned(0.3, 0.6, unskinned=0.3, across=50))
     assert found.status.value == "fail"
-    assert "a wall measures 0.3 mm, under the 0.4 mm the machine can print" in found.message
+    assert (
+        "a wall measures 0.3 mm, under the 0.4 mm set as the least feature this machine prints"
+        in found.message
+    )
 
 
 def test_a_skin_without_a_layer_height_is_counted_in_the_machine_s_largest_layer(tmp_path: Path) -> None:
@@ -520,7 +532,10 @@ def test_a_reply_that_claims_the_thinnest_ray_is_a_skin_s_still_fails_the_calibr
     found = judged(tmp_path, wall, machine(calibrated={"min_feature_mm": 0.75}))
     assert found.status.value != "pass"
     assert statuses(found) == ("fail", "calibrated", None)
-    assert found.message == "a wall measures 0.7 mm, under the 0.75 mm the machine can print"
+    assert (
+        found.message
+        == "a wall measures 0.7 mm, under the 0.75 mm set as the least feature this machine prints"
+    )
 
 
 def test_the_wall_request_carries_the_hinted_rotation_and_none_as_modelled() -> None:
@@ -979,7 +994,7 @@ def test_a_declared_rib_under_the_rib_limit_still_fails_with_basis_generic(tmp_p
     found = judged(tmp_path, ribbed(0.29, 0.29, 2.4))
     assert statuses(found) == ("fail", "generic", None)
     assert found.message.startswith(
-        "a crush rib measures 0.29 mm, under the 0.3 mm the machine prints as a rib"
+        "a crush rib measures 0.29 mm, under the 0.3 mm set as the least rib this machine prints"
     )
 
 
@@ -996,7 +1011,9 @@ def test_an_undeclared_thin_wall_beside_declared_ribs_keeps_the_wall_limit(tmp_p
     limit, and the ribs beside it don't change that."""
     found = judged(tmp_path, ribbed(0.32, 0.32, 0.35))
     assert statuses(found) == ("fail", "machine", None)
-    assert found.message.startswith("a wall measures 0.35 mm, under the 0.4 mm the machine can print")
+    assert found.message.startswith(
+        "a wall measures 0.35 mm, under the 0.4 mm set as the least feature this machine prints"
+    )
 
 
 def test_without_rib_rays_every_ray_is_judged_as_a_wall(tmp_path: Path) -> None:

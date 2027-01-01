@@ -91,7 +91,7 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
-from benchhand_core.checks.fea import withhold_legacy_pass
+from benchhand_core.checks.credit import credited_rows
 from benchhand_core.checks.outputs import (
     DOCUMENT_ROLES,
     ENV_LOCK_ROLE,
@@ -108,7 +108,7 @@ from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
 from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
-from benchhand_core.project.committed import CommittedVersion, committed_version
+from benchhand_core.project.committed import CommittedVersion, committed_parts, committed_version
 from benchhand_core.project.job import SOURCE_DIR
 from benchhand_core.project.manifest import MANIFEST_FILE
 from benchhand_core.project.open import Opened, inspect_project
@@ -238,10 +238,16 @@ def credited_checks(
 ) -> list[dict[str, Any]] | Finding:
     """The check results of the ``checks.json`` of the build ``job_id``, as read once, when its job directory below
     ``root`` holds the whole build its kept result ``kept`` reports (the module's rules); else
-    ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts. A whole-part ``fea.strength``
-    ``pass`` an older build published reads as ``unknown`` (:func:`~benchhand_core.checks.fea.withhold_legacy_pass`)."""
+    ``build.evidence_missing`` or ``build.reuse_unbound``, and no check of it counts. A ``pass`` an older build
+    published that the current checks don't give reads as ``unknown``, judged against the ``part.toml`` files of the
+    version commit it built (:func:`~benchhand_core.checks.credit.credited_rows`)."""
     held = _held(root, job_id, kept)
-    return held if isinstance(held, Finding) else withhold_legacy_pass(held.checks["checks"])
+    if isinstance(held, Finding):
+        return held
+    assert root is not None  # _held refuses no root
+    version = committed_version(root, _reported_commit(_payload(kept, job_id)))
+    parts = {} if version is None else committed_parts(version.tree, version.manifest.parts)
+    return credited_rows(held.checks["checks"], parts)
 
 
 def credited_receipt(root: Path | None, job_id: str, kept: Mapping[str, Any] | None) -> str | Finding:
