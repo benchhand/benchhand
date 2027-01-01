@@ -10,7 +10,8 @@ A part builds on the kernel its ``part.toml`` names, else the one ``[build] kern
 model that imports ``cadquery`` and builds on build123d fails in the kernel, minutes in, with a failure that names no
 kernel: the rc.11 walkthrough lost seven jobs to it. :func:`imported_kernel` reads the model's imports with
 :mod:`ast`, without running it: ``cadquery`` or ``build123d`` when it imports exactly one of them, None when it
-imports neither or both, or can't be parsed, so nothing is judged then. :func:`kernel_mismatch` is the save check's
+imports neither or both, imports a kernel where it may not run, or can't be parsed, so nothing is judged then;
+an import for the type checker alone names none. :func:`kernel_mismatch` is the save check's
 ``fail`` and the build's refusal of the part, ``part.kernel_mismatch``, with the fix: name the kernel in
 ``part.toml``, or rewrite the model for the kernel it builds on. The save checks and the build read the model at
 most :data:`MOST_MODEL_BYTES`, as the kernel header does."""
@@ -46,19 +47,70 @@ MOST_MODEL_BYTES: Final = 1 << 20
 
 
 def imported_kernel(text: str) -> str | None:
-    """The kernel ``text``, a ``model.py``, imports: one of :data:`KERNELS` when it imports exactly one, else None."""
+    """The kernel ``text``, a ``model.py``, imports: one of :data:`KERNELS` when it imports exactly one, else None.
+
+    An import under ``if TYPE_CHECKING:`` is for the type checker and never runs, so it names no kernel; one under
+    any other ``if``, ``try``, ``while`` or ``match`` may or may not run, so a kernel it names makes the answer None:
+    inconclusive, never proof of a mismatch (PR #1810 review r1). An import in a function's body names its kernel."""
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError):
         return None
     found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            found.update(alias.name.split(".")[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
-            found.add(node.module.split(".")[0])
+    doubtful: set[str] = set()
+    _imports(tree.body, found, doubtful, conditional=False)
+    if doubtful & set(KERNELS):
+        return None
     named = [each for each in KERNELS if each in found]
     return named[0] if len(named) == 1 else None
+
+
+_CONDITIONAL = (
+    ast.If,
+    ast.Try,
+    ast.TryStar,
+    ast.While,
+    ast.For,
+    ast.AsyncFor,
+    ast.Match,
+    ast.With,
+    ast.AsyncWith,
+)
+"""The statements whose bodies may not run, or run in part: an import there is no proof."""
+
+
+def _imports(body: list[ast.stmt], found: set[str], doubtful: set[str], *, conditional: bool) -> None:
+    """Add the top-level module of each import of ``body``, and of the statements it nests, to ``found``, or to
+    ``doubtful`` when a conditional statement holds it; an ``if TYPE_CHECKING:`` body adds nothing."""
+    for node in body:
+        named = _modules(node)
+        (doubtful if conditional else found).update(named)
+        if isinstance(node, ast.If) and _type_checking(node.test):
+            _imports(node.orelse, found, doubtful, conditional=conditional)
+            continue
+        nested = conditional or isinstance(node, _CONDITIONAL)
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.stmt):
+                _imports([child], found, doubtful, conditional=nested)
+            elif isinstance(child, (ast.ExceptHandler, ast.match_case)):
+                _imports(child.body, found, doubtful, conditional=True)
+
+
+def _modules(node: ast.stmt) -> set[str]:
+    if isinstance(node, ast.Import):
+        return {alias.name.split(".")[0] for alias in node.names}
+    if isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
+        return {node.module.split(".")[0]}
+    return set()
+
+
+def _type_checking(test: ast.expr) -> bool:
+    """Whether ``test`` is ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``."""
+    if isinstance(test, ast.Name):
+        return test.id == "TYPE_CHECKING"
+    return (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING" and isinstance(test.value, ast.Name)
+    )
 
 
 def kernel_mismatch(pn: str, imported: str, kernel: str, *, named: bool) -> Finding:

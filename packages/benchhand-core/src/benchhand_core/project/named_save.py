@@ -128,7 +128,14 @@ from benchhand_core.machines.snapshot import snapshot_documents, snapshot_hashes
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
-from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
+from benchhand_core.project.capture import (
+    PROJECT_FILES_CAP,
+    Captured,
+    Widened,
+    capture,
+    declared_model,
+    linked_project_file,
+)
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
 from benchhand_core.project.drafts import captured_project_id, draft_captured
@@ -148,6 +155,7 @@ from benchhand_core.project.git_locks import (
     take_lock,
     token,
 )
+from benchhand_core.project.load import part_file
 from benchhand_core.project.manifest import (
     MANIFEST_FILE,
     VERSION_DIR,
@@ -175,6 +183,7 @@ from benchhand_core.project.pending_save import (
     write_pending,
 )
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref, utc_now
+from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.project.refs import (
     RefMovedError,
     RefSyncError,
@@ -858,7 +867,7 @@ class _Save:
         among them, or at ``explorations`` or a folder of it, is a link there too, so the checks never read through
         it. Each sketch a round names is judged from its captured blob, its size read before any byte and one at a
         time, so no sketch enters the view."""
-        models = [path for path in source if _is_part_model(path) and self._small(source, path)]
+        models = [path for path in self._declared_models(source) if self._small(source, path)]
         files = {path: source[path] for path in (*filter(is_project_file, source), *models)}
         links = frozenset(path for path in source.links if path in files or is_exploration_container(path))
         files.update((path, b"") for path in links - files.keys())
@@ -877,6 +886,23 @@ class _Save:
                     findings.extend(resolved)
             checks = run_save_checks(load_project(root, judge))
         return machines, findings, checks
+
+    def _declared_models(self, source: _Source) -> Iterator[str]:
+        """The captured path of the model each captured ``part.toml`` declares, at any depth below its part's folder
+        as the build reads it (``kernel.part_plan``), so the ``references`` check judges the model the build would
+        send (PR #1810 review r1). A ``part.toml`` that is a link, past ``TOML_CAP_BYTES`` or not TOML, or a model
+        outside its part's folder or reached through a captured link, gives none: the build refuses those itself."""
+        for path in source:
+            pn = _part_of(path)
+            if (
+                pn is None
+                or path in source.links
+                or object_header(self.repo, source.blobs[path])[1] > TOML_CAP_BYTES
+            ):
+                continue
+            declared = declared_model(pn, source[path])
+            if declared is not None and not _through_link(source, declared):
+                yield declared
 
     def _small(self, source: _Source, path: str) -> bool:
         """Whether the captured ``path`` is a blob the ``references`` check reads a model's imports from, within
@@ -1116,11 +1142,16 @@ def _checks_refusal(checks: tuple[CheckResult, ...]) -> Finding | None:
     return error(CHECKS_INVALID, CHECKS_FILE, message, pointer=breach.pointer or None, subject=PROJECT)
 
 
-def _is_part_model(path: str) -> bool:
-    """Whether ``path`` is a Python file in a part's folder, as a model is: the ``references`` check reads its
-    imports against the part's kernel (bead bhn-l7ke0), so the save's view holds it."""
+def _part_of(path: str) -> str | None:
+    """The part whose ``part.toml`` is at ``path``, or None for another file."""
     parts = path.split("/")
-    return len(parts) == 3 and parts[0] == "parts" and parts[2].endswith(".py")
+    return parts[1] if len(parts) == 3 and path == part_file(parts[1]) else None
+
+
+def _through_link(source: _Source, path: str) -> bool:
+    """Whether a captured link stands at ``path`` or a folder on the way to it."""
+    parts = path.split("/")
+    return any("/".join(parts[:depth]) in source.links for depth in range(1, len(parts) + 1))
 
 
 def _checks_failed(checks: tuple[CheckResult, ...]) -> tuple[Finding, list[Finding]] | None:

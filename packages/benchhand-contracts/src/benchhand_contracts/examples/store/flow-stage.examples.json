@@ -11,6 +11,11 @@
         {
           "format": "benchhand.flow-stage/1",
           "stage": "layout"
+        },
+        {
+          "format": "benchhand.flow-stage/1",
+          "stage": "intent",
+          "moving_to": "specify"
         }
       ],
       "invalid": [
@@ -66,6 +71,36 @@
           "instance": {
             "format": 12345,
             "stage": "layout"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/format",
+          "instance": {
+            "stage": "intent",
+            "moving_to": "specify"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "format": "benchhand.flow-stage/1",
+            "stage": "intent",
+            "moving_to": "specify",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/format",
+          "instance": {
+            "format": 12345,
+            "stage": "intent",
+            "moving_to": "specify"
           }
         }
       ]

@@ -20,3 +20,4 @@ Diagram 1 has no relationships.
 |---|---|---|---|
 | `format` | `const benchhand.flow-stage/1` | yes |  |
 | `stage` | `string` | yes | The stage id, as [flow] stage holds it: a stage name of project/flow, at most 1,024 characters |
+| `moving_to` | `string` | no | The stage a move began to set, recorded before it wrote benchhand.toml, and absent once it recorded its end: a [flow] stage that holds it is that move's, stopped before it recorded the stage |

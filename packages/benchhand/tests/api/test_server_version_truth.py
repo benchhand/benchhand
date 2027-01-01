@@ -209,3 +209,44 @@ def test_a_model_that_imports_another_kernel_than_its_part_builds_on_is_refused_
     assert "imports cadquery" in first["message"] and "builds on build123d, the default" in first["message"]
     assert first["action"].startswith('Set kernel = "cadquery" in parts/LMP-0001/part.toml')
     assert _tags(lamp) == []
+
+
+def _drafts(lamp: Path) -> list[str]:
+    listed = subprocess.run(
+        ["git", "for-each-ref", "--format=%(objectname)", "refs/benchhand/"],
+        cwd=lamp,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return listed.stdout.split()
+
+
+def test_a_nested_model_that_imports_another_kernel_is_refused_at_the_save_and_kept_as_a_draft(
+    client: Client, lamp: Path
+) -> None:
+    """PR #1810 review r1, false credit: the part contract lets ``model`` name a file below the part's folder, and
+    the build reads that declared path. LMP-0001 builds on build123d, as its part.toml names, and its cadquery model
+    is at ``src/model.py``, which the capture takes as source as it takes ``model.py`` (bead bhn-ncwza): the save is
+    refused with part.kernel_mismatch for it, no tag exists, and a draft holds the nested model. The other parts build
+    on cadquery, as the lamp names."""
+    folder = lamp / PART.parent
+    (folder / "src").mkdir()
+    (folder / "model.py").rename(folder / "src" / "model.py")
+    part = lamp / PART
+    nested = part.read_text().replace('model = "model.py"', 'model = "src/model.py"\nkernel = "build123d"')
+    part.write_text(nested)
+    assert "import cadquery as cq" in (folder / "src" / "model.py").read_text()
+
+    refused = client.call("version.save", {"message": "The lamp", "op_id": OP_IDS[0]})
+
+    assert (refused["status"], refused["findings"][0]["code"]) == ("error", "save.checks_failed"), refused
+    mismatched = {each["subject"] for each in refused["findings"] if each["code"] == "part.kernel_mismatch"}
+    assert mismatched == {"LMP-0001"}, refused["findings"]
+    assert _tags(lamp) == []
+    nested = f"{PART.parent.as_posix()}/src/model.py"
+    shown = [
+        subprocess.run(["git", "cat-file", "-e", f"{commit}:{nested}"], cwd=lamp, check=False).returncode
+        for commit in _drafts(lamp)
+    ]
+    assert 0 in shown, "no draft holds the nested model"

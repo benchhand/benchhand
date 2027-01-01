@@ -15,6 +15,7 @@ Type: object
 |---|---|---|---|
 | `format` | `"benchhand.flow-stage/1"` | yes |  |
 | `stage` | string | yes | The stage id, as [flow] stage holds it: a stage name of project/flow, at most 1,024 characters `maxLength: 1024`, `pattern: "^[a-z][a-z0-9_]*$"` |
+| `moving_to` | string | no | The stage a move began to set, recorded before it wrote benchhand.toml, and absent once it recorded its end: a [flow] stage that holds it is that move's, stopped before it recorded the stage `maxLength: 1024`, `pattern: "^[a-z][a-z0-9_]*$"` |
 
 No other properties are allowed.
 
@@ -33,5 +34,15 @@ Example:
 {
   "format": "benchhand.flow-stage/1",
   "stage": "layout"
+}
+```
+
+Example:
+
+```json
+{
+  "format": "benchhand.flow-stage/1",
+  "stage": "intent",
+  "moving_to": "specify"
 }
 ```

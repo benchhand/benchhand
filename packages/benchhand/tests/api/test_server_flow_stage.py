@@ -91,3 +91,41 @@ def test_a_stage_put_back_by_hand_or_moved_by_flow_advance_is_never_named(client
     again = client.call("flow.advance", {"op_id": "01JH0000000000000000000004", "to": "specify"})
     assert again["status"] == "ok", again
     assert _edited(client.call("flow.guide", {})) == []
+
+
+def test_a_replayed_loop_back_after_a_later_move_leaves_the_recorded_stage_alone(
+    client: Client, lamp: Path
+) -> None:
+    """PR #1810 review r1: a retry of a finished ``flow.loop_back`` returns its stored reply and changes no file, so
+    it records no stage. It used to record the stage of the old reply, and the guide then called the stage the later
+    move set an edit by hand."""
+    back = {"op_id": "01JH0000000000000000000006", "stage": "ground", "reason": "redo the ground"}
+    for tool, arguments in (
+        ("flow.advance", {"op_id": "01JH0000000000000000000005", "to": "intent"}),
+        ("flow.loop_back", back),
+        ("flow.advance", {"op_id": "01JH0000000000000000000007", "to": "intent"}),
+    ):
+        assert client.call(tool, arguments)["status"] == "ok", tool
+
+    replayed = client.call("flow.loop_back", back)
+
+    assert (replayed["status"], replayed["payload"]["stage"]) == ("ok", "ground"), replayed
+    assert 'stage = "intent"' in (lamp / "benchhand.toml").read_text(encoding="utf-8")
+    assert _edited(client.call("flow.guide", {})) == []
+
+
+def test_a_move_a_crash_stopped_before_it_recorded_its_end_is_no_edit_by_hand(
+    client: Client, lamp: Path
+) -> None:
+    """PR #1810 review r1: a move records the stage it begins to set before it writes benchhand.toml. A crash after
+    the write leaves that record, and the stage it set is the move's, not an edit by hand; another stage still is."""
+    moved = client.call("flow.advance", {"op_id": "01JH0000000000000000000008", "to": "intent"})
+    assert moved["status"] == "ok", moved
+    record = lamp / ".benchhand" / "flow-stage.json"
+    record.write_text('{"format":"benchhand.flow-stage/1","moving_to":"intent","stage":"ground"}')
+
+    assert _edited(client.call("flow.guide", {})) == []
+    config = lamp / "benchhand.toml"
+    config.write_text(config.read_text(encoding="utf-8").replace('stage = "intent"', 'stage = "parts"'))
+    (finding,) = _edited(client.call("flow.guide", {}))
+    assert "the last flow move set ground" in finding["message"]

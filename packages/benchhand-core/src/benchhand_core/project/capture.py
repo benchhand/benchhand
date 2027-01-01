@@ -13,8 +13,8 @@ bead bhn-gp6tx.4).
   come from the very bytes of ``benchhand.toml`` that are staged, read once.
 - **Source** is the authored files of §1's tree, the *named paths*: the project files, ``decisions/DR-*.md``,
   ``explorations/*/exploration.toml`` and ``round-*.toml``, ``assembly/*.toml``, each part's ``part.toml``,
-  ``model.py`` or STEP, the rule lists and the ``[build.inputs]`` files, and each sketch a captured round names that
-  the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
+  ``model.py`` or STEP, the model its ``part.toml`` declares below its folder (:func:`declared_models`), the rule
+  lists and the ``[build.inputs]`` files, and each sketch a captured round names that the walk lists. *Glob matches* add ``lib/**``, ``assets/**``, ``explorations/**`` (its other files) and the
   ``[source] extra`` globs. A link at ``explorations`` or a folder of it is a named path too, whatever the globs
   and ignore rules say, so the save checks see it and never credit what it holds. ``.benchhand/``, ``exports/``,
   a nested ``.git`` and OS or editor junk (:func:`~benchhand_core.record.ignore.is_junk`) are never source.
@@ -60,6 +60,7 @@ import errno
 import hashlib
 import itertools
 import os
+import posixpath
 import stat
 import time
 import tomllib
@@ -117,6 +118,8 @@ __all__ = [
     "SourceRules",
     "Widened",
     "capture",
+    "declared_model",
+    "declared_models",
     "glob_matches",
     "linked_project_file",
     "project_files",
@@ -164,6 +167,8 @@ _TEXT_GLOBS = (
     "parts/*/part.toml",
     "rules/*.cel.toml",
 )
+_PARTS = "parts"
+_PART_TOML = "part.toml"
 _SOURCE_GLOBS = ("lib/**", "assets/**", "explorations/**")
 _NOT_SOURCE = frozenset({".benchhand", "exports"})  # first segments: local state and release zips (§1)
 _GIT = ".git"
@@ -382,7 +387,8 @@ class _Capture:
         config = self._read(CONFIG_FILE) if CONFIG_FILE in entries(self.root) else None
         staged = {CONFIG_FILE: self._staged(CONFIG_FILE, config)} if config is not None else {}
         own = source_rules(config.data if config is not None and config.kind == "file" else None)
-        rules = (own, *self.head_rules, self.also)
+        declared = declared_models(self.root)
+        rules = (own, *self.head_rules, self.also, SourceRules(inputs=declared))
         source, listing = self._source(rules)
         to_read, absent = self._historical(source, listing, rules)
         if (
@@ -392,6 +398,8 @@ class _Capture:
         for path in sorted((source.paths() | to_read) - set(staged)):
             staged[path] = self._staged(path, self._read(path))
         self._recheck(rules, source, staged, started)
+        if (again := declared_models(self.root)) != declared:  # a part.toml changed its model since
+            raise Moved(min(set(again) ^ set(declared)))
         files: dict[str, CapturedFile | None] = {self.prefix + CONFIG_FILE: None}  # absent unless staged
         files.update((self.prefix + path, kept.file) for path, kept in staged.items())
         files.update((self.prefix + path, None) for path in absent)
@@ -736,6 +744,54 @@ def _round_sketches(root: int, path: str) -> list[str]:
     except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
         return []
     return sketch_names(document)
+
+
+def declared_models(root: int) -> tuple[str, ...]:
+    """The project path of the model each ``parts/<PN>/part.toml`` below the project folder ``root`` declares, in
+    path order: a named path, as a ``[build.inputs]`` file is, so a model below its part's folder (``model =
+    "src/model.py"``) is source as ``model.py`` is (bead bhn-ncwza). Each ``part.toml`` is read under the TOML cap
+    with no link followed; a ``parts`` folder or part folder that is a link, and a ``part.toml`` that can't be read
+    or isn't TOML, declares none here, and a model outside its part's folder none at all (:func:`declared_model`)."""
+    try:
+        fd = os.open(_PARTS, _SEARCH, dir_fd=root)
+    except OSError:
+        return ()
+    try:
+        with os.scandir(fd) as found:
+            parts = sorted(each.name for each in found if each.is_dir(follow_symlinks=False))
+    except OSError:
+        return ()
+    finally:
+        os.close(fd)
+    declared: set[str] = set()
+    for pn in parts:
+        try:
+            entry = load(root, f"{_PARTS}/{pn}/{_PART_TOML}", TOML_CAP_BYTES)
+        except (LinkedFolder, TooLarge, Unreadable):
+            continue
+        if (
+            entry is not None
+            and entry.kind == "file"
+            and (model := declared_model(pn, entry.data)) is not None
+        ):
+            declared.add(model)
+    return tuple(sorted(declared))
+
+
+def declared_model(pn: str, data: bytes) -> str | None:
+    """The project path of the model the ``part.toml`` of part ``pn``, of bytes ``data``, declares, normalised as
+    the build resolves it below the part's folder (``kernel.part_plan``); None when it declares none, isn't TOML,
+    or names a path that is absent, holds a backslash or leaves the part's folder."""
+    try:
+        document = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return None
+    model = document.get("model")
+    folder = f"{_PARTS}/{pn}/"
+    if not isinstance(model, str) or not model or model.startswith("/") or "\\" in model:
+        return None
+    path = posixpath.normpath(folder + model)
+    return path if path.startswith(folder) else None
 
 
 def _sketches_folder(path: str) -> bool:

@@ -9,9 +9,13 @@ evaluating the transition's conditions. In the owner's rc.11 walkthrough the age
 the stage at ``specify`` through every save and build: nothing showed that the stage hadn't come through a move.
 
 ``.benchhand/flow-stage.json`` (``store/flow-stage``) records the stage each move set: ``flow.advance`` and
-``flow.loop_back`` write it after the move, under the store lock; nothing else writes it. :func:`edited_stage` compares it with the stage ``benchhand.toml`` holds now: a stage that
-differs is ``project.stage_edited``, a warning that names both and the way back, and a record that is absent or can't
-be read gives none, since nothing shows which stage a move set.
+``flow.loop_back`` write ``moving_to`` before the move writes ``benchhand.toml`` and the stage after it, under the
+store lock, and put the record back when the move is refused; a replay of a finished move, which changes no file,
+writes nothing; nothing else writes it. :func:`edited_stage` compares it with the stage ``benchhand.toml`` holds now:
+the recorded stage, or ``moving_to`` of a move a crash stopped before it recorded its end, is a move's, and any other
+is ``project.stage_edited``, a warning that names it and the way back. A record that is absent or can't be read gives
+none, since nothing shows which stage a move set: a project's first hand edit before any move is not told (PR #1810
+review r1).
 
 The record lives below the project folder, in its local state, with no link followed (``open_folder_below``), and
 is replaced whole (``write_atomic_at``), so a crash leaves the old record or the new one. A write that fails leaves
@@ -49,13 +53,14 @@ MOST_BYTES: Final = 4096
 _MOST_STAGE: Final = 1024
 
 
-def record_stage(folder: Path, stage: str) -> Finding | None:
-    """Record ``stage`` as the one a move set in the project ``folder``; a warning when it couldn't be written."""
+def record_stage(folder: Path, stage: str, moving_to: str | None = None) -> Finding | None:
+    """Record ``stage`` as the one a move set in the project ``folder``, with ``moving_to`` the stage a move now
+    begins to set; a warning when it couldn't be written."""
     try:
-        record = FlowStageRecord(format=FORMAT, stage=stage)
+        record = FlowStageRecord(format=FORMAT, stage=stage, moving_to=moving_to)
     except pydantic.ValidationError:
         return _unrecorded(stage, "its id isn't one the stage record holds")
-    data = canonical_json(record.model_dump(mode="json"))
+    data = canonical_json(record.model_dump(mode="json", exclude_none=True))
     try:
         fd = open_folder_below(folder, [FOLDER], create=True, sync_above=True)
         assert fd is not None  # made when missing
@@ -76,9 +81,9 @@ def _unrecorded(stage: str, why: str) -> Finding:
     return warning(STAGE_UNRECORDED, RECORD, message[:2000])
 
 
-def read_stage(folder: Path) -> str | None:
-    """The stage the last move set in the project ``folder``, or None when no record is there or it can't be
-    read as ``store/flow-stage`` holds one."""
+def read_stage(folder: Path) -> FlowStageRecord | None:
+    """The record of the stage the last move set in the project ``folder``, or None when no record is there or it
+    can't be read as ``store/flow-stage`` holds one."""
     try:
         data = read_regular_below(folder, [FOLDER, NAME], MOST_BYTES)
         document = json.loads(data)
@@ -86,15 +91,17 @@ def read_stage(folder: Path) -> str | None:
         return None
     if violations(SCHEMA, document):
         return None
-    return FlowStageRecord.model_validate(document).stage
+    return FlowStageRecord.model_validate(document)
 
 
 def edited_stage(folder: Path, stage: str) -> Finding | None:
     """``project.stage_edited`` when ``stage``, the one ``benchhand.toml`` holds now (or the flow's first stage when it
-    holds none), isn't the stage the last move set; None when it is, or when no record shows one."""
-    recorded = read_stage(folder)
-    if recorded is None or recorded == stage:
+    holds none), is neither the stage the last move set nor the one a stopped move began to set; None when it is
+    one of them, or when no record shows one."""
+    record = read_stage(folder)
+    if record is None or stage in (record.stage, record.moving_to):
         return None
+    recorded = record.stage
     message = (
         f"[flow] stage is {stage[:_MOST_STAGE]}, and the last flow move set {recorded}: the stage was edited by hand, "
         "so the conditions of the stages between were never evaluated"

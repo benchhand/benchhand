@@ -14,7 +14,8 @@ from benchhand_core.project.stage_record import RECORD, edited_stage, read_stage
 def test_a_recorded_stage_reads_back_and_only_another_stage_is_named_as_edited(tmp_path: Path) -> None:
     assert record_stage(tmp_path, "layout") is None
 
-    assert read_stage(tmp_path) == "layout"
+    recorded = read_stage(tmp_path)
+    assert recorded is not None and (recorded.stage, recorded.moving_to) == ("layout", None)
     assert edited_stage(tmp_path, "layout") is None
     found = edited_stage(tmp_path, "parts")
     assert found is not None
@@ -45,3 +46,11 @@ def test_a_linked_state_folder_is_never_written_through(tmp_path: Path) -> None:
     assert found is not None and found.code == "project.stage_unrecorded"
     assert list(elsewhere.iterdir()) == []
     assert read_stage(project) is None
+
+
+def test_the_stage_a_move_began_to_set_is_the_moves_and_any_other_is_named(tmp_path: Path) -> None:
+    assert record_stage(tmp_path, "intent", moving_to="specify") is None
+
+    assert (edited_stage(tmp_path, "intent"), edited_stage(tmp_path, "specify")) == (None, None)
+    found = edited_stage(tmp_path, "parts")
+    assert found is not None and "the last flow move set intent" in found.message

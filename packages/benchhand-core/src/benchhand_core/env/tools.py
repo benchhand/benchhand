@@ -62,7 +62,7 @@ from .doctor import DoctorService
 from .findings import doctor_findings
 from .freecad_check import FreeCADCheck
 from .providers import Places, ProviderView, provider_checks, provider_names
-from .readback import KernelReadbackCheck, ReadbackHost
+from .readback import KernelReadbackCheck, KernelReadbackLockCheck, ReadbackHost
 
 __all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
 
@@ -178,9 +178,11 @@ def _providers(
 
 
 def _readback(host: DoctorProviders | None) -> tuple[CheckSource, ...]:
-    """The ``kernel.readback`` source over a host that resolves a provider's distributions (``ProviderHost``), or
-    none (bead bhn-pc07o)."""
-    return (KernelReadbackCheck(host),) if isinstance(host, ReadbackHost) else ()
+    """The ``kernel.readback.lock`` and ``kernel.readback`` sources over a host that resolves a provider's
+    distributions (``ProviderHost``), or none (bead bhn-pc07o)."""
+    if not isinstance(host, ReadbackHost):
+        return ()
+    return KernelReadbackLockCheck(host), KernelReadbackCheck(host)
 
 
 def _host_of(

@@ -29,6 +29,18 @@ FONT = "assets/fonts/base-engraving.ttf"
         ("import OCP\n", None),
         ("from . import cadquery\n", None),
         ("import cadquery as\n", None),
+        # PR #1810 review r1: an import for the type checker names no kernel; one that may not run proves none
+        (
+            "from typing import TYPE_CHECKING\nimport build123d\nif TYPE_CHECKING:\n    import cadquery\n",
+            "build123d",
+        ),
+        (
+            "import typing\nif typing.TYPE_CHECKING:\n    import cadquery\nelse:\n    import build123d\n",
+            "build123d",
+        ),
+        ("import build123d\ntry:\n    import cadquery\nexcept ImportError:\n    pass\n", None),
+        ("import build123d\nif USE_CQ:\n    import cadquery\n", None),
+        ("try:\n    import lib\nexcept ImportError:\n    import cadquery\n", None),
     ],
 )
 def test_a_models_kernel_is_the_one_its_imports_name_alone(text: str, kernel: str | None) -> None:

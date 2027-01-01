@@ -10,4 +10,8 @@ export interface FlowStageRecord {
    * The stage id, as [flow] stage holds it: a stage name of project/flow, at most 1,024 characters
    */
   stage: string;
+  /**
+   * The stage a move began to set, recorded before it wrote benchhand.toml, and absent once it recorded its end: a [flow] stage that holds it is that move's, stopped before it recorded the stage
+   */
+  moving_to?: string;
 }
