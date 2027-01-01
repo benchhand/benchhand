@@ -16,6 +16,11 @@
           "folder": "/home/dev/repo/hw/lamp",
           "init": true,
           "adopt_repository": true
+        },
+        {
+          "folder": "/home/dev/lamp",
+          "init": true,
+          "allow_new_identity": true
         }
       ],
       "invalid": [
@@ -90,6 +95,27 @@
             "folder": 12345,
             "init": true,
             "adopt_repository": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "folder": "/home/dev/lamp",
+            "init": true,
+            "allow_new_identity": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/folder",
+          "instance": {
+            "folder": 12345,
+            "init": true,
+            "allow_new_identity": true
           }
         }
       ]

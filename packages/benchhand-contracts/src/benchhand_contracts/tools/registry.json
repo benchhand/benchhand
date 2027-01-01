@@ -891,11 +891,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "input_schema": "project.open.input.schema.json",
       "output_schema": "project.open.output.schema.json"

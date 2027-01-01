@@ -19,6 +19,7 @@ import functools
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 from collections.abc import Callable, Mapping
@@ -50,6 +51,7 @@ from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.store import new_ulid
 from benchhand_core.storage import atomic
 from project.plan_support import intent_exists, killed_at, slot_bytes, two_paths
+from project.save_support import saved, two_projects
 from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
@@ -689,3 +691,69 @@ def test_a_text_nested_past_the_depth_bound_is_refused_for_its_depth(root: Path)
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.schema"])
     assert "deeper than 64 levels" in result.findings[0].message
     assert (root / PART).read_text() == text
+
+
+# --- [git] tag_prefix is checked when it is written (bead bhn-9us1z) -----------------------------------------------
+
+
+def _prefix_edit(folder: Path, prefix: str) -> Envelope:
+    """``record.edit`` of ``benchhand.toml`` in ``folder`` that sets ``[git] tag_prefix`` to ``prefix``."""
+    text, start = read(folder, "benchhand.toml")
+    line = f'tag_prefix = "{prefix}"'
+    if re.search(r"^tag_prefix = .*$", text, re.MULTILINE):
+        goal = re.sub(r"^tag_prefix = .*$", line, text, flags=re.MULTILINE)
+    elif "[git]\n" in text:
+        goal = text.replace("[git]\n", f"[git]\n{line}\n", 1)
+    else:
+        goal = f"{text}\n[git]\n{line}\n"
+    return edit(folder, "benchhand.toml", start, goal)
+
+
+@pytest.mark.parametrize("prefix", [".hidden", "a..b"])
+def test_a_tag_prefix_git_refuses_is_refused_at_the_edit_and_nothing_is_written(
+    root: Path, prefix: str
+) -> None:
+    before = (root / "benchhand.toml").read_bytes()
+
+    result = _prefix_edit(root, prefix)
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["git.tag_prefix_invalid"])
+    assert (root / "benchhand.toml").read_bytes() == before
+
+
+@pytest.mark.parametrize("prefix", ["v", "v1"])
+def test_a_tag_prefix_that_overlaps_another_projects_is_refused_at_the_edit(
+    tmp_path: Path, prefix: str
+) -> None:
+    a, b = two_projects(tmp_path, "w")
+    assert saved(a.save("first")).tag == "v0.1.0"  # A's version line, under the default prefix
+    before = (b.folder / "benchhand.toml").read_bytes()
+
+    result = _prefix_edit(b.folder, prefix)
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["git.tag_prefix_conflict"])
+    assert (b.folder / "benchhand.toml").read_bytes() == before
+
+
+def test_a_tag_prefix_no_other_tag_shares_is_written(tmp_path: Path) -> None:
+    a, b = two_projects(tmp_path, "w")
+    assert saved(a.save("first")).tag == "v0.1.0"
+
+    result = _prefix_edit(b.folder, "x")
+
+    assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
+    assert 'tag_prefix = "x"' in (b.folder / "benchhand.toml").read_text()
+
+
+def test_a_project_whose_prefix_overlaps_from_before_still_opens_and_takes_other_edits(
+    tmp_path: Path,
+) -> None:
+    a, b = two_projects(tmp_path, "v")  # B's prefix overlaps A's, as an earlier benchhand allowed
+    assert saved(a.save("first")).tag == "v0.1.0"
+    assert isinstance(open_project(b.folder), Opened)
+    text, start = read(b.folder, "benchhand.toml")
+
+    result = edit(b.folder, "benchhand.toml", start, text.replace('title = "Bracket"', 'title = "Renamed"'))
+
+    assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
+    assert 'tag_prefix = "v"' in (b.folder / "benchhand.toml").read_text()
