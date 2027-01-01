@@ -19,10 +19,14 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from benchhand_core.jobs import supervisor as supervisor_module
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.supervisor import ENVIRONMENT_VARIABLE, PIPES, PROVIDER_MODE, SUPERVISOR_SCRIPT
+from clock_support import SteppedClock
 from job_support import STARTUP_SECONDS, python, running, wait_until
 
 # Writes its environment's names, sorted, to the marker file it was given. macOS's own interpreter adds
@@ -276,6 +280,160 @@ def test_owner_death_gives_a_helper_the_grace_when_the_provider_exits_first(
                 pipe.close()
 
 
+class _Group:
+    """The supervisor's world on a stepped clock: the signals it sends to the group with the time of each, the
+    processes the group holds besides the anchor (`helpers_until`, when the last ends; None, never) and the command it
+    waits for (`exits_at`, when it ends; None, never)."""
+
+    GROUP = 4242
+    GRACE = 2.0
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        helpers_until: float | None,
+        exits_at: float | None = None,
+        stopped_at: float | None = None,
+    ) -> None:
+        self.clock = SteppedClock()
+        self.began = self.clock.now
+        self.signals: list[tuple[float, str]] = []
+        self.helpers_until = None if helpers_until is None else self.clock.now + helpers_until
+        self.exits_at = None if exits_at is None else self.clock.now + exits_at
+        self.stopped_at = None if stopped_at is None else self.clock.now + stopped_at
+        fake_os = SimpleNamespace(killpg=self.killpg, getppid=os.getppid)
+        monkeypatch.setattr(
+            supervisor_module, "os", fake_os
+        )  # a real killpg of a made-up group must not happen
+        monkeypatch.setattr(supervisor_module, "time", self.clock)
+        monkeypatch.setattr(supervisor_module, "_helpers_in_group", self.helpers_in_group)
+
+    def killpg(self, group: int, number: int) -> None:
+        assert group == self.GROUP
+        self.signals.append((self.clock.now - self.began, signal.Signals(number).name))
+
+    def helpers_in_group(self, group: int) -> bool:
+        assert group == self.GROUP
+        return self.helpers_until is None or self.clock.now < self.helpers_until
+
+    def watch(self, stopping: list[float], *, owner_gets_grace: bool = True) -> supervisor_module.Watch:
+        return supervisor_module.Watch(
+            os.getppid(), self.GRACE, self.GROUP, stopping, owner_gets_grace, termed=[], signalled=[]
+        )
+
+    def names(self) -> list[str]:
+        return [name for _, name in self.signals]
+
+
+def test_a_provider_that_ends_alone_with_no_helper_gets_its_group_term_and_no_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fast path of the wind-down: nothing but the anchor is left, so the supervisor goes on to kill the group
+    at once: TERM sent, no step of waiting taken, the clock not moved."""
+    group = _Group(monkeypatch, helpers_until=0.0)
+    steps: list[float] = []
+    group.clock.on_wait = steps.append
+
+    supervisor_module._wind_down(group.watch([]))
+
+    assert group.signals == [(0.0, "SIGTERM")]
+    assert steps == []
+    assert group.clock.now == group.began
+
+
+def test_a_helper_that_ends_during_the_grace_ends_the_wind_down_when_it_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = _Group(monkeypatch, helpers_until=0.5)
+
+    supervisor_module._wind_down(group.watch([]))
+
+    assert group.names() == ["SIGTERM"]
+    assert 0.5 <= group.clock.now - group.began < group.GRACE  # neither at once nor after the whole grace
+
+
+def test_a_helper_that_ignores_term_holds_the_wind_down_for_the_whole_grace_with_no_kill_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The KILL is the caller's, after the wind-down returns: at every step of the wait TERM has gone and KILL has
+    not, and the wind-down returns only once the grace has passed."""
+    group = _Group(monkeypatch, helpers_until=None)
+    seen: list[list[str]] = []
+    group.clock.on_wait = lambda _seconds: seen.append(group.names())
+
+    supervisor_module._wind_down(group.watch([]))
+
+    assert seen
+    assert all(names == ["SIGTERM"] for names in seen)
+    assert group.clock.now - group.began > group.GRACE
+
+
+def test_a_wind_down_counts_the_grace_from_the_stop_request_and_not_from_its_own_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    group = _Group(monkeypatch, helpers_until=None)
+    stop_request = group.clock.now - 1.5  # the stop came 1.5 s before the provider ended
+
+    supervisor_module._wind_down(group.watch([stop_request]))
+
+    assert group.GRACE - 1.5 < group.clock.now - group.began < group.GRACE  # only what is left of the grace
+
+
+class _Command:
+    """The command `_wait_for` polls: it ends the first time it is polled after `group.exits_at` or after the
+    group was sent KILL."""
+
+    def __init__(self, group: _Group) -> None:
+        self.group = group
+        self.signals_at_each_poll: list[list[str]] = []
+
+    def wait(self, timeout: float) -> int:
+        group = self.group
+        self.signals_at_each_poll.append(group.names())
+        if "SIGKILL" in group.names():
+            return -signal.SIGKILL
+        if group.exits_at is not None and group.clock.now >= group.exits_at:
+            return 0
+        group.clock.sleep(timeout)
+        raise subprocess.TimeoutExpired("command", timeout)
+
+
+def test_a_command_that_ignores_term_is_killed_only_after_the_grace_from_the_stop_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """At every poll before the grace is over TERM has been sent and KILL has not; KILL goes once the grace has
+    passed, and the command's end follows it."""
+    group = _Group(monkeypatch, helpers_until=None)
+    command = _Command(group)
+
+    code = supervisor_module._wait_for(
+        cast("subprocess.Popen[bytes]", command), group.watch([group.clock.now], owner_gets_grace=True)
+    )
+
+    assert code == -signal.SIGKILL
+    assert group.names() == ["SIGTERM", "SIGKILL"]
+    (term_at, _), (kill_at, _) = group.signals
+    assert term_at < 2 * supervisor_module.POLL_SECONDS  # at the first look after the request
+    assert kill_at > group.GRACE
+    held = [seen for seen in command.signals_at_each_poll if "SIGKILL" not in seen]
+    assert held
+    assert all(seen in ([], ["SIGTERM"]) for seen in held)
+    assert ["SIGTERM"] in held  # the command was polled between the TERM and the end of the grace
+
+
+def test_a_command_that_exits_on_term_is_not_killed_by_the_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    group = _Group(monkeypatch, helpers_until=None, exits_at=0.5)
+    command = _Command(group)
+
+    code = supervisor_module._wait_for(
+        cast("subprocess.Popen[bytes]", command), group.watch([group.clock.now])
+    )
+
+    assert code == 0
+    assert group.names() == ["SIGTERM"]  # the group's KILL is the supervisor's, after the command's end
+
+
 def test_a_provider_that_ends_alone_with_no_helper_does_not_wait_out_the_grace(
     tmp_path: Path, started: list[subprocess.Popen[bytes]]
 ) -> None:
@@ -291,7 +449,7 @@ def test_a_helper_that_ignores_term_is_killed_when_the_provider_ends_alone(
     helper_ready = tmp_path / "helper-ready"
     env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
     command = python(PROVIDER_WITH_HELPER, DEAF_HELPER, str(tmp_path / "unused"), str(helper_ready), "exit")
-    supervisor, _ = supervise(started, command, env, provider=True, grace=1.5)
+    supervisor, _ = supervise(started, command, env, provider=True, grace=0.3)
     assert supervisor.returncode == 0
     assert wait_until(lambda: not running(int(helper_ready.read_text())), STARTUP_SECONDS)
 

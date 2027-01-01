@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import benchhand_core
 import pytest
@@ -62,6 +62,7 @@ from benchhand_core.freecad.unpack import (
     extract_zip,
 )
 from benchhand_core.freecad.versions import VersionList, read_versions
+from clock_support import SteppedClock
 from wait_support import poll, wait_until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the managed formats are macOS and Linux only")
@@ -979,23 +980,69 @@ def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, sta
     assert _group_gone(staging)
 
 
-class _Unreaped(subprocess.Popen[bytes]):
-    """A process whose leader never reaps, as one stuck in the kernel after its kill would."""
+class _StuckGroup:
+    """A killed group's leader that is never reaped, as one stuck in the kernel after its kill would be, on a stepped
+    clock. `gone_after` is when the group's last process ends, in seconds from the start; None, never."""
+
+    pid = 424242
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, gone_after: float | None) -> None:
+        self.clock = SteppedClock()
+        self.began = self.clock.now
+        self.gone_after = gone_after
+        self.signals: list[int] = []
+        self.waits: list[float | None] = []
+        self.probes = 0
+
+        def killpg(pid: int, number: int) -> None:
+            assert pid == self.pid
+            if number:
+                self.signals.append(number)
+                return
+            self.probes += 1
+            if self.gone_after is not None and self.clock.now - self.began >= self.gone_after:
+                raise ProcessLookupError
+
+        def runaway(_seconds: float) -> None:
+            assert self.clock.now - self.began < 30, "the wait for the group's last process never ends"
+
+        self.clock.on_wait = runaway
+        monkeypatch.setattr(unpack, "os", SimpleNamespace(killpg=killpg))
+        monkeypatch.setattr(unpack, "time", self.clock)
+        monkeypatch.setattr(unpack, "REAP_WAIT_S", 0.2)
+
+    def kill(self) -> None:
+        pass
 
     def wait(self, timeout: float | None = None) -> int:
-        if timeout is None:
-            raise AssertionError("an unbounded wait for a killed process")
-        raise subprocess.TimeoutExpired(self.args, timeout)
+        self.waits.append(timeout)
+        raise subprocess.TimeoutExpired("sleep", timeout or 0.0)
+
+    def end(self) -> float:
+        """Run ``_end_group``; the time it took on the stepped clock."""
+        unpack._end_group(cast("subprocess.Popen[bytes]", self))  # noqa: SLF001
+        return self.clock.now - self.began
 
 
 def test_reaping_a_killed_group_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The wait for a killed leader is bounded by ``REAP_WAIT_S``, so cleanup goes on after a stuck child."""
-    monkeypatch.setattr(unpack, "REAP_WAIT_S", 0.2)
-    process = _Unreaped(["sleep", "600"], start_new_session=True)
-    try:
-        unpack._end_group(process)  # noqa: SLF001
-    finally:
-        subprocess.Popen.wait(process)
+    """The wait for a killed leader is bounded by ``REAP_WAIT_S``, and so is the wait for the group's last process,
+    so cleanup goes on after a stuck child."""
+    group = _StuckGroup(monkeypatch, gone_after=None)
+
+    took = group.end()
+
+    assert group.signals == [signal.SIGKILL]
+    assert group.waits == [0.2]  # the leader's wait is given its bound, never None
+    assert group.probes > 1  # the group was looked at again and again
+    assert 0.2 <= took < 0.2 + 0.1  # for the group's own budget of ``REAP_WAIT_S``, and no longer
+
+
+def test_reaping_a_killed_group_returns_as_its_last_process_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    group = _StuckGroup(monkeypatch, gone_after=0.1)
+
+    took = group.end()
+
+    assert 0.1 <= took < 0.2  # not the whole budget: the group was gone
 
 
 # The download step: ``benchhand_core.freecad.install`` against a local transport.
@@ -1464,7 +1511,7 @@ def test_unrecorded_version_folder_refused(tmp_path: Path, case: str) -> None:
 
 
 CHILD = """
-import contextlib, json, os, signal, sys, time
+import contextlib, fcntl, json, os, signal, sys, time
 from pathlib import Path
 from benchhand_core.freecad import install, unpack
 from benchhand_core.freecad.host import Host
@@ -1484,12 +1531,31 @@ class Source:
         if self.sent:
             return b""
         Path(args["started"]).write_text("started")
-        time.sleep(args["pause"])
+        if args["gate"]:  # the transfer goes on once the test says so
+            give_up = time.monotonic() + 60
+            while not os.path.exists(args["gate"]) and time.monotonic() < give_up:
+                time.sleep(0.01)
+        else:
+            time.sleep(args["pause"])
         self.sent = True
         return image
 
     def close(self):
         pass
+
+
+flock = fcntl.flock
+
+
+def noting_the_block(descriptor, operation):
+    try:
+        flock(descriptor, operation)
+    except BlockingIOError:
+        Path(args["blocked"]).write_text("blocked")  # another installer holds the version lock
+        raise
+
+
+fcntl.flock = noting_the_block
 
 
 def transport(url, timeout_s):
@@ -1525,7 +1591,14 @@ class Installer:
     """One process that runs the step with a local transport, its progress kept in files under ``tmp_path``."""
 
     def __init__(  # noqa: PLR0913 - one child's name, pause, kill point and image, each by keyword
-        self, tmp_path: Path, name: str, *, pause: float = 0.0, kill: str = "", image_bytes: bytes = IMAGE
+        self,
+        tmp_path: Path,
+        name: str,
+        *,
+        pause: float = 0.0,
+        gated: bool = False,
+        kill: str = "",
+        image_bytes: bytes = IMAGE,
     ) -> None:
         image = tmp_path / "image"
         image.write_bytes(image_bytes)
@@ -1534,6 +1607,8 @@ class Installer:
         self.started = tmp_path / f"{name}.started"
         self.opened = tmp_path / f"{name}.opened"
         self.extractor = tmp_path / f"{name}.extractor"
+        self.gate = tmp_path / f"{name}.gate"  # the transfer of a gated installer waits for this file
+        self.blocked = tmp_path / f"{name}.blocked"  # written when the installer finds the version lock held
         arguments = {
             "home": str(tmp_path / "home"),
             "data": str(tmp_path / "data"),
@@ -1542,6 +1617,8 @@ class Installer:
             "started": str(self.started),
             "opened": str(self.opened),
             "extractor": str(self.extractor),
+            "gate": str(self.gate) if gated else "",
+            "blocked": str(self.blocked),
             "path": _path_without_freecad(),
             "pause": pause,
             "kill": kill,
@@ -1563,9 +1640,12 @@ class Installer:
 def test_two_installers_one_version(tmp_path: Path) -> None:
     """FR-065: two processes install one version. The second waits for the first one's lock, finds its install and
     changes nothing: one transfer, one install, outcomes ``Installed`` and ``AlreadyInstalled``."""
-    first = Installer(tmp_path, "first", pause=1.5)
-    poll(first.started.exists, 60)
+    first = Installer(tmp_path, "first", gated=True)
+    wait_until(first.started.exists, 60, what="the first installer to begin its transfer")
     second = Installer(tmp_path, "second")
+    # the first transfer goes on only once the second has been refused the lock: the two really ran together
+    wait_until(second.blocked.exists, 60, what="the second installer to find the version lock held")
+    first.gate.touch()
 
     assert first.finish() == (0, "Installed")
     assert second.finish() == (0, "AlreadyInstalled")

@@ -20,9 +20,12 @@ import textwrap
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from benchhand_cad_app_freecad import job_guard
+from clock_support import SteppedClock
 from wait_support import wait_until
 
 GUARD = Path(job_guard.__file__)
@@ -271,6 +274,127 @@ def test_guard_stop_request(jobs: Callable[[str, str], Job], stand_in: Path) -> 
     assert job.note("term") == "1"
     assert status == -signal.SIGKILL
     job.assert_group_gone()
+
+
+def test_guard_stop_request_ends_a_job_that_exits_on_term(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    """The real watchdog ends a job that dies of TERM: the group is gone and the watchdog died of KILL. That it
+    took the group-empty path, not the whole grace, is read on a stepped clock below."""
+    job = jobs("stop-plain", "plain")
+    start(job, stand_in)
+    assert job.process is not None
+
+    job.stop()
+
+    assert job.process.returncode == -signal.SIGKILL
+    job.assert_group_gone()
+
+
+class _Group:
+    """What `_end_group` sees of its world on a stepped clock: the signals it sends to the group, the child it waits
+    for and the processes the group holds besides the watchdog. `helpers_until` is when the last helper ends (None:
+    never), `child_exits_at` when the child does (None: never)."""
+
+    def __init__(
+        self,
+        clock: SteppedClock,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        child_exits_at: float | None,
+        helpers_until: float | None,
+    ) -> None:
+        self.clock = clock
+        self.child_exits_at = child_exits_at
+        self.helpers_until = helpers_until
+        self.signals: list[tuple[float, str]] = []
+        self.signals_at_each_wait: list[list[str]] = []
+        fake_os = SimpleNamespace(getpgrp=lambda: 4242, killpg=self.killpg, getpid=os.getpid)
+        monkeypatch.setattr(job_guard, "os", fake_os)  # a real killpg would end the test run
+        monkeypatch.setattr(job_guard, "time", clock)
+        monkeypatch.setattr(job_guard, "_others_in_group", self.others_in_group)
+
+    def killpg(self, group: int, number: int) -> None:
+        assert group == 4242
+        self.signals.append((self.clock.now, signal.Signals(number).name))
+
+    def others_in_group(self, group: int) -> bool:
+        assert group == 4242
+        return self.helpers_until is None or self.clock.now < self.helpers_until
+
+    def wait(self, timeout: float) -> int:
+        """The child's `wait`: it returns when the child exits within `timeout`, else the whole `timeout` passes."""
+        self.signals_at_each_wait.append([name for _, name in self.signals])
+        if self.child_exits_at is not None and self.child_exits_at <= self.clock.now + timeout:
+            self.clock.now = max(self.clock.now, self.child_exits_at)
+            return 0
+        self.clock.now += timeout
+        raise subprocess.TimeoutExpired("program", timeout)
+
+    def end(self) -> float:
+        """Run `_end_group`; when it began."""
+        began = self.clock.now
+        assert job_guard._end_group(cast("subprocess.Popen[bytes]", SimpleNamespace(wait=self.wait))) == 1
+        return began
+
+    def kill_after(self, began: float) -> float:
+        kills = [at for at, name in self.signals if name == "SIGKILL"]
+        assert [name for _, name in self.signals] == ["SIGTERM", "SIGKILL"]
+        return kills[0] - began
+
+
+def test_end_group_kills_at_once_when_the_job_exits_on_term_and_leaves_no_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job that dies of TERM, with nothing else in the group, is not given the grace: KILL follows while the grace
+    still has its whole length to run."""
+    group = _Group(SteppedClock(), monkeypatch, child_exits_at=0.0, helpers_until=0.0)
+
+    began = group.end()
+
+    assert group.kill_after(began) < job_guard.GRACE_SECONDS
+    assert group.signals_at_each_wait == [["SIGTERM"]]  # TERM went first, the wait came after it
+
+
+def test_end_group_gives_a_helper_of_an_exited_job_the_time_it_needs_and_no_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The job is gone on TERM, its helper needs 0.5 s: KILL is not sent before the helper ends, and not after the
+    grace runs out for a group that is empty."""
+    group = _Group(SteppedClock(), monkeypatch, child_exits_at=0.0, helpers_until=1000.0 + 0.5)
+
+    began = group.end()
+
+    assert 0.5 <= group.kill_after(began) < job_guard.GRACE_SECONDS
+
+
+def test_end_group_holds_its_kill_for_the_whole_grace_while_a_job_ignores_term(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job that never ends, with a helper that never ends either: at the point the watchdog waits for the job, TERM
+    has been sent and KILL has not; KILL goes once the whole grace has passed, not before."""
+    group = _Group(SteppedClock(), monkeypatch, child_exits_at=None, helpers_until=None)
+
+    began = group.end()
+
+    assert group.signals_at_each_wait == [["SIGTERM"]]
+    assert group.kill_after(began) == job_guard.GRACE_SECONDS
+
+
+def test_end_group_holds_its_kill_for_a_helper_that_outlasts_the_exited_job_until_the_grace_is_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The job exits on TERM and a helper ignores it: the helper is watched for the grace, and KILL comes when the
+    grace is over, with no sooner end in view."""
+    group = _Group(SteppedClock(), monkeypatch, child_exits_at=0.0, helpers_until=None)
+    steps: list[list[str]] = []
+    group.clock.on_wait = lambda _seconds: steps.append([name for _, name in group.signals])
+
+    began = group.end()
+
+    assert steps
+    assert all(seen == ["SIGTERM"] for seen in steps)  # at every step of the wait, TERM sent and KILL not
+    assert group.kill_after(began) >= job_guard.GRACE_SECONDS
 
 
 def test_guard_stop_request_gives_a_helper_the_grace_after_its_parent_exits_on_term(

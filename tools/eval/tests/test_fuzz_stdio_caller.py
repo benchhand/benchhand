@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from release_eval import runner
@@ -30,6 +31,7 @@ CAP = 1 << 30
 SERVER = f"""#!{sys.executable}
 import json, os, sys, time
 from pathlib import Path
+from typing import Any
 Path(sys.argv[3], "pid").write_text(str(os.getpid()))
 def take(name):
     delay = Path(sys.argv[3], name)
@@ -142,12 +144,20 @@ def test_a_start_that_runs_past_the_deadline_sends_nothing_and_leaves_no_server_
 
 
 def test_a_call_gets_what_is_left_of_its_deadline_after_the_start_and_reports_the_whole(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     caller = caller_of(tmp_path)
     folder = project(tmp_path, "slow-both")
     (folder / "initialize_seconds").write_text("0.4", encoding="utf-8")
     (folder / "call_seconds").write_text("0.4", encoding="utf-8")
+    handed: list[tuple[float, float]] = []
+    real_call_tool = McpStdioSession.call_tool
+
+    def call_tool(self: McpStdioSession, tool: str, arguments: Any, timeout: float, **kwargs: Any) -> Any:
+        handed.append((timeout, kwargs["until"]))  # the budget the call is given, and the absolute deadline
+        return real_call_tool(self, tool, arguments, timeout, **kwargs)
+
+    monkeypatch.setattr(McpStdioSession, "call_tool", call_tool)
 
     try:
         run, envelope = caller.call_envelope(folder, "version.list", "{}", 0.6)
@@ -156,7 +166,9 @@ def test_a_call_gets_what_is_left_of_its_deadline_after_the_start_and_reports_th
 
     assert envelope is None
     assert (run.breach, run.deadline_seconds) == (Breach.deadline, 0.6)
-    assert run.elapsed_seconds >= 0.4  # the start's time counts too
+    ((budget, _until),) = handed
+    # the stand-in's start takes 0.4 s at least, so what is left of the 0.6 s is at most 0.2 s: not the call's whole 0.6
+    assert 0 < budget <= 0.6 - 0.4
 
 
 def requests_of(folder: Path) -> list[str]:

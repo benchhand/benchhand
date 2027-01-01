@@ -27,6 +27,8 @@ from .support import (
     KILLED_SECONDS,
     PROTOCOL_SCHEMA,
     WAIT_SECONDS,
+    Clock,
+    CloseGates,
     Release,
     Session,
     WireLog,
@@ -174,12 +176,13 @@ class BlockedWriter:
 
 
 def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_for_the_request_queued_after_it(
-    session: Callable[..., Session], release: Release, wire_log: WireLog
+    session: Callable[..., Session], release: Release, wire_log: WireLog, clock: Clock
 ) -> None:
     # The first queued request takes a slot and times out waiting for the write lock; its callback waits for the
-    # second, which takes the slot it freed. The second is sent while the callback still waits.
+    # second, which takes the slot it freed. The second is sent while the callback still waits. On a clock that
+    # moves only when told, the first holds its slot before its deadline: it is there before the clock moves.
     config, declared = two_hooks(release, 2, build=60, export=2)
-    each = session(config, declared)
+    each = session(config, declared, deadlines=clock.deadlines)
     each.connection.start()
     held = each.connection.call(request_in(0, hold="h0"))
     writer = BlockedWriter(each, wire_log, 1)
@@ -187,8 +190,15 @@ def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_fo
     later = each.connection.call(request_in(3))
     waited: list[Any] = []
     expiring.add_done_callback(lambda _: waited.append(later.result(timeout=WAIT_SECONDS)))
+    admission = each.connection._admission
+    assert admission is not None
+    assert admission.waiting == 2  # both queued: the two slots are the held request's and the blocked write's
     release.release("h0")
     assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert wait_until(lambda: admission.waiting == 1)  # the expiring request took the freed slot
+    assert not expiring.done()  # its deadline is still in the future
+    assert clock.armed(2.0)
+    clock.advance(2.0)
     failure = raised_failure(expiring, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     writer.unblock()
@@ -199,21 +209,35 @@ def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_fo
 
 
 def test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once(
-    session: Callable[..., Session], release: Release, wire_log: WireLog
+    session: Callable[..., Session], release: Release, wire_log: WireLog, clock: Clock
 ) -> None:
     # Two queued requests take a slot each. The first waits for the write lock, which a frame holds; the
-    # second's deadline passes behind it. It fails then, and its slot goes to the next waiter.
+    # second's deadline passes behind it. It fails then, and its slot goes to the next waiter. On a clock that
+    # moves only when told, both queued requests hold a slot before the deadline, and the second fails when the
+    # clock reaches it.
     config, declared = two_hooks(release, 3, build=60, export=2)
-    each = session(config, declared)
+    each = session(config, declared, deadlines=clock.deadlines)
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
     writer = BlockedWriter(each, wire_log, 2)
     head = each.connection.call(request_in(3))
     expiring = each.connection.call(export_in(4, "never"))
     after = each.connection.call(request_in(5))
+    admission = each.connection._admission
+    assert admission is not None
+    assert (
+        admission.waiting == 3
+    )  # all three queued: the three slots are the two held and the blocked write's
     release.release("h0", "h1")
     for future in held:
         future.result(timeout=WAIT_SECONDS)
+    assert wait_until(
+        lambda: admission.waiting == 1
+    )  # the head and the expiring request took the freed slots
+    assert not head.done()
+    assert not expiring.done()  # its deadline is still in the future
+    assert clock.armed(2.0)
+    clock.advance(2.0)
     failure = raised_failure(expiring, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     assert not head.done()  # it still waits for the write lock, and the expiring request didn't wait for it
@@ -500,16 +524,32 @@ def test_requests_the_shutdown_and_exit_timers_default_to_5_s_and_2_s() -> None:
 def test_requests_a_provider_that_ignores_shutdown_gets_exit_when_the_shutdown_timer_ends_and_its_group_is_killed_when_the_exit_timer_does(
     session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    short_close_timers(monkeypatch, 0.5, 1.0)
+    shutdown_seconds, exit_seconds = 0.5, 1.0
+    short_close_timers(monkeypatch, shutdown_seconds, exit_seconds)
     each = session({"fault": "ignore-shutdown", "with_child": True})
     each.connection.start()
     child = each.child_pid()
-    closing = threading.Thread(target=each.connection.close)
-    closing.start()
-    assert wait_until(lambda: "exit" in each.methods(), 8.0)
-    closing.join(WAIT_SECONDS)
-    assert not closing.is_alive()
-    assert wait_until(lambda: not running(child), KILLED_SECONDS)
+    gates = CloseGates(each, monkeypatch)
+    gates.close()
+    assert gates.reply.entered.wait(WAIT_SECONDS)  # shutdown is out, and close waits for its reply
+    (waited,) = gates.reply.timeouts
+    assert waited is not None and 0.0 < waited <= shutdown_seconds  # what is left of the shutdown timer
+    assert wait_until(lambda: "shutdown" in each.methods())
+    time.sleep(0.1)  # a quiet period: no event marks an exit sent too soon
+    assert "exit" not in each.methods()  # the shutdown timer has not run out
+    gates.reply.expire()
+    assert gates.ended.entered.wait(
+        WAIT_SECONDS
+    )  # the shutdown timer ran out: exit goes, and close waits for the end
+    assert gates.ended.timeouts == [exit_seconds]
+    assert wait_until(lambda: "exit" in each.methods())
+    assert running(child)  # exit is out and the exit timer has not run out: nothing is killed yet
+    assert not each.process.command_exited()
+    gates.ended.expire()
+    gates.finish()
+    assert wait_until(
+        lambda: not running(child), KILLED_SECONDS
+    )  # the exit timer ran out: the group is killed
     assert each.methods()[-2:] == ["shutdown", "exit"]
 
 

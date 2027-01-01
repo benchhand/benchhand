@@ -19,7 +19,6 @@ import ssl
 import subprocess
 import tarfile
 import threading
-import time
 from collections.abc import Callable, Iterator
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +34,8 @@ from benchhand_core.providers import sinks
 from benchhand_core.providers.environments import downloads
 from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.store import MARKER_FILE
+from clock_support import SteppedClock
+from running_support import Running
 
 SHEETMETAL = ("shaise", "FreeCAD_SheetMetal", "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c")
 ASSEMBLY4 = ("Zolko-123", "FreeCAD_Assembly4", "0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d")
@@ -379,13 +380,26 @@ def test_a_transfer_past_the_patched_byte_cap_fails_the_fetch(
     assert_no_marker(environment)
 
 
-def test_a_stalled_transfer_ends_at_the_fetch_timeout(server: Codeload, environment: Path) -> None:
+def test_a_stalled_transfer_ends_at_the_fetch_timeout(
+    server: Codeload, environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     server.stall(SHEETMETAL)
+    clock = SteppedClock()
+    monkeypatch.setattr(
+        downloads, "time", clock
+    )  # the limits of the fetch read this clock, which the test moves
 
-    failure = failure_of(
-        environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=1.0, build_due=math.inf
+    fetching = Running(
+        lambda: install(
+            environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=1.0, build_due=math.inf
+        )
     )
+    assert server.reached.wait(30)
+    assert fetching.alive()  # the server holds the transfer and the 1 s have not passed
+    clock.now += 2.0
+    failure = fetching.ended_with()
 
+    assert isinstance(failure, AddonFailure)
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz passed its time limit")
     assert failure.state == "stopped"
@@ -393,15 +407,27 @@ def test_a_stalled_transfer_ends_at_the_fetch_timeout(server: Codeload, environm
 
 
 def test_a_stalled_transfer_ends_at_the_build_deadline_when_that_comes_first(
-    server: Codeload, environment: Path
+    server: Codeload, environment: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     server.stall(SHEETMETAL)
-    started = time.monotonic()
+    clock = SteppedClock()
+    monkeypatch.setattr(downloads, "time", clock)
 
-    failure = failure_of(
-        environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=600.0, build_due=started + 1.0
+    fetching = Running(
+        lambda: install(
+            environment,
+            lock_of((SHEETMETAL, b"x")),
+            addon(*SHEETMETAL),
+            timeout_s=600.0,
+            build_due=clock.now + 1.0,
+        )
     )
+    assert server.reached.wait(30)
+    assert fetching.alive()
+    clock.now += 2.0  # the build's 1 s have passed; the fetch's own 600 s have not
+    failure = fetching.ended_with()
 
+    assert isinstance(failure, AddonFailure)
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz passed its time limit")
     assert failure.state == "stopped"
@@ -411,14 +437,18 @@ def test_a_stalled_transfer_ends_at_the_build_deadline_when_that_comes_first(
 def test_a_cancelled_build_ends_the_fetch(server: Codeload, environment: Path) -> None:
     server.stall(SHEETMETAL)
     cancel = threading.Event()
-    canceller = threading.Thread(target=lambda: server.reached.wait(30) and cancel.set(), daemon=True)
-    canceller.start()
-
-    failure = failure_of(
-        environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=600.0, cancel=cancel
+    fetching = Running(
+        lambda: install(
+            environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=600.0, cancel=cancel
+        )
     )
+    assert server.reached.wait(30)
+    assert fetching.alive()
+    cancel.set()
+    failure = fetching.ended_with()  # with the server still holding the transfer: the cancel ended the fetch
 
-    canceller.join(10)
+    assert not server.release.is_set()
+    assert isinstance(failure, AddonFailure)
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz was cancelled")
     assert failure.state == "stopped"

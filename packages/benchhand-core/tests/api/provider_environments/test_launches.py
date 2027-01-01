@@ -326,7 +326,11 @@ def test_closing_the_host_during_a_pinned_file_download_starts_no_provider_and_e
     leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
     leasing.start()
     assert files_server.reached.wait(30)
-    host.close()
+    closing = threading.Thread(target=host.close, daemon=True)
+    closing.start()
+    closing.join(10)  # the server holds the download until the test ends, so only a cancel can end it
+    assert not closing.is_alive(), "the close waited for the stalled download instead of cancelling it"
+    assert not files_server.release.is_set()  # the download was still stalled when the close returned
     leasing.join(10)
     assert not leasing.is_alive()
     (lease,) = leased
@@ -430,7 +434,10 @@ def test_closing_the_host_during_a_uv_build_starts_no_provider_and_stops_the_bui
     leasing = threading.Thread(target=lambda: leased.append(call_lease(host, "kindly")), daemon=True)
     leasing.start()
     assert wait_until(lambda: "venv" in fake_uv.commands(), WAIT_SECONDS)  # the build is under way
-    host.close()
+    closing = threading.Thread(target=host.close, daemon=True)
+    closing.start()
+    closing.join(10)  # the fake uv holds `venv` for 30 s, so only a cancel can end the build sooner
+    assert not closing.is_alive(), "the close waited for the build instead of stopping it"
     leasing.join(10)
     assert not leasing.is_alive()
     (lease,) = leased

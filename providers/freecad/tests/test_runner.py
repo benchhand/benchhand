@@ -46,6 +46,7 @@ from benchhand_cad_app_freecad.runner import (
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, HookResultBase
 from benchhand_provider import Context, ExternalMissing, Provider, RequestCancelled, framing
 from benchhand_provider.context import Request
+from clock_support import SteppedClock
 from freecad_stand_in import make_environment
 from wait_support import wait_until
 
@@ -340,11 +341,18 @@ def test_end_jobs_signals_four_jobs_before_the_first_reap_though_no_watchdog_is_
     or named on stderr: under load the removals may not fit what is left of the deadline, which the test below proves
     with a controlled clock."""
     events: list[tuple[str, int]] = []
+    deadlines: list[float] = []
     kill, reap = runner._kill_group, runner._Job.reap
     monkeypatch.setattr(runner, "_kill_group", lambda pid: events.append(("signal", pid)))
+    clock, real_time = (
+        SteppedClock(),
+        runner.time,
+    )  # a reap that waits moves the clock: one never satisfied ends at its deadline
+    monkeypatch.setattr(runner, "time", clock)
 
     def reaps(job: runner._Job, deadline: float) -> None:
         events.append(("reap", job._process.pid))
+        deadlines.append(deadline)
         reap(job, deadline)
 
     monkeypatch.setattr(runner._Job, "reap", reaps)
@@ -355,17 +363,23 @@ def test_end_jobs_signals_four_jobs_before_the_first_reap_though_no_watchdog_is_
         held = threading.Event()
         threading.Thread(target=_hold, args=(jobs, held, release), daemon=True).start()
         held.wait()
+    began = clock.now
     try:
         jobs.end_all()
+        ended = list(events)  # what the exit did, before the cleanup below signals what is left
     finally:
+        monkeypatch.setattr(runner, "time", real_time)
         release.set()
         for job in started:
             kill(job._process.pid)
             job.stop()
 
-    kinds = [kind for kind, _ in events]
+    assert (
+        deadlines == [began + runner.EXIT_SECONDS - runner.REMOVE_SECONDS] * 4
+    )  # one deadline for all four reaps
+    kinds = [kind for kind, _ in ended]
     assert "reap" in kinds and "signal" not in kinds[kinds.index("reap") :]
-    signalled = sorted(pid for kind, pid in events if kind == "signal")
+    signalled = sorted(pid for kind, pid in ended if kind == "signal")
     assert signalled == sorted(job._process.pid for job in started)
     named = capsys.readouterr().err
     assert all(not job.folder.exists() or str(job.folder) in named for job in started)
@@ -707,6 +721,18 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
         return folders(scratch, selected)
 
     monkeypatch.setattr(runner, "job_folders", slow_copy)
+    clock = SteppedClock()  # stopped: the exit's deadline is the same whatever the host's load
+    monkeypatch.setattr(runner, "time", clock)
+    waits: list[float] = []
+    left = runner._left
+
+    def noting(deadline: float) -> float:
+        remaining = left(deadline)
+        if threading.current_thread().name == "freecad-job-cleanup":
+            waits.append(remaining)
+        return remaining
+
+    monkeypatch.setattr(runner, "_left", noting)
     launched = _launches(monkeypatch)
     jobs = runner._Jobs()
     outcome = _Outcome(jobs, params_in(scratch_in), environment)
@@ -726,6 +752,8 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
     named = capsys.readouterr().err
     if released == "during the exit":
         assert named == ""
+        # the exit waited for the start's own removal for what the one deadline left it, less the probe's share
+        assert waits[0] == pytest.approx(runner.EXIT_SECONDS - runner.PROBE_SECONDS)
     else:
         assert named == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 

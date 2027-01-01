@@ -13,6 +13,7 @@ import os
 import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -43,7 +44,7 @@ from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.service import LAUNCH_FAILED
 from benchhand_core.middleware import BoundTool, CallContext, CallState, Chain, Surface
 from benchhand_core.middleware.registry import ToolSchemas
-from benchhand_core.providers import ManagedProvider
+from benchhand_core.providers import Deadlines, ManagedProvider
 from benchhand_core.providers.jobs import ProviderRequestWork, provider_request_spec
 from benchhand_core.storage.atomic import write_atomic
 from job_support import EMPTY_RESULT, Pids, wait_until
@@ -52,6 +53,7 @@ from pydantic import JsonValue
 from test_job_start_transaction import COMMIT, Faults, open_service
 
 from api.chain_jobs import JOB_START_INPUT_ID, completion_entry, output_schema
+from api.provider_host.support import Clock, Gate
 from api.test_chain_acceptance import checked_stamp, descriptor
 from api.test_provider_lifetime import group_members
 from api.test_provider_residency import (
@@ -129,12 +131,14 @@ def starter_for(tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(deadlines_module, "CANCEL_GRACE_SECONDS", GRACE)
     made: list[tuple[Starter, ManagedProvider]] = []
 
-    def make(*, resident: bool, **config: Any) -> tuple[Starter, ManagedProvider]:
+    def make(
+        *, resident: bool, deadlines: Deadlines | None = None, **config: Any
+    ) -> tuple[Starter, ManagedProvider]:
         declared = manifest(resident=resident)
         folder = tmp_path / f"provider-{len(made)}"
         folder.mkdir()
         starter = Starter(folder, declared, pids, **config)
-        managed = ManagedProvider(declared, starter)
+        managed = ManagedProvider(declared, starter, deadlines=deadlines)
         made.append((starter, managed))
         return starter, managed
 
@@ -148,6 +152,28 @@ def starter_for(tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch) -> 
 
 def progress_of(bench: Bench, job_id: str) -> JobProgress:
     return bench.service.status(job_id).progress
+
+
+class _HeldEnd:
+    """The event a work's end is awaited on, whose wait is held by a gate: it ends when the work does or when the gate
+    expires, and the gate records the timeout it was given."""
+
+    def __init__(self, done: threading.Event, gate: Gate) -> None:
+        self._done, self._gate = done, gate
+
+    def set(self) -> None:
+        self._done.set()
+
+    def is_set(self) -> bool:
+        return self._done.is_set()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self._gate.begin(timeout)
+        while not self._done.is_set():
+            if self._gate.expired.is_set():
+                return False
+            self._gate.expired.wait(0.005)
+        return True
 
 
 class HeldWrite:
@@ -329,20 +355,37 @@ def test_a_start_whose_confirmation_is_dropped_or_whose_service_closes_first_tak
 # ---- FR-049, SC-010: cancel
 
 
+@pytest.fixture
+def clock() -> Iterator[Clock]:
+    """A clock of the provider's timers that moves only when the test moves it."""
+    controlled = Clock()
+    yield controlled
+    controlled.deadlines.close()
+
+
 @pytest.mark.parametrize("on_cancel", ["cancelled", None], ids=["honoured", "ignored"])
 def test_cancelling_ends_the_job_cancelled_by_the_cancel_or_the_kill_at_the_end_of_the_grace(
-    bench: Bench, on_cancel: str | None
+    bench: Bench, clock: Clock, on_cancel: str | None
 ) -> None:
-    starter, managed = bench.starter_for(resident=True)
+    starter, managed = bench.starter_for(resident=True, deadlines=clock.deadlines)
     job_id, _ = bench.start(managed, hold="held", on_cancel=on_cancel)
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    handle = bench.service.cancel(job_id)
+    with ThreadPoolExecutor(1) as pool:
+        cancelling = pool.submit(bench.service.cancel, job_id)
+        assert wait_until(lambda: starter.methods(1).count("$/cancelRequest") == 1, WAIT_SECONDS)
+        if on_cancel is None:
+            # the provider ignores the cancel: until the clock reaches the end of the grace it is neither killed nor
+            # is the job over
+            assert clock.armed(GRACE)
+            assert running(starter.processes[0].pid)
+            assert not cancelling.done()
+            clock.advance(GRACE)
+        handle = cancelling.result(WAIT_SECONDS)
     assert handle.status is JobStatus.cancelled
     assert starter.methods(1).count("$/cancelRequest") == 1
     assert managed.leases == 0
     if on_cancel is None:
-        # the provider ignored it: the group was killed at the end of the grace
-        assert starter.processes[0].wait(WAIT_SECONDS) != 0
+        assert starter.processes[0].wait(WAIT_SECONDS) != 0  # the group was killed at the end of the grace
     else:
         assert running(starter.processes[0].pid)  # honoured: the cancel ended it, and no group kill came
 
@@ -480,9 +523,36 @@ def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps
     """The close waits for the write within its bound, then raises with the job still the work's and its lease
     held. The close after the write ends records the job `succeeded`, and the lease is released once."""
     job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
-    with pytest.raises(ExceptionGroup) as raised:
-        bench.service.close()
-    assert raised.group_contains(TimeoutError)
+    monkeypatch.setattr(
+        jobs_module, "STOP_MARGIN_SECONDS", 0.25
+    )  # the wait is the cancel grace and this margin
+    wait_gate = Gate()  # the work's wait for its end, held by the test in place of a timer
+    terminate = ProviderRequestWork.terminate
+
+    def holding_the_wait(work: ProviderRequestWork, grace_seconds: float) -> int:
+        work._done = _HeldEnd(work._done, wait_gate)  # type: ignore[assignment]
+        return terminate(work, grace_seconds)
+
+    monkeypatch.setattr(ProviderRequestWork, "terminate", holding_the_wait)
+    closed: list[BaseException] = []
+
+    def close() -> None:
+        try:
+            bench.service.close()
+        except BaseException as error:  # noqa: BLE001 - what the close raised is what the test reads
+            closed.append(error)
+
+    closing = threading.Thread(target=close, daemon=True)
+    closing.start()
+    assert wait_gate.entered.wait(WAIT_SECONDS)  # the close waits for the work's end, within its bound
+    assert wait_gate.timeouts == [pytest.approx(GRACE + 0.25)]
+    assert closing.is_alive()  # the write is held: the close has not given up, whatever the scheduler does
+    wait_gate.expire()  # the bound runs out with the write still held
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive()
+    (raised_error,) = closed
+    assert isinstance(raised_error, ExceptionGroup)
+    assert raised_error.subgroup(TimeoutError) is not None
     assert bench.status(job_id) is JobStatus.running  # the work's still: not failed
     assert (managed.leases, lease_ends) == (1, [])
     held_write.go.set()

@@ -29,6 +29,7 @@ from benchhand_core.providers import (
     ManagedProvider,
     failure_finding,
 )
+from benchhand_core.providers.environments import downloads as downloads_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder, EnvironmentBuildFailure
 from benchhand_core.providers.environments.downloads import DownloadFailed, _proxy_for, download_pinned
 from benchhand_core.providers.environments.key import (
@@ -40,14 +41,17 @@ from benchhand_core.providers.environments.store import (
     locate_environment,
     provider_files_variables,
 )
+from running_support import Running
 
 from ..wheel_support import lock_for, sha
 from .support import (
     ENVIRONMENT_FAILED,
     UPSTREAM,
+    FrozenClock,
     PinnedServer,
     builder_in,
     codes,
+    freeze_clock,
     leftovers,
     load,
     partial_folders,
@@ -56,6 +60,14 @@ from .support import (
     starter_building,
     starter_in,
 )
+
+
+def frozen_downloads(monkeypatch: pytest.MonkeyPatch) -> FrozenClock:
+    """A clock that the builder, the runner and the download read their limits off, and that moves only when a test
+    moves it: no stall of a loaded host passes a limit, and a limit passes when the test says so."""
+    clock = freeze_clock(monkeypatch)
+    monkeypatch.setattr(downloads_module, "time", clock)
+    return clock
 
 
 class ConnectProxy:
@@ -243,7 +255,7 @@ def test_pinned_file_whose_transfer_is_interrupted_fails_the_build_and_leaves_no
 
 @pytest.mark.parametrize("stalls", ["before the answer", "in the body"])
 def test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_leaves_no_file(
-    tmp_path: Path, wheels: Path, files_server: PinnedServer, stalls: str
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch, stalls: str
 ) -> None:
     if stalls == "in the body":
         files_server.serve_then("slow.bin", 100, UPSTREAM[:10], hold=True)
@@ -252,12 +264,16 @@ def test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_le
     wanted = request(
         "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
     )
+    clock = frozen_downloads(monkeypatch)
     builder = builder_in(tmp_path, download_timeout_s=1.0)
-    with pytest.raises(EnvironmentBuildFailure) as raised:
-        builder.build(wanted)
-    assert files_server.reached.is_set()
-    assert raised.value.state == "stopped"
-    assert raised.value.message == "the download of slow.bin passed its time limit"
+    building = Running(lambda: builder.build(wanted))
+    assert files_server.reached.wait(30)
+    assert building.alive()  # the server holds the download and the limit has not passed
+    clock.pass_limit(1.0)  # the download's 1 s, far short of the build's own limit
+    raised = building.ended_with()
+    assert isinstance(raised, EnvironmentBuildFailure)
+    assert raised.state == "stopped"
+    assert raised.message == "the download of slow.bin passed its time limit"
     assert leftovers(builder, "slow.bin") == []
     assert partial_folders(builder) == []
 
@@ -271,11 +287,15 @@ def test_pinned_file_download_ends_at_a_cancel_stopped_and_leaves_no_file(
     )
     builder = builder_in(tmp_path)
     cancel = threading.Event()
-    threading.Thread(target=lambda: (files_server.reached.wait(60), cancel.set()), daemon=True).start()
-    with pytest.raises(EnvironmentBuildFailure) as raised:
-        builder.build(wanted, cancel=cancel)
-    assert raised.value.state == "stopped"
-    assert raised.value.message == "the download of slow.bin was cancelled"
+    building = Running(lambda: builder.build(wanted, cancel=cancel))
+    assert files_server.reached.wait(30)  # the server holds the body open; its release is the test's end
+    assert building.alive()
+    cancel.set()
+    raised = building.ended_with()  # with the server still holding the body: the cancel ended the download
+    assert not files_server.release.is_set()
+    assert isinstance(raised, EnvironmentBuildFailure)
+    assert raised.state == "stopped"
+    assert raised.message == "the download of slow.bin was cancelled"
     assert leftovers(builder, "slow.bin") == []
     assert partial_folders(builder) == []
 
@@ -307,11 +327,16 @@ def test_pinned_file_download_ends_at_a_cancel_during_a_stalled_tls_handshake(
     port, accepted = silent_server
     pinned = PinnedFile(name="hs.bin", url=f"https://127.0.0.1:{port}/hs.bin", sha256=sha(UPSTREAM))
     cancel = threading.Event()
-    threading.Thread(target=lambda: (accepted.wait(60), cancel.set()), daemon=True).start()
-    with pytest.raises(ToolStopped) as raised:
-        download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
-    assert accepted.is_set()
-    assert raised.value.reason == "the download of hs.bin was cancelled"
+    # a time limit far past the wait below: only the cancel can end the download in time
+    downloading = Running(
+        lambda: download_pinned(pinned, tmp_path, timeout_s=600.0, max_bytes=1000, cancel=cancel)
+    )
+    assert accepted.wait(30)  # the server holds the handshake: it answers nothing, ever
+    assert downloading.alive()
+    cancel.set()
+    raised = downloading.ended_with()
+    assert isinstance(raised, ToolStopped)
+    assert raised.reason == "the download of hs.bin was cancelled"
     assert list(tmp_path.iterdir()) == []
 
 
@@ -365,19 +390,23 @@ def test_pinned_file_download_never_replaces_a_file_already_under_its_name(
 
 
 def test_pinned_file_download_stops_at_the_build_deadline_before_its_own_limit(
-    tmp_path: Path, wheels: Path, files_server: PinnedServer
+    tmp_path: Path, wheels: Path, files_server: PinnedServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     files_server.stall_before_the_answer("slow.bin")
     wanted = request(
         "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
     )
+    clock = frozen_downloads(monkeypatch)
     builder = builder_in(tmp_path, build_timeout_s=5.0, download_timeout_s=60.0)
-    with pytest.raises(EnvironmentBuildFailure) as raised:
-        builder.build(wanted)
-    assert files_server.reached.is_set()
-    assert codes(raised.value) == ENVIRONMENT_FAILED
-    assert raised.value.state == "stopped"
-    assert raised.value.message == "the download of slow.bin passed its time limit"
+    building = Running(lambda: builder.build(wanted))
+    assert files_server.reached.wait(30)
+    assert building.alive()
+    clock.pass_limit(5.0)  # the build's 5 s have passed; the download's own 60 s have not
+    raised = building.ended_with()
+    assert isinstance(raised, EnvironmentBuildFailure)
+    assert codes(raised) == ENVIRONMENT_FAILED
+    assert raised.state == "stopped"
+    assert raised.message == "the download of slow.bin passed its time limit"
     assert partial_folders(builder) == []
 
 
@@ -767,20 +796,25 @@ def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_st
 ) -> None:
     proxy = ConnectProxy(answer=b"HTTP/1.1 20", stall=True)
     cancel = threading.Event()
-    threading.Thread(
-        target=lambda: (proxy.answered.wait(60), what == "cancel" and cancel.set()), daemon=True
-    ).start()
+    clock = frozen_downloads(monkeypatch)
     monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.port}")
     pinned = PinnedFile(name="px.bin", url="https://127.0.0.1:9/px.bin", sha256=sha(UPSTREAM))
     try:
-        with pytest.raises(ToolStopped) as raised:
-            download_pinned(
-                pinned, tmp_path, timeout_s=1.5 if what == "deadline" else 10.0, max_bytes=1000, cancel=cancel
-            )
+        # the limit is 1.5 s on the stopped clock either way: a cancel that ends the download in time is not the limit
+        downloading = Running(
+            lambda: download_pinned(pinned, tmp_path, timeout_s=1.5, max_bytes=1000, cancel=cancel)
+        )
+        assert proxy.answered.wait(30)  # the proxy has sent its part of the line and holds the connection
+        assert downloading.alive()
+        if what == "deadline":
+            clock.pass_limit(1.5)
+        else:
+            cancel.set()
+        raised = downloading.ended_with()
     finally:
         proxy.close()
-    assert proxy.answered.is_set()
-    assert raised.value.reason == (
+    assert isinstance(raised, ToolStopped)
+    assert raised.reason == (
         "the download of px.bin passed its time limit"
         if what == "deadline"
         else "the download of px.bin was cancelled"
