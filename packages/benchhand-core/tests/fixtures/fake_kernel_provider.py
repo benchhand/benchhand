@@ -235,6 +235,8 @@ def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
 @provider.hook("kernel", "export")
 def export(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
+    if WRONG == "export-fails":  # as a provider killed mid-export answers: the print files are never made
+        raise RuntimeError("the fixture's export fails")
     files, checks, artifacts = [], [], []
     for output in params.input["outputs"]:
         data = _mesh(output["format"], f"{output['format']} of {output['pn']}")
@@ -357,7 +359,7 @@ def build(params: HookParamsBase, ctx: Context) -> HookResultBase:
         artifacts.append(
             ctx.write_artifact(record, json.dumps(written).encode(), "application/json", "part-build")
         )
-        rows.append({"pn": pn, "status": "pass", "warnings": [], "record": record})
+        rows.append({"pn": pn, "status": "pass", "seconds": 0.01, "warnings": [], "record": record})
         if WRONG == "two-rows":
             error = {"code": "kernel.model_failed", "message": f"{pn}'s model raised"}
             rows.append({"pn": pn, "status": "fail", "error": error, "warnings": []})

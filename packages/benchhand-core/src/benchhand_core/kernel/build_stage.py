@@ -31,6 +31,10 @@ which the build's receipt lists. Nothing here writes into the job directory."""
 
 from __future__ import annotations
 
+import logging
+import os
+import shutil
+import stat
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -50,6 +54,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.process import KILL_SECONDS
+from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
@@ -57,6 +62,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import STDERR_SETTLE_SECONDS
 from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
+from benchhand_core.providers.diagnostics import displaced
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.kernel_parameters import (
@@ -66,6 +72,7 @@ from benchhand_core.providers.kernel_parameters import (
     step_outdated_parts,
 )
 from benchhand_core.record.finding import error
+from benchhand_core.storage.inside import open_folder_below
 
 __all__ = [
     "GLB_ROLE",
@@ -81,6 +88,8 @@ __all__ = [
     "provider_of",
     "stage_outcome",
 ]
+
+log = logging.getLogger("benchhand.kernel")
 
 REPLY_INVALID = "kernel.reply_invalid"
 STEP_ROLE = "step"
@@ -149,6 +158,8 @@ class HostPartsKernel:
         self._launched: dict[str, list[LaunchedEnvironment | None]] = {}
         self._launch_keys: dict[str, str | None] = {}
         self._launches = threading.Lock()
+        self.stages: StageClock | None = None
+        """Where each request's time, and each provider start's, go (bead bhn-u5t3d); None times nothing."""
 
     def launched(self) -> Mapping[str, tuple[LaunchedEnvironment | None, ...]]:
         """Each provider a request of this kernel was dispatched to, by name, with each distinct environment the
@@ -198,36 +209,78 @@ class HostPartsKernel:
         """:meth:`request` of the stage ``sendable`` gives for the provider's negotiated features, once the lease
         has them; None, with nothing sent, when it gives none. A call the lease completed without dispatching it,
         as for a provider that doesn't declare ``method``, gives its failure, so a caller tells a request that
-        wasn't sent from a reply (``PendingCall.dispatched``)."""
+        wasn't sent from a reply (``PendingCall.dispatched``).
+
+        A request that failed only because the host killed its shared provider for another job's cancel or
+        timeout (``displaced``, FR-023) is sent once more, on a fresh process, into its emptied ``out_dir``, unless
+        this job was cancelled meanwhile: one job's cancel never fails another's work (bead bhn-y8hlu)."""
+        outcome = self._send_once(name, out_dir, sendable, hook)
+        failure = outcome.failure if isinstance(outcome, HookOutcome) else outcome
+        if failure is None or not displaced(failure) or self._cancelled():
+            return outcome
+        if not _emptied(self._host.project_root, out_dir):
+            return outcome
+        log.warning(
+            "a %s request of %s was displaced by another request's stop; it is sent again", hook, name
+        )
+        return self._send_once(name, out_dir, sendable, hook)
+
+    def _send_once(
+        self,
+        name: str,
+        out_dir: Path,
+        sendable: Callable[[frozenset[str]], Mapping[str, Any] | None],
+        hook: str,
+    ) -> HookOutcome | ProviderFailure | None:
         with self._launches:
             self._launch_keys.pop(name, None)
         try:
             opened = self._host.open_inputs(self._report, [name])
         except ProviderFailure as failure:
             return failure
+        clock = self.stages
+        leased = None if clock is None else clock.since_start()
         lease = self._host.lease(name, report=self._report, inputs=opened)
         if lease.failure is not None:
             return lease.failure
         with lease:
             stage = sendable(lease.features)
-            if stage is None:
+            if stage is None:  # nothing sent, though the provider may have started cold for it
+                self._unsent(lease)
                 return None
             params = {
                 "projectRoot": str(self._host.project_root),
                 "outDir": str(out_dir),
                 "input": dict(stage),
             }
+            sent = None if clock is None else clock.since_start()
             pending = lease.call(hook, params)
             outcome = self._wait(pending)
-        self._uses.update((use.name, use) for use in pending.uses)
-        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
-        for use in pending.uses:
-            self._report.provider(use.name)
-        if pending.dispatched:
-            self._record_launch(name, pending.uses)
+            if not pending.dispatched:
+                self._unsent(lease)
+        if clock is not None and leased is not None and sent is not None:
+            _timed(clock, (name, hook), (leased, sent), pending.uses)
+        self._used(name, pending.uses, dispatched=pending.dispatched)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
         return outcome
+
+    def _unsent(self, lease: Any) -> None:
+        """Report the leased provider as started cold for the job when its process started for ``lease``, whose
+        request wasn't sent: the job's ``warm`` counts it, its provenance doesn't (bead bhn-qbxte)."""
+        for use in lease.held_uses():
+            if use.started:
+                self._report.started_cold(use)
+
+    def _used(self, name: str, uses: Sequence[ProviderUse], *, dispatched: bool) -> None:
+        """Record the provider ``uses`` of one request of ``name`` with the host and the job's report; a sent one's
+        launch too."""
+        self._uses.update((use.name, use) for use in uses)
+        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
+        for use in uses:
+            self._report.used(use)
+        if dispatched:
+            self._record_launch(name, uses)
 
     def _record_launch(self, name: str, uses: Sequence[ProviderUse]) -> None:
         ran = [use.environment_key for use in uses if use.name == name]
@@ -246,6 +299,60 @@ class HostPartsKernel:
                 if self._cancelled():
                     pending.cancel()
                     return pending.result(None)
+
+
+def _emptied(root: Path, out_dir: Path) -> bool:
+    """Whether ``out_dir``, a request's own output folder in the job's directory below the project folder ``root``,
+    is now empty: what a displaced request wrote there is removed, a link as a link, so its second send starts where
+    its first did. The folder is opened from ``root`` with no link followed, and emptied through that descriptor:
+    a link at it or at a folder above it below ``root``, as a move of the job's directory may leave, is refused, so
+    nothing it leads to is removed and the request isn't sent again."""
+    try:
+        parts = out_dir.relative_to(root).parts
+    except ValueError:
+        try:
+            parts = out_dir.relative_to(root.resolve()).parts
+        except ValueError:  # not below the project folder: not a folder of this job's to empty
+            return False
+    if not parts:  # the project folder itself is never a request's to empty
+        return False
+    try:
+        fd = open_folder_below(root, parts)
+    except OSError:  # a link, or not a folder, on the way: refused
+        return False
+    if fd is None:  # never made: nothing to remove
+        return True
+    try:
+        return _empty_at(fd)
+    finally:
+        os.close(fd)
+
+
+def _empty_at(fd: int) -> bool:
+    """Remove every entry of the open folder ``fd``, a folder's tree with no link followed (``shutil.rmtree`` over
+    ``dir_fd``); False when one can't be removed."""
+    try:
+        for child in os.listdir(fd):
+            if stat.S_ISDIR(os.stat(child, dir_fd=fd, follow_symlinks=False).st_mode):
+                shutil.rmtree(child, dir_fd=fd)
+            else:
+                os.unlink(child, dir_fd=fd)
+    except OSError:
+        return False
+    return True
+
+
+def _timed(
+    clock: StageClock, asked: tuple[str, str], at: tuple[float, float], uses: Sequence[ProviderUse]
+) -> None:
+    """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
+    provider process started for it (its import of the kernel included), and ``request``, from the send to the
+    reply, on ``<provider> <hook>``."""
+    name, hook = asked
+    leased, sent = at
+    if any(use.name == name and use.started for use in uses):
+        clock.add("provider_start", name, leased, sent - leased)
+    clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent)
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:

@@ -10,6 +10,24 @@ export type BuildPartState = "built" | "reused" | "failed" | "cancelled" | "not_
  */
 export type BuildAttachOutcome = "attached" | "kept" | "failed";
 /**
+ * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)
+ */
+export type BuildStageName =
+  | "parts"
+  | "kernel"
+  | "part"
+  | "provider_start"
+  | "request"
+  | "process"
+  | "plates"
+  | "assemble"
+  | "checks"
+  | "fea"
+  | "export"
+  | "drawings"
+  | "finish"
+  | "attach";
+/**
  * The state of a build's assembly request
  */
 export type BuildAssemblyState = "built" | "reused" | "not_run";
@@ -68,6 +86,12 @@ export interface BuildPayload {
    */
   assembly: "built" | "reused" | "not_run";
   attach?: BuildAttach;
+  /**
+   * Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line
+   *
+   * @maxItems 10000
+   */
+  stages?: BuildStage[];
 }
 /**
  * What became of one requested part: built in its kernel provider, reused from its stored build, failed with its error, cancelled when its child job was stopped, or not_run when no child reached it (FR-064). error is present exactly when state is failed
@@ -108,6 +132,24 @@ export interface BuildAttach {
    * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
    */
   build_commit: string;
+}
+/**
+ * One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+ */
+export interface BuildStage {
+  stage: BuildStageName;
+  /**
+   * What the stage ran on: a provider, a part number, or a provider and its hook
+   */
+  detail?: string;
+  /**
+   * Seconds from the build's start to the stage's
+   */
+  offset_s: number;
+  /**
+   * How long the stage took, in seconds
+   */
+  seconds: number;
 }
 /**
  * A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed

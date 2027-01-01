@@ -272,6 +272,15 @@ class SupervisedProcess:
         self._close_status()
         return True
 
+    def wait_exited(self, timeout: float) -> bool:
+        """Whether the supervisor ended, waiting up to `timeout` seconds for it (watch.py). Nothing is reaped or
+        closed here: `exited()`, on the service's thread, does that."""
+        try:
+            self._popen.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+
     def accept_cancel(self) -> bool:
         """Accept a cancel while the command runs: its outcome is decided only once it exited."""
         return not self.exited()

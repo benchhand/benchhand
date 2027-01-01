@@ -265,6 +265,23 @@ def test_residency_a_resident_provider_serves_five_requests_from_one_process_sta
     assert "shutdown" not in starter.methods(1)
 
 
+def test_residency_a_lease_its_caller_sends_nothing_on_gives_the_use_of_the_process_it_started(
+    starter_for: Callable[..., tuple[Starter, ManagedProvider]],
+) -> None:
+    """PR #1805 review r1 (P1): ``held_uses`` of a lease whose request wasn't sent, as a build stage whose parts the
+    provider's features all filter out or a hook it doesn't declare, says the provider's process started for it
+    once; a released lease gives none. The unsent call itself still reports no use: the provider served nothing."""
+    _starter, managed = starter_for(resident=True)
+    lease = managed.lease()
+    unsent = lease.call("kernel/inspect", {})
+    uses = [(use.name, use.started) for use in (*lease.held_uses(), *lease.held_uses())]
+    lease.release()
+
+    assert unsent.uses == ()
+    assert uses == [("synthetic", True), ("synthetic", False)]
+    assert lease.held_uses() == ()
+
+
 def test_residency_a_resident_provider_stays_up_after_its_last_lease_until_the_host_closes(
     starter_for: Callable[..., tuple[Starter, ManagedProvider]],
 ) -> None:

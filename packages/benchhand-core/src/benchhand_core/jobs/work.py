@@ -80,7 +80,9 @@ class JobWork(Protocol):
 @dataclass(frozen=True)
 class WorkLaunch:
     """What the service gives a launcher: the job's id, the folder it runs from, the file it writes its result
-    to, the log to write its output to and the grace period of a stop."""
+    to, the log to write its output to and the grace period of a stop. Work that outlives its launcher, such as a
+    thread's, and writes to the log itself duplicates `log.file`'s descriptor while the launcher runs, since `log` is
+    closed once the launcher returns, and writes at most `log.max_bytes` in all (bead bhn-u5t3d)."""
 
     job_id: str
     cwd: Path

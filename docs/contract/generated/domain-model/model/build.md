@@ -23,6 +23,7 @@ Relationships in diagram 2:
 | BuildPartRow | composition via `error` | BuildPartError | 0..1 |
 | BuildPayload | composition via `parts` | BuildPartRow | 1..5000 |
 | BuildPayload | composition via `attach` | BuildAttach | 0..1 |
+| BuildPayload | composition via `stages` | BuildStage | 0..10000 |
 
 ## Types
 
@@ -51,6 +52,7 @@ The result of a build, the parent job's finalised payload, whether the call wait
 | `parts` | `BuildPartRow[1..5000]` | yes | One row per requested part, at most 5,000 |
 | `assembly` | `BuildAssemblyState = built\|reused\|not_run` | yes | The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it |
 | `attach` | `BuildAttach` | no | Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped |
+| `stages` | `BuildStage[0..10000]` | no | Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line |
 
 ### `BuildPartRow`
 
@@ -89,12 +91,26 @@ A build's attach: outcome attached when this build's commit is now \<P>/builds/\
 | `ref` | `string` | yes | The ref, such as refs/benchhand/\<project-id>/builds/\<version_commit> |
 | `build_commit` | `CommitId` | yes |  |
 
+### `BuildStage`
+
+In diagram 2.
+
+One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `BuildStageName` | yes |  |
+| `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook |
+| `offset_s` | `number` | yes | Seconds from the build's start to the stage's |
+| `seconds` | `number` | yes | How long the stage took, in seconds |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
 
 | Enum | Values | Description |
 |---|---|---|
+| `BuildStageName` | `parts`, `kernel`, `part`, `provider_start`, `request`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish`, `attach` | A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request) |
 | `BuildAttachOutcome` | `attached`, `kept`, `failed` | What became of a build of every part at its attach |
 | `BuildPartState` | `built`, `reused`, `failed`, `cancelled`, `not_run` | A part's state at the end of a build |
 | `BuildAssemblyState` | `built`, `reused`, `not_run` | The state of a build's assembly request |

@@ -220,7 +220,19 @@ def _answer(job: _Job | None, entry: JobJournalEntry) -> tuple[JobHandle, ReRunC
 
 
 def _handle_of(job: _Job) -> JobHandle:
-    return _handle(job.entry, job.progress, job.output)
+    return _handle(job.entry, _progress_of(job), job.output)
+
+
+def _progress_of(job: _Job) -> JobProgress:
+    """The progress of a running job: what its work reports of itself, when it offers ``progress()`` and has
+    reported any, such as a build's stage (bead bhn-u5t3d), else what ``report_progress`` holds. The work is asked on
+    the service's thread and answers from memory, so it never waits."""
+    reported = getattr(job.work, "progress", None)
+    if callable(reported) and job.entry.status not in TERMINAL:
+        found = reported()
+        if isinstance(found, JobProgress):
+            return found
+    return job.progress
 
 
 def _unchanged(holder: JobJournalEntry, judged: JobJournalEntry) -> bool:

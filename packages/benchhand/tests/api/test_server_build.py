@@ -35,6 +35,8 @@ from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_core.freecad.locator import FreeCADLocator
+from benchhand_core.jobs.service import JobService
+from benchhand_core.kernel import build_job
 from benchhand_core.project import stage_moves
 from benchhand_core.providers import host as provider_host
 from benchhand_core.providers.environments.freecad import FreeCADNotFound
@@ -802,6 +804,40 @@ def test_a_topopt_job_after_the_open_that_binds_the_session_is_stamped_with_both
     assert "chain.provenance.field_invalid" not in {each["code"] for each in kept.get("findings", [])}
 
 
+def test_a_build_whose_print_export_failed_solves_no_load_case_and_says_why(
+    world: World, served: list[Served]
+) -> None:
+    """bhn-nzo1t: the cantilever's print export fails, so its whole build can't be attached whatever its load cases
+    give. The build solves none, with the warning ``build.fea_skipped``, and ends failed: no analysis runs, so it makes
+    no probe after the solves (on main the analysis ran, the owner's 16 minutes of FEA after a failed export).
+
+    Over 1 s: a server and three provider processes. PR-justified: the skip decides whether a doomed build holds the
+    solver for minutes, and its finding is ``model.build``'s reply contract."""
+    world.lamp = world.tmp_path / "cantilever"
+    for path, text in CANTILEVER.items():
+        (world.lamp / path).parent.mkdir(parents=True, exist_ok=True)
+        (world.lamp / path).write_text(text, encoding="utf-8")
+    world.lamp = world.lamp.resolve()
+    world.builtin = world.tmp_path / "builtin"  # no shipped solver-calculix or topopt-scikit, which would win
+    world.builtin.mkdir()
+    _list_the_kernel_and_the_solvers(world.tmp_path / "user-config", world.tmp_path / "solvers.log")
+    command = json.dumps([sys.executable, str(FAKE_KERNEL), SWEEPER])
+    failing = json.dumps([sys.executable, str(FAKE_KERNEL), SWEEPER, "export-fails"])
+    sweeper = world.tmp_path / "user-config" / "sweep" / "benchhand-provider.toml"
+    sweeper.write_text(_manifest(SWEEPER).replace(command, failing))
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+
+    built = _built(server, _save(server))
+    analysed = world.lamp / ".benchhand" / "tmp" / f"job-{built['jobId']}" / "fea" / "probe-after"
+
+    assert built["status"] == "failed", built
+    assert not analysed.exists()  # the probe after the solves, which an analysis that solved a part runs
+    skipped = [each["message"] for each in built["result"]["findings"] if each["code"] == "build.fea_skipped"]
+    assert len(skipped) == 1 and f"left print/{BLOCK}.3mf unmade" in skipped[0], skipped
+
+
 def test_env_doctor_of_a_server_that_project_open_bound_checks_the_projects_providers(
     world: World, served: list[Served]
 ) -> None:
@@ -946,3 +982,131 @@ def test_a_settings_edit_before_flow_advance_is_taken_and_the_build_succeeds(
 
     assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built
     assert "infra.provider.manifest_changed" not in _codes(built)
+
+
+# Where a build's time goes (the owner's rc.11 walkthrough, agent-scratch/walkthrough/timing-1.md; beads bhn-0tql2,
+# bhn-qbxte, bhn-u5t3d and bhn-2folh): a job ends when its work does, its result says which providers started cold,
+# its payload and log time each stage, and a build of the same version while one runs follows that job.
+
+TOP_STAGES = {
+    "parts",
+    "process",
+    "plates",
+    "assemble",
+    "checks",
+    "fea",
+    "export",
+    "drawings",
+    "finish",
+    "attach",
+}
+"""The build's top-level stages, listed here as the contract names them, never read from the code."""
+
+
+def _row(lamp: Path, job_id: str) -> dict[str, Any]:
+    (row,) = [each for each in _builds(lamp) if each["jobId"] == job_id]
+    return row
+
+
+def _finishes(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """An event set once the job service has finished a job, its final row written: the gate a test waits on
+    instead of asking ``jobs.status``, which reaps the job itself."""
+    ended = threading.Event()
+    finish = JobService._finish
+
+    def finished(self: JobService, job: Any, *, cancelled: bool) -> Any:
+        handle = finish(self, job, cancelled=cancelled)
+        ended.set()
+        return handle
+
+    monkeypatch.setattr(JobService, "_finish", finished)
+    return ended
+
+
+def test_a_build_ends_when_its_work_does_and_its_result_says_what_ran_and_where_the_time_went(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-0tql2: with no ``jobs.*`` call, the build's journal row turns ``succeeded``, with its ``finishedAt``, once
+    its work ends: the service's watcher reaps it (on main it stayed ``running`` until a poll). bhn-qbxte: its
+    result's ``warm`` is false and names the kernel provider that started cold for it and counts the sweeper (on main, true with "no
+    provider ran"). bhn-u5t3d: its payload lists each top-level stage and the provider's start, the kernel's
+    request and each part's own time, and its log holds a start and an end line per stage (on main, empty).
+
+    Over 1 s: a provider process. PR-justified: the job's final row without a poll is the job contract's
+    ``finishedAt`` (spec 004 FR-005) as the server keeps it, and a regression here left jobs ``running`` forever in
+    the owner's walkthrough, which a nightly run finds a day late."""
+    ended = _finishes(monkeypatch)
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    version = _save(server)
+    started = server.call("model.build", {"version": version})
+    assert started["status"] == "pending", started
+    job_id = started["job"]["jobId"]
+
+    assert ended.wait(WAIT_S), "the build's job was never finished without a poll"
+    row = _row(world.lamp, job_id)
+    log = Path(row["logPath"]).read_text(encoding="utf-8")
+    result = _ok(server.call("jobs.result", {"job_id": job_id}))["result"]
+    stages = result["payload"]["stages"]
+
+    assert (row["status"], row["finishedAt"] is not None) == ("succeeded", True), row
+    assert (result["warm"], result["warm_reason"]) == (
+        False,
+        f"the {PROVIDER} provider and 1 other started cold",
+    ), result
+    assert TOP_STAGES <= {each["stage"] for each in stages}, stages
+    assert {("provider_start", PROVIDER), ("kernel", PROVIDER), ("request", f"{PROVIDER} kernel/build")} <= {
+        (each["stage"], each.get("detail")) for each in stages
+    }, stages
+    assert {"LMP-0001", "LMP-0004"} <= {each["detail"] for each in stages if each["stage"] == "part"}, stages
+    assert all(each["seconds"] >= 0 and each["offset_s"] >= 0 for each in stages), stages
+    assert " stage parts start\n" in log and " stage attach end " in log, log
+
+
+def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follows_that_job(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-2folh: a server saves a version and ends with no build; the next server's ``project.open`` starts its build
+    by itself and names that job in its payload's ``builds``. While that build runs, held in its assemble stage,
+    ``jobs.status`` reports the stage as its progress (bhn-u5t3d), and a ``model.build`` of the same version answers
+    that job's handle with the info finding ``build.coalesced``: one ``model/build`` row, not two (on main the open
+    named nothing and the agent's build was a second job of the same inputs).
+
+    Over 1 s: two servers and a provider process. PR-justified: the coalescing is ``model.build``'s contract
+    (``model/build`` 0.5.0, ``server/project-open`` 0.6.0), and a regression doubles every build time the owner
+    measured."""
+    _initialised(world, served)
+    first = _serve(world, world.lamp, served)
+    _ok(first.call("project.open", {}))
+    version = _save(first)
+    first.end()
+    assembling, release = threading.Event(), threading.Event()
+    assemble = build_job._assemble
+
+    def held(*args: Any) -> None:
+        assembling.set()
+        assert release.wait(WAIT_S), "the test never released the assemble stage"
+        assemble(*args)
+
+    monkeypatch.setattr(build_job, "_assemble", held)
+    second = _serve(world, world.lamp, served)
+    try:
+        opened = _ok(second.call("project.open", {}))
+        assert assembling.wait(WAIT_S), "the open's build never reached its assemble stage"
+        (row,) = _builds(world.lamp)
+        running = _ok(second.call("jobs.status", {"job_id": row["jobId"]}))
+        again = second.call("model.build", {"version": version})
+    finally:
+        release.set()
+    handle = _finished(second, row["jobId"])
+
+    assert opened["builds"] == [{"version": version, "job_id": row["jobId"]}], opened
+    assert (running["status"], running["progress"]) == (
+        "running",
+        {"fraction": 0.3, "message": "assemble running"},
+    ), running
+    assert (again["status"], again["job"]["jobId"]) == ("pending", row["jobId"]), again
+    assert [(each["code"], each["severity"]) for each in again["findings"]] == [("build.coalesced", "info")]
+    assert [each["jobId"] for each in _builds(world.lamp)] == [row["jobId"]]
+    assert handle["status"] == "succeeded", handle
