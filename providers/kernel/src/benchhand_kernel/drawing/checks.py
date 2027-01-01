@@ -1205,10 +1205,11 @@ def _stands_by(sheet: Sheet, flag: NoteFlag | EdgeFlag, witnesses: Collection[An
     sheet draws sees, and, with ``witnesses``, one of those."""
     box = _owned(sheet.annotations, flag.owner, Rect, "frame")[0].box
     at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    views = {**sheet.views, **{section.id: section.view for section in sheet.sections}}
     return any(
-        (at - sheet.views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
+        (at - views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
         for view in flag.views
-        if view in sheet.views
+        if view in views
         for point in flag.anchors(view)
         if witnesses is None or point in witnesses
     )

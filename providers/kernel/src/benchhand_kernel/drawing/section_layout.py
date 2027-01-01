@@ -46,7 +46,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension, undrawn_datum_frames
+from benchhand_kernel.drawing.annotations import (
+    RUNOUT,
+    Annotations,
+    Datum,
+    Dimension,
+    NoteFlag,
+    undrawn_datum_frames,
+)
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, DrawingRefused, Finding, refused
 from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
@@ -264,22 +271,31 @@ def split(
     kept = tuple(
         replace(d, across=True) if d.id in across else d for d in annotations.dimensions if d.id not in ids
     )
+    flags = tuple(f for f in annotations.flags if not any(view in local for view in f.views))
     ordinary = replace(
-        annotations, dimensions=kept, datums=tuple(d for d in annotations.datums if d not in datums)
+        annotations,
+        dimensions=kept,
+        datums=tuple(d for d in annotations.datums if d not in datums),
+        flags=tuple(f for f in annotations.flags if f not in flags),
     )
-    return ordinary, _only(ordinary, moved, datums)
+    return ordinary, _only(ordinary, moved, datums, flags)
 
 
-def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum, ...]) -> Annotations:
-    """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary`` and the
-    ``datums``."""
+def _only(
+    ordinary: Annotations,
+    moved: Sequence[Dimension],
+    datums: tuple[Datum, ...],
+    flags: tuple[NoteFlag, ...] = (),
+) -> Annotations:
+    """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary``, the
+    ``datums`` and the note ``flags`` of features only a section sees (bead bhn-y9xhv)."""
     across = tuple(d for d in ordinary.dimensions if d.across)
     return replace(
         ordinary,
         dimensions=(*moved, *across),
         frames=(),
         datums=datums,
-        flags=(),
+        flags=flags,
         edge_flags=(),
         profiles=(),
         cited=ordinary.every_frame,
@@ -298,6 +314,7 @@ def go_across(
     found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
     if (
         found is None
+        or found.across
         or _axis_datum(found, ordinary)
         or not can_go_across(found, ordinary, sections, features)
     ):
@@ -305,11 +322,37 @@ def go_across(
     dimensions = tuple(replace(d, across=True) if d is found else d for d in ordinary.dimensions)
     ordinary = replace(ordinary, dimensions=dimensions)
     moved = [d for d in only.dimensions if not d.across]
-    return ordinary, _only(ordinary, moved, only.datums)
+    return ordinary, _only(ordinary, moved, only.datums, only.flags)
+
+
+def to_section(
+    key: str,
+    ordinary: Annotations,
+    only: Annotations,
+    sections: Sequence[SectionView],
+    features: dict[str, Feature],
+) -> tuple[Annotations, Annotations] | None:
+    """The split with the linear dimension the placer names in ``key`` held by a section instead, when no
+    orthographic view has room for it at this scale and a section draws its planes' own traces or its feature's own
+    wall (``_section_held``, ``layout.carries``): the sheet tries another view before it refuses (bead bhn-y9xhv).
+    None when no section can hold it."""
+    found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
+    if (
+        found is None
+        or found.across
+        or not _linear(found)
+        or not _section_held(found, features)
+        or any(f.feature in found.features for f in ordinary.frames)
+        or not any(carries(section.view, found, features) for section in sections)
+    ):
+        return None
+    ordinary = replace(ordinary, dimensions=tuple(d for d in ordinary.dimensions if d is not found))
+    moved = [*(d for d in only.dimensions if not d.across), found]
+    return ordinary, _only(ordinary, moved, only.datums, only.flags)
 
 
 def _empty(annotations: Annotations) -> bool:
-    return not annotations.dimensions and not annotations.datums
+    return not annotations.dimensions and not annotations.datums and not annotations.flags
 
 
 @dataclass(frozen=True)

@@ -150,6 +150,20 @@ _FINDINGS_MAX = 100
 _SCHEMA_FINDINGS_MAX = 10
 _FLAG_SLACK_MM = 0.01
 """How far a flag's number may stand past its frame, and its frame's sides differ, and still be read as one flag."""
+_KEEP_DESIGN = "keep the design as it is: never change a dimension, a fit or a part to fit the sheet"
+LAYOUT_ACTION = (
+    "lay the sheet out another way: list a larger size in [drawing.sheet] sizes, try another scale or "
+    'scale = "auto", or add a detail view of the crowded feature; a second sheet is the next step once multi-sheet '
+    f"part drawings land (benchhand PR #1803); {_KEEP_DESIGN}"
+)
+"""What a sheet that can't lay out says to do (bead bhn-y9xhv): how to lay it out, never a design change."""
+UNSEEN_ACTION = (
+    "add a view that sees it: an orthographic view normal_to a face of it, or a section view through it; "
+    f"{_KEEP_DESIGN}"
+)
+"""What a sheet says to do when no view sees a feature an annotation or a note stands by (bead bhn-y9xhv)."""
+_LAYOUT_CODES = frozenset(("drawing.layout_unplaced", "drawing.sheet_too_small"))
+_UNSEEN = re.compile(r"no view (sees|draws)")
 
 
 def sheet_role(pn: str) -> str:
@@ -1017,6 +1031,30 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
     run.results[pn] = _result(pn, CheckResultStatus.pass_, None, message, report)
 
 
+def layout_action(finding: Finding) -> Finding:
+    """``finding`` with the action that says how to lay the sheet out when it is one of layout or of a feature no
+    view sees, unless it names one of its own: never one that changes the design (bead bhn-y9xhv)."""
+    if finding.action is not None:
+        return finding
+    if finding.code in _LAYOUT_CODES:
+        return finding.model_copy(update={"action": LAYOUT_ACTION})
+    if _UNSEEN.search(finding.message):
+        return finding.model_copy(update={"action": UNSEEN_ACTION})
+    return finding
+
+
+def _reported(findings: Sequence[Finding]) -> list[dict[str, str]]:
+    return [
+        {"code": each.code, "message": each.message} | ({"action": each.action} if each.action else {})
+        for each in findings
+    ]
+
+
+def _with_action(message: str, findings: Sequence[Finding]) -> str:
+    action = next((each.action for each in findings if each.action), None)
+    return f"{message}; to fix it: {action}" if action else message
+
+
 def _unsupported_only(reply: KernelSheet) -> bool:
     """Whether the kernel refused the sheet only because it can't draw what the table asks for: every finding of its
     own refusal is ``drawing.unsupported``."""
@@ -1027,19 +1065,21 @@ def _unsupported_by_kernel(run: SheetRun, pn: str, findings: Sequence[Finding]) 
     """``pn``'s sheet ``unknown`` with ``drawing.unsupported`` and the kernel's findings, and its PDF withdrawn from
     the plan, as a sheet the plan holds back is: the layer can't draw what the table asks for, which a release
     waives (O11). Nothing is credited, and the build's findings don't carry them, so the build isn't failed."""
-    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    kept = [layout_action(each.model_copy(update={"subject": pn})) for each in findings[:_FINDINGS_MAX]]
     message = f"{pn}: the layer can't draw the sheet, so {sheet_role(pn)} isn't written: {kept[0].message}"
-    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    message = _with_action(message, kept)
+    report = {"findings": _reported(kept)}
     run.results[pn] = _result(pn, CheckResultStatus.unknown, UNSUPPORTED, message[:_MESSAGE_MAX], report)
     run.withdrawn.add(pn)
 
 
 def _refused(run: SheetRun, pn: str, findings: Sequence[Finding]) -> None:
     """Fail ``pn``'s sheet with ``findings``, which the build's findings carry too."""
-    kept = [each.model_copy(update={"subject": pn}) for each in findings[:_FINDINGS_MAX]]
+    kept = [layout_action(each.model_copy(update={"subject": pn})) for each in findings[:_FINDINGS_MAX]]
     codes = ", ".join(dict.fromkeys(each.code for each in kept))
     message = f"{pn}: the sheet is refused, so {sheet_role(pn)} isn't written: {codes}: {kept[0].message}"
-    report = {"findings": [{"code": each.code, "message": each.message} for each in kept]}
+    message = _with_action(message, kept)
+    report = {"findings": _reported(kept)}
     run.results[pn] = _result(pn, CheckResultStatus.fail, kept[0].code, message[:_MESSAGE_MAX], report)
     run.findings.extend(kept)
 

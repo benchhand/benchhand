@@ -617,6 +617,7 @@ jobs:
               providers/kernel/tests/kernel/test_drawing_section_marks.py
               providers/kernel/tests/kernel/test_drawing_turned.py
               providers/kernel/tests/kernel/test_drawing_view_assignment.py
+              providers/kernel/tests/kernel/test_drawing_walkthrough.py
               providers/kernel/tests/kernel/test_environment.py
               providers/kernel/tests/kernel/test_export.py
               providers/kernel/tests/kernel/test_features.py

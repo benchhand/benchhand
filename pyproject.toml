@@ -504,6 +504,7 @@ ignored_imports = [
   "benchhand_core.** -> benchhand_provider.errors",
   "benchhand_core.** -> benchhand_provider.sheet_text",
   "benchhand_core.** -> benchhand_provider.sheet_glyphs",
+  "benchhand_core.** -> benchhand_provider.sheet_support",
   "benchhand_core.** -> benchhand_provider.conformance.**",
 ]
 unmatched_ignored_imports_alerting = "none"

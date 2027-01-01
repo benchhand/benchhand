@@ -500,9 +500,12 @@ def _measure(dimension: DimensionRequest, names: tuple[str, ...], features: dict
         plane, axis = named
         if isinstance(plane, PlaneFeature) and isinstance(axis, AxisFeature):
             return _plane_to_axis(plane, axis)
-    raise refused(
-        UNSUPPORTED, f"dimension {dimension.id}: the sheet doesn't measure {operation} on these features"
-    )
+    message = f"dimension {dimension.id}: the sheet doesn't measure {operation} on these features"
+    if operation == "axis_distance":
+        message = (
+            f"{message}: it measures axis_distance from a plane to an axis, features = [<plane>, <axis>]"
+        )
+    raise refused(UNSUPPORTED, message)
 
 
 def _centre_plane(

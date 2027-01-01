@@ -437,6 +437,57 @@ def test_a_kernel_refusal_with_another_finding_beside_drawing_unsupported_still_
     assert failed_refs(repo, project.open().project_id, commit) == [outcome.ref]
 
 
+_LAID_OUT = (
+    "lay the sheet out another way: list a larger size in [drawing.sheet] sizes, try another scale or "
+    'scale = "auto", or add a detail view of the crowded feature; a second sheet is the next step once multi-sheet '
+    "part drawings land (benchhand PR #1803); keep the design as it is: never change a dimension, a fit or a part "
+    "to fit the sheet"
+)  # bead bhn-y9xhv: how to lay the sheet out, never a design change
+_SEEN = (
+    "add a view that sees it: an orthographic view normal_to a face of it, or a section view through it; keep the "
+    "design as it is: never change a dimension, a fit or a part to fit the sheet"
+)
+_LIP = "dimension lip: no placement on its views passes the overlap lint"
+_HEIGHT = "dimension height: no placement on its views passes the overlap lint"
+_POCKET = "note 2: reference pocket: no view sees a face of it, so no flag can stand by it"
+
+
+def _unplaced(request: KernelDrawSheetInput) -> KernelSheet:
+    """The kernel refusing BRK-0001's sheet with every refusal of its one pass (bead bhn-jgkqe), as the walkthrough's
+    ring sheet read: two dimensions with no place and a note flag no view sees."""
+    if request.pn != "BRK-0001":
+        return KernelSheet("kernel-build123d", sheet=drawn(request))
+    found = (
+        error("drawing.layout_unplaced", "draw_sheet", _LIP),
+        error("drawing.layout_unplaced", "draw_sheet", _HEIGHT),
+        error("drawing.unsupported", "draw_sheet", _POCKET),
+    )
+    return KernelSheet("kernel-build123d", findings=found, refused=True)
+
+
+def test_a_sheet_that_can_t_lay_out_lists_every_refusal_and_says_how_to_lay_it_out_not_how_to_change_the_design(
+    tmp_path: Path,
+) -> None:
+    """Beads bhn-y9xhv and bhn-jgkqe: the walkthrough's agent deleted dimensions and turned a 0.3 mm fit into a
+    contact to get a sheet through, one refusal per build. A refused sheet's result lists each of the kernel's
+    findings, and each layout finding's action says how to lay the sheet out: another size or scale, a detail view,
+    a second sheet as the next step; a feature no view sees asks for a view that sees it. None asks for a design
+    change."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=_unplaced))
+
+    result = _sheet_result(done, "BRK-0001")
+    assert (result["status"], result["reason"]) == ("fail", "drawing.layout_unplaced")
+    assert result["report"]["findings"] == [
+        {"code": "drawing.layout_unplaced", "message": _LIP, "action": _LAID_OUT},
+        {"code": "drawing.layout_unplaced", "message": _HEIGHT, "action": _LAID_OUT},
+        {"code": "drawing.unsupported", "message": _POCKET, "action": _SEEN},
+    ]
+    assert result["message"].endswith(f"; to fix it: {_LAID_OUT}")
+
+
 def _capped(request: KernelDrawSheetInput) -> KernelSheet:
     """The kernel's reply at its bound of 1,000 findings, parsed as the core reads every draw_sheet reply: 999
     ``drawing.unsupported`` and last the ``drawing.feature_unknown`` the provider keeps past them (M6.4c review)."""

@@ -53,6 +53,7 @@ HOST_SHARED_PROVIDER_MODULES = frozenset(
         "benchhand_provider.errors",
         "benchhand_provider.sheet_glyphs",
         "benchhand_provider.sheet_text",
+        "benchhand_provider.sheet_support",
     }
 )
 CONFORMANCE_KIT = "benchhand_provider.conformance"

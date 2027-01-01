@@ -132,6 +132,7 @@ from benchhand_core.project.branch_update import step8
 from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
 from benchhand_core.project.checks.loaded import load_project
 from benchhand_core.project.checks.run import run_save_checks
+from benchhand_core.project.checks.unlisted import missing_warning
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
 from benchhand_core.project.explorations import (
@@ -867,7 +868,10 @@ class _Save:
                     machines[process] = resolved
                 else:
                     findings.extend(resolved)
-            checks = run_save_checks(load_project(root, judge))
+            loaded = load_project(root, judge)
+            checks = run_save_checks(loaded)
+            missing = missing_warning(loaded, loaded.flow.model)
+            findings.extend([missing] if missing is not None else [])  # bead bhn-fvu9j
         return machines, findings, checks
 
     def _sketches(self, source: _Source) -> SketchJudge:

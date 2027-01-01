@@ -29,6 +29,7 @@ before any sheet size is tried, and again with the furniture. Past any of them t
 
 from __future__ import annotations
 
+import functools
 import json
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -37,6 +38,7 @@ from typing import Any
 
 import build123d as bd
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
+from benchhand_provider.sheet_support import ORIENTATIONS, SHEET_SIZES_MM
 
 from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, reference, section_layout
 from benchhand_kernel.drawing.annotations import (
@@ -126,7 +128,7 @@ from benchhand_kernel.drawing.resolve import (
     resolve_surfaces,
 )
 from benchhand_kernel.drawing.resolved import Feature, Frame, SurfaceFeature, Vector, dot
-from benchhand_kernel.drawing.section import build_section, cutting_plane
+from benchhand_kernel.drawing.section import Cut, build_section, cutting_plane
 from benchhand_kernel.drawing.sectionview import (
     SectionView,
     plane_marks,
@@ -148,14 +150,8 @@ from benchhand_kernel.drawing.titleblock import (
 from benchhand_kernel.drawing.turning import prove_axis_datums
 from benchhand_kernel.drawing.views import draw_view
 
-SHEETS = {
-    "A4": (297.0, 210.0),
-    "A3": (420.0, 297.0),
-    "A2": (594.0, 420.0),
-    "A1": (841.0, 594.0),
-    "A0": (1189.0, 841.0),
-}
-"""ISO 216, landscape."""
+SHEETS = SHEET_SIZES_MM
+"""ISO 216, landscape: the sizes the save accepts too (``benchhand_provider.sheet_support``)."""
 AUTO = "auto"
 AUTO_SCALES = ("5:1", "2:1", "1:1", "1:2", "1:5", "1:10")
 """The ISO 5455 scales ``scale = "auto"`` tries, the largest first (design-v8.7 §10, M4.15)."""
@@ -201,8 +197,9 @@ def _sheet_intent(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) 
     orientation = (
         _text(own.orientation) if own and own.orientation else _text(default.orientation or "landscape")
     )
-    if orientation != "landscape":
-        raise refused(UNSUPPORTED, f"orientation {orientation}: the sheet draws landscape sheets only")
+    if orientation not in ORIENTATIONS:
+        drawn = ", ".join(ORIENTATIONS)
+        raise refused(UNSUPPORTED, f"orientation {orientation}: the sheet draws {drawn} sheets only")
     sizes = _sizes(own.sizes if own and own.sizes else default.sizes)
     if scale != AUTO:
         _scale(scale)  # bounded before any view is drawn
@@ -214,7 +211,8 @@ def _sizes(stated: Iterable[Any]) -> list[str]:
     sizes = [_text(s) for s in stated]
     for size in sizes:
         if size not in SHEETS:
-            raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only")
+            drawn = ", ".join(SHEETS)
+            raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only: {drawn}")
     return sizes
 
 
@@ -546,28 +544,78 @@ def _witnesses(shape: bd.Shape, features_entry: Mapping[str, Any], name: str, wh
 
 
 def _note_flag(
-    shape: bd.Shape, features_entry: Mapping[str, Any], index: int, name: str, plans: Sequence[ViewPlan]
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    index: int,
+    name: str,
+    views: tuple[Sequence[ViewPlan], Sequence[tuple[str, Cut]]],
 ) -> NoteFlag:
+    plans, cuts = views
     where = f"note {index + 1}: reference {name}"
     patches = _witnesses(shape, features_entry, name, where)
-    seen = tuple((p.id, detail_draw.seen_points(shape, patches, p.direction)) for p in plans)
-    seen = tuple((view, points) for view, points in seen if points)
+    seen = _seen(shape, patches, plans) or _seen_in_sections(shape, patches, cuts)
     if not seen:
         raise refused(UNSUPPORTED, f"{where}: no view sees a face of it, so no flag can stand by it")
     return NoteFlag(index + 1, flag_number(index), name, seen)
 
 
+def _seen_in_sections(
+    shape: bd.Shape, patches: Sequence[Any], cuts: Sequence[tuple[str, Cut]]
+) -> tuple[tuple[str, Any], ...]:
+    """Each section that sees one of ``patches`` on its kept side, with those points (``detail_draw.seen_behind``):
+    a feature no orthographic view sees, such as a pocket inside the part, is flagged on a section through it."""
+    seen = tuple(
+        (view, detail_draw.seen_behind(shape, list(patches), cut.origin, cut.normal)) for view, cut in cuts
+    )
+    return tuple((view, points) for view, points in seen if points)
+
+
+def section_cuts(
+    part_drawing: ProjectPartDrawing, features: Mapping[str, Feature], plans: Sequence[ViewPlan], frame: Frame
+) -> list[tuple[str, Cut]]:
+    """Each section view's id and cutting plane, in record order."""
+    datums = part_drawing.datum_features or {}
+    return [
+        (record.id, cutting_plane(record, features, datums, plans, frame))
+        for record in part_drawing.views or ()
+        if _is_section(record)
+    ]
+
+
 def note_flags(
-    shape: bd.Shape, features_entry: Mapping[str, Any], drawing: ProjectPartDrawing, plans: Sequence[ViewPlan]
+    shape: bd.Shape,
+    features_entry: Mapping[str, Any],
+    drawing: ProjectPartDrawing,
+    plans: Sequence[ViewPlan],
+    cuts: Sequence[tuple[str, Cut]] = (),
 ) -> tuple[NoteFlag, ...]:
     """The flag of each note whose ``reference`` names a feature (a datum label by its feature), by a point of that
-    feature an orthographic view sees (ruling D4). ``DrawingRefused`` names the note when the feature has no faces of
-    its own or no view sees one, so no flag is drawn where the feature isn't."""
+    feature an orthographic view sees (ruling D4), or else a section of ``cuts`` sees on its kept side.
+    ``DrawingRefused`` names every note whose feature has no faces of its own or that no view sees, so no flag is
+    drawn where the feature isn't."""
     return tuple(
-        _note_flag(shape, features_entry, index, feature_of(note.reference, drawing), plans)
-        for index, note in enumerate(drawing.notes or ())
-        if note.reference is not None
+        _gathered(
+            functools.partial(
+                _note_flag, shape, features_entry, index, feature_of(note.reference, drawing), (plans, cuts)
+            )
+            for index, note in enumerate(drawing.notes or ())
+            if note.reference is not None
+        )
     )
+
+
+def _gathered(calls: Iterable[Any]) -> list[Any]:
+    """What each of ``calls`` returns, or ``DrawingRefused`` with the findings of every one that refused: a sheet
+    reports each refusal of a stage in one pass (bead bhn-jgkqe)."""
+    out, findings = [], []
+    for call in calls:
+        try:
+            out.append(call())
+        except DrawingRefused as refusal:
+            findings.extend(refusal.findings)
+    if findings:
+        raise DrawingRefused(findings)
+    return out
 
 
 def _seen(shape: bd.Shape, patches: Sequence[Any], plans: Sequence[ViewPlan]) -> tuple[tuple[str, Any], ...]:
@@ -585,18 +633,21 @@ def edge_flags(
     view sees one of its surfaces, so no flag can mark it."""
     lines = _note_lines(annotations)
     numbers = [str(index + 1) for index, (owner, _) in enumerate(lines) if owner == EDGE_NOTE_OWNER]
-    out = []
+    out, findings = [], []
     for number, each in zip(numbers, annotations.edge_notes, strict=True):
         for flag, part in enumerate(each.parts, start=1):
             patches = features_entry[part.feature]["locator"]["patches"]
             seen = _seen(shape, [patches[index] for index in part.patches], plans)
             if not seen:
-                raise refused(
+                findings.append(Finding(
                     UNSUPPORTED,
                     f"feature {part.feature}: presentation general_note: no view sees its surface of patches "
                     f"{', '.join(str(i) for i in part.patches)}, so no flag can mark it for note {number}",
-                )
+                ))  # fmt: skip
+                continue
             out.append(EdgeFlag(number, flag, part.feature, part.patches, seen))
+    if findings:
+        raise DrawingRefused(findings)
     return tuple(out)
 
 
@@ -610,7 +661,7 @@ def seen_profiles(
     ``resolve.resolve_surfaces`` holds on its own faces) that face the viewer with no material between.
     Each frame's are those of its own surface (``ProfileFrame.patches``). ``drawing.unsupported`` names the tolerance
     when no view sees that surface, so no leader can end on it."""
-    out = []
+    out, findings = [], []
     for profile in profiles:
         name = profile.frame.feature
         patches = features_entry[name]["locator"]["patches"]
@@ -618,11 +669,14 @@ def seen_profiles(
         seen = _seen(shape, own, plans)
         if not seen:
             where = f"surface {profile.part + 1} of {name}" if profile.surfaces > 1 else name
-            raise refused(
+            findings.append(Finding(
                 UNSUPPORTED,
                 f"tolerance {profile.tolerance}: no view sees a face of {where}, so no leader can end on it",
-            )
+            ))  # fmt: skip
+            continue
         out.append(replace(profile, seen=seen))
+    if findings:
+        raise DrawingRefused(findings)
     return tuple(out)
 
 
@@ -685,13 +739,22 @@ def _placed_ordinary(
 ) -> tuple[Annotations, Annotations, list[Place]]:
     """The orthographic views' annotations placed, with what the sections hold. A diameter that no orthographic
     view holds at this scale goes across the outline in a section that proves its own wall
-    (``section_layout.go_across``), and the rest are placed again; at most once for each diameter."""
+    (``section_layout.go_across``), and a linear dimension a section holds goes to that section
+    (``section_layout.to_section``), and the rest are placed again; at most once for each dimension."""
     sections, circles, marks = fixed
     while True:
         try:
             return ordinary, only, place(ordinary, local, features, circles, marks)
         except Unplaced as refusal:
-            moved = section_layout.go_across(refusal.key, ordinary, only, sections, features)
+            moved = next(
+                (
+                    found
+                    for key in refusal.keys
+                    for move in (section_layout.go_across, section_layout.to_section)
+                    if (found := move(key, ordinary, only, sections, features)) is not None
+                ),
+                None,
+            )
             if moved is None:
                 raise
             ordinary, only = moved
@@ -1010,12 +1073,12 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     ordinary = [v for v in detail.ordinary_records(drawing) if not _is_section(v)]
     datums = {label: datum.feature for label, datum in (drawing.datum_features or {}).items()}
     plans = plan_views(ordinary, features, projection, Seen(datums, centres, frame))
-    annotations = replace(
-        annotations,
-        flags=note_flags(shape, features_entry, drawing, plans),
-        edge_flags=edge_flags(shape, features_entry, annotations, plans),
-        profiles=seen_profiles(shape, features_entry, annotations.profiles, plans),
-    )
+    flags, edges, profiles = _gathered((
+        functools.partial(note_flags, shape, features_entry, drawing, plans, section_cuts(drawing, features, plans, frame)),
+        functools.partial(edge_flags, shape, features_entry, annotations, plans),
+        functools.partial(seen_profiles, shape, features_entry, annotations.profiles, plans),
+    ))  # fmt: skip
+    annotations = replace(annotations, flags=flags, edge_flags=edges, profiles=profiles)
     tolerance = general_tolerance(drawing, defaults)
     part = _Part(shape, drawing, features, annotations, plans, title, tolerance, projection, frame, surfaces)
     section_layout.refuse_unshown_depths(annotations, _directions(part), features)
