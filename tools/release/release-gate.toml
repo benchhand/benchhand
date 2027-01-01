@@ -106,7 +106,7 @@ cut = "bhn-bn3w.10"
 [[candidate]]
 n = 11
 summary = "docs/phases/phase-5.md"
-# M5.6's installed-wheel journey, ending in the sheet-bracket and lamp-fdm-full releases and their restored backups
+# M5.6's installed-wheel journey, ending in the sheet-bracket, lamp-fdm-full and lamp-mixed releases and their restored backups
 # (bead bhn-dvcjf.8, M5.R). A skip fails it, the lamp's FCStd case included, and so does a selection that isn't
 # exactly tools/release/acceptance-rc11-cases.txt.
 acceptance = "acceptance-rc11"

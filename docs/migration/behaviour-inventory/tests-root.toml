@@ -57,7 +57,7 @@ reason = "new v8 test module: the rc.10 acceptance's judgement of the lamp's she
 path = "tests/test_acceptance_journey.py"
 disposition = "keep"
 bead = "M5.6"
-reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; the same on lamp-fdm-full, the lamp with its steps, sheets and FreeCAD document, whose backup holds a released large output"
+reason = "new v8 test module: M5.6's installed-wheel journey: from an empty folder and a brief, the installed candidate saves, builds, prepares, approves, composes and verifies sheet-bracket, a recipient with no benchhand opens its zip, and a backup restored into a clean folder passes benchhand verify; the same on lamp-fdm-full, the lamp with its steps, sheets and FreeCAD document, whose backup holds a released large output; and on lamp-mixed, the lamp with printed and sheet-metal parts, each checked by its own process and machine (bhn-4lbpl); the bracket build judges cad.document (bhn-1oget)"
 
 [[module]]
 path = "tests/test_fresh_install.py"
@@ -506,6 +506,11 @@ reason = "kernel provider package; kept"
 path = "tests/test_lamp_fixtures.py"
 disposition = "keep"
 reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load through the M1.4 loaders and agree with the reference lamp on the pinned values"
+
+[[module]]
+path = "tests/test_lamp_mixed_record.py"
+disposition = "keep"
+reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed record loads, each part names its own process (fdm base and head, sheet links), the project names a machine for each, and the sheet parts are DC01 hinted to the press brake's punch and die, which are tools of flatmat's catalogue"
 
 [[module]]
 path = "tests/test_limit_measure.py"

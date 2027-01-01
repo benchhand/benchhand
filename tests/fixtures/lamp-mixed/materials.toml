@@ -1,0 +1,30 @@
+# Densities are not in the reference (its petg profile holds no properties, DR-005): PETG's is the M1.3
+# fixture's (tests/fixtures/project/materials.toml), the others are handbook estimates. See MAPPING.md.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.fdm]
+nozzle_c = [230, 250]
+bed_c = [70, 90]
+enclosure = "none"
+
+# DC01 cold-rolled steel for the sheet links: sheet-bracket's entry, EN 10130's figures.
+[dc01]
+name = "DC01"
+density_g_cm3 = 7.85
+
+[dc01.sheet]
+rm_mpa = 410
+min_r_over_t = 0.5
+min_r_over_t_along_grain = 1.0
+hem_allowed = true
+source = { kind = "standard", ref = "EN 10130, DC01: Rm 270 to 410 MPa", date = "2026-12-22" }
+
+[brass-c36000]
+name = "Brass C36000"
+density_g_cm3 = 8.50
+
+[brass]
+name = "Brass"
+density_g_cm3 = 8.50
