@@ -776,9 +776,75 @@ def test_the_committed_m5_candidate_names_its_summary_acceptance_and_owner_scena
     assert result.status == PASS, result.evidence
 
 
+# --- the gate's plan: what a candidate tag, a stable tag and --full execute (bhn-7kwqr) ---
+
+QUICK = ("acceptance-eval-smoke", "inventory-check")
+"""The commands no candidate names as its acceptance: they run in every gate that covers them."""
+
+
+def _acceptance_ids(plan: gate.GatePlan) -> list[str]:
+    return [
+        command_id
+        for command_id in plan.commands
+        if command_id.startswith("acceptance-rc") and command_id not in gate.RETIRED_COMMANDS
+    ]
+
+
+def test_a_candidate_tag_plans_its_own_acceptance_and_owner_scenario_and_the_quick_items_only() -> None:
+    """PR CI tests every commit and a released milestone isn't re-gated, so rc.12's gate leaves rc.1 to rc.11's
+    acceptance and owner scenarios out (the plan lists ids; no scenario runs here)."""
+    committed = _committed()
+    plan = gate.plan_gate(committed, "rc/v0.3.0-rc.12")
+    assert _acceptance_ids(plan) == ["acceptance-rc12"]
+    assert plan.scenarios == ("gate-m6",)
+    assert all(command_id in plan.commands for command_id in QUICK)
+    assert set(plan.commands) == {"acceptance-rc12", *QUICK, *gate.RETIRED_COMMANDS}
+
+
+def test_a_candidate_that_shares_an_acceptance_and_scenario_with_an_earlier_one_plans_them_once() -> None:
+    plan = gate.plan_gate(_committed(), "rc/v0.3.0-rc.8")
+    assert _acceptance_ids(plan) == ["acceptance-rc6"]
+    assert plan.scenarios == ("gate-m2",)
+    assert "inventory-check" not in plan.commands, "rc.8 doesn't cover rc.10, which the inventory waits for"
+
+
+def test_a_stable_tag_and_full_plan_every_acceptance_and_every_owner_scenario() -> None:
+    committed = _committed()
+    every_scenario = tuple(gate.TRUSTED_SCENARIOS)
+    stable = gate.plan_gate(committed, "v0.3.0")
+    assert set(_acceptance_ids(stable)) == {
+        "acceptance-rc1", "acceptance-rc3", "acceptance-rc5", "acceptance-rc6", "acceptance-rc9",
+        "acceptance-rc10", "acceptance-rc11", "acceptance-rc12",
+    }  # fmt: skip
+    assert stable.scenarios == every_scenario
+    assert gate.plan_gate(committed, "rc/v0.3.0-rc.12", full=True) == stable
+    covered = gate.plan_gate(committed, "rc/v0.3.0-rc.9", full=True)
+    assert covered.scenarios == ("gate-m1", "gate-m2", "gate-m3")
+    assert "acceptance-rc10" not in covered.commands, "--full still stops at what the tag covers"
+
+
+def test_a_candidate_gate_runs_only_its_plan_and_full_runs_the_rest() -> None:
+    committed = _committed()
+    everything = {**gate.TRUSTED_COMMANDS, **gate.TRUSTED_SCENARIOS}
+    own = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, own, Path("/nonexistent"), tag="rc/v0.3.0-rc.12")
+    assert {name for name, argv in everything.items() if argv in own.ran} == {
+        "acceptance-rc12", "gate-m6", *QUICK,
+    }  # fmt: skip
+    full = Runner(bd([]) | gh(PROTECTED))
+    run_gate(committed, full, Path("/nonexistent"), tag="rc/v0.3.0-rc.12", full=True)
+    assert all(argv in full.ran for argv in gate.TRUSTED_SCENARIOS.values())
+
+
+def test_a_run_without_a_tag_plans_every_candidate_s_acceptance_and_no_scenario() -> None:
+    plan = gate.plan_gate(_committed(), None)
+    assert plan.scenarios == ()
+    assert {"acceptance-rc1", "acceptance-rc9"} <= set(plan.commands)
+
+
 def test_rc11_s_acceptance_runs_only_in_a_gate_that_covers_rc11_and_its_failure_fails_it() -> None:
     """rc.11's acceptance installs every wheel and builds the lamp, so a pull request's run without a tag and rc.10's
-    gate leave it out, and rc.11's, rc.12's and the stable gate run it once. A run that exits nonzero fails the item;
+    gate leave it out, and rc.11's and the stable gate run it once; rc.12's gate, being its own candidate's, doesn't. A run that exits nonzero fails the item;
     what makes the real run exit nonzero is checked at its entry point, below."""
     committed = _committed()
     rc11 = gate.TRUSTED_COMMANDS["acceptance-rc11"]
@@ -786,7 +852,7 @@ def test_rc11_s_acceptance_runs_only_in_a_gate_that_covers_rc11_and_its_failure_
         runner = Runner()
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
         assert rc11 not in runner.ran and "acceptance-rc11" not in results, tag
-    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.12", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.11", "v0.3.0"):
         runner = Runner({rc11: (1, "")})
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
         assert runner.ran.count(rc11) == 1, tag
