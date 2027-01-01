@@ -242,17 +242,18 @@ def _relieved_table() -> dict[str, Any]:
 
 def test_a_rear_view_with_no_room_in_the_row_is_lettered_and_packed_under_the_projected_views() -> None:
     """At 2:1 on A4 the front's row of the right, front and rear views is wider than the drawing area: the rear view
-    goes below every other view, lettered A, with a reference arrow A on the right view, the first in record order
+    goes below every other view, lettered B, the first letter datum A doesn't take (bead bhn-ap1t7, as the prototype
+    reserves the datum letters), with a reference arrow B on the right view, the first in record order
     that sees its direction in its plane, pointing the way it is seen. The other views keep their projected places."""
     sheet = _sheet(_relieved_table())
-    assert sheet.references == (Reference("rear", "right", "A"),)
+    assert sheet.references == (Reference("rear", "right", "B"),)
     views = sheet.views
     rear, right, front = views["rear"], views["right"], views["front"]
     assert rear.box.y0 > max(v.box.y1 for k, v in views.items() if k != "rear")
     assert front.origin.y == right.origin.y, "projected views keep their row"
     assert right.box.x1 < front.box.x0, "and their side"
     labels = [p for p in sheet.annotations if p.owner == "view_rear" and isinstance(p, Text)]
-    assert [t.text for t in labels] == ["A", "A"]
+    assert [t.text for t in labels] == ["B", "B"]
     (over,) = [t for t in labels if front.box.y1 < t.box.y0 and t.box.y1 <= rear.box.y0]
     assert rear.box.x0 <= over.box.x0 <= over.box.x1 <= rear.box.x1
     (head,) = [p for p in sheet.annotations if p.owner == "view_rear" and isinstance(p, Polygon)]
@@ -280,7 +281,7 @@ def test_a_rear_view_out_of_its_place_without_its_arrow_and_letters_is_character
     sheet = _sheet(_relieved_table())
     sheet.annotations = [p for p in sheet.annotations if p.owner != "view_rear"]
     assert [f.message for f in checks.check_sheet(sheet) if f.code == "drawing.characteristic_missing"] == [
-        "view rear: out of its projected place: the sheet doesn't paint its letter A over it and by its arrow"
+        "view rear: out of its projected place: the sheet doesn't paint its letter B over it and by its arrow"
     ]
     sheet.references = ()
     assert [f.message for f in checks.check_sheet(sheet) if f.code == "drawing.characteristic_missing"] == [

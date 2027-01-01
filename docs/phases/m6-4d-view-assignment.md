@@ -96,20 +96,20 @@ supported in 0.3.0:
   (`:116-125`) checks each detail's parent view in the painted list.
 - **A rear view with no room is lettered and packed under the projected views (`:99-110`): ported.** See
   [What landed](#what-landed) and the three rear-view rows of the acceptance table.
-- **Views go to their sheets (`:62-67`, the cross-sheet assignment and the label of a view off sheet 1): not
-  supported in 0.3.0.** The layer draws one sheet. It refuses a view's `sheet` other than 1 and `multi_sheet` with
-  `drawing.unsupported` (`test_drawing.py:839,852`).
-- **The principal is on sheet 1 and sheets have no gaps (`:69-74`): not supported in 0.3.0.** The gap rule needs
-  more than one sheet. The single-sheet refusal at `test_drawing.py:839` covers a principal on sheet 2, but that is
-  no port of the gap rule.
-- **Views that find no room go to the next sheet (`:112-120`): not supported in 0.3.0.** With one sheet there is no
-  next sheet to overflow to. The layer tries the next scale or sheet size, and otherwise refuses with
-  `drawing.sheet_too_small` or `drawing.layout_unplaced`.
-- **A sheet without the principal packs its views (`:122-133`): not supported in 0.3.0.** The prototype calls it
-  with `principal=False`, for a further sheet's sections. On one sheet the principal is always present, and the
-  sections go in a row beside it (`compose._arranged`), so the layer has no principal-free packing to apply.
+- **Views go to their sheets (`:62-67`, the cross-sheet assignment and the label of a view off sheet 1): ported in
+  bhn-ap1t7.** Under a host that negotiates `multi-sheet` (provider/protocol 2.37.0), a view goes on the sheet its
+  `sheet` names, a detail on its parent's, and a view off sheet 1 is lettered with a reference arrow on a view of
+  sheet 1 (`test_drawing_sheets.py`, `unit/test_drawing_pages.py`). Under an older host the layer still refuses a
+  view's `sheet` other than 1 and `multi_sheet` with `drawing.unsupported`.
+- **The principal is on sheet 1 and sheets have no gaps (`:69-74`): ported in bhn-ap1t7.** Both are
+  `drawing.table_invalid`.
+- **Views that find no room go to the next sheet (`:112-120`): ported in bhn-ap1t7.** With `multi_sheet = true`, a
+  sheet that doesn't fit sends its last view on, one at a time, before the next size is tried; a view alone on a sheet
+  stays.
+- **A sheet without the principal packs its views (`:122-133`): ported in bhn-ap1t7.** A further sheet packs its views
+  in a row from its top left, the largest first, and the sheet centres them.
 
-Bead bhn-ap1t7 (rc.13, discovered from bhn-bn3w.9.14) holds multi-sheet layout.
+Bead bhn-ap1t7 (rc.12, discovered from bhn-bn3w.9.14) holds multi-sheet layout.
 
 The prototype's view choice is `sheet._best_view`: the share of a feature's outline the view shows. The layer
 already proves the visibility of each attachment exactly (rims, plane corners, traces, walls), so the score reads

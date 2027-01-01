@@ -32,7 +32,7 @@ from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import ContractViolation, validate
 
 from benchhand_core import paint_worker
-from benchhand_core.drawing.guard import MAX_SHEET_BYTES, OVER_BUDGET, budget_findings, preflight
+from benchhand_core.drawing.guard import MAX_SHEET_BYTES, OVER_BUDGET, budget_findings, pages, preflight
 
 SHEET_SCHEMA_ID = contract_id("drawing/sheet.schema.json")
 PDF_STANDARDS: list[typst.PDFStandard] = ["a-3a", "ua-1"]
@@ -192,14 +192,14 @@ def _compare(
 
 
 def _text_findings(document: Mapping[str, Any], measured: list[list[float]]) -> list[SheetFinding]:
-    texts = [item for item in document["items"] if item["kind"] == "text"]
+    texts = [item for sheet in pages(document) for item in sheet["items"] if item["kind"] == "text"]
     labels = [repr(t["text"]) for t in texts]
     expected = [_size(t["box"], t["rotated"]) for t in texts]
     return _compare(TEXT_METRICS, "text", labels, expected, measured)
 
 
 def _image_findings(document: Mapping[str, Any], measured: list[list[float]]) -> list[SheetFinding]:
-    views = document["views"]
+    views = [view for sheet in pages(document) for view in sheet["views"]]
     return _compare(
         IMAGE_METRICS,
         "image",

@@ -5812,19 +5812,6 @@ class KernelSupportMapOutput(ContractModel):
     values: Values6
 
 
-class KernelDrawSheetValues1(ContractModel):
-    """
-    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    sheet: sheet_schema.DrawingSheet
-    annotations: annotations_schema.DrawingAnnotations
-
-
 class KernelInspectInput(
     RootModel[
         KernelMeasureInput
@@ -5925,6 +5912,19 @@ class KernelStepQueryOutput(ContractModel):
     """
     The answer to the query's select: the face count, the bounds, the distance, the face listing or the written table
     """
+
+
+class KernelDrawSheetValues1(ContractModel):
+    """
+    A drawn sheet's painted list and annotation model, or a refused sheet's findings and no sheet
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    sheet: sheet_schema.DrawingSheet
+    annotations: annotations_schema.DrawingAnnotations
 
 
 class KernelDrawSheetOutput(ContractModel):

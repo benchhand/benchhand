@@ -595,6 +595,7 @@ jobs:
               providers/kernel/tests/kernel/test_drawing_general.py
               providers/kernel/tests/kernel/test_drawing_incline.py
               providers/kernel/tests/kernel/test_drawing_linear.py
+              providers/kernel/tests/kernel/test_drawing_sheets.py
               providers/kernel/tests/kernel/test_step_faces.py
               providers/kernel/tests/kernel/test_step_faces_ribbed.py
           - leg: kernel-build123d-2

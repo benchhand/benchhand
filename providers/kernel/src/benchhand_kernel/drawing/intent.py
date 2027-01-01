@@ -202,15 +202,15 @@ def _direction_messages(view: Any) -> Iterator[str]:
         yield f"view {view.id}: {' and '.join(named)}: a view is seen along one direction"
 
 
-def _views(drawing: ProjectPartDrawing) -> Iterator[str]:
+def _views(drawing: ProjectPartDrawing, multi_sheet: bool) -> Iterator[str]:
     yield from detail.id_messages(drawing)
     for view in drawing.views or ():
         if detail.is_detail(view):
-            yield from detail.view_messages(view)
+            yield from detail.view_messages(view, multi_sheet)
             continue
         yield from _selectors(view)
-        if view.sheet not in (None, 1):
-            yield f"view {view.id}: sheet {view.sheet}: the sheet draws one sheet"
+        if view.sheet not in (None, 1) and not multi_sheet:
+            yield f"view {view.id}: sheet {view.sheet}: {ONE_SHEET}"
 
 
 def _radius_messages(dimension: Any, operation: str, ids: Collection[str]) -> Iterator[str]:
@@ -308,6 +308,11 @@ def _children(value: Any, path: str) -> Iterator[tuple[str, Any]]:
             yield f"{path}[{each.get('id', index) if isinstance(each, dict) else index}]", each
 
 
+MULTI_SHEET = "multi-sheet"
+"""The protocol feature under which the sheet draws a part on several sheets (provider/protocol 2.37.0)."""
+ONE_SHEET = "the sheet draws one sheet for a host that doesn't negotiate multi-sheet"
+"""Why a view's ``sheet`` other than 1, or ``multi_sheet``, is refused: a host before provider/protocol 2.37.0 paints
+one sheet."""
 CLOCKING_PLACE = "coordinate_frame.x.toward"
 """The one place a clocking datum's label may stand (ruling D3 (b); PR #1615 review r1): it clocks the frame's x."""
 PROSE = {"text", "open"}
@@ -336,13 +341,13 @@ def _clocking_messages(drawing: ProjectPartDrawing) -> Iterator[str]:
             )
 
 
-def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> Iterator[str]:
+def _rest(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing, multi_sheet: bool) -> Iterator[str]:
     for label, datum in (drawing.datum_features or {}).items():
         if _value(datum.role) not in DATUM_ROLES:
             yield f"datum {label}: role {_value(datum.role)}: the sheet draws plane, axis and clocking datums only"
     yield from _clocking_messages(drawing)
-    if drawing.sheet is not None and drawing.sheet.multi_sheet:
-        yield "sheet multi_sheet: the sheet draws one sheet"
+    if drawing.sheet is not None and drawing.sheet.multi_sheet and not multi_sheet:
+        yield f"sheet multi_sheet: {ONE_SHEET}"
     for key, prefix in STANDARDS.items():
         stated = defaults.standards.get(key)
         if stated is not None and not stated.startswith(prefix):
@@ -353,16 +358,18 @@ def refuse_unhonoured(
     drawing: ProjectPartDrawing,
     defaults: ProjectProductDrawing,
     fitted: Collection[str] = (),
-    fit_diameters: bool = False,
+    negotiated: Collection[str] = (),
     sized: Collection[str] | None = None,
 ) -> None:
     """``DrawingRefused`` with a ``drawing.unsupported`` finding for every field the sheet wouldn't honour, with
-    ``fitted`` the features the request's fits name, ``fit_diameters`` whether the host negotiated
-    ``fit-diameter`` and ``sized`` the features something sizes: those a size dimension of the table sizes
+    ``fitted`` the features the request's fits name, ``negotiated`` the protocol features the host negotiated of
+    ``fit-diameter`` and ``multi-sheet`` (under which a view's ``sheet`` and the table's ``multi_sheet`` are honoured,
+    ``pages``), and ``sized`` the features something sizes: those a size dimension of the table sizes
     (:func:`sized_features`, with the part's bores and shafts, ``fits.axis_features``) and the general sizes the
     model defines (``general.model_defined``), :func:`sized_features` of the table alone when not given; and a
     ``drawing.table_invalid`` one for a view id that two views share, which no sheet could honour."""
     sized = sized_features(drawing) if sized is None else set(sized)
+    fit_diameters, multi_sheet = FIT_DIAMETER in negotiated, MULTI_SHEET in negotiated
     findings = [
         *(Finding(UNSUPPORTED, m) for m in _features(drawing, fitted, fit_diameters, sized)),
         *(Finding(TABLE_INVALID, m) for m in detail.shared_ids(drawing)),
@@ -370,10 +377,10 @@ def refuse_unhonoured(
         *(
             Finding(UNSUPPORTED, m)
             for m in (
-                *_views(drawing),
+                *_views(drawing, multi_sheet),
                 *_dimensions(drawing),
                 *profile.intent_messages(drawing, MAX_ID),
-                *_rest(drawing, defaults),
+                *_rest(drawing, defaults, multi_sheet),
             )
         ),
     ]

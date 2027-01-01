@@ -16,6 +16,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing.annotations import Annotations
 from benchhand_kernel.drawing.detail import DetailView
 from benchhand_kernel.drawing.geometry import Box, Point
+from benchhand_kernel.drawing.pages import offset, page_of
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     FONT,
@@ -39,6 +40,20 @@ class Cell:
     key: str
     box: Box
     values: tuple[Text, ...]  # a value's lines, top first; the projection cell holds a symbol, not a text
+
+
+@dataclass(frozen=True)
+class Page:
+    """A sheet after the first of a drawing of several (``pages``): its number, its frame, drawing area and title
+    block, in the layout plane at its sheet's offset, its border and title block, and its title block fields."""
+
+    number: int
+    frame: Box
+    drawing_area: Box
+    title_block: Box
+    furniture: list[Primitive]
+    fields: list[Field]
+    cells: list[Cell]
 
 
 @dataclass
@@ -72,6 +87,23 @@ class Sheet:
     references: tuple[
         Reference, ...
     ] = ()  # the views packed out of their projected place, each with its letter
+    pages: tuple[Page, ...] = ()
+    """The sheets after the first (bead bhn-ap1t7). Their views, annotations and furniture lie in the layout plane
+    at their sheet's offset (``pages.offset``); sheet 1's fields, frame, title block and furniture are the sheet's
+    own, and it alone holds the notes and the general surface texture."""
+
+    @property
+    def count(self) -> int:
+        """How many sheets the drawing fills."""
+        return 1 + len(self.pages)
+
+    @property
+    def every_page(self) -> list[Page]:
+        """Every sheet, sheet 1 first."""
+        first = Page(
+            1, self.frame, self.drawing_area, self.title_block, self.furniture, self.fields, self.cells
+        )
+        return [first, *self.pages]
 
     @property
     def drawn_views(self) -> list[View]:
@@ -159,28 +191,69 @@ def _section(section: SectionView) -> dict[str, Any]:
 
 
 def painted_list(sheet: Sheet) -> dict[str, Any]:
-    """The sheet as ``DrawingSheet``: lengths rounded to 0.1 µm, annotations before furniture."""
+    """The sheet as ``DrawingSheet``: lengths rounded to 0.1 µm, annotations before furniture; each sheet after the
+    first in ``sheets``, in its own page's coordinates."""
     painted = _painted(sheet)
-    details = _details(sheet)
-    if details:
-        painted["details"] = details
-    if sheet.sections:
-        painted["sections"] = [_section(s) for s in sheet.sections]
+    painted |= _content(sheet, sheet.every_page[0])
+    further = [{"number": page.number} | _content(sheet, page) for page in sheet.pages]
+    if further:
+        painted["sheets"] = further
     return painted
 
 
-def _details(sheet: Sheet) -> list[dict[str, Any]]:
-    return [
-        {
-            "view": v.plan.id,
-            "parent": v.parent,
-            "feature": v.feature,
-            "letter": v.letter,
-            "scale": v.scale_text,
-        }
-        for v in sheet.views.values()
-        if isinstance(v, DetailView)
+def _content(sheet: Sheet, page: Page) -> dict[str, Any]:
+    """What ``page`` paints, moved from the layout plane to its own page."""
+    number, by = page.number, offset(page.number)
+    content: dict[str, Any] = {
+        "fields": [{"key": f.key, "label": f.label, "value": f.value} for f in page.fields],
+        "views": [_moved(_view(v), by) for v in sheet.drawn_views if v.plan.sheet == number],
+    }
+    annotations = [p for p in sheet.annotations if page_of(p.box) == number]
+    content["items"] = [_moved(item(p), by) for p in annotations + page.furniture]
+    details = [
+        _detail(v) for v in sheet.views.values() if isinstance(v, DetailView) and v.plan.sheet == number
     ]
+    if details:
+        content["details"] = details
+    sections = [_moved(_section(s), by) for s in sheet.sections if s.view.plan.sheet == number]
+    if sections:
+        content["sections"] = sections
+    return content
+
+
+_POINTS = ("a", "b", "centre", "origin_mm")
+
+
+def _moved(value: dict[str, Any], by: Point) -> dict[str, Any]:
+    """A painted item, view or section from the layout plane to its page, ``by`` its sheet's offset: a no-op on
+    sheet 1, whose offset is zero."""
+    if by.x == 0 and by.y == 0:
+        return value
+    out = dict(value)
+    for key in _POINTS:
+        if key in out:
+            out[key] = [_n(out[key][0] - by.x), _n(out[key][1] - by.y)]
+    if "points" in out:
+        out["points"] = [[_n(x - by.x), _n(y - by.y)] for x, y in out["points"]]
+    if "box" in out:
+        box = out["box"]
+        out["box"] = {k: _n(v - (by.x if k.startswith("x") else by.y)) for k, v in box.items()}
+    if "faces" in out:
+        out["faces"] = [
+            {"loops": [[[_n(x - by.x), _n(y - by.y)] for x, y in loop] for loop in face["loops"]]}
+            for face in out["faces"]
+        ]
+    return out
+
+
+def _detail(v: DetailView) -> dict[str, Any]:
+    return {
+        "view": v.plan.id,
+        "parent": v.parent,
+        "feature": v.feature,
+        "letter": v.letter,
+        "scale": v.scale_text,
+    }
 
 
 def _painted(sheet: Sheet) -> dict[str, Any]:
@@ -191,7 +264,4 @@ def _painted(sheet: Sheet) -> dict[str, Any]:
         "scale": sheet.scale,
         "projection": sheet.projection,
         "font": FONT,
-        "fields": [{"key": f.key, "label": f.label, "value": f.value} for f in sheet.fields],
-        "views": [_view(view) for view in sheet.drawn_views],
-        "items": [item(p) for p in sheet.annotations + sheet.furniture],
     }

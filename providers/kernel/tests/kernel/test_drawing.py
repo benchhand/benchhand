@@ -864,7 +864,7 @@ def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
     [
         ("views.id=top.scale", "auto", "view top: scale auto: the sheet draws every view at its own scale"),
         ("views.id=top.scale", "1:1", "view top: scale 1:1: the sheet draws every view at the sheet's scale"),
-        ("views.id=top.sheet", 2, "view top: sheet 2: the sheet draws one sheet"),
+        ("views.id=top.sheet", 2, "view top: sheet 2: the sheet draws one sheet for a host that doesn't negotiate multi-sheet"),
         ("views.id=top.toward", "front_face", "view top: toward: the sheet draws views normal_to a plane only"),
         (
             "dimensions.id=hole_location_x.instance",
@@ -877,7 +877,7 @@ def test_bend_radius_note_tracks_the_built_step(tmp_path: Path) -> None:
             "dimension width: presentation section: the sheet draws no section view",
         ),
         ("datum_features.A.role", "point", "datum A: role point: the sheet draws plane, axis and clocking datums only"),
-        ("sheet.multi_sheet", True, "sheet multi_sheet: the sheet draws one sheet"),
+        ("sheet.multi_sheet", True, "sheet multi_sheet: the sheet draws one sheet for a host that doesn't negotiate multi-sheet"),
     ],
     ids=["view-scale-auto", "view-scale-other", "view-sheet", "view-toward", "instance", "presentation", "datum-role",
          "multi-sheet"],
@@ -1476,13 +1476,13 @@ def test_auto_tries_each_scale_on_every_size_before_a_smaller_scale(
     """Bead bhn-rhf4e: the largest scale at which the views fit, on the smallest sheet that holds them there, so the
     views fill the sheet: 2:1 on A3 rather than 1:2 on A4."""
     tried: list[tuple[str, str]] = []
-    original = compose_module._on_sheet  # noqa: SLF001 - the attempts are the behaviour under test
+    original = compose_module._fitted  # noqa: SLF001 - the attempts are the behaviour under test
 
-    def on_sheet(part: Any, layout: Any, size: str) -> Any:
+    def fitted(part: Any, layout: Any, size: str) -> Any:
         tried.append((size, layout.scale))
         return original(part, layout, size)
 
-    monkeypatch.setattr(compose_module, "_on_sheet", on_sheet)
+    monkeypatch.setattr(compose_module, "_fitted", fitted)
     sheet = compose_sheet("BRK-0001", brk_0001, _auto("A4", "A3"))
     assert (sheet.size, sheet.scale) == ("A3", "2:1")
     assert tried[-1] == ("A3", "2:1") and ("A4", "2:1") in tried

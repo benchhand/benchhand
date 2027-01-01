@@ -123,7 +123,7 @@ export interface DrawingSheet {
    */
   fields: [SheetField, ...SheetField[]];
   /**
-   * The views, the principal view first
+   * The views on sheet 1, the principal view first
    *
    * @minItems 1
    * @maxItems 16
@@ -482,6 +482,119 @@ export interface DrawingSheet {
         SheetSection,
         SheetSection
       ];
+  /**
+   * The drawing's further sheets, sheet 2 on, in order; omitted for a drawing of one sheet. Each is painted on a page of `page`'s size at `scale`, with its own border and title block
+   *
+   * @minItems 1
+   * @maxItems 15
+   */
+  sheets?:
+    | [SheetFurther]
+    | [SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther]
+    | [SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther, SheetFurther]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ]
+    | [
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther,
+        SheetFurther
+      ];
 }
 /**
  * An ISO 216 sheet in landscape
@@ -745,6 +858,382 @@ export interface SheetCutFace {
         SheetLoop,
         SheetLoop,
         SheetLoop
+      ];
+}
+/**
+ * One sheet after the first of a drawing of several: its number, its title block fields, and its views and items as `DrawingSheet` holds sheet 1's, in sheet millimetres from its own page's top-left corner. Sheet 1 holds the notes and the general surface texture
+ */
+export interface SheetFurther {
+  /**
+   * The sheet's number, one more than the sheet before it
+   */
+  number: number;
+  /**
+   * The ISO 7200 title block fields, in the order they are painted; the Sheet field reads `n/m`
+   *
+   * @minItems 1
+   * @maxItems 32
+   */
+  fields: [SheetField, ...SheetField[]];
+  /**
+   * The views on this sheet, in view order
+   *
+   * @minItems 1
+   * @maxItems 16
+   */
+  views:
+    | [SheetView]
+    | [SheetView, SheetView]
+    | [SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView, SheetView]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ]
+    | [
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView,
+        SheetView
+      ];
+  /**
+   * One entry for each detail view in views, in view order; omitted when the sheet has none
+   *
+   * @maxItems 15
+   */
+  details?:
+    | []
+    | [SheetDetail]
+    | [SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail, SheetDetail]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ]
+    | [
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail,
+        SheetDetail
+      ];
+  /**
+   * What is painted over the views: annotations first, then the border and the title block
+   *
+   * @maxItems 20000
+   */
+  items: SheetItem[];
+  /**
+   * The section views on this sheet, in view order; omitted when it has none. Each also has its entry in `views`
+   *
+   * @maxItems 16
+   */
+  sections?:
+    | []
+    | [SheetSection]
+    | [SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection, SheetSection]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
+      ]
+    | [
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection,
+        SheetSection
       ];
 }
 /**

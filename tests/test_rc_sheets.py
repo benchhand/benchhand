@@ -353,6 +353,45 @@ def test_lmp_0004_s_real_sheet_paints_each_profile_by_its_frame_on_a_witness_of_
     assert unpainted("LMP-0004", table, twice, HEAD_FEATURES) == profiles
 
 
+def _on_sheet_two(sheet: dict[str, Any], owners: set[str], views: set[str]) -> dict[str, Any]:
+    """``sheet`` with the items of ``owners`` and the views ``views`` moved to a sheet 2, at the same page
+    coordinates."""
+    moved = copy.deepcopy(sheet)
+    further = {
+        "number": 2,
+        "views": [each for each in moved["views"] if each["id"] in views],
+        "items": [each for each in moved["items"] if each.get("owner") in owners],
+    }
+    moved["views"] = [each for each in moved["views"] if each["id"] not in views]
+    moved["items"] = [each for each in moved["items"] if each.get("owner") not in owners]
+    return moved | {"sheets": [further]}
+
+
+def test_a_drawing_of_several_sheets_is_read_page_by_page() -> None:
+    """PR #1780 review r1, P2: LMP-0004's sheet with every view and both profile frames on sheet 2 paints its whole
+    block, each frame held to a witness a view on its own page projects; with the frames there and the views left on
+    sheet 1, neither profile is painted. A view, or a dimension, painted on both sheets is drawn twice, not once."""
+    table = block("LMP-0004")
+    views = {each["id"] for each in HEAD_SHEET["views"]}
+    frames = {
+        str(each["owner"]) for each in HEAD_SHEET["items"] if str(each.get("owner")).startswith((NECK, SHADE))
+    }
+    profiles = ["tolerance form_profile", "feature neck_transition", "feature shade_profile"]
+    dimension = table["dimensions"][0]["id"]
+    twice = _on_sheet_two(HEAD_SHEET, set(), set())
+    twice["sheets"][0]["views"] = [copy.deepcopy(HEAD_SHEET["views"][0])]
+    twice["sheets"][0]["items"] = [
+        copy.deepcopy(e) for e in HEAD_SHEET["items"] if e.get("owner") == dimension
+    ]
+
+    assert unpainted("LMP-0004", table, _on_sheet_two(HEAD_SHEET, frames, views), HEAD_FEATURES) == []
+    assert unpainted("LMP-0004", table, _on_sheet_two(HEAD_SHEET, frames, set()), HEAD_FEATURES) == profiles
+    assert unpainted("LMP-0004", table, twice, HEAD_FEATURES) == [
+        f"view {HEAD_SHEET['views'][0]['id']}",
+        f"dimension {dimension}",
+    ]
+
+
 @pytest.mark.parametrize(
     "change",
     [
