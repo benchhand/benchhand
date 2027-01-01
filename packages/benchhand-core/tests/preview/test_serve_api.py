@@ -579,6 +579,29 @@ def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: p
     assert len(visited) < len(version.tree)
 
 
+def test_a_file_of_the_cap_is_served_through_the_route_and_one_byte_more_is_not_found(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the cap the route gives every byte of a file, and past it answers ``serve.not_found`` naming the cap, though
+    the listing still shows the file (bead bhn-uj4xf). The cap is set to the size of ``spec.md`` and one less, so the
+    file stays small; the route's real cap is the companion's fetch cap for a file, which the zip download never
+    passes."""
+    route = "/api/files/0.3.0/spec.md"
+    size = len(lamp.get(route).body)
+    assert size > 1
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", size)
+    at_cap = lamp.get(route)
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", size - 1)
+    past_cap = lamp.get(route)
+    listed = {each["path"]: each["size"] for each in lamp.ok("/api/files/0.3.0")["files"]}
+
+    assert (at_cap.status, len(at_cap.body)) == (200, size)
+    assert past_cap.status == 404
+    assert past_cap.json()["findings"][0]["code"] == "serve.not_found"
+    assert str(size - 1) in past_cap.json()["findings"][0]["message"]
+    assert listed["spec.md"] == size
+
+
 def test_the_bom_of_a_report_from_before_steps_is_still_read(
     lamp: Lamp, monkeypatch: pytest.MonkeyPatch
 ) -> None:

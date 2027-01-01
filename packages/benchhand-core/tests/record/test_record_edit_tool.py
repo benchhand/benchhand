@@ -655,3 +655,123 @@ def test_a_text_nested_past_the_depth_bound_is_refused_for_its_depth(root: Path)
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.schema"])
     assert "deeper than 64 levels" in result.findings[0].message
     assert (root / PART).read_text() == text
+
+
+JOINT = "[joint.j-003]"
+"""A joint the lamp's ``assembly.toml`` holds, renamed by the edits below."""
+
+
+def _long_joint(size: int) -> str:
+    return f"[joint.j{'x' * (size - 1)}]"
+
+
+def test_an_edit_that_adds_an_id_a_build_output_can_t_hold_is_refused_and_nothing_is_written(
+    root: Path,
+) -> None:
+    """A subassembly, occurrence or joint id holds 64 characters in the export tree and the FreeCAD document. The
+    record reads a longer one, so the edit is judged by what it adds: the value is named with its field, limit and
+    size (bead bhn-lryp0)."""
+    text, start = read(root, "assembly.toml")
+
+    result = edit(root, "assembly.toml", start, text.replace(JOINT, _long_joint(65)))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.over_limit"])
+    [found] = result.findings
+    assert found.pointer is not None
+    assert found.pointer.startswith("/joint/jxx")
+    assert "the joint id" in found.message
+    assert "has 65 characters, and at most 64 can be written" in found.message
+    assert (root / "assembly.toml").read_bytes() == (LAMP_FDM / "assembly.toml").read_bytes()
+
+
+def test_an_edit_that_adds_an_id_of_the_limit_is_written(root: Path) -> None:
+    text, start = read(root, "assembly.toml")
+
+    result = edit(root, "assembly.toml", start, text.replace(JOINT, _long_joint(64)))
+
+    assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
+
+
+def test_a_project_saved_with_an_id_past_the_limit_is_still_edited_and_the_id_can_be_fixed(
+    root: Path,
+) -> None:
+    """The project opens and reads with the over-limit id and an edit elsewhere in its file goes through. A rename to
+    another id past the limit is a new value past it, and is refused; the rename to the limit is the fix."""
+    text_of = (root / "assembly.toml").read_text().replace(JOINT, _long_joint(70))
+    (root / "assembly.toml").write_text(text_of)
+    assert isinstance(open_project(root), Opened)
+    text, start = read(root, "assembly.toml")
+    assert text == text_of
+
+    elsewhere = edit(root, "assembly.toml", start, text.replace('title = "Lamp arm"', 'title = "Lamp arm 2"'))
+    text, start = read(root, "assembly.toml")
+    renamed = edit(root, "assembly.toml", start, text.replace(_long_joint(70), _long_joint(66)))
+    fixed = edit(root, "assembly.toml", start, text.replace(_long_joint(70), _long_joint(64)))
+
+    assert [(each.status, codes(each)) for each in (elsewhere, renamed, fixed)] == [
+        (EnvelopeStatus.ok, []),
+        (EnvelopeStatus.error, ["record.over_limit"]),
+        (EnvelopeStatus.ok, []),
+    ]
+    assert _long_joint(64) in (root / "assembly.toml").read_text()
+
+
+def test_a_value_already_past_its_limit_can_be_shortened_and_not_lengthened(root: Path) -> None:
+    """A subassembly title of 250 characters is read, so an edit that leaves it or shortens it goes through, while
+    one that lengthens it is a new value past the limit and is refused."""
+    base = 'title = "Base subassembly (base plate and pivot boss, its bushing)"'
+    (root / "assembly.toml").write_text(
+        (root / "assembly.toml").read_text().replace(base, f'title = "{"t" * 250}"')
+    )
+    text, start = read(root, "assembly.toml")
+
+    shorter = edit(root, "assembly.toml", start, text.replace("t" * 250, "t" * 210))
+    longer = edit(root, "assembly.toml", start, text.replace("t" * 250, "t" * 251))
+    text, start = read(root, "assembly.toml")
+    fixed = edit(root, "assembly.toml", start, text.replace("t" * 210, "t" * 200))
+
+    assert [(each.status, codes(each)) for each in (shorter, longer, fixed)] == [
+        (EnvelopeStatus.ok, []),
+        (EnvelopeStatus.error, ["record.over_limit"]),
+        (EnvelopeStatus.ok, []),
+    ]
+
+
+def test_an_edit_that_adds_a_machine_id_the_plates_can_t_name_is_refused(root: Path) -> None:
+    """``[machines]`` of ``benchhand.toml`` names the machine a plate is printed on, and a plate's name holds a machine
+    id of 64 characters (bead bhn-vj7aq); the config reads a longer one, and its write is refused."""
+    text, start = read(root, "benchhand.toml")
+
+    refused = edit(root, "benchhand.toml", start, text.replace('fdm = "h2d"', f'fdm = "{"m" * 65}"'))
+    allowed = edit(root, "benchhand.toml", start, text.replace('fdm = "h2d"', f'fdm = "{"m" * 64}"'))
+
+    assert (refused.status, codes(refused)) == (EnvelopeStatus.error, ["record.over_limit"])
+    assert [each.pointer for each in refused.findings] == ["/machines/fdm"]
+    assert "has 65 characters, and at most 64" in refused.findings[0].message
+    assert (allowed.status, allowed.findings) == (EnvelopeStatus.ok, [])
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "field"),
+    [
+        (
+            "[parameters]\n",
+            "[parameters]\n" + "".join(f"extra_{n} = 1.0\n" for n in range(1001)),
+            "count of parameters",
+        ),
+        ('material = "petg"', f'material = "{"m" * 129}"', "material id"),
+        ("[hints.fdm]\n", f'[inputs]\n{"p" * 129} = "font"\n\n[hints.fdm]\n', "input's model parameter"),
+    ],
+    ids=["parameters", "material", "input"],
+)
+def test_an_edit_of_a_part_that_adds_a_value_its_request_can_t_hold_is_refused(
+    root: Path, old: str, new: str, field: str
+) -> None:
+    text, start = read(root, PART)
+    assert text.count(old) == 1
+
+    result = edit(root, PART, start, text.replace(old, new))
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.over_limit"])
+    assert f"the {field}" in result.findings[0].message
+    assert (root / PART).read_bytes() == (LAMP_FDM / PART).read_bytes()
