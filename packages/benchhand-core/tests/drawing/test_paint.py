@@ -22,6 +22,7 @@ import copy
 import json
 import os
 import re
+import resource
 import subprocess
 import sys
 import zlib
@@ -433,6 +434,82 @@ def test_a_render_past_its_memory_limit_is_refused(sheet: dict[str, Any]) -> Non
     with pytest.raises(SheetRefusedError) as refused:
         paint_sheet(sheet, RenderLimits(memory_bytes=48 * 1024 * 1024))
     assert _codes(refused) == ["sheet.render_limit"]
+
+
+def _recorded_limits(monkeypatch: pytest.MonkeyPatch, platform: str) -> list[int]:
+    """The resource kinds ``apply_limits`` limits on ``platform``, with no limit really set."""
+    kinds: list[int] = []
+    monkeypatch.setattr(paint_worker, "_limit", lambda kind, value: kinds.append(kind))
+    paint_worker.apply_limits(6 * 1024**3, 122, platform)
+    return kinds
+
+
+def test_the_worker_limits_the_address_space_and_the_cpu_time_where_the_platform_can(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert _recorded_limits(monkeypatch, "linux") == [resource.RLIMIT_AS, resource.RLIMIT_CPU]
+
+
+def test_the_worker_on_macos_sets_no_address_space_limit_which_the_kernel_refuses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Darwin refuses ``RLIMIT_AS`` below the map's size, so the child would end with code 1 (bhn-4x22w): the CPU limit
+    alone is set there, and the parent watches the resident size."""
+    assert _recorded_limits(monkeypatch, "darwin") == [resource.RLIMIT_CPU]
+
+
+def test_the_parent_reads_the_resident_size_of_a_running_process_and_none_of_one_that_is_gone() -> None:
+    resident = paint_module._resident_bytes(os.getpid())
+    assert resident is not None
+    assert 1024**2 < resident < 64 * 1024**3
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603
+    gone.wait()
+    assert paint_module._resident_bytes(gone.pid) is None
+
+
+def test_a_child_past_its_resident_limit_is_refused_while_it_runs_and_reaped() -> None:
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    ) as process:
+        try:
+            with pytest.raises(SheetRefusedError) as refused:
+                paint_module._exchange(process, b"", 30.0, resident_limit=1024**2)
+            assert process.poll() is None  # the caller reaps it, as ``_child`` does
+        finally:
+            paint_module._reap(process)
+    assert _codes(refused) == ["sheet.render_limit"]
+    assert "resident memory" in refused.value.findings[0].message
+
+
+def test_on_macos_the_parent_holds_the_child_to_its_memory_limit(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paint_worker, "limits_address_space", lambda platform="": False)
+    monkeypatch.setattr(paint_module, "_resident_bytes", lambda pid: 8 * 1024**3)
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_sheet(sheet, RenderLimits(memory_bytes=6 * 1024**3))
+    assert _codes(refused) == ["sheet.render_limit"]
+    assert "resident memory" in refused.value.findings[0].message
+
+
+def test_on_macos_a_render_within_its_memory_limit_is_painted(
+    sheet: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(paint_worker, "limits_address_space", lambda platform="": False)
+    assert paint_sheet(sheet).startswith(b"%PDF-")
+
+
+def test_the_last_words_of_a_child_that_ended_badly_are_kept_past_a_traceback() -> None:
+    tail = "Traceback (most recent call last):\n" + "  File x, line 1\n" * 40 + "ValueError: the last word"
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_module._reply(1, b"", tail.encode())
+    message = refused.value.findings[0].message
+    assert message.endswith("ValueError: the last word")
+    assert "Traceback (most recent call last)" in message
 
 
 @pytest.mark.parametrize("reply", [b"", b"[]", b'{"pdf": "not base64!"}', b'{"findings": [{"code": 1}]}'])
