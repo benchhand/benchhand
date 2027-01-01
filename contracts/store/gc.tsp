@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/gc.schema.json` (version `0.1.0`) is provisional and new. It holds the admin tool `gc.collect`, which `benchhand gc` runs, and its result (design-v8.7 §9 Ownership; M5.2's `collect` ships as a command, bead `bhn-4u4ii`). `GcCollectInput` takes the project `folder`. On `ok` the payload is `GcCollected`, a count for each area the sweep cleared: gone worktrees, large files, stale pins, and the part cache's evicted entries, left-over folders and folders it couldn't remove; the envelope's findings name each cleared worktree as `worktree.gone_cleared`. A root that can't be read is `gc.root_unreadable` and a lock held past its wait `storage.busy`, each an error that deleted nothing, with no payload. A write that an ENOSPC, an EIO or a failed sync stopped is `GcStopped`: a sweep publishes nothing, so its `publication` is always `not_published`. Migration note: none, because the contract is new.
+        `store/gc.schema.json` (version `0.1.0`) is provisional and new. It holds the admin tool `gc.collect`, which `benchhand gc` runs, and its result (design-v8.7 §9 Ownership; M5.2's `collect` ships as a command, bead `bhn-4u4ii`). `GcCollectInput` takes the project `folder`. On `ok` the payload is `GcCollected`, a count for each area: gone worktrees cleared; large files moved to the quarantine, deleted from it a day later, and put back from it; stale pins; and the part cache's evicted entries, left-over folders and folders it couldn't remove. The envelope's findings name each cleared worktree as `worktree.gone_cleared`. A root that can't be read is `gc.root_unreadable` and a lock held past its wait `storage.busy`, each an error that deleted nothing, with no payload. A removal or a sync that failed after the sweep began to delete is `GcStopped`: its `publication` is always `not_published`, since a sweep publishes nothing, and `done` counts what it had removed by then. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -30,7 +30,7 @@ namespace Store.Gc;
 const gcCollectTool: Tool.Descriptor.ToolDescriptor = #{
   name: "gc.collect",
   title: "Collect the project's local store",
-  description: "Clears the project's local store of what nothing names, under the project lock: the state of gone worktrees, each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, the pins whose job's process is gone, and the part cache's entries past the newest 5 of each part number and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/ and a pending release are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was removed in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A write that a full disk, an I/O error or a failed sync stopped is an error with publication not_published: the next gc goes on.",
+  description: "Clears the project's local store of what nothing names, under the project lock, which it holds from its first read to its last removal: the state of gone worktrees; each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, which it moves to <C>/large/.gc-trash/, where a reader still finds it, and deletes a day later unless a root names it again, when it puts it back; the pins whose job's process is gone; and the part cache's entries past the newest 5 of each part number and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/, a pending release and a kept build's folder are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was done in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A removal or a sync that fails stops it with an error whose publication is not_published and whose done counts what it removed before. A file whose last root a run removed, such as a gone worktree's ref, goes on the next run, so a second run can remove more.",
   access: "admin",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -40,7 +40,7 @@ const gcCollectTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: #{
     read_only: false,
     destructive: true,
-    idempotent: true,
+    idempotent: false,
     open_world: false,
   },
 };
@@ -62,13 +62,19 @@ model GcCollectInput {
   folder: Store.Recovered.ProjectFolder;
 }
 
-/** What a sweep removed, the payload of gc.collect on ok. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name; large_removed the files under <C>/large/ and pins_removed the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole */
+/** What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count */
 model GcCollected {
   @minValue(0)
   worktrees_cleared: integer;
 
   @minValue(0)
-  large_removed: integer;
+  large_quarantined: integer;
+
+  @minValue(0)
+  large_deleted: integer;
+
+  @minValue(0)
+  large_restored: integer;
 
   @minValue(0)
   pins_removed: integer;
@@ -83,10 +89,13 @@ model GcCollected {
   cache_failed: integer;
 }
 
-/** A sweep that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope */
+/** A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope */
 model GcStopped {
-  /** A sweep publishes no commit point, so a stopped one is never published; it removed no large file or pin, and the next gc clears the gone worktree state it left */
+  /** A sweep publishes no commit point, so a stopped one is never published */
   publication: "not_published";
+
+  /** What the sweep had done when it stopped: the next gc goes on from there */
+  done: GcCollected;
 }
 
 @@example(GcCollectInput, #{ folder: "/home/ada/hw/lamp" });
@@ -94,7 +103,9 @@ model GcStopped {
   GcCollected,
   #{
     worktrees_cleared: 1,
-    large_removed: 3,
+    large_quarantined: 3,
+    large_deleted: 1,
+    large_restored: 0,
     pins_removed: 0,
     cache_evicted: 2,
     cache_swept: 0,
@@ -105,11 +116,28 @@ model GcStopped {
   GcCollected,
   #{
     worktrees_cleared: 0,
-    large_removed: 0,
+    large_quarantined: 0,
+    large_deleted: 0,
+    large_restored: 0,
     pins_removed: 0,
     cache_evicted: 0,
     cache_swept: 0,
     cache_failed: 0,
   }
 );
-@@example(GcStopped, #{ publication: "not_published" });
+@@example(
+  GcStopped,
+  #{
+    publication: "not_published",
+    done: #{
+      worktrees_cleared: 1,
+      large_quarantined: 1,
+      large_deleted: 0,
+      large_restored: 0,
+      pins_removed: 0,
+      cache_evicted: 0,
+      cache_swept: 0,
+      cache_failed: 0,
+    },
+  }
+);

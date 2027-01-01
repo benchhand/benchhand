@@ -37,36 +37,52 @@ The build keeps a small pointer in git, with the file's sha256 and size.
   A build made in one worktree can be released from another, and removing that worktree loses nothing.
 - A push sends the pointers and leaves the large files in the git dir.
   A clone has the pointers and not the bytes.
-- Benchhand deletes a large file only when no ref of the repo names it (a kept build or a pending release) and no running job holds it, and the file is more than a day old.
+- Benchhand removes a large file only when no ref of the repo names it (a kept build or a pending release) and no running job holds it, and the file is more than a day old.
+  It moves the file to `large/.gc-trash/` first and deletes it from there a day later.
   The part cache keeps its own copies, so emptying it never deletes a large file.
-- `benchhand gc` is the command that deletes them, when you run it (see below).
+- `benchhand gc` is the command that removes them, when you run it (see below).
 - A missing large file is reported, never filled in again.
   `benchhand verify` fails the build's `build` check, and `release.compose` refuses with `release.missing_output`, naming the zip entry.
 
 ## Free space with `benchhand gc`
 
-Large files and kept build folders only grow until you run `benchhand gc` in the project folder, or anywhere with `--project DIR`.
+Large files only grow until you run `benchhand gc` in the project folder, or anywhere with `--project DIR`.
 It is the only command that deletes a large file.
+It doesn't remove kept build folders.
 
 ```sh
 benchhand gc
 ```
 
-It takes the project lock, reads every root, and then removes:
+It takes the project lock and holds it until it ends, reads every root, and then removes:
 
-- each large file that no ref of the repo names and no running job holds, and that is more than a day old;
+- each large file that no ref of the repo names and no running job holds, and that is more than a day old, which it moves to `large/.gc-trash/`;
+- each file in `large/.gc-trash/` that went there more than a day ago and that still nothing names;
 - the pins of jobs whose process has ended;
 - the state of worktrees that `git worktree remove` or `git worktree prune` deleted, which it names as `worktree.gone_cleared`;
 - the part cache's entries past the newest 5 of each part, and its damaged ones.
 
-It prints the count of each, for example `removed 2 large files and 0 stale pins`.
+It prints the count of each, for example `moved 2 large files to the quarantine, deleted 0, and removed 0 stale pins`.
 With `--json` it prints the envelope, whose payload holds the same counts.
-Run it twice and the second run removes nothing.
+
+The day in `large/.gc-trash/` is for refs that git writes while `benchhand gc` runs.
+The project lock stops other benchhand steps, but not git.
+If a fetch or a restored tag names a build again after `gc` read the refs, that build still reads its large files from `large/.gc-trash/`.
+The next `gc` then moves them back to `large/`.
+
+A second run can remove more than the first.
+A large file whose only root was the state of a removed worktree goes on the run after the one that cleared that state.
 
 `benchhand gc` leaves a running job's folder, `.benchhand/recovered/` and a pending release as they are.
-If it can't read a ref, a pin or the `large/` folder, it stops with `gc.root_unreadable` and deletes nothing.
+If benchhand can't open the project from the folder, for example because the worktree's own benchhand state can't be read, `gc` refuses with that finding and deletes nothing.
+If it can't read a ref, a pin, or the `large/`, `large/.gc-trash/` or `part-cache/` folder, it stops with `gc.root_unreadable` and deletes nothing.
 If another benchhand step holds the project lock for more than 10 seconds, it stops with `storage.busy` and deletes nothing.
 Run it again once that step ends.
+
+If a removal or a sync fails after `gc` has started to delete, for example with an I/O error or a denied permission, it stops there with `store.write_failed` and a nonzero exit.
+With `--json`, the payload's `done` counts what it removed before it stopped.
+A file that is already gone counts as nothing.
+The next `gc` carries on from there.
 It doesn't run `git gc`.
 
 ## Make a backup

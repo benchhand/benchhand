@@ -39,7 +39,9 @@
       "valid": [
         {
           "worktrees_cleared": 1,
-          "large_removed": 3,
+          "large_quarantined": 3,
+          "large_deleted": 1,
+          "large_restored": 0,
           "pins_removed": 0,
           "cache_evicted": 2,
           "cache_swept": 0,
@@ -47,7 +49,9 @@
         },
         {
           "worktrees_cleared": 0,
-          "large_removed": 0,
+          "large_quarantined": 0,
+          "large_deleted": 0,
+          "large_restored": 0,
           "pins_removed": 0,
           "cache_evicted": 0,
           "cache_swept": 0,
@@ -60,7 +64,9 @@
           "mutation": "remove-property",
           "pointer": "/worktrees_cleared",
           "instance": {
-            "large_removed": 3,
+            "large_quarantined": 3,
+            "large_deleted": 1,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 2,
             "cache_swept": 0,
@@ -73,7 +79,9 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "worktrees_cleared": 1,
-            "large_removed": 3,
+            "large_quarantined": 3,
+            "large_deleted": 1,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 2,
             "cache_swept": 0,
@@ -87,7 +95,9 @@
           "pointer": "/worktrees_cleared",
           "instance": {
             "worktrees_cleared": "not-a-number",
-            "large_removed": 3,
+            "large_quarantined": 3,
+            "large_deleted": 1,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 2,
             "cache_swept": 0,
@@ -99,7 +109,9 @@
           "mutation": "remove-property",
           "pointer": "/worktrees_cleared",
           "instance": {
-            "large_removed": 0,
+            "large_quarantined": 0,
+            "large_deleted": 0,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
@@ -112,7 +124,9 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "worktrees_cleared": 0,
-            "large_removed": 0,
+            "large_quarantined": 0,
+            "large_deleted": 0,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
@@ -126,7 +140,9 @@
           "pointer": "/worktrees_cleared",
           "instance": {
             "worktrees_cleared": "not-a-number",
-            "large_removed": 0,
+            "large_quarantined": 0,
+            "large_deleted": 0,
+            "large_restored": 0,
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
@@ -139,7 +155,17 @@
       "schema_id": "https://benchhand.dev/contracts/store/gc.schema.json#/$defs/GcStopped",
       "valid": [
         {
-          "publication": "not_published"
+          "publication": "not_published",
+          "done": {
+            "worktrees_cleared": 1,
+            "large_quarantined": 1,
+            "large_deleted": 0,
+            "large_restored": 0,
+            "pins_removed": 0,
+            "cache_evicted": 0,
+            "cache_swept": 0,
+            "cache_failed": 0
+          }
         }
       ],
       "invalid": [
@@ -147,7 +173,18 @@
           "example": 0,
           "mutation": "remove-property",
           "pointer": "/publication",
-          "instance": {}
+          "instance": {
+            "done": {
+              "worktrees_cleared": 1,
+              "large_quarantined": 1,
+              "large_deleted": 0,
+              "large_restored": 0,
+              "pins_removed": 0,
+              "cache_evicted": 0,
+              "cache_swept": 0,
+              "cache_failed": 0
+            }
+          }
         },
         {
           "example": 0,
@@ -155,6 +192,16 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "publication": "not_published",
+            "done": {
+              "worktrees_cleared": 1,
+              "large_quarantined": 1,
+              "large_deleted": 0,
+              "large_restored": 0,
+              "pins_removed": 0,
+              "cache_evicted": 0,
+              "cache_swept": 0,
+              "cache_failed": 0
+            },
             "x-conformance-unknown": true
           }
         },
@@ -163,7 +210,17 @@
           "mutation": "wrong-type",
           "pointer": "/publication",
           "instance": {
-            "publication": 12345
+            "publication": 12345,
+            "done": {
+              "worktrees_cleared": 1,
+              "large_quarantined": 1,
+              "large_deleted": 0,
+              "large_restored": 0,
+              "pins_removed": 0,
+              "cache_evicted": 0,
+              "cache_swept": 0,
+              "cache_failed": 0
+            }
           }
         }
       ]

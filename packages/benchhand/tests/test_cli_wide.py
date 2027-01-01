@@ -61,6 +61,7 @@ from benchhand.server import serve as serve_module
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_contracts.models.store.gc_schema import GcCollected
 from benchhand_core import codes as finding_codes
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.config.limits import REGISTRY
@@ -770,18 +771,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("debug", "call"): DOCTOR,
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
-    ("gc",): JsonResult(
-        "ok",
-        (),
-        (
-            "cache_evicted",
-            "cache_failed",
-            "cache_swept",
-            "large_removed",
-            "pins_removed",
-            "worktrees_cleared",
-        ),
-    ),
+    ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
     ("versions",): JsonResult("ok", (), ("previous", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),

@@ -9,30 +9,29 @@ import inspect
 import typer.main
 from benchhand.cli import cli_app as app
 from benchhand.cli.app import version
+from capability_catalogue.catalogue import load_catalogue
+from capability_catalogue.cli import CATALOGUE_FILE, REPO_ROOT
 from typer.testing import CliRunner
 
-# FR-001's top-level commands built so far; each later bead adds its own to this set.
-BUILT = {
-    "config",
-    "debug",
-    "doctor",
-    "gc",
-    "init",
-    "install",
-    "mcp",
-    "recovered",
-    "replay",
-    "rules",
-    "serve",
-    "setup",
-    "version",
-}
+
+def _catalogued() -> dict[str, set[str]]:
+    """Each top-level command the capability catalogue declares, with the status of each of its entries."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    found: dict[str, set[str]] = {}
+    for entry in catalogue.cli:
+        found.setdefault(entry["name"].split()[0], set()).add(entry["status"])
+    return found
 
 
-def test_top_level_commands_are_fr001_commands_built_so_far() -> None:
+def test_top_level_commands_are_the_catalogue_s_commands() -> None:
+    """FR-001, from the capability catalogue rather than a list kept here: every command it marks built is
+    registered, and every registered command is one it declares and hasn't dropped."""
     group = typer.main.get_group(app)
     listed = {name for name, command in group.commands.items() if not command.hidden}
-    assert listed == BUILT
+    catalogued = _catalogued()
+    built = {name for name, statuses in catalogued.items() if "built" in statuses}
+    assert built and built <= listed
+    assert {name for name in listed if catalogued.get(name, {"dropped"}) <= {"dropped"}} == set()
 
 
 def test_record_migrate_is_no_command() -> None:

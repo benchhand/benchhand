@@ -1158,12 +1158,14 @@
       ]
     },
     "store.gc.GcCollected": {
-      "description": "What a sweep removed, the payload of gc.collect on ok. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name; large_removed the files under <C>/large/ and pins_removed the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole",
+      "description": "What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "worktrees_cleared",
-        "large_removed",
+        "large_quarantined",
+        "large_deleted",
+        "large_restored",
         "pins_removed",
         "cache_evicted",
         "cache_swept",
@@ -1174,7 +1176,15 @@
           "type": "integer",
           "minimum": 0
         },
-        "large_removed": {
+        "large_quarantined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_deleted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_restored": {
           "type": "integer",
           "minimum": 0
         },
@@ -1198,7 +1208,9 @@
       "examples": [
         {
           "worktrees_cleared": 1,
-          "large_removed": 3,
+          "large_quarantined": 3,
+          "large_deleted": 1,
+          "large_restored": 0,
           "pins_removed": 0,
           "cache_evicted": 2,
           "cache_swept": 0,
@@ -1206,7 +1218,9 @@
         },
         {
           "worktrees_cleared": 0,
-          "large_removed": 0,
+          "large_quarantined": 0,
+          "large_deleted": 0,
+          "large_restored": 0,
           "pins_removed": 0,
           "cache_evicted": 0,
           "cache_swept": 0,
@@ -1215,21 +1229,36 @@
       ]
     },
     "store.gc.GcStopped": {
-      "description": "A sweep that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope",
+      "description": "A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope",
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "publication"
+        "publication",
+        "done"
       ],
       "properties": {
         "publication": {
-          "description": "A sweep publishes no commit point, so a stopped one is never published; it removed no large file or pin, and the next gc clears the gone worktree state it left",
+          "description": "A sweep publishes no commit point, so a stopped one is never published",
           "const": "not_published"
+        },
+        "done": {
+          "description": "What the sweep had done when it stopped: the next gc goes on from there",
+          "$ref": "#/$defs/store.gc.GcCollected"
         }
       },
       "examples": [
         {
-          "publication": "not_published"
+          "publication": "not_published",
+          "done": {
+            "worktrees_cleared": 1,
+            "large_quarantined": 1,
+            "large_deleted": 0,
+            "large_restored": 0,
+            "pins_removed": 0,
+            "cache_evicted": 0,
+            "cache_swept": 0,
+            "cache_failed": 0
+          }
         }
       ]
     },

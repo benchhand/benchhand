@@ -160,7 +160,8 @@ def test_a_limit_given_more_than_once_sets_each_limit(
 
 
 def test_every_registered_command_takes_limit(project: Path) -> None:
-    """FR-072: every command accepts ``--limit``, more than once, so each parameter list holds a multiple option."""
+    """FR-072: every command accepts ``--limit``, more than once, so each parameter list holds a multiple option. The
+    walk reaches a leaf under every registered command, so a command added later is held to it with no list here."""
     root = typer.main.get_command(real_app)
     leaves: list[tuple[str, object]] = []
 
@@ -173,24 +174,8 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
             walk(sub, f"{path} {name}".strip())
 
     walk(root, "")
-    assert [path for path, _ in leaves] == [
-        "setup",
-        "version",
-        "doctor",
-        "gc",
-        "init",
-        "mcp",
-        "serve",
-        "install",
-        "replay",
-        "config list",
-        "config get",
-        "config set",
-        "rules compile",
-        "debug call",
-        "recovered list",
-        "recovered clear",
-    ]
+    registered = {name for name in root.commands}  # type: ignore[attr-defined]
+    assert registered and {path.split()[0] for path, _ in leaves} == registered
     for path, command in leaves:
         options = [p for p in command.params if LIMIT_OPTION in p.opts]  # type: ignore[attr-defined]
         assert len(options) == 1, path

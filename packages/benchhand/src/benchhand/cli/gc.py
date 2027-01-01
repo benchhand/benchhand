@@ -33,8 +33,11 @@ def _show(envelope: Envelope) -> str:
         cache.append(f"swept {counts['cache_swept']} left-over cache folders")
     if counts["cache_failed"]:
         cache.append(f"couldn't remove {counts['cache_failed']} cache folders")
+    large = f"moved {counts['large_quarantined']} large files to the quarantine, deleted {counts['large_deleted']}"
+    if counts["large_restored"]:
+        large += f", put back {counts['large_restored']}"
     return (
-        f"removed {counts['large_removed']} large files and {counts['pins_removed']} stale pins\n"
+        f"{large}, and removed {counts['pins_removed']} stale pins\n"
         f"cleared {counts['worktrees_cleared']} gone worktrees\n" + ", ".join(cache) + "\n"
     )
 
@@ -47,11 +50,12 @@ def gc(
 ) -> None:
     """Clear the project's local store of what nothing names.
 
-    Removes the state of gone worktrees, the large files that no build and no live job names and that were last
-    written over 24 hours ago, the pins of jobs that are gone, and the part-cache entries past the newest 5 of each
-    part number. It reads every root before it deletes anything: a root it can't read stops it with
-    gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/ and a pending release are
-    never touched. Prints what it removed."""
+    Removes the state of gone worktrees, the pins of jobs that are gone, and the part-cache entries past the newest
+    5 of each part number. A large file that no build and no live job names and that was last written over 24 hours
+    ago is moved to <git dir>/benchhand/<project id>/large/.gc-trash/, where a build still reads it, and deleted by
+    a gc a day later unless something names it again. It reads every root before it deletes anything: a root it
+    can't read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/,
+    a pending release and a kept build's folder are never touched. Prints what it did."""
     edge = ctx.find_object(Edge)
     if edge is None:
         raise typer.Exit(2)

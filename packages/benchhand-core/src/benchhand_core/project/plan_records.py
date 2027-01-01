@@ -54,6 +54,7 @@ __all__ = [
     "RESULT_OWNER_UNKNOWN",
     "PlanSite",
     "read_intent",
+    "read_intent_at",
     "read_result",
     "result_ref",
     "result_too_large",
@@ -183,14 +184,19 @@ def write_intent(
 def read_intent(site: PlanSite) -> tuple[pygit2.Oid, IntentRecord] | Finding | None:
     """The commit that ``<W>/intent`` names and its record, or None when no plan runs. An intent whose format this
     benchhand doesn't read gives ``store.format_unknown``."""
-    name = site.state.ref("intent")
-    reference = site.store.repo.references.get(name)
+    return read_intent_at(site.store, site.state.ref("intent"))
+
+
+def read_intent_at(store: Store, name: str) -> tuple[pygit2.Oid, IntentRecord] | Finding | None:
+    """The commit the intent ref ``name`` names and its record, as :func:`read_intent` reads it, for any worktree's
+    ``<W>``, a gone one's included (the sweep, :mod:`~benchhand_core.project.sweep`)."""
+    reference = store.repo.references.get(name)
     if reference is None:
         return None
-    commit = site.store.repo.get(reference.target)
+    commit = store.repo.get(reference.target)
     entry = None
     if isinstance(commit, pygit2.Commit) and INTENT_FILE in commit.tree:
-        entry = site.store.repo.get(commit.tree[INTENT_FILE].id)
+        entry = store.repo.get(commit.tree[INTENT_FILE].id)
     if (
         not isinstance(commit, pygit2.Commit)
         or not isinstance(entry, pygit2.Blob)

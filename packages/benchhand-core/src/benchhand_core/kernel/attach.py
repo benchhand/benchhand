@@ -112,6 +112,7 @@ __all__ = [
     "LARGE_BYTES",
     "LARGE_DIR",
     "LARGE_OCCUPIED",
+    "LARGE_QUARANTINE",
     "OUTPUT_CHANGED",
     "WRONG_VERSION",
     "AttachedBuild",
@@ -122,11 +123,15 @@ __all__ = [
     "attached_receipt",
     "build_ref",
     "failed_refs",
+    "open_large_file",
 ]
 
 LARGE_BYTES = 50 * 1000 * 1000
 """An output of this many bytes or more goes to ``<C>/large/`` (design-v8.7 §3 Large files: 50 MB)."""
 LARGE_DIR: Final = "large"
+LARGE_QUARANTINE: Final = ".gc-trash"
+"""The folder under ``<C>/large/`` where ``benchhand gc`` moves a file no root named, as ``<sha256>``, before it
+deletes it a day later (:mod:`~benchhand_core.project.gc`); a reader finds a file there too (:func:`open_large_file`)."""
 FAILED_LOG: Final = "build-failed.json"
 WRONG_VERSION: Final = "build.wrong_version"
 ATTACH_KEPT: Final = "build.attach_kept"
@@ -478,9 +483,11 @@ def _occupied(sha256: str) -> str:
     )
 
 
-def _large_holds(large: int, sha256: str, size: int) -> bool:
+def _large_holds(large: int, sha256: str, size: int, *, quarantined: bool = False) -> bool:
+    """Whether ``<C>/large/<sha256>`` is a regular file of those bytes; with ``quarantined``, a reader's question,
+    the file gc moved to :data:`LARGE_QUARANTINE` counts too."""
     try:
-        fd = os.open(sha256, _FILE, dir_fd=large)
+        fd = open_large_file(large, sha256) if quarantined else os.open(sha256, _FILE, dir_fd=large)
     except OSError:
         return False
     try:
@@ -775,7 +782,7 @@ def _check_pointer(large: int | None, data: bytes, role: str, expected: tuple[st
         raise _Invalid(f"its output {role} isn't the bytes its receipt names") from None
     if (pointer.sha256, pointer.size) != expected:
         raise _Invalid(f"its output {role} points to other bytes than its receipt names")
-    if large is None or not _large_holds(large, *expected):
+    if large is None or not _large_holds(large, *expected, quarantined=True):
         raise _Invalid(f"its large output {role} isn't in the project's large files with its bytes")
 
 
@@ -860,9 +867,10 @@ def _open_large(store: Store, project_id: str) -> int | None:
 
 
 def _large_bytes(large: int, sha256: str, size: int) -> bytes | None:
-    """At most ``size`` plus one bytes of the regular file ``<C>/large/<sha256>``, None when it can't be read."""
+    """At most ``size`` plus one bytes of the regular file ``<C>/large/<sha256>``, or of the one gc moved to
+    :data:`LARGE_QUARANTINE`, None when it can't be read."""
     try:
-        fd = os.open(sha256, _FILE, dir_fd=large)
+        fd = open_large_file(large, sha256)
     except OSError:
         return None
     try:
@@ -874,6 +882,21 @@ def _large_bytes(large: int, sha256: str, size: int) -> bytes | None:
 
 
 # Files of the job directory
+
+
+def open_large_file(large: int, sha256: str) -> int:
+    """A read descriptor of ``<C>/large/<sha256>`` in the open ``large`` folder, which the caller closes, or, when
+    that name is missing, of the file gc moved to ``<C>/large/`` :data:`LARGE_QUARANTINE` ``/<sha256>``: a ref that
+    Git made while gc ran keeps its build readable (ADR-0026). No link is followed. ``OSError`` when neither opens."""
+    try:
+        return os.open(sha256, _FILE, dir_fd=large)
+    except FileNotFoundError:
+        pass
+    quarantine = os.open(LARGE_QUARANTINE, _FOLDER, dir_fd=large)
+    try:
+        return os.open(sha256, _FILE, dir_fd=quarantine)
+    finally:
+        os.close(quarantine)
 
 
 def _open_file(folder: int, relative: str) -> int:

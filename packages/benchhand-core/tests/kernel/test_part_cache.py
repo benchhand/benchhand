@@ -15,6 +15,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import shutil
 import signal
 from collections.abc import Callable
 from pathlib import Path
@@ -468,6 +469,25 @@ def test_wb27_a_store_killed_before_its_rename_leaves_no_entry_and_gc_sweeps_its
     assert (swept.swept, swept.count) == ((left,), 0)
     assert os.listdir(cache.folder) == [key]
     assert isinstance(lookup(cache, _document()), Hit)
+
+
+def test_a_left_folder_removed_by_another_after_eviction_chose_it_is_no_sweep_of_its_own(
+    cache: PartCache, tmp_path: Path
+) -> None:
+    """GR r1 P2 #4: eviction chose a crashed store's folder to sweep when something else removed it first. Eviction
+    credits itself only with what it removed, so the folder is in neither ``swept`` nor ``failed``."""
+    _killed_store(cache, tmp_path, "cache.entry_written(LMP-0004)")
+    (left,) = os.listdir(cache.folder)
+
+    def removed_by_another(point: str) -> None:
+        if point == "cache.evict_selected":
+            shutil.rmtree(cache.folder / left)
+
+    with fault_hook(removed_by_another):
+        found = evict(cache)
+
+    assert found == Evicted()
+    assert os.listdir(cache.folder) == []
 
 
 def test_wb28_a_store_killed_after_its_rename_leaves_a_complete_entry(

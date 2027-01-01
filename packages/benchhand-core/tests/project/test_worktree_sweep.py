@@ -8,6 +8,7 @@ bhn-gp6tx.1) [E13]: WB26 of the appendix, the unreadable root, the ``refs/worktr
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -15,9 +16,12 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import benchhand_contracts
 import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_core.project.pending_save import SAVE_FILE
+from benchhand_core.project.plan_records import INTENT_FILE
 from benchhand_core.project.refs import WORKTREE_REF_KINDS, WorktreeState, create_ref
 from benchhand_core.project.store import (
     Store,
@@ -310,3 +314,53 @@ def test_the_main_worktree_and_two_linked_worktrees_resolve_c_to_one_folder_in_t
     resolved = {project_store_dir(worktree.store, project_id) for worktree in (main, *linked)}
 
     assert resolved == {(tmp_path / "main" / ".git" / "benchhand" / project_id).resolve()}
+
+
+def _example(name: str) -> dict[str, object]:
+    path = Path(benchhand_contracts.__file__).parent / "examples" / "store" / f"{name}.examples.json"
+    return json.loads(path.read_text(encoding="utf-8"))["cases"][0]["valid"][0]
+
+
+def _record(
+    worktree: _Worktree, file: str, record: dict[str, object], parents: list[pygit2.Oid]
+) -> pygit2.Oid:
+    repo = worktree.store.repo
+    builder = repo.TreeBuilder()
+    builder.insert(file, repo.create_blob(json.dumps(record).encode()), pygit2.enums.FileMode.BLOB)
+    return repo.create_commit(None, _SIGNATURE, _SIGNATURE, file, builder.write(), parents)
+
+
+@pytest.mark.parametrize("published", [True, False], ids=["tag-published", "tag-not-published"])
+def test_a_cleared_worktree_names_the_version_its_pending_save_published_and_its_intent_s_from_draft(
+    tmp_path: Path, published: bool
+) -> None:
+    """GR r1 P2 #5, §9: ``worktree.gone_cleared`` names, with the refs, the version tag a gone worktree's pending
+    save published, or that it published nothing, and the draft its intent started from."""
+    project_id = new_ulid()
+    main = _open(repository(tmp_path / "main"))
+    gone = _linked(main.folder, tmp_path / "gone")
+    state = worktree_state(gone.store, project_id)
+    assert isinstance(state, WorktreeState)
+    draft, target = _commit(gone, "D", []), _commit(gone, "T", [])
+    tag_object = _commit(gone, "the tag's object", [])
+    save = {**_example("pending-save"), "tag": "lamp-v0.1.0", "tag_object": str(tag_object)}
+    intent = {**_example("intent"), "from": str(draft), "to": str(target)}
+    create_ref(gone.store, state.ref("pending-save"), _record(gone, SAVE_FILE, save, []))
+    create_ref(gone.store, state.ref("intent"), _record(gone, INTENT_FILE, intent, [draft, target]))
+    if published:
+        git(main.folder, "update-ref", "refs/tags/lamp-v0.1.0", str(tag_object))
+    git(main.folder, "worktree", "remove", "--force", str(gone.folder))
+
+    swept = _sweep(main, project_id)
+
+    assert isinstance(swept, Swept), swept
+    (entry,) = swept.cleared
+    assert (entry.save_tag, entry.save_published, entry.intent_from, entry.unread) == (
+        "lamp-v0.1.0",
+        published,
+        str(draft),
+        (),
+    )
+    (finding,) = swept.findings
+    said = "published lamp-v0.1.0" if published else "of lamp-v0.1.0 had published nothing"
+    assert said in finding.message and f"the draft {draft}" in finding.message

@@ -333,7 +333,7 @@
       "descriptor": {
         "name": "gc.collect",
         "title": "Collect the project's local store",
-        "description": "Clears the project's local store of what nothing names, under the project lock: the state of gone worktrees, each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, the pins whose job's process is gone, and the part cache's entries past the newest 5 of each part number and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/ and a pending release are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was removed in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A write that a full disk, an I/O error or a failed sync stopped is an error with publication not_published: the next gc goes on.",
+        "description": "Clears the project's local store of what nothing names, under the project lock, which it holds from its first read to its last removal: the state of gone worktrees; each file under <C>/large/ that no reachable build tree and no live job's pin names and that was last written over 24 hours ago, which it moves to <C>/large/.gc-trash/, where a reader still finds it, and deletes a day later unless a root names it again, when it puts it back; the pins whose job's process is gone; and the part cache's entries past the newest 5 of each part number and its damaged ones. It reads every root before it deletes anything. A root that can't be read stops it with gc.root_unreadable and nothing is deleted. A live job's folder, .benchhand/recovered/, a pending release and a kept build's folder are never touched. Each cleared worktree is a worktree.gone_cleared finding, and the payload counts what was done in each area. A lock that another step holds past its wait is storage.busy, and nothing is deleted. A removal or a sync that fails stops it with an error whose publication is not_published and whose done counts what it removed before. A file whose last root a run removed, such as a gone worktree's ref, goes on the next run, so a second run can remove more.",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -343,7 +343,7 @@
         "annotations": {
           "read_only": false,
           "destructive": true,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },

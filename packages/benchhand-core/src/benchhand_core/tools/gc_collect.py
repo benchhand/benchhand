@@ -6,15 +6,17 @@
 bhn-dvcjf.2; bead bhn-4u4ii) [C-07, RI-8].
 
 It finds the project as ``recovered.list`` does, from what an earlier open recorded in the folder the call names, and
-hands it to :func:`~benchhand_core.project.gc.collect`, which takes the project's store lock itself, waiting at most
-``LOCK_WAIT_SECONDS``, and keeps every refusal it makes. The outcomes:
+hands it to :func:`~benchhand_core.project.gc.collect`, which takes the project's store lock once, waiting at most
+``LOCK_WAIT_SECONDS``, holds it to the end, and keeps every refusal it makes. The outcomes:
 
+- a folder the open refuses, such as one whose worktree's benchhand state can't be read, is the open's finding, an
+  ``error`` that deleted nothing;
 - a :class:`~benchhand_core.project.gc.Collected` is ``ok`` with the counts of each area, and a
   ``worktree.gone_cleared`` finding for each worktree it cleared;
 - a finding, ``gc.root_unreadable``, is an ``error`` and nothing was deleted;
 - a lock held past its wait, ``storage.busy``, is an ``error`` and nothing was deleted;
-- a :class:`~benchhand_core.project.write_stop.WriteStopped` is an ``error`` with its ``publication``, always
-  ``not_published`` for a sweep.
+- a :class:`~benchhand_core.project.gc.Stopped` is an ``error`` with ``publication: not_published``, as a sweep
+  publishes nothing, and ``done``, the counts of what it had done by then, beside the worktrees it cleared.
 
 An admin tool, so no MCP client sweeps the store."""
 
@@ -29,10 +31,9 @@ from benchhand_contracts.models.store.gc_schema import GcCollectInput
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.middleware.build import RunInputs
-from benchhand_core.project.gc import Collected, collect
+from benchhand_core.project.gc import Collected, Stopped, collect
 from benchhand_core.project.open import Opened, Refused, inspect_project
 from benchhand_core.project.store import Store, find_store
-from benchhand_core.project.write_stop import WriteStopped
 from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = ["gc_collect_body"]
@@ -42,17 +43,29 @@ def _failed(finding: Finding) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
 
 
-def _collected(done: Collected) -> Envelope:
-    """The envelope of a sweep: its counts, and the worktrees it cleared as findings."""
-    payload = {
+def _counts(done: Collected) -> dict[str, int]:
+    return {
         "worktrees_cleared": len(done.swept.cleared),
-        "large_removed": len(done.large),
+        "large_quarantined": len(done.large),
+        "large_deleted": len(done.purged),
+        "large_restored": len(done.restored),
         "pins_removed": len(done.pins),
         "cache_evicted": done.evicted.count,
         "cache_swept": len(done.evicted.swept),
         "cache_failed": len(done.evicted.failed),
     }
-    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=done.findings))
+
+
+def _collected(done: Collected) -> Envelope:
+    """The envelope of a sweep: its counts, and the worktrees it cleared as findings."""
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=_counts(done), findings=done.findings))
+
+
+def _stopped(stopped: Stopped) -> Envelope:
+    """The envelope of a sweep a failure stopped: what it had done, and its failure after the worktrees it cleared."""
+    payload = {**stopped.stopped.payload(), "done": _counts(stopped.done)}
+    findings = [*stopped.done.findings, stopped.stopped.finding]
+    return build(ResultParts(status=EnvelopeStatus.error, payload=payload, findings=findings))
 
 
 def _run(folder: Path) -> Envelope:
@@ -70,10 +83,8 @@ def _sweep(opened: Opened) -> Envelope:
         done = collect(store, opened.project_id)
     except StorageBusyError as busy:
         return _failed(busy.finding())
-    if isinstance(done, WriteStopped):
-        return build(
-            ResultParts(status=EnvelopeStatus.error, payload=done.payload(), findings=[done.finding])
-        )
+    if isinstance(done, Stopped):
+        return _stopped(done)
     return _failed(done) if isinstance(done, Finding) else _collected(done)
 
 

@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 
 class GcCollected(ContractModel):
     """
-    What a sweep removed, the payload of gc.collect on ok. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name; large_removed the files under <C>/large/ and pins_removed the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole
+    What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count
     """
 
     model_config = ConfigDict(
@@ -18,7 +18,9 @@ class GcCollected(ContractModel):
         populate_by_name=True,
     )
     worktrees_cleared: Annotated[int, Field(ge=0)]
-    large_removed: Annotated[int, Field(ge=0)]
+    large_quarantined: Annotated[int, Field(ge=0)]
+    large_deleted: Annotated[int, Field(ge=0)]
+    large_restored: Annotated[int, Field(ge=0)]
     pins_removed: Annotated[int, Field(ge=0)]
     cache_evicted: Annotated[int, Field(ge=0)]
     cache_swept: Annotated[int, Field(ge=0)]
@@ -27,7 +29,7 @@ class GcCollected(ContractModel):
 
 class GcStopped(ContractModel):
     """
-    A sweep that an ENOSPC, an EIO or a failed sync stopped, with the core's finding on the envelope
+    A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope
     """
 
     model_config = ConfigDict(
@@ -36,7 +38,11 @@ class GcStopped(ContractModel):
     )
     publication: Literal["not_published"]
     """
-    A sweep publishes no commit point, so a stopped one is never published; it removed no large file or pin, and the next gc clears the gone worktree state it left
+    A sweep publishes no commit point, so a stopped one is never published
+    """
+    done: GcCollected
+    """
+    What the sweep had done when it stopped: the next gc goes on from there
     """
 
 

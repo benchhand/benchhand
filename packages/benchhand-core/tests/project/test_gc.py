@@ -25,9 +25,10 @@ import pygit2
 import pytest
 from benchhand_contracts import Finding
 from benchhand_core.kernel import attach as attaching
-from benchhand_core.kernel.attach import AttachedBuild, attached_build
+from benchhand_core.kernel.attach import LARGE_QUARANTINE, AttachedBuild, attached_build, attached_output
 from benchhand_core.project import gc as collecting
 from benchhand_core.project import pins as pinning
+from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.gc import LARGE_GRACE_SECONDS, Collected, collect
 from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.open import Opened, open_project
@@ -81,7 +82,14 @@ def _age(path: Path, age: float) -> None:
 
 
 def _held(store: Store, project_id: str) -> list[str]:
+    """The names under ``<C>/large/``, its quarantine folder left out."""
     folder = _large(store, project_id)
+    names = (path.name for path in folder.iterdir()) if folder.exists() else ()
+    return sorted(name for name in names if name != LARGE_QUARANTINE)
+
+
+def _quarantined(store: Store, project_id: str) -> list[str]:
+    folder = _large(store, project_id) / LARGE_QUARANTINE
     return sorted(path.name for path in folder.iterdir()) if folder.exists() else []
 
 
@@ -155,7 +163,7 @@ def test_a_pin_whose_owner_is_gone_is_removed_and_keeps_nothing(project: World) 
 def test_a_large_file_under_a_day_old_or_with_a_second_link_is_kept(project: World, tmp_path: Path) -> None:
     """Ported from ``KT/storage/test_collect.py:181``: a fresh file under ``<C>/large/`` survives gc, and so does an
     old one with a second link; an old one with one link that nothing names, and an attach's temporary file of the
-    same age, are removed."""
+    same age, are removed: the old file to the quarantine, the temporary file for good."""
     project_id = project.open().project_id
     store = _store(project.folder)
     fresh = _put(store, project_id, b"written an hour ago\n", age=3600)
@@ -168,8 +176,9 @@ def test_a_large_file_under_a_day_old_or_with_a_second_link_is_kept(project: Wor
 
     found = _collected(store, project_id)
 
-    assert sorted(found.large) == sorted([orphan, temporary.name])
+    assert (found.large, found.purged) == ((orphan,), (temporary.name,))
     assert _held(store, project_id) == sorted([fresh, linked])
+    assert _quarantined(store, project_id) == [orphan]
 
 
 def _broken_ref(project: World, store: Store, project_id: str) -> None:
@@ -387,13 +396,16 @@ class _Lamp:
     build: pygit2.Oid
     named: list[str]
     orphan: str
+    ref: str
+    version_commit: pygit2.Oid
 
 
 def _lamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Lamp:
     monkeypatch.setattr(attaching, "LARGE_BYTES", 4096)
     project = world(tmp_path, lamp=True)
     version = saved(project.save("the lamp")).version
-    attached = _attached(project, _build(project, version))
+    done = _build(project, version)
+    attached = _attached(project, done)
     project_id = project.open().project_id
     store = _store(project.folder)
     named = _held(store, project_id)
@@ -402,7 +414,9 @@ def _lamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Lamp:
         _age(_large(store, project_id) / name, _OLD)
     git(project.root, "update-ref", "-d", attached.ref)
     orphan = _put(store, project_id, _ORPHAN)
-    return _Lamp(project, store, project_id, attached.commit, named, orphan)
+    return _Lamp(
+        project, store, project_id, attached.commit, named, orphan, attached.ref, done.job.version_commit
+    )
 
 
 def test_with_its_build_ref_gone_and_nothing_else_holding_it_a_build_s_large_files_go(
@@ -464,12 +478,12 @@ def test_a_build_deep_in_a_branch_s_history_keeps_its_large_files(
     assert _held(lamp.store, lamp.project_id) == lamp.named
 
 
-def test_a_pin_written_while_gc_runs_never_reserves_a_file_gc_removed(
+def test_a_pin_written_while_gc_runs_finds_the_file_gc_quarantined_and_the_next_gc_puts_it_back(
     project: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """GC has read the pins and decided to remove an old file nothing names when a job in another worktree pins
-    it. The pin waits for gc's lock, then finds the file gone and is refused with nothing written, so no live pin
-    ever names a file that isn't there."""
+    """GC has read the pins and decided to move an old file nothing names when a job in another worktree pins it.
+    The pin waits for gc's lock, then finds the file in the quarantine and is written, so no live pin names a file
+    that isn't there; the next gc, which reads that pin as a root, puts the file back."""
     project_id = project.open().project_id
     main = _store(project.folder)
     orphan = _put(main, project_id, _ORPHAN)
@@ -493,10 +507,75 @@ def test_a_pin_written_while_gc_runs_never_reserves_a_file_gc_removed(
         wait([publisher], timeout=0.5)
         resume.set()
         found = collector.result(30)
-        failure = publisher.exception(30)
+        publisher.result(30)
+    monkeypatch.setattr(collecting, "read_pins", read_pins)
 
     assert isinstance(found, Collected) and found.large == (orphan,), found
-    assert not pin.exists() or (_large(main, project_id) / orphan).exists()
-    assert failure is not None
-    assert isinstance(failure, pinning.MissingLargeError) and failure.missing == (orphan,)
-    assert not pin.exists()
+    assert pin.exists() and _quarantined(main, project_id) == [orphan]
+    again = _collected(main, project_id)
+    assert (again.restored, _held(main, project_id), _quarantined(main, project_id)) == (
+        (orphan,),
+        [orphan],
+        [],
+    )
+
+
+def test_a_ref_git_makes_while_gc_runs_keeps_its_build_readable_and_the_next_gc_puts_its_files_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GR r1 P1 #2: the project lock binds benchhand, not Git. GC has read every root and chosen the lamp's old
+    large files, which nothing names, when Git restores the build's ref. The files go to the quarantine, not away:
+    the build reads each of them back whole, and the next gc, a day later, puts them back and deletes the orphan."""
+    lamp = _lamp(tmp_path, monkeypatch)
+
+    def restore_ref(point: str) -> None:
+        if point == "gc.selected":
+            git(lamp.project.root, "update-ref", lamp.ref, str(lamp.build))
+
+    now = time.time()
+    with fault_hook(restore_ref):
+        found = collect(lamp.store, lamp.project_id, now=now)
+
+    assert isinstance(found, Collected), found
+    assert sorted(found.large) == sorted([*lamp.named, lamp.orphan])
+    build = attached_build(lamp.store, lamp.project_id, lamp.version_commit)
+    assert isinstance(build, AttachedBuild), build
+    large = [row for row in build.receipt["outputs"] if row["sha256"] in lamp.named]
+    assert large
+    for row in large:
+        data = attached_output(lamp.store, lamp.project_id, build, row["role"], row["size"])
+        assert isinstance(data, bytes) and _sha(data) == row["sha256"], data
+
+    later = _collected_at(lamp.store, lamp.project_id, now + LARGE_GRACE_SECONDS + 60)
+
+    assert (sorted(later.restored), later.purged, later.large) == (
+        sorted(set(lamp.named)),
+        (lamp.orphan,),
+        (),
+    )
+    assert (_held(lamp.store, lamp.project_id), _quarantined(lamp.store, lamp.project_id)) == (
+        sorted(set(lamp.named)),
+        [],
+    )
+
+
+def test_a_quarantined_file_no_root_names_is_deleted_only_a_day_after_it_went_there(project: World) -> None:
+    """A file gc moved to the quarantine stays there under a day after the move, whatever its own age, and the
+    gc after that deletes it."""
+    project_id = project.open().project_id
+    store = _store(project.folder)
+    orphan = _put(store, project_id, _ORPHAN)
+    now = time.time()
+
+    moved = _collected_at(store, project_id, now)
+    kept = _collected_at(store, project_id, now + LARGE_GRACE_SECONDS - 60)
+    gone = _collected_at(store, project_id, now + LARGE_GRACE_SECONDS + 60)
+
+    assert (moved.large, kept.purged, gone.purged) == ((orphan,), (), (orphan,))
+    assert (_held(store, project_id), _quarantined(store, project_id)) == ([], [])
+
+
+def _collected_at(store: Store, project_id: str, now: float) -> Collected:
+    found = collect(store, project_id, now=now)
+    assert isinstance(found, Collected), found
+    return found
