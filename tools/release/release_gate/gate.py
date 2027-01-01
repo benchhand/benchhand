@@ -75,6 +75,10 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     # The behaviour inventory (constitution VIII), checked at the scope freeze before rc.10 and not on every pull request.
     "inventory-check": ("task", "inventory-check"),
 }  # fmt: skip
+# The quick commands run in every gate, whichever candidate a tag is for and whatever a candidate names as its
+# acceptance: a candidate's acceptance setting never moves one out of a run. Every other command is a candidate's
+# acceptance and runs only for a candidate that names it, or in a run without a tag.
+QUICK_COMMANDS = frozenset({"acceptance-eval-smoke", "inventory-check"})
 # A command here runs only in a gate whose tag covers the candidate it names: rc.10's acceptance fails on purpose
 # until bead bhn-hdcaj.36 empties its list of what the lamp's sheets can't draw, so a run without a tag (a pull
 # request's) and an earlier candidate's gate leave it out. A tag that covers rc.10, its own, a later one or the
@@ -493,7 +497,8 @@ def plan_gate(config: dict, tag_name: str | None, *, full: bool = False) -> Gate
     """The command and scenario items a run for `tag_name` executes (docs/release/readiness-gate.md).
 
     A candidate tag runs the candidate's own acceptance and owner scenario, and the quick commands: those no
-    candidate names as its acceptance. A retired command is always listed; it runs nothing. PR CI tests every commit and a released milestone isn't re-gated, so an
+    the fixed QUICK_COMMANDS, whatever a candidate names as its acceptance. A retired command is always listed;
+    it runs nothing. PR CI tests every commit and a released milestone isn't re-gated, so an
     earlier candidate's acceptance and owner scenario don't run. A stable tag, `full`, or a run without a tag
     (CI's, which runs no scenario) keeps every candidate the tag covers. A CANDIDATE_COMMANDS command runs only
     when the tag covers its candidate."""
@@ -503,7 +508,6 @@ def plan_gate(config: dict, tag_name: str | None, *, full: bool = False) -> Gate
     own = covered
     if covered and not full and parse_tag(tag_name or "").kind == RC:
         own = [c for c in covered if c.n == max(x.n for x in covered)]
-    every_acceptance = {c.acceptance for c in candidates(config) if c.acceptance}
     wanted = {c.acceptance for c in own}
     numbers = {c.n for c in covered}
     runs = [
@@ -513,7 +517,7 @@ def plan_gate(config: dict, tag_name: str | None, *, full: bool = False) -> Gate
         and (
             command_id in RETIRED_COMMANDS
             or tag_name is None
-            or command_id not in every_acceptance
+            or command_id in QUICK_COMMANDS
             or command_id in wanted
         )
         and CANDIDATE_COMMANDS.get(command_id, 0) in numbers | {0}
@@ -776,6 +780,15 @@ def run_gate(  # noqa: PLR0913 - the run's inputs, the modes keyword-only
     items. Full mode needs a tag and reads the tag rulesets of the repository release.toml names. A candidate tag
     runs its own acceptance and owner scenario; a stable tag or `full` runs those of every candidate the tag
     covers. Each command's full output goes to a log in a new run folder under TMPDIR, which its row names."""
+    if commands_only and full:
+        return [
+            Result(
+                "mode",
+                "The run's mode",
+                INCOMPLETE,
+                "--commands-only and --full conflict: commands-only runs no scenario, so it can't be full",
+            )
+        ]
     results = [check_commands_configured(config), check_candidate(config, tag)]
     run_folder = new_run_folder()
     if not commands_only:

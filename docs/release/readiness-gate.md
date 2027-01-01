@@ -27,11 +27,11 @@ A candidate tag runs the candidate's own items and the quick checks. A stable ta
 
 | Run | Acceptance | Owner scenarios | Quick checks |
 | --- | --- | --- | --- |
-| `rc/vX.Y.Z-rc.N` | Only candidate N's `acceptance`. | Only candidate N's `owner_scenario`. | Every pinned command that no candidate names as its acceptance (`acceptance-eval-smoke`, and `inventory-check` once the tag covers rc.10), the trusted pins, the candidate item, the tracker, the sign-offs and the tag ruleset. |
+| `rc/vX.Y.Z-rc.N` | Only candidate N's `acceptance`. | Only candidate N's `owner_scenario`. | The fixed quick commands, whatever a candidate names as its acceptance (`acceptance-eval-smoke`, and `inventory-check` once the tag covers rc.10), the trusted pins, the candidate item, the tracker, the sign-offs and the tag ruleset. |
 | `vX.Y.Z` or `--full` | Every covered candidate's. | Every covered candidate's. | The same. |
-| No tag (CI's `release-gate-ci`) | Every candidate's, as `CANDIDATE_COMMANDS` allows. | None. | The same. |
+| No tag (CI's `release-gate-ci`, `--commands-only`) | Every candidate's, as `CANDIDATE_COMMANDS` allows. | None. | `acceptance-eval-smoke` only; `inventory-check` waits for rc.10's tag. CI runs the trusted pins and the candidate item, and no tracker, sign-off or tag ruleset check. |
 
-`--full` on a candidate tag runs the acceptance and owner scenarios of candidates 1 to N. The stable `v*` tag needs no flag, since it covers every candidate.
+`--full` on a candidate tag runs the acceptance and owner scenarios of candidates 1 to N. The stable `v*` tag needs no flag, since it covers every candidate. `--full` selects scenarios, so it conflicts with `--commands-only`, which runs none: the gate exits 2 and runs nothing.
 
 The owner's reasons, decided 2027-01-01 (bead bhn-7kwqr):
 
@@ -116,7 +116,7 @@ The M5.6 journey that replaces `acceptance-rc4` runs a build, a compose and a ve
 
 ### Owner scenarios
 
-A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a command. Only the full gate runs it, and only for the candidate the tag names, or every covered candidate on a stable tag or with `--full`, whose `owner_scenario` names it. Its test fails, and never skips, when the private record isn't named, so a tag can't pass the full gate without the real record.
+A `[[scenario]]` runs one trusted argv from `TRUSTED_SCENARIOS`, pinned like a command. Only a run with a tag and without `--commands-only` runs it, and only for the candidate the tag names, or every covered candidate on a stable tag or with `--full`, whose `owner_scenario` names it. Its test fails, and never skips, when the private record isn't named, so a tag can't pass the local gate without the real record.
 
 | Scenario id | Command | What it runs |
 | --- | --- | --- |

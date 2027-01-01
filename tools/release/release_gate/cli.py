@@ -23,6 +23,12 @@ from .tags import parse_tag
 
 
 def _gate(args: argparse.Namespace) -> int:
+    if args.commands_only and args.full:
+        print(
+            "release-gate: --commands-only and --full conflict: commands-only runs no scenario",
+            file=sys.stderr,
+        )
+        return 2
     if not args.commands_only and args.tag is None:
         print("release-gate: full mode needs --tag (rc/vX.Y.Z-rc.N or vX.Y.Z)", file=sys.stderr)
         return 2
