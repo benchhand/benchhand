@@ -23,33 +23,37 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 from benchhand_kernel import adapters
 from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled, worker_count
+from repo_support import CHECKOUT
+from wait_support import poll, wait_until
 from worker_groups import append_to, recorded, recording_popen
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
     pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 HERE = Path(__file__).resolve().parent
+WAIT_SUPPORT = CHECKOUT / "tools" / "pytest_env"
+"""The folder of ``wait_support``, which the parts' models import: the pool puts it on each worker's path."""
 IMPORTS = {"cadquery": "import cadquery as cq\n", "build123d": "from build123d import Box\n"}
 SHAPES = {
     "cadquery": "cq.Workplane('XY').box({size}, {size} + 1, {size} + 2)",
     "build123d": "Box({size}, {size} + 1, {size} + 2)",
 }
 SYNC = (
-    "import os, time\n"
+    "import os\n"
+    "from wait_support import wait_until\n"
     "open(MARKS + '/tmp-' + PN, 'w').write(str(os.getpid()))\n"
     "os.replace(MARKS + '/tmp-' + PN, MARKS + '/' + PN)\n"
-    "deadline = time.monotonic() + 30\n"
-    "while len([n for n in os.listdir(MARKS) if not n.startswith('tmp-')]) < 2:\n"
-    "    assert time.monotonic() < deadline, 'the other part never started'\n"
-    "    time.sleep(0.05)"
+    "wait_until(lambda: len([n for n in os.listdir(MARKS) if not n.startswith('tmp-')]) >= 2, 30,"
+    " what='the other part to start')"
 )
+# HOLD parks its worker for good, on purpose: the test ends the worker (a kill, a cancel, the provider's death), and
+# what it ends is the behaviour under test. The helper ignores SIGTERM so only the group kill reaches it.
 HOLD = (
     "import os, subprocess, sys, time\n"
     "helper = subprocess.Popen([sys.executable, '-c',\n"
@@ -98,7 +102,9 @@ def _run(
 ) -> list[PartOutcome]:
     out = root / "out"
     out.mkdir(parents=True, exist_ok=True)
-    return Pool(out, "pool_work:build_part", workers=workers, sys_path=[HERE], on_done=on_done).run(jobs)
+    return Pool(
+        out, "pool_work:build_part", workers=workers, sys_path=[HERE, WAIT_SUPPORT], on_done=on_done
+    ).run(jobs)
 
 
 def _step(root: Path, pn: str) -> bytes:
@@ -143,22 +149,17 @@ def _alive(pid: int) -> bool:
 
 
 def _wait_gone(pids: Sequence[int], seconds: float = 20.0) -> list[int]:
-    deadline = time.monotonic() + seconds
-    while True:
-        left = [pid for pid in pids if _alive(pid)]
-        if not left or time.monotonic() > deadline:
-            return left
-        time.sleep(0.1)
+    """The pids of ``pids`` still running once they are all gone or ``seconds`` pass: empty when they all went."""
+    poll(lambda: not any(_alive(pid) for pid in pids), seconds)
+    return [pid for pid in pids if _alive(pid)]
 
 
 def _marks(marks: Path, count: int, seconds: float = 120.0) -> list[list[int]]:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        found = [path for path in marks.iterdir() if not path.name.startswith("tmp-")]
-        if len(found) >= count:
-            return [[int(each) for each in path.read_text().split()] for path in sorted(found)]
-        time.sleep(0.1)
-    pytest.fail("the workers never started")
+    def written() -> list[Path]:
+        return [path for path in marks.iterdir() if not path.name.startswith("tmp-")]
+
+    wait_until(lambda: len(written()) >= count, seconds, what="the workers to start")
+    return [[int(each) for each in path.read_text().split()] for path in sorted(written())]
 
 
 def _kill_leftovers(pids: Sequence[int]) -> None:
@@ -191,11 +192,9 @@ def test_the_granted_workers_are_capped_by_the_parts_and_the_cpu_count(
 
 LATER_DONE = "later-done"
 WAIT_FOR_LATER = (
-    "import os, time\n"
-    "deadline = time.monotonic() + 60\n"
-    "while not os.path.exists(MARKS + '/later-done'):\n"
-    "    assert time.monotonic() < deadline, 'the later parts never finished'\n"
-    "    time.sleep(0.05)"
+    "import os\n"
+    "from wait_support import wait_until\n"
+    "wait_until(lambda: os.path.exists(MARKS + '/later-done'), 60, what='the later parts to finish')"
 )
 
 
@@ -401,6 +400,8 @@ def test_a_part_after_one_that_closed_a_standard_stream_prints(tmp_path: Path, s
 
 
 def test_a_worker_whose_output_drain_does_not_finish_is_discarded(tmp_path: Path) -> None:
+    # The sleep is the fixture: a helper that keeps the worker's output pipe open long after the part is done, which
+    # the drain must give up on. Nothing waits on it.
     holds = "import subprocess, sys\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])"
 
     _assert_discarded(tmp_path, holds, "")

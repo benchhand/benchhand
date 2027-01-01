@@ -37,7 +37,6 @@ import math
 import os
 import shutil
 import subprocess
-import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -46,6 +45,7 @@ import pytest
 from _rc_mcp import Served
 from _rc_wheels import UV, copy_sources, install_host, ok_in, outside_env, stamp_and_build
 from freecad_real import real_freecadcmd, wanted_version
+from wait_support import wait_until
 
 ROOT = Path(__file__).resolve().parents[1]
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
@@ -61,6 +61,7 @@ POSE_ROT = {"axis": [1.0, 1.0, 1.0], "deg": 30.0}
 """The copied occurrence's translation and rotation: a pose that tests every entry of its link's placement."""
 BUILD_KEY = "build:acceptance:document"
 WAIT_S = 1800.0
+STATUS_POLL_S = 1.0
 
 LAUNCH = r"""
 import dataclasses, os, sys
@@ -243,12 +244,14 @@ def _ok(envelope: dict[str, Any]) -> dict[str, Any]:
 
 def _finished(served: Served, job_id: str) -> dict[str, Any]:
     """The job's handle once it left queued and running, through jobs.status."""
-    deadline = time.monotonic() + WAIT_S
-    while True:
-        handle = _ok(served.call("jobs.status", {"job_id": job_id}))
-        if handle["status"] not in ("queued", "running") or time.monotonic() > deadline:
-            return handle
-        time.sleep(1.0)
+    seen: list[dict[str, Any]] = []
+
+    def ended() -> bool:
+        seen.append(_ok(served.call("jobs.status", {"job_id": job_id})))
+        return seen[-1]["status"] not in ("queued", "running")
+
+    wait_until(ended, WAIT_S, what=f"job {job_id} to leave queued and running", interval=STATUS_POLL_S)
+    return seen[-1]
 
 
 def _posed_copy(folder: Path) -> None:

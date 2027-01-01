@@ -15,18 +15,21 @@ WAIT = 10.0
 POLL_INTERVAL = 0.01
 
 
-def poll(predicate: Callable[[], object], deadline: float = WAIT) -> bool:
-    """Poll `predicate` every `POLL_INTERVAL` seconds. True once it is true; False once `deadline` seconds pass.
-    An exception from `predicate` propagates."""
+def poll(predicate: Callable[[], object], deadline: float = WAIT, *, interval: float = POLL_INTERVAL) -> bool:
+    """Poll `predicate` every `interval` seconds. True once it is true; False once `deadline` seconds pass.
+    An exception from `predicate` propagates. A predicate that costs a request to a server, or a build's status,
+    passes a longer `interval` so the poll doesn't hammer it."""
     end = time.monotonic() + deadline
     while not predicate():
         if time.monotonic() >= end:
             return False
-        time.sleep(POLL_INTERVAL)  # the poll interval: the one fixed pause the tests share
+        time.sleep(interval)  # the poll interval: the one fixed pause the tests share
     return True
 
 
-def wait_until(predicate: Callable[[], object], deadline: float = WAIT, *, what: str) -> None:
+def wait_until(
+    predicate: Callable[[], object], deadline: float = WAIT, *, what: str, interval: float = POLL_INTERVAL
+) -> None:
     """Poll `predicate` until it is true. Fail naming `what` once `deadline` seconds pass."""
-    if not poll(predicate, deadline):
+    if not poll(predicate, deadline, interval=interval):
         raise AssertionError(f"timed out after {deadline} s waiting for {what}")

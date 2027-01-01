@@ -38,5 +38,6 @@ packages = ["src/benchhand_solver_calculix"]
 # until it does, with no bound of its own on the time that takes, so a process that is never ended fails here.
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests", "."]
+# tools/pytest_env is the suites' shared readiness wait (wait_support.py), which needs no package.
+pythonpath = ["tests", ".", "../../tools/pytest_env"]
 timeout = 120

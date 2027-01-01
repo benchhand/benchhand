@@ -40,7 +40,7 @@ from benchhand_core.jobs.keys import IDEMPOTENCY_KEY_FIELD
 from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from conftest import Pids
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, journal_row, python, rows, wait_until
+from job_support import EMPTY_RESULT, STARTUP_SECONDS, WAIT_PRELUDE, journal_row, python, rows, wait_until
 
 WRITES_OUTPUT = "import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write('{\"answer\": 42}')"
 OVER_CAP = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'wb').write(b'7' * {RESULT_MAX_BYTES + 1})"
@@ -165,6 +165,7 @@ def test_a_running_job_takes_no_place_under_the_row_cap_and_is_never_pruned(
     capped(monkeypatch, journal_max_rows=2)
     monkeypatch.setattr(service_module, "datetime", clock(tick=timedelta(seconds=1)))
     with JobService(project, grace_seconds=0.5) as service:
+        # A job that runs until the service ends it: the cap must not count it, and nothing waits on the sleep.
         running = service.start(start_of("import time; time.sleep(600)")).job_id
         assert wait_until(lambda: service.status(running).status is JobStatus.running, STARTUP_SECONDS)
         done = [run_to_end(service, WRITES_OUTPUT) for _ in range(3)]
@@ -214,11 +215,16 @@ def test_a_tie_of_finished_at_is_broken_by_finish_order_not_start_order(
     capped(monkeypatch, journal_max_rows=2)
     frozen_with_ids(monkeypatch, "a00000000001", "c00000000002", "b00000000003")
     release = tmp_path / "release"
-    waits = f"import pathlib, time\nwhile not pathlib.Path({str(release)!r}).exists(): time.sleep(0.05)\n"
+    waits = WAIT_PRELUDE + (
+        f"import pathlib\nwait_until(lambda: pathlib.Path({str(release)!r}).exists(), 120, what='the test to release it')\n"
+    )
     with JobService(project, grace_seconds=0.5) as service:
         last = service.start(start_of(waits + WRITES_OUTPUT)).job_id
         assert wait_until(lambda: service.status(last).status is JobStatus.running, STARTUP_SECONDS)
         first, second = (run_to_end(service, WRITES_OUTPUT) for _ in range(2))
+        assert (
+            service.status(last).status is JobStatus.running
+        )  # the job started first is still running: it ends last
         release.touch()
         assert wait_until(lambda: service.status(last).status in service_module.TERMINAL, STARTUP_SECONDS)
         assert set(rows(project)) == {second, last}
@@ -318,7 +324,7 @@ def test_a_claim_takeover_that_writes_the_old_holder_interrupted_prunes_to_the_r
     keyed = JobStart(
         "jobs.start",
         arguments,
-        JobSpec("kernel/build", python("import time; time.sleep(600)")),
+        JobSpec("kernel/build", python("import time; time.sleep(600)")),  # runs until the service ends it
         finaliser=EMPTY_RESULT,
     )
     with JobService(project, grace_seconds=0.5) as service:

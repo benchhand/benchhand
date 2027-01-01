@@ -20,7 +20,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
@@ -28,12 +27,14 @@ import pytest
 from _rc_candidate import release_wheels
 from _rc_mcp import Served, open_or_init
 from _rc_wheels import UV, ok_in, outside_env
+from wait_support import poll
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 KERNELS = ("provider.manifest.kernel_build123d", "provider.manifest.kernel_cadquery")
 WARM_FIX = "benchhand doctor --warm"
 SETTLE_S = 300
+DOCTOR_POLL_S = 1.0
 """The longest the test waits for the bind's warm-up of a kernel to end; with no index of the candidate it ends
 before any build."""
 
@@ -117,10 +118,13 @@ def test_the_benchhand_wheel_alone_installs_a_kernel_and_a_doctor_whose_fixes_na
 
 def _settled_doctor(served: Served) -> list[dict[str, Any]]:
     """The checks of the server's ``env.doctor`` once the bind's warm-up of kernel-build123d has ended."""
-    deadline = time.monotonic() + SETTLE_S
-    while True:
-        checks = served.call("env.doctor", {})["payload"]["checks"]
-        state = {check["id"]: check for check in checks}.get("provider.environment.kernel_build123d", {})
-        if state.get("status") != "unknown" or time.monotonic() > deadline:
-            return checks
-        time.sleep(1)
+    seen: list[list[dict[str, Any]]] = []
+
+    def settled() -> bool:
+        seen.append(served.call("env.doctor", {})["payload"]["checks"])
+        state = {check["id"]: check for check in seen[-1]}.get("provider.environment.kernel_build123d", {})
+        return state.get("status") != "unknown"
+
+    # A warm-up that never ends leaves the last answer, and the caller's assertions on it name what it lacks.
+    poll(settled, SETTLE_S, interval=DOCTOR_POLL_S)
+    return seen[-1]

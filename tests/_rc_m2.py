@@ -54,7 +54,6 @@ import os
 import re
 import shutil
 import signal
-import time
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -66,6 +65,7 @@ import tomlkit
 from _rc_mcp import WAIT_S, Served, open_or_init
 from benchhand_core.project.pause import PAUSE_AT, PAUSE_DIR, signal_file
 from benchhand_core.project.ulid import new_ulid
+from wait_support import wait_until
 
 M2_TOOLS = {
     "machine.edit",
@@ -466,9 +466,12 @@ def _killed_restore(bench: Bench, project: Path, version: str, point: str) -> tu
             "tools/call", {"name": "version.restore", "arguments": {"version": version, "op_id": op_id}}
         )
         ready = signal_file(pauses, point, "ready")
-        deadline = time.monotonic() + WAIT_S
-        while not ready.exists() and time.monotonic() < deadline and served.returncode is None:
-            time.sleep(0.01)  # the server writes the ready file from its own process
+        # The server writes the ready file from its own process; a server that ends first ends the wait too.
+        wait_until(
+            lambda: ready.exists() or served.returncode is not None,
+            WAIT_S,
+            what=f"the restore to reach {point}",
+        )
         assert ready.exists(), f"the restore never reached {point}"
     finally:
         served.kill()
