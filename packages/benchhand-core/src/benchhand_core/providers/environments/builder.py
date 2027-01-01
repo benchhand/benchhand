@@ -76,7 +76,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import Literal, Protocol
 
 from benchhand_contracts.models.provider.manifest_schema import PinnedFile
 from packaging.version import Version
@@ -123,9 +123,6 @@ from benchhand_core.providers.environments.store import (
     write_marker,
 )
 
-if TYPE_CHECKING:
-    from benchhand_core.config.limits import LimitValue
-
 log = logging.getLogger("benchhand.providers")
 
 # The registry's defaults, for a builder made with none; the edge passes the limits in force for the project
@@ -140,21 +137,6 @@ FILES_ONLY_INTERPRETER = "freecad"
 """What the key of a files-only ``freecad`` environment holds where a ``uv`` one holds its interpreter's version."""
 MAX_TAIL_BYTES = sinks.LOG_BYTES
 """The most of a build's output a failure carries, whatever tail a caller asks for."""
-_LIMIT_FIELDS = {
-    "build_timeout_s": "providers.build_timeout_s",
-    "lock_wait_s": "providers.build_lock_wait_s",
-    "download_timeout_s": "providers.download_timeout_s",
-    "download_max_bytes": "providers.download_max_bytes",
-    "tail_bytes": "providers.stderr_tail_bytes",
-}
-"""Each bound of the builder, by its field, and the limit it takes its value from."""
-
-
-def builder_limits(values: Mapping[str, LimitValue]) -> dict[str, int]:
-    """The builder's bounds, by field, from the resolved limits ``values`` (``ResolvedLimits.values``)."""
-    return {field_name: int(values[limit].value) for field_name, limit in _LIMIT_FIELDS.items()}
-
-
 PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
 """The build progress line is cut like a ``$/progress`` message (FR-073)."""
 UV_NO_INTERPRETER = 2
@@ -372,12 +354,6 @@ class EnvironmentBuilder:
         default_factory=dict, repr=False
     )
     _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    def adopt_limits(self, values: Mapping[str, LimitValue]) -> None:
-        """Take the bounds of the resolved limits ``values`` (``builder_limits``): each build and download from
-        now on reads them. A host's reload of changed limits applies them so, with no restart (bead bhn-krsec)."""
-        for name, value in builder_limits(values).items():
-            setattr(self, name, value)
 
     def sources(self) -> UvSources:
         """The one default index of a lock that names none, as uv's environment and settings name it. Raises

@@ -1273,15 +1273,21 @@ def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
     except CacheDirRefused:
         return None
 
+    def value(name: str) -> int:
+        return limits.values[name].value
+
     wheelhouse = wheelhouse_root(host.environ)
-    builder = EnvironmentBuilder(
+    return EnvironmentBuilder(
         host.uv,
         cache,
         environ=host.environ,
         wheelhouse=None if wheelhouse is None else _resolved(host.cwd / wheelhouse),
+        build_timeout_s=value("providers.build_timeout_s"),
+        lock_wait_s=value("providers.build_lock_wait_s"),
+        download_timeout_s=value("providers.download_timeout_s"),
+        download_max_bytes=value("providers.download_max_bytes"),
+        tail_bytes=value("providers.stderr_tail_bytes"),
     )
-    builder.adopt_limits(limits.values)
-    return builder
 
 
 def _one_shot_session(project: Path | None, given: Path | None, *, on_v8: bool = False) -> OneShotSession:

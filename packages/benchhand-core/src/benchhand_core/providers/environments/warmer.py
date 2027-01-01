@@ -212,16 +212,6 @@ class EnvironmentWarmer:
         self._running = 0
         self._closed = False
 
-    def adopt_bounds(self, *, pool_size: int, queue_keys: int, request_queue_length: int) -> None:
-        """Take new bounds, as a host's reload of changed limits gives them (bead bhn-krsec): each admission and
-        each worker spawn from now on reads them. A pool made smaller lets its extra workers finish the jobs they
-        hold; none is stopped."""
-        with self._lock:
-            self._pool_size = max(1, pool_size)
-            self._queue_keys = queue_keys
-            self._request_queue_length = request_queue_length
-            self._changed.notify_all()
-
     # ---- the warm-up
 
     def start(self, discovery: Discovery, accepted: Callable[[], None] | None = None) -> WarmStart:

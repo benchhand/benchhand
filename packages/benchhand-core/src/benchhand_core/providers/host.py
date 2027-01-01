@@ -16,12 +16,13 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
 - ``check_inputs()`` is the per-call input check, which ``open_inputs`` runs first and the doctor and setup run
   with no step interface: it reads each settings and manifest file again. On a change, a host given ``reload``
-  loads the settings again and, when the load validates and launches every provider as before, takes it at once:
-  ``[git]``, ``[project]``, the checks, ``[providers] timeouts`` and the limits the host enforces apply from the
-  next call, with no server restart and no provider restart (bead bhn-krsec, ``providers/reload.py``). A file that
-  no longer validates, or a change to how a provider is launched (its manifest, the provider locations and
-  selection, ``env_passthrough``), is refused with ``infra.provider.manifest_changed``, naming the file, and the
-  host keeps what it had; a launch change applies when the server restarts (bead bhn-6esof).
+  loads the settings again and, when the load validates, launches every provider as before and holds every limit's
+  value, takes it at once: ``[git]``, ``[project]``, the checks and the ``[providers] timeouts`` overrides apply
+  from the next call, with no server restart and no provider restart (bead bhn-krsec, ``providers/reload.py``). A
+  file that no longer validates, a changed limit, which the server binding and the build read at start, or a change
+  to how a provider is launched (its manifest, the provider locations and selection, ``env_passthrough``), is
+  refused with ``infra.provider.manifest_changed``, naming the file and the limit or setting, and the host keeps
+  what it had; a limit or launch change applies when the server restarts (bead bhn-6esof).
 - ``adopt_settings(loaded, start=, installed=)`` takes a fresh load of the same settings files as the session's when
   the server's own edit of ``benchhand.toml``, ``project.open`` with ``init``, is the one change and the load resolves
   with no error to the same providers, deadlines and limits, so that edit leaves the providers usable without a
@@ -171,7 +172,8 @@ from benchhand_core.providers.reload import (
     changed_settings_file,
     invalid_settings,
     launch_change,
-    launch_settings_changed,
+    launch_settings_change,
+    limit_change,
     reload_unfinished,
 )
 from benchhand_core.providers.residency import (
@@ -282,16 +284,6 @@ def _only_written(
     )
 
 
-def _warmer_bounds(limits: ResolvedLimits) -> dict[str, int]:
-    """The warmer's bounds from the resolved ``limits``: its pool, its build queue and its request queue."""
-    values = limits.values
-    return {
-        "pool_size": values["providers.warm_pool_size"].value,
-        "queue_keys": values["providers.build_queue_keys"].value,
-        "request_queue_length": values["providers.request_queue_length"].value,
-    }
-
-
 def _resolved(
     loaded: LoadedConfig[BenchhandConfig], cli: Mapping[str, int] | None
 ) -> tuple[DeadlinePolicy, dict[str, LimitValue]] | None:
@@ -398,7 +390,12 @@ class ProviderHost:
                         "this host has no environment builder, so no environment is warmed",
                     )
                 self._warmer = EnvironmentWarmer(
-                    self._builder, self._warm_request, self._prepared_request, **_warmer_bounds(self._limits)
+                    self._builder,
+                    self._warm_request,
+                    self._prepared_request,
+                    pool_size=self._limits.values["providers.warm_pool_size"].value,
+                    queue_keys=self._limits.values["providers.build_queue_keys"].value,
+                    request_queue_length=self._limits.values["providers.request_queue_length"].value,
                 )
             warmer = self._warmer
 
@@ -638,10 +635,12 @@ class ProviderHost:
         """The per-call input check, also for a caller with no step interface, such as the doctor or setup: None
         when every settings and manifest file discovery read still holds the same bytes and is still the file its
         path leads to. Otherwise a host given ``reload`` loads the settings again (bead bhn-krsec) and takes the
-        load when it validates and launches every provider as before: its limits and deadline policy apply from
-        the next call, and the running providers run on. A load that no longer validates is refused, naming the file
-        and the error; a changed manifest, or settings that change the provider locations, selection or
-        ``env_passthrough``, are refused naming the file and the providers, and apply when the server restarts. A
+        load when it validates, launches every provider as before and holds every limit's value: its
+        ``[providers] timeouts`` overrides apply from the next call, and the running providers run on. A load that no
+        longer validates is refused, naming the file and the error; a changed limit, naming it, and a changed
+        manifest or settings that change the provider locations, selection or ``env_passthrough``, naming the file
+        and the provider or setting, are refused and apply when the server restarts. A manifest is checked once the
+        settings are loaded, so one saved during the load is refused. A
         refused change leaves the host as it was, and the next call checks again. With no ``reload`` any change is
         refused, ``infra.provider.manifest_changed``. Discovery isn't run again."""
         return self._refresh()
@@ -662,19 +661,21 @@ class ProviderHost:
             self._reloading.release()
 
     def _reload_now(self, reload: Reload) -> ProviderFailure | None:
-        """Load the settings with ``reload`` and take them when they validate and launch every provider as before;
-        the caller holds ``_reloading``."""
-        if (manifest := self._manifest_change()) is not None:
-            return manifest
+        """Load the settings with ``reload`` and take them when they validate, launch every provider as before and
+        hold every limit's value, and every manifest discovery read still holds its bytes once they are loaded, so a
+        manifest saved during the load is refused, never credited; the caller holds ``_reloading``."""
         loaded = reload()
         if (invalid := invalid_settings(loaded, self._cli_limits)) is not None:
             return invalid
         held = self._loaded
-        if launch_settings_changed(held, loaded):
-            return launch_change(
-                changed_settings_file(held, loaded), [each.name for each in self.discover().providers]
-            )
-        self._take(loaded)
+        if (launch := launch_settings_change(held, loaded)) is not None:
+            return launch
+        limits = resolve_limits(loaded.layers, self._cli_limits)
+        if (limit := limit_change(self._limits, limits, changed_settings_file(held, loaded))) is not None:
+            return limit
+        if (manifest := self._manifest_change()) is not None:
+            return manifest
+        self._take(loaded, limits)
         return None
 
     def _manifest_change(self) -> ProviderFailure | None:
@@ -689,21 +690,16 @@ class ProviderHost:
                 return launch_change(str(read.path), [read.name or read.label])
         return None
 
-    def _take(self, loaded: LoadedConfig[BenchhandConfig]) -> None:
-        """Hold ``loaded`` as the session's settings, with its limits and deadline policy, which every managed
-        provider, the builder and the warmer take at once. Discovery is kept: ``loaded`` launches as it did."""
-        limits = resolve_limits(loaded.layers, self._cli_limits)
-        policy, addon_fetch_timeout_s = _derived(loaded, limits)
+    def _take(self, loaded: LoadedConfig[BenchhandConfig], limits: ResolvedLimits) -> None:
+        """Hold ``loaded`` as the session's settings, with ``limits``, its resolved limits, which hold every value the
+        host held, and its deadline policy, whose ``[providers] timeouts`` overrides every managed provider takes at
+        once. Discovery is kept: ``loaded`` launches as it did."""
+        policy, _ = _derived(loaded, limits)
         with self._lock:
-            self._loaded, self._limits = loaded, limits
-            self._policy, self._addon_fetch_timeout_s = policy, addon_fetch_timeout_s
-            managed, warmer = list(self._managed.values()), self._warmer
+            self._loaded, self._limits, self._policy = loaded, limits, policy
+            managed = list(self._managed.values())
         for each in managed:
             each.adopt_policy(policy)
-        if self._builder is not None:
-            self._builder.adopt_limits(limits.values)
-        if warmer is not None:
-            warmer.adopt_bounds(**_warmer_bounds(limits))
 
     def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
         """The reuse check of the locks of the runnable providers ``names``: None while each one's manifest names

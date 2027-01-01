@@ -13,12 +13,17 @@ This module judges the result:
   keeps what it had, and the next call tries again, so the server works again once the file is fixed.
 - ``launch_change``: the refusal of a change to how some provider is launched, naming the changed file and the
   providers, which applies when the benchhand server restarts (live adoption of it is bead bhn-6esof).
+- ``launch_settings_change``: the same refusal for ``benchhand.toml``, naming the file and the setting that changed.
+- ``limit_change``: the refusal of a changed limit, naming it: the server binding and the build read every limit
+  when the server starts, so it applies when the server restarts (PR #1784 review r1).
 
 What counts as a launch change: a byte of a provider manifest discovery read, or the file its path leads to, and in
 ``benchhand.toml`` the provider locations and selection (``[providers] manifests`` and ``select``) and
-``[providers] env_passthrough``. A lock is checked against its manifest's sha256 by its build, as before. Every other
-setting is live: ``[git]``, ``[project]``, the checks, ``[providers] timeouts`` and every limit the host enforces,
-which the host takes at the next call with no server restart and no provider restart.
+``[providers] env_passthrough``. A lock is checked against its manifest's sha256 by its build, as before. Every
+registered limit, the host's timers and bounds included, applies when the server restarts too. What stays live is
+what each call reads afresh: ``[git]``, ``[project]`` and the checks, which the tools read from the project's file
+at each call, and the ``[providers] timeouts`` overrides, which the host reads at each call's deadline. The host
+takes them at the next call with no server restart and no provider restart.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.common.finding_schema import Severity
 
-from benchhand_core.config.limits import resolve_limits
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure
 from benchhand_core.providers.inputs import MANIFEST_CHANGED
 
@@ -43,6 +48,9 @@ RELOAD_WAIT_SECONDS = 60.0
 
 LAUNCH_ACTION = "Restart the benchhand server: the change applies when it restarts."
 """The finding's ``action`` for a launch change, which the running server keeps as it was started."""
+
+LAUNCH_KEYS = ("manifests", "select", "env_passthrough")
+"""The keys of ``[providers]`` that set how a provider is launched."""
 
 
 def invalid_settings(
@@ -65,12 +73,40 @@ def invalid_settings(
     )
 
 
-def launch_settings_changed(
+def launch_settings_change(
     held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]
-) -> bool:
-    """Whether ``loaded`` launches providers otherwise than ``held``: other provider locations or selection, or
-    another ``[providers] env_passthrough``."""
-    return held.providers != loaded.providers or _passthrough(held) != _passthrough(loaded)
+) -> ProviderFailure | None:
+    """The refusal of ``loaded`` when it launches providers otherwise than ``held``: other provider locations or
+    selection, or another ``[providers] env_passthrough``. It names the file whose own ``[providers]`` key changed
+    and that key, never the providers the host runs now, which a new location or selection doesn't name."""
+    if held.providers == loaded.providers and _passthrough(held) == _passthrough(loaded):
+        return None
+    before = {str(each.file): _launch_keys(each.values) for each in held.layers}
+    for layer in loaded.layers:
+        now = _launch_keys(layer.values)
+        was = before.get(str(layer.file), {})
+        changed = [key for key in LAUNCH_KEYS if now.get(key) != was.get(key)]
+        if changed:
+            return _settings_launch_change(str(layer.file), changed[0])
+    return _settings_launch_change(changed_settings_file(held, loaded), "the provider locations")
+
+
+def limit_change(held: ResolvedLimits, loaded: ResolvedLimits, fallback: str) -> ProviderFailure | None:
+    """The refusal of the first registered limit whose value in ``loaded`` differs from ``held``'s, naming it and the
+    file that sets it now, or set it, else ``fallback``: the server binding and the build read every limit when the
+    server starts, so a limit edit applies when the server restarts. None when every limit holds its value."""
+    changed = sorted(name for name, value in loaded.values.items() if _value(held, name) != value.value)
+    if not changed:
+        return None
+    name = changed[0]
+    was = held.values.get(name)
+    file = loaded.values[name].file or (None if was is None else was.file) or fallback
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"{file} changed {name}, which the benchhand server reads when it starts, so the call is refused; "
+        "the change applies when the benchhand server restarts",
+        detail={"fix": LAUNCH_ACTION},
+    )
 
 
 def changed_settings_file(held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]) -> str:
@@ -102,6 +138,26 @@ def reload_unfinished(seconds: float) -> ProviderFailure:
         "refused",
         detail={"fix": "Call again once the running calls end."},
     )
+
+
+def _settings_launch_change(file: str, key: str) -> ProviderFailure:
+    setting = key if key.startswith("the ") else f"[providers] {key}"
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"{file} changed {setting}, which sets how providers are launched, so the call is refused; the change "
+        "applies when the benchhand server restarts",
+        detail={"fix": LAUNCH_ACTION},
+    )
+
+
+def _launch_keys(values: Mapping[str, object]) -> dict[str, object]:
+    table = values.get("providers")
+    return {key: table.get(key) for key in LAUNCH_KEYS} if isinstance(table, Mapping) else {}
+
+
+def _value(limits: ResolvedLimits, name: str) -> int | None:
+    held = limits.values.get(name)
+    return None if held is None else held.value
 
 
 def _passthrough(loaded: LoadedConfig[BenchhandConfig]) -> list[str] | None:

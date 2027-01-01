@@ -688,13 +688,14 @@ def test_an_invalid_settings_edit_is_refused_by_name_and_the_server_works_once_i
     settings.write_text(original + "\n[providers]\nhook_timeout_s = 0\n", encoding="utf-8")
 
     invalid = server.call("model.build", {"version": version})
-    settings.write_text(original + "\n[providers]\nhook_timeout_s = 90\n", encoding="utf-8")
+    settings.write_text(original + "\n# fixed\n", encoding="utf-8")
     fixed = _built(server, version)
 
     errors = [each for each in invalid.get("findings", []) if each["severity"] == "error"]
     assert invalid["status"] != "pending", invalid
-    assert errors, invalid
-    assert all("benchhand.toml" in (each.get("path") or each["message"]) for each in errors), errors
+    assert [(each["code"], each.get("path"), each.get("pointer")) for each in errors] == [
+        ("settings.invalid_value", "benchhand.toml", "/providers/hook_timeout_s")
+    ], errors
     assert (fixed["status"], fixed["result"]["status"]) == ("succeeded", "ok"), fixed
 
 

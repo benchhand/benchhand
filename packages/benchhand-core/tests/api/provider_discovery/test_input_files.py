@@ -236,6 +236,59 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
 
 
+@pytest.mark.parametrize(
+    ("table", "key"),
+    [("kernel", "source_max_files"), ("providers", "request_queue_length"), ("providers", "hook_timeout_s")],
+)
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_limit_edit_is_refused_naming_the_limit_and_applies_when_the_server_restarts(
+    tmp_path: Path, site: Path, table: str, key: str
+) -> None:
+    """PR #1784 review r1 (P1): the server binding and the build read every limit when the server starts, so a
+    reload that took a lowered ``kernel.source_max_files`` let a build run under the old cap while the host reported
+    the edit as taken. A limit edit is refused naming the limit, and the host keeps the settings it had."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site), reload=lambda: load(tmp_path))
+    project = tmp_path / "project" / "benchhand.toml"
+    text = project.read_text()
+    project.write_text(
+        text.replace("[providers]\n", f"[providers]\n{key} = 3\n")
+        if table == "providers"
+        else f"{text}\n[{table}]\n{key} = 3\n"
+    )
+
+    refused = host.check_inputs()
+
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+    assert f"{table}.{key}" in refused.message, refused.message
+    assert "applies when the benchhand server restarts" in refused.message, refused.message
+    assert host.check_inputs() is not None  # the host kept what it had, so the next call checks again
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_a_manifest_saved_while_the_host_reloads_changed_settings_is_refused(
+    tmp_path: Path, site: Path
+) -> None:
+    """PR #1784 review r1 (P1): the reload checked the manifests before it loaded the settings, so a manifest saved
+    during the load escaped the check and the call was credited. The manifests are checked against the loaded
+    settings before the host takes them."""
+    manifest = tmp_path / "user" / "beta" / "benchhand-provider.toml"
+
+    def reload_while_the_manifest_is_saved() -> Any:
+        manifest.write_text(manifest.read_text() + "# saved during the reload\n")
+        return load(tmp_path)
+
+    host = input_host(
+        tmp_path, site, input_roots=roots_of(tmp_path, site), reload=reload_while_the_manifest_is_saved
+    )
+    project = tmp_path / "project" / "benchhand.toml"
+    project.write_text(project.read_text() + "\n# edited\n")
+
+    refused = host.check_inputs()
+
+    assert refused is not None and refused.code == "infra.provider.manifest_changed"
+    assert str(manifest) in refused.message and "beta" in refused.message, refused.message
+
+
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
 @pytest.mark.usefixtures("nothing_runs")
 def test_a_manifest_replaced_by_a_fifo_after_discovery_is_refused_and_never_opened(
