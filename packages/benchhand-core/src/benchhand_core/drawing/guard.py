@@ -17,6 +17,10 @@ The list comes from outside the kernel's own checks, so the painter states each 
   own date and title are read from the fields and a reader sees the painted texts;
 - the kernel's overlap policy (``overlap``), for the annotations and for the border and title block, and no annotation
   in the title block (``sheet.outside``).
+
+A drawing of several sheets (``DrawingSheet.sheets``, drawing/sheet 0.5.0) is held to each limit sheet by sheet
+(:func:`pages`), each finding naming its sheet, the budget over every sheet together. Each sheet's Sheet field reads
+its number of the drawing's count, ``n/m``, with the sheets numbered in order (``sheet.field_mismatch``).
 """
 
 from __future__ import annotations
@@ -50,11 +54,26 @@ _URL = re.compile(r"""url\(\s*["']?\s*([^)"']*)""", re.IGNORECASE)
 _LOADS = re.compile(r"@import|<!ENTITY|<!DOCTYPE|<\?xml-stylesheet", re.IGNORECASE)
 
 
+PAGE_KEYS = ("format", "pn", "page", "scale", "projection", "font")
+"""What every sheet of a drawing shares with sheet 1."""
+
+
+def pages(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each sheet of the list as a ``DrawingSheet`` of one sheet, sheet 1 first: the list without ``sheets``, then
+    each further sheet's own fields, views and items on sheet 1's page and scale."""
+    first = {key: value for key, value in document.items() if key != "sheets"}
+    shared = {key: document[key] for key in PAGE_KEYS}
+    further = [
+        shared | {k: v for k, v in each.items() if k != "number"} for each in document.get("sheets", ())
+    ]
+    return [first, *further]
+
+
 def budget_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
-    """Each bound the parsed list passes: the SVG bytes of all views, a side of the page. The text's own bound is
-    checked before it is parsed."""
+    """Each bound the parsed list passes: the SVG bytes of all views of every sheet, a side of the page. The text's
+    own bound is checked before it is parsed."""
     found = []
-    svg = sum(len(view["svg"].encode()) for view in document["views"])
+    svg = sum(len(view["svg"].encode()) for sheet in pages(document) for view in sheet["views"])
     if svg > MAX_SVG_BYTES:
         found.append(_finding(OVER_BUDGET, f"the views' SVG is {svg} bytes, over {MAX_SVG_BYTES}"))
     page = document["page"]
@@ -176,10 +195,42 @@ def field_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
     return found
 
 
-def preflight(document: Mapping[str, Any]) -> list[SheetFinding]:
-    """The findings of every guard, at most ``MAX_FINDINGS``. The overlap policy runs only on a list that is inside
-    the page, because its grid is sized by the coordinates."""
+def _one_sheet(document: Mapping[str, Any]) -> list[SheetFinding]:
     found = svg_findings(document) + field_findings(document)
     off = outside_findings(document)
     found += off if off else overlap_findings(document, MAX_FINDINGS)
+    return found
+
+
+def numbering_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
+    """Each further sheet numbered out of order, and each sheet whose Sheet field isn't ``n/m``."""
+    further = document.get("sheets", ())
+    count = 1 + len(further)
+    found = [
+        _finding(FIELD_MISMATCH, f"the list's sheet {index} is numbered {each['number']}")
+        for index, each in enumerate(further, start=2)
+        if each["number"] != index
+    ]
+    for index, sheet in enumerate(pages(document), start=1):
+        painted = [f["value"] for f in sheet["fields"] if f["key"] == "sheet"]
+        if painted != [f"{index}/{count}"]:
+            found.append(
+                _finding(
+                    FIELD_MISMATCH, f"sheet {index}: its Sheet field says {painted!r}, not {index}/{count}"
+                )
+            )
+    return found
+
+
+def preflight(document: Mapping[str, Any]) -> list[SheetFinding]:
+    """The findings of every guard on each sheet, at most ``MAX_FINDINGS``. The overlap policy runs only on a sheet
+    that is inside the page, because its grid is sized by the coordinates."""
+    sheets = pages(document)
+    if len(sheets) == 1:
+        return _one_sheet(document)[:MAX_FINDINGS]
+    found = numbering_findings(document)
+    for index, sheet in enumerate(sheets, start=1):
+        found += [_finding(f.code, f"sheet {index}: {f.message}") for f in _one_sheet(sheet)]
+        if len(found) >= MAX_FINDINGS:
+            break
     return found[:MAX_FINDINGS]

@@ -112,6 +112,7 @@ from benchhand_kernel.drawing.layout import (
     wall_sides,
 )
 from benchhand_kernel.drawing.marks import texture_corner, texture_symbol
+from benchhand_kernel.drawing.pages import page_of
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import (
     FeaturePoint,
@@ -134,15 +135,24 @@ VIEW_CLEARANCE_MM = 5.0
 
 
 def _area_findings(sheet: Sheet) -> list[Finding]:
+    """Each annotation inside its sheet's frame and off its title block, each view inside its sheet's drawing area,
+    and no two views closer than 5 mm; a sheet's is the one whose part of the layout plane holds it (``pages``)."""
     findings = []
+    every = {page.number: page for page in sheet.every_page}
     for p in sheet.annotations:
-        if not sheet.frame.shrunk(5.0).contains(p.box) or p.box.shrunk().overlaps(sheet.title_block):
+        page = every.get(page_of(p.box))
+        if (
+            page is None
+            or not page.frame.shrunk(5.0).contains(p.box)
+            or p.box.shrunk().overlaps(page.title_block)
+        ):
             findings.append(
                 Finding("sheet.outside", f"{lint.name(p)} is outside the drawing frame or on the title block")
             )
     views = sheet.drawn_views
     for index, view in enumerate(views):
-        if not sheet.drawing_area.contains(view.box):
+        page = every.get(view.plan.sheet)
+        if page is None or not page.drawing_area.contains(view.box):
             findings.append(Finding("sheet.outside", f"view {view.plan.id} is outside the drawing area"))
         for other in views[index + 1 :]:
             if view.box.grown(VIEW_CLEARANCE_MM).overlaps(other.box):
@@ -293,17 +303,21 @@ def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
 
 
 def check_title(sheet: Sheet) -> list[Finding]:
-    """No placeholder, no claim of approval, a scale every view is drawn at, and every value inside its cell, read
-    from the painted title block texts."""
-    painted = {p.owner: p for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
-    values = {key: text.text for key, text in painted.items()}
-    keys = [f.key for f in sheet.fields]
-    findings = check_title_block(values, keys, sheet.date)
-    findings += _scale_findings(sheet, painted)
-    for cell in sheet.cells:
-        value = painted.get(cell.key)
-        if value is not None and not cell.box.shrunk(0.5).contains(value.box):
-            findings.append(Finding("title.overflow", f"{cell.key} does not fit its cell"))
+    """On each sheet's title block: no placeholder, no claim of approval, a scale every view is drawn at, and every
+    value inside its cell, read from the painted title block texts."""
+    findings: list[Finding] = []
+    for page in sheet.every_page:
+        painted = {p.owner: p for p in page.furniture if isinstance(p, Text) and p.role == "value"}
+        values = {key: text.text for key, text in painted.items()}
+        keys = [f.key for f in page.fields]
+        here = check_title_block(values, keys, sheet.date)
+        here += _scale_findings(sheet, painted)
+        for cell in page.cells:
+            value = painted.get(cell.key)
+            if value is not None and not cell.box.shrunk(0.5).contains(value.box):
+                here.append(Finding("title.overflow", f"{cell.key} does not fit its cell"))
+        where = "" if sheet.count == 1 else f"sheet {page.number}: "
+        findings += [Finding(f.code, where + f.message) for f in here]
     return findings
 
 
@@ -1151,16 +1165,26 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
 
 
 def _field_findings(sheet: Sheet) -> list[Finding]:
-    """Each title block value as the request and the record give it, read from the painted title block."""
-    painted = {p.owner: p.text for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
-    return [
-        Finding(
-            CHARACTERISTIC_MISSING,
-            f"title block {f.key}: the sheet paints {painted.get(f.key)!r}, not {f.value!r}",
-        )
-        for f in sheet.fields
-        if painted.get(f.key) != f.value
-    ]
+    """Each title block value as the request and the record give it, and the Sheet field as the sheet's number of the
+    drawing's count, ``n/m``, read from each sheet's painted title block."""
+    findings = []
+    for page in sheet.every_page:
+        painted = {p.owner: p.text for p in page.furniture if isinstance(p, Text) and p.role == "value"}
+        findings += [
+            Finding(
+                CHARACTERISTIC_MISSING,
+                f"title block {f.key}: the sheet paints {painted.get(f.key)!r}, not {f.value!r}",
+            )
+            for f in page.fields
+            if painted.get(f.key) != f.value
+        ]
+        numbered = f"{page.number}/{sheet.count}"
+        if painted.get("sheet") != numbered:
+            message = (
+                f"title block sheet: sheet {page.number} paints {painted.get('sheet')!r}, not {numbered!r}"
+            )
+            findings.append(Finding(CHARACTERISTIC_MISSING, message))
+    return findings
 
 
 def _expected_flags(sheet: Sheet) -> list[tuple[int, str, str]]:

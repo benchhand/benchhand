@@ -11,7 +11,9 @@ view. The first view is the principal view. In the model's frame its up is the m
 along z is refused. In a stated ``coordinate_frame`` its up is the frame's z, or the frame's y when it looks along z,
 and a principal view along no axis of the frame is refused. Every other view must be a principal projection of it,
 placed where the projection method puts it: first angle draws the view from above below the principal and the view
-from the right on its left, and the view from the rear on the right of them all, in either method. A detail view,
+from the right on its left, and the view from the rear on the right of them all, in either method. Each view is on
+the sheet its ``sheet`` names, sheet 1 when it names none; a principal view on another sheet is
+``drawing.table_invalid``, and a view off sheet 1 is placed by ``pages``, not by the projection method. A detail view,
 a view along another reference, an ``along_axis`` with no ``toward``, and an ``opposite`` that names no earlier
 view are refused with ``drawing.unsupported``. A section view isn't
 planned here: ``compose`` takes it out before this plan, and ``section`` draws it."""
@@ -19,10 +21,10 @@ planned here: ``compose`` takes it out before this plan, and ``section`` draws i
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from benchhand_kernel.drawing.findings import UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import TABLE_INVALID, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
 from benchhand_kernel.drawing.resolved import (
     MODEL_FRAME,
@@ -54,6 +56,7 @@ class ViewPlan:
     up: Vector
     right: Vector
     beside: str  # principal, above, below, left or right of the principal view, or rear: right of them all
+    sheet: int = 1  # the sheet the view is drawn on (``pages``); the principal view is on sheet 1
 
 
 def _kind(view: Any) -> str:
@@ -132,10 +135,15 @@ def plan_views(
         if _kind(view) != "orthographic":
             raise refused(UNSUPPORTED, f"view {view.id}: the sheet draws orthographic views only here")
         direction = _direction(view, features, seen, {plan.id: plan for plan in plans})
+        number = view.sheet or 1
         if not plans:
+            if number != 1:
+                raise refused(
+                    TABLE_INVALID, f"view {view.id}: the principal view is on sheet {number}, not sheet 1"
+                )
             plans.append(_principal(view.id, direction, seen.frame))
             continue
-        plans.append(_projected(view.id, direction, plans[0], projection))
+        plans.append(replace(_projected(view.id, direction, plans[0], projection), sheet=number))
     if not plans:
         raise refused(UNSUPPORTED, "the drawing names no view")
     return plans

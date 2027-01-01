@@ -188,21 +188,14 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
         "host": {"name": "benchhand", "version": "0"},
         "capabilities": {
             "hooks": ["kernel"],
-            "features": [
-                "project-root",
-                "progress",
-                "cancel",
-                "artifacts",
-                "rich-unfold",
-                "integer-parameters",
-                "step-import",
-                "reach-engagement",
-                "fit-diameter",
-            ],
+            "features": list(negotiation.HOST_FEATURES),
         },
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},
         "projectRoot": str(each.log.parent),
     }
+    assert "multi-sheet" in initialize["capabilities"]["features"], (
+        "provider/protocol 2.35.0 (bead bhn-ap1t7)"
+    )
 
 
 def test_connection_initialize_is_the_first_frame_even_when_the_provider_writes_first(
