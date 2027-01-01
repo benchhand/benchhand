@@ -6,8 +6,8 @@ Status: audit for bead `bhn-1yu6k`, a snapshot of `main` at the commit this bran
 
 - **A limit on an input shape is validated at input.** A tool's arguments are checked against their contract by the chain's validation middleware, and a record file against its contract when it loads. So a `maxLength`, `maxItems`, `maximum` or `pattern` on an input shape refuses a bad value there.
 - **The gaps sit where an input shape has no bound and an output shape has one.** The core builds a provider request, a title block, a file name or a ref from record values, and that output has a fixed limit the input doesn't share. Twenty such gaps are filed as beads, in four areas: the drawing (7), names and git refs (7), the record's ids, titles and part parameters (5), and the companion (1). None is fixed here.
-- **The search is by reading, not a proof of completeness.** A first version of this audit missed limits that stop a valid build or release (the subassembly title, the plate's material and machine id, the prefixed zip path, the worker frame, the companion's caps); review found them, and they are rows now. Treat a value that isn't in the table as unchecked, not as safe.
-- **The Validated column names the place that refuses the value**, not only whether something does. A value can parse at input and still fail when a request is built, when the file is written, or at a downstream tool.
+- **The search is by reading the code, so it can miss a limit.** A first version of this audit missed limits that stop a valid build or release (the subassembly title, the plate's material and machine id, the prefixed zip path, the worker frame, the companion's caps); review found them, and they are rows now. Treat a value that isn't in the table as unchecked.
+- **The Validated column names the place that refuses the value.** A value can parse at input and still fail when a request is built, when the file is written, or at a downstream tool.
 - **Test cases are added** at and just past limits that had no boundary test. Each numeric one was checked against a mutant: moving its limit by one, either way, fails a test. Where a case pins a behaviour that already holds, it passes on the old code; the mutant is what shows it guards the limit.
 
 ## How the search was made
@@ -129,7 +129,7 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 |---|---|---|---|---|
 | Titles, part numbers, file names | The record, shown read-only | None: the CSS wraps them (`overflow-wrap: anywhere`) or ends them with an ellipsis (`ui/companion/public/css/app.css`) | Not needed | The companion has no free-text field to bound |
 | Explorations listed | The record | `EXPLORATIONS_READ` 8 (`ui/companion/src/pages.ts`) | A display cut, not a refusal | None found |
-| Preview API path parameters | The browser | The finding's subject is cut to 200 characters (`preview/api_files.py`); the path itself isn't bounded | The cut bounds the reply, not the input | `packages/benchhand-core/tests/preview/test_serve_api.py` |
+| Preview API path parameters | The browser | The finding's subject is cut to 200 characters (`preview/api_files.py`); the path itself isn't bounded | The cut bounds the reply; the input path stays unbounded | `packages/benchhand-core/tests/preview/test_serve_api.py` |
 | A file the Files route gives | The version's tree | `FILE_MAX_BYTES` 64 MiB (`preview/api_files.py`); the companion's fetch caps are 16 MiB for JSON and 512 MiB for a file (`ui/companion/src/url.ts`) | The route answers 404 past 64 MiB; the companion's zip download (`zip.ts` `packAll`) throws `PackError` on a failed fetch | `untested`. Gap `bhn-uj4xf` |
 
 ## Provider protocol and MCP caps
