@@ -648,7 +648,9 @@ def _mismatch(
         return f"a drawing of several sheets from a provider that didn't negotiate {MULTI_SHEET}"
     for each in _sheets(sheet):
         fields = {
-            field.get("key"): field.get("value") for field in each.get("fields") or [] if isinstance(field, Mapping)
+            field.get("key"): field.get("value")
+            for field in each.get("fields") or []
+            if isinstance(field, Mapping)
         }
         for key, value in wanted.items():
             if fields.get(key) != value:
@@ -937,9 +939,7 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
     page = sheet.get("page") or {}
     count = 1 + len(sheet.get("sheets") or [])
     sheets = f" on {count} sheets" if count > 1 else ""
-    message = (
-        f"{pn}: {role} is painted{sheets} on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
-    )
+    message = f"{pn}: {role} is painted{sheets} on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
     report = {"role": role, "sha256": sha256, "size": page.get("size"), "scale": sheet.get("scale")}
     scale = (run.planned[pn]["drawing"].get("sheet") or {}).get("scale") or run.planned[pn]["defaults"].get(
         "default_sheet", {}

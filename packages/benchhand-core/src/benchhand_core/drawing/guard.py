@@ -63,7 +63,9 @@ def pages(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     each further sheet's own fields, views and items on sheet 1's page and scale."""
     first = {key: value for key, value in document.items() if key != "sheets"}
     shared = {key: document[key] for key in PAGE_KEYS}
-    further = [shared | {k: v for k, v in each.items() if k != "number"} for each in document.get("sheets", ())]
+    further = [
+        shared | {k: v for k, v in each.items() if k != "number"} for each in document.get("sheets", ())
+    ]
     return [first, *further]
 
 
@@ -213,7 +215,9 @@ def numbering_findings(document: Mapping[str, Any]) -> list[SheetFinding]:
         painted = [f["value"] for f in sheet["fields"] if f["key"] == "sheet"]
         if painted != [f"{index}/{count}"]:
             found.append(
-                _finding(FIELD_MISMATCH, f"sheet {index}: its Sheet field says {painted!r}, not {index}/{count}")
+                _finding(
+                    FIELD_MISMATCH, f"sheet {index}: its Sheet field says {painted!r}, not {index}/{count}"
+                )
             )
     return found
 
