@@ -86,10 +86,11 @@ def test_a_job_directory_whose_staged_source_lacks_the_versions_part_files_is_re
     """What the helper left before bead bhn-k7hpp: the version's manifest alone in ``source``."""
     source = hand_built(project, PART, (STEP, FEATURES), TIP)
     staged = project / ".benchhand" / "tmp" / f"job-{source.job_id}" / SOURCE_DIR
-    shutil.rmtree(staged / "parts", ignore_errors=True)
+    shutil.rmtree(staged / "parts")
 
     with pytest.raises(Stopped) as refused:
         _staged(project, source, tmp_path / "run")
 
     assert refused.value.finding.code == "build.reuse_unbound"
     assert not (tmp_path / "run" / "part.step").exists()
+    assert not (tmp_path / "run" / "features.json").exists()
