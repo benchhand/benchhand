@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.3.0-rc.11](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.10...rc/v0.3.0-rc.11) (2027-01-01)
+
+
+### Features
+
+* **approval:** fill approval.by from the user's configured name (bhn-41rth) ([#1766](https://github.com/benchhand/benchhand/issues/1766)) ([13d52dd](https://github.com/benchhand/benchhand/commit/13d52dd158118ed27b02f514cdd44b9f71aa7f0a))
+* **cli:** benchhand gc runs M5.2's collect (bhn-4u4ii) ([#1751](https://github.com/benchhand/benchhand/issues/1751)) ([df8946d](https://github.com/benchhand/benchhand/commit/df8946dc0d1bdec457024da1578d83acb9f48287))
+* **cli:** benchhand init creates a project from the CLI (bhn-hiwen) ([#1688](https://github.com/benchhand/benchhand/issues/1688)) ([7e57114](https://github.com/benchhand/benchhand/commit/7e57114577a03864d0a874e75d1bf72be322be07))
+* **cli:** install registers any existing folder (bhn-ueddc) ([#1761](https://github.com/benchhand/benchhand/issues/1761)) ([1ff57c2](https://github.com/benchhand/benchhand/commit/1ff57c2c7cf3956e62aab792e418910ea498bcdb))
+* **companion:** add task companion-flow to regenerate the lamp flow fixture ([#1729](https://github.com/benchhand/benchhand/issues/1729)) ([4f9775e](https://github.com/benchhand/benchhand/commit/4f9775e4e69f150259cc5d4cfe96ca60dbe31eba))
+* **contracts:** reconcile M5.7h's deleted entry: remove seal-intent and evidence-assessment, keep 9 modules (bhn-p1tp1) ([#1750](https://github.com/benchhand/benchhand/issues/1750)) ([46b5cad](https://github.com/benchhand/benchhand/commit/46b5cadfa89beae388a8042422925f6ee7ee7e79))
+* **contracts:** remove the 12 dead contracts; allow a removal while only prerelease tags are reachable (M5.7h) ([#1744](https://github.com/benchhand/benchhand/issues/1744)) ([fc0b8f1](https://github.com/benchhand/benchhand/commit/fc0b8f174c63a290518e425bb2d8eea11c675813))
+* **drawing:** each characteristic in the view that scores best (m6.4d) (re-cut onto main) ([#1687](https://github.com/benchhand/benchhand/issues/1687)) ([23641a0](https://github.com/benchhand/benchhand/commit/23641a054567c8a1b3d0f6db2afb2d1475190b65))
+* **kernel:** step_query lists a STEP's faces and writes the [features] table for chosen faces ([#1737](https://github.com/benchhand/benchhand/issues/1737)) ([441e836](https://github.com/benchhand/benchhand/commit/441e8362ce2e1b0dc3e7a082bed8a07c9b502bb0))
+* **kernel:** step_query writes a ribbed_bore [features] table (bhn-2ehl1) ([#1760](https://github.com/benchhand/benchhand/issues/1760)) ([e20044f](https://github.com/benchhand/benchhand/commit/e20044fe31b42d42c543d345df27c2ac3dcdd15c))
+* **kernel:** step_query's face_list and features selects, re-cut onto main (bhn-dyj9j) ([441e836](https://github.com/benchhand/benchhand/commit/441e8362ce2e1b0dc3e7a082bed8a07c9b502bb0))
+* **press-fit:** a [features] table for STEP imports, coaxial cones and lead-ins, and the unresolved reason (bhn-4umo9) ([#1694](https://github.com/benchhand/benchhand/issues/1694)) ([0c4d0bb](https://github.com/benchhand/benchhand/commit/0c4d0bb928bb8489d00b35fccc6d92de7175e9ba))
+* **press-fit:** the ribbed_bore hole kind, its rib set and a rib limit for declared crush ribs (bhn-gaqnh) ([#1726](https://github.com/benchhand/benchhand/issues/1726)) ([b293e11](https://github.com/benchhand/benchhand/commit/b293e1155882bf2e43f0bc3ad3732aa149f1c860))
+
+
+### Bug Fixes
+
+* **cli:** smoke-rc10 CLI findings (z49g3, 1m7qy, prt1e, l0t6a) ([#1681](https://github.com/benchhand/benchhand/issues/1681)) ([a10c064](https://github.com/benchhand/benchhand/commit/a10c064fa65c4d47038c47cc57829584c93a37ec))
+* **contracts:** examples and OwnToolJobKind name only tools the v8 registry holds ([#1698](https://github.com/benchhand/benchhand/issues/1698)) ([671f621](https://github.com/benchhand/benchhand/commit/671f621147957197280338e4b2747ba926c5d3fe))
+* **contracts:** published docs no longer name the finding codes f3 deleted ([#1677](https://github.com/benchhand/benchhand/issues/1677)) ([c367cfc](https://github.com/benchhand/benchhand/commit/c367cfc30af7878fd3cb8485794b93791dd1447d))
+* **drawing:** a datum's refusal names its profile frames, and a detail diameter's refusal its frames ([#1678](https://github.com/benchhand/benchhand/issues/1678)) ([dc5cae6](https://github.com/benchhand/benchhand/commit/dc5cae636dd770d3faa7dbd3c33629fd5dbd508f))
+* **drawing:** a layout refusal names the frames drawn with the dimension or datum it can't place ([#1667](https://github.com/benchhand/benchhand/issues/1667)) ([83b567c](https://github.com/benchhand/benchhand/commit/83b567cf0dcac1e9f8cfb903c2e93d731c482fa0))
+* **drawing:** a part sheet's refusal counts findings dropped past the finding limit ([#1685](https://github.com/benchhand/benchhand/issues/1685)) ([50487d9](https://github.com/benchhand/benchhand/commit/50487d999fc12ae2342a28a1fd4e81378c1c5df5))
+* **drawing:** a part sheet's refusal counts findings dropped past the finding limit in its omission finding ([50487d9](https://github.com/benchhand/benchhand/commit/50487d999fc12ae2342a28a1fd4e81378c1c5df5))
+* **drawing:** bound the sheet renderer on macOS by resident size, not RLIMIT_AS (bhn-4x22w) ([#1748](https://github.com/benchhand/benchhand/issues/1748)) ([44be584](https://github.com/benchhand/benchhand/commit/44be584aa8981f2742c61c8f83bbe38ba9c5f3bd))
+* **drawing:** revision is the version's semver, not the tag name (bhn-fej7q) ([#1763](https://github.com/benchhand/benchhand/issues/1763)) ([84866f0](https://github.com/benchhand/benchhand/commit/84866f0afcdd1e1e93f7620dc443c72bd9311eb9))
+* **drawing:** the title block's revision is the version's semver, not its tag name (bhn-fej7q) ([84866f0](https://github.com/benchhand/benchhand/commit/84866f0afcdd1e1e93f7620dc443c72bd9311eb9))
+* **eval:** F1 O6 twin starts on a fresh journal; O4 expects argument_not_json past the I-JSON domain ([#1732](https://github.com/benchhand/benchhand/issues/1732)) ([42e7ce7](https://github.com/benchhand/benchhand/commit/42e7ce790d8d889de83c778bb005cb1cfca7335c))
+* **fuzz:** F1's stdio call counts the server's start inside its deadline ([#1674](https://github.com/benchhand/benchhand/issues/1674)) ([d9992cb](https://github.com/benchhand/benchhand/commit/d9992cba66ea7263ebc2db4affde692e3ea458f9))
+* **guide:** serve each role its own guide section ([#1724](https://github.com/benchhand/benchhand/issues/1724)) ([3c5a9b3](https://github.com/benchhand/benchhand/commit/3c5a9b3c6f9fd962ff3201b7e66586d4fb4707c8))
+* **jobs:** a busy journal refuses every start, keyed or not (bhn-ewpkx) ([#1712](https://github.com/benchhand/benchhand/issues/1712)) ([43b97f5](https://github.com/benchhand/benchhand/commit/43b97f5f53c411d5b4b290d6640c4f4a98fd250d))
+* **model.inspect:** a sheet part no longer breaks the output contract (bhn-dsmwi) ([#1764](https://github.com/benchhand/benchhand/issues/1764)) ([8eae714](https://github.com/benchhand/benchhand/commit/8eae714c666989fa48eb7798f802f1c3644c19ea))
+* **providers:** build every provider environment with a supported CPython (bhn-k2jkn) ([c1f6a37](https://github.com/benchhand/benchhand/commit/c1f6a377143ac3f7e653069067653700179cd81e))
+* **providers:** build provider environments with CPython 3.12 to 3.14 only (bhn-k2jkn) ([#1705](https://github.com/benchhand/benchhand/issues/1705)) ([c1f6a37](https://github.com/benchhand/benchhand/commit/c1f6a377143ac3f7e653069067653700179cd81e))
+* **providers:** refuse an unsupported provider Python, and a requires-python that isn't PEP 440 (bhn-yy42e) ([#1715](https://github.com/benchhand/benchhand/issues/1715)) ([8e120c6](https://github.com/benchhand/benchhand/commit/8e120c6fc2c520eeaf54b47ba44068662bfc60ca))
+* **secrets:** ignore the invented probe value in a deleted storage test's history (bhn-f5v0h) ([#1699](https://github.com/benchhand/benchhand/issues/1699)) ([ea50843](https://github.com/benchhand/benchhand/commit/ea50843cccdc64c21007cfbc6f8433c03db6ecb2))
+* **server:** a project bound after start publishes the limits its cross-check ignored (bhn-8c6eo) ([#1676](https://github.com/benchhand/benchhand/issues/1676)) ([7709a17](https://github.com/benchhand/benchhand/commit/7709a175467ef572602f2d91f08b669f77334a69))
+* **server:** a project bound after start publishes the limits its cross-check ignored (bhn-8c6eo) (re-cut onto main) ([7709a17](https://github.com/benchhand/benchhand/commit/7709a175467ef572602f2d91f08b669f77334a69))
+* **server:** benchhand mcp starts M5.1's autosaver for the bound project (bhn-sixao) ([#1752](https://github.com/benchhand/benchhand/issues/1752)) ([2c1718b](https://github.com/benchhand/benchhand/commit/2c1718bc9d36fb91606112c49a283b1ad644b546))
+* **tests:** companion-flow refresh formats with ui's biome, not pnpm exec (bhn-vtkie) ([#1755](https://github.com/benchhand/benchhand/issues/1755)) ([6b1ca11](https://github.com/benchhand/benchhand/commit/6b1ca11d9b059fbef889a7869212994988fe3dce))
+
+
+### Performance
+
+* **kernel:** kernel-test on four xdist workers and the drawing lint's stalls cut (bhn-d02sq) ([#1714](https://github.com/benchhand/benchhand/issues/1714)) ([7d6bd89](https://github.com/benchhand/benchhand/commit/7d6bd894a8a385313219ad90cd9a713f0478d13f))
+
+
+### Refactors
+
+* **contracts:** one source for the schema $id prefix (bhn-bimk1) ([#1757](https://github.com/benchhand/benchhand/issues/1757)) ([9e4be82](https://github.com/benchhand/benchhand/commit/9e4be8215116cc754bea7195cd6a02ca4fe7b03e))
+* M5.7 slice g with its prerequisites: flags.json, the guide on flow.toml, no YAML in the shipped packages ([#1740](https://github.com/benchhand/benchhand/issues/1740)) ([5efb9fb](https://github.com/benchhand/benchhand/commit/5efb9fb2a82264e20d95c822706ec69fe318fc99))
+* **storage:** M5.7 slice f3 deletes the record store and the old storage (bhn-dvcjf.7.2) ([#1672](https://github.com/benchhand/benchhand/issues/1672)) ([425a96f](https://github.com/benchhand/benchhand/commit/425a96f139b69d787dd13a7b798ddb275a18ac29))
+
 ## [0.3.0-rc.10](https://github.com/benchhand/benchhand/compare/rc/v0.3.0-rc.9...rc/v0.3.0-rc.10) (2026-12-31)
 
 
