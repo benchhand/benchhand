@@ -314,7 +314,7 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
@@ -1013,7 +1013,7 @@
       "descriptor": {
         "name": "record.approve_decision",
         "title": "Record the user's approval of a decision",
-        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision, in this session: a digest it didn't return, such as the one a write's reply gives, is refused with decision.unread and writes nothing, so read the decision and show it to the user first; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id returns the first reply and writes nothing.",
+        "description": "Sets a decision's status to accepted or rejected with the user's approval: who gave it (by, which a call may omit: it then takes the user's configured name, else git's user.name), where (channel, chat or app) and their words (quote). Call it only with the user's own answer, after they read the decision. decision_sha256 is the digest record.read returned with the decision's whole text, in this session: a digest no such reply delivered, such as the one a write's reply gives, or one whose text the result bound withheld, is refused with decision.unread and writes nothing, so read the decision and show it to the user first; a decision edited since gives decision.stale and writes nothing, so the user reads it again. Writes the status and an [approval] table with the time in UTC into the decision's front matter. An edit after the approval, or a status that differs from the approved one, makes the decision read as proposed again. A retry with the same op_id of an approval that finished returns the first reply and writes nothing, even after the session's reads are gone.",
         "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1022,7 +1022,7 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
@@ -1161,7 +1161,7 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
@@ -1189,7 +1189,7 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
@@ -1691,7 +1691,7 @@
         "annotations": {
           "read_only": false,
           "destructive": true,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },
@@ -1720,7 +1720,7 @@
         "annotations": {
           "read_only": false,
           "destructive": false,
-          "idempotent": true,
+          "idempotent": false,
           "open_world": false
         }
       },

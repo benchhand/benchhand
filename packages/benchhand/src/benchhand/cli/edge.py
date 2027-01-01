@@ -106,7 +106,6 @@ from benchhand_core.project.open import (
     inspect_project,
     old_layout_finding,
 )
-from benchhand_core.project.served_digests import ServedDigests
 from benchhand_core.providers import (
     InputRoots,
     ProviderFailure,
@@ -329,9 +328,6 @@ class EdgeInputs:
     """For a server, how ``project.open`` reads the settings of a folder it would newly bind as that binding's
     snapshot (``ProjectLimits.read``): the errors that refuse the folder, or the warnings of the values the snapshot
     ignored, with which the binding goes ahead (FR-040). None for a command."""
-    served_digests: ServedDigests | None = None
-    """For a server, the decision digests its ``record.read`` returned, which ``record.approve_decision`` takes only
-    (bead bhn-dkzc5). None for a command, whose approval can't have a read before it in the same run."""
     init_gate: InitGate | None = None
     """For a server, what confirms the ``init`` of a ``project.open`` that would create a project: the token only
     that call's refusal gives (bead bhn-4qttp). None for a command, whose user is the one who asked."""
@@ -864,7 +860,6 @@ def build_edge(
         else None,
         settle_binding=settle,
         init_gate=InitGate() if server else None,
-        served_digests=ServedDigests() if server else None,
     )
     try:
         registry, chain = _chain(

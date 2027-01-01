@@ -485,13 +485,25 @@ def update_in_place(call: DecisionSite, current: Current, change: DecisionChange
 # --- approve ---------------------------------------------------------------------------------------------------
 
 
-def approve_decision(call: DecisionSite, approval: Approval, configured_by: str | None = None) -> Written:
+def approve_decision(
+    call: DecisionSite,
+    approval: Approval,
+    configured_by: str | None = None,
+    unserved: Finding | None = None,
+) -> Written:
     """Record the user's approval of the decision, bound to its current content. A ``by`` the call leaves None is
     the user's ``configured_by`` name, else git's ``user.name``; a retry of a stored ``op_id`` returns its first
-    reply before any name is looked up."""
+    reply before any name is looked up. ``unserved`` refuses an approval that isn't stored yet, such as one whose
+    digest the server never delivered (``decision.unread``): a stored reply still comes back first, so a retry of a
+    committed approval is never refused."""
 
     def run() -> Written:
-        return stored_reply(call.site, approval.op_id) or _approve(call, approval, configured_by)
+        stored = stored_reply(call.site, approval.op_id)
+        if stored is not None:
+            return stored
+        if unserved is not None:
+            return Written(None, (unserved,))
+        return _approve(call, approval, configured_by)
 
     return settled_run(call, run)
 

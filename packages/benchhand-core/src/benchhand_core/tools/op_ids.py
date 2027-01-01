@@ -8,9 +8,11 @@ A write names its attempt with an ``op_id``, a ULID: a retry with the same one r
 nothing. Asking every caller to make a ULID cost an agent a hand-written generator in each script, for a retry it
 seldom needs. The seven write tools, ``flow.advance``, ``flow.loop_back``, ``record.approve_decision``,
 ``record.write_decision``, ``record.write_exploration``, ``version.restore`` and ``version.save``, take ``op_id`` as optional: the body runs on the one the call
-gave, or on a new one made here, and the envelope carries the one it ran on as ``op_id``, so a caller that wants to
-retry has it. The chain's validation step leaves arguments as sent, so the wrapper is the body's first step, not
-the chain's."""
+gave, or on a new one made here, and the envelope carries the one it ran on as ``op_id``. A made id reaches the
+caller only in that result, so a call whose reply is lost isn't safe to retry: the same call sent again gets another
+id and runs as a new write. A caller that may retry gives its own ``op_id`` before the first attempt, and the tools'
+``idempotentHint`` is false. The chain's validation step leaves arguments as sent, so the wrapper is the body's first
+step, not the chain's."""
 
 from __future__ import annotations
 

@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.10.0",
       note: """
-        `envelope/envelope.schema.json` 0.10.0 adds `op_id`, an optional ULID (bead `bhn-9rd01`): the id of the write a write tool's call ran on. The seven write tools that take an `op_id` now take it as optional and make one when the call leaves it out, so the envelope reports the one used, given or made, and a caller can retry with it. No other result carries it. A new optional field is additive, so the minor version goes up. Migration note: none.
+        `envelope/envelope.schema.json` 0.10.0 adds `op_id`, an optional ULID (bead `bhn-9rd01`): the id of the write a write tool's call ran on. The seven write tools that take an `op_id` now take it as optional and make one when the call leaves it out, so the envelope reports the one used, given or made. A retry with it returns the stored first reply of a write that finished; a refusal stores none. A made id reaches the caller only in this result, so a call whose reply is lost isn't safe to retry unless it gave its own `op_id` before the first attempt. No other result carries it. A new optional field is additive, so the minor version goes up. Migration note: none.
         """,
     },
     #{
@@ -160,7 +160,7 @@ model Envelope {
   /** What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead */
   provenance?: Tool.Provenance.ProvenanceStamp;
 
-  /** The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`; a retry with it returns the first reply */
+  /** The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`. A retry with it returns the stored first reply only of a write that finished; a refusal stores none, so an op_id it carries names no reply. A made op_id reaches the caller only in this result: to retry safely after a lost reply, give an op_id before the first attempt */
   @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
   op_id?: string;
 

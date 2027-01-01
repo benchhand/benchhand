@@ -56,7 +56,7 @@ import tomlkit
 from _fea_evidence import fea_faults
 from _rc_candidate import Candidate, user_of
 from _rc_candidate import build_candidate as _candidate
-from _rc_mcp import Served
+from _rc_mcp import Served, init_open
 from _rc_wheels import UV, ok_in
 from benchhand_core.kernel.field_image import read_png
 from release_gate.cli import main as release_gate
@@ -436,7 +436,7 @@ def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], P
     home = Path(env["HOME"])
     first = _served(candidate, env, tmp_path, home)
     try:
-        _ok(first.call("project.open", {"folder": str(lamp), "init": True}))
+        _ok(init_open(first.call, {"folder": str(lamp), "init": True}))
         _ok(first.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D}))
         first.close()
     finally:
@@ -645,7 +645,7 @@ def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> t
     home = Path(env["HOME"])
     first = Served(candidate.venv, tmp_path, home, env)
     try:
-        _payload(first.call("project.open", {"folder": str(lamp), "init": True}))
+        _payload(init_open(first.call, {"folder": str(lamp), "init": True}))
         _payload(first.call("machine.new", {"process": "fdm", "id": "h2d", "fields": LAMP_PRINTER}))
         first.close()
     finally:

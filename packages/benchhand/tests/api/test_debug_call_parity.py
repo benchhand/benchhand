@@ -121,7 +121,8 @@ class Lane:
         client = Client(edge)
         if tool == "record.approve_decision":  # a server approves only a digest its record.read returned
             decision = next((self.mcp_folder / "decisions").glob(f"{arguments['id']}-*.md"))
-            assert client.call("record.read", {"path": decision.relative_to(self.mcp_folder).as_posix()})
+            read = client.call("record.read", {"path": decision.relative_to(self.mcp_folder).as_posix()})
+            assert read["status"] == "ok", read
         started = client.call(tool, arguments)
         final = started if started["status"] != "pending" else _retrieved(client, started)
         assert client.end_input() == 0

@@ -278,7 +278,7 @@ class Envelope(ContractModel):
     """
     op_id: Annotated[str | None, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")] = None
     """
-    The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`; a retry with it returns the first reply
+    The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`. A retry with it returns the stored first reply only of a write that finished; a refusal stores none, so an op_id it carries names no reply. A made op_id reaches the caller only in this result: to retry safely after a lost reply, give an op_id before the first attempt
     """
     truncated: EnvelopeTruncation | None = None
     """

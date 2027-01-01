@@ -24,7 +24,15 @@ import pytest
 from benchhand_contracts.models.record.verification_row_schema import VerificationRow
 from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
-from release_eval.boundary import CallCell, ProjectCopies, call_bounded, refused_with, schema_refusal
+from release_eval.boundary import (
+    MINTED,
+    CallCell,
+    ProjectCopies,
+    call_bounded,
+    refused_with,
+    schema_refusal,
+    without_minted,
+)
 from release_eval.budget import BudgetCounter, Deadline, ExampleSource
 from release_eval.fuzz import (
     Closed,
@@ -573,3 +581,26 @@ def test_a_crash_seen_before_the_cap_cut_the_twin_is_saved_with_its_draft(
     ]
     report = cell.budget.report()
     assert (report["counted"], report["incomplete"], report["unspent"], report["capped"]) == (0, 0, 25, True)
+
+
+def test_o6_compares_a_given_op_id_but_not_one_each_twin_minted_nor_an_issued_token() -> None:
+    """Two twins answer a call with no op_id with ids and confirmation tokens of their own; only those differ."""
+    action = {
+        "tool": "project.open",
+        "arguments": {"folder": "/p", "init": True, "init_confirmation": "a" * 32},
+    }
+    envelope = {"status": "refused", "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX", "next_actions": [action]}
+
+    minted = without_minted(envelope, {"to": "intent"})
+    given = without_minted(envelope, {"to": "intent", "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX"})
+
+    assert minted["op_id"] == MINTED
+    assert given["op_id"] == "01JFZ8Q4K2M7N3P5R6S8T9V0WX"
+    assert [
+        each["arguments"]["init_confirmation"] for each in (*minted["next_actions"], *given["next_actions"])
+    ] == [
+        MINTED,
+        MINTED,
+    ]
+    assert minted["next_actions"][0]["arguments"]["folder"] == "/p"
+    assert envelope["op_id"] == "01JFZ8Q4K2M7N3P5R6S8T9V0WX", "the envelope itself is left as it came"

@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _rc_mcp import Served
+from _rc_mcp import Served, init_open
 from _rc_wheels import UV, copy_sources, install_host, ok_in, outside_env, stamp_and_build
 from freecad_real import real_freecadcmd, wanted_version
 
@@ -270,7 +270,7 @@ def _built_through_mcp(venv: Path, env: dict[str, str], base: Path, folder: Path
     command = [str(venv / "bin" / "python"), str(launch)]
     first = Client(venv, base, base / "home", env, command=command)
     try:
-        _ok(first.call("project.open", {"folder": str(folder), "init": True, "adopt_repository": True}))
+        _ok(init_open(first.call, {"folder": str(folder), "init": True, "adopt_repository": True}))
         _ok(first.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D}))
     finally:
         first.close()

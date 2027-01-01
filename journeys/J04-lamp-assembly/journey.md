@@ -24,9 +24,11 @@ and of the three heat-set fits.
 
 ## Steps
 ### S1 — Open the lamp's assembly {#S1}
-- **Do:** open the folder and set it up as a project, then let benchhand adopt the enclosing repository it names.
-- **Expect:** the first open is refused with `git.enclosing_repo`. The open with the adoption is ok and names the
-  folder as the project's root.
+- **Do:** open the folder and set it up as a project. When benchhand asks for the owner's yes to the setup, give it
+  with the confirmation its refusal carries. Then let benchhand adopt the enclosing repository it names.
+- **Expect:** the first open is refused with `project.init_unconfirmed`, and its next action carries the
+  confirmation. The confirmed open is refused with `git.enclosing_repo`. The open with the adoption is ok and names
+  the folder as the project's root.
 
 ### S2 — Save version 0.1.0 and read its assembly checks {#S2}
 - **Do:** save the project as its first version.

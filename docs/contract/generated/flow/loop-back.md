@@ -13,7 +13,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | [`OpUlid`](../store/one-path-plan.md#opulid) | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
+| `op_id` | [`OpUlid`](../store/one-path-plan.md#opulid) | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
 | `stage` | [`FlowName`](../project/flow.md#flowname) | yes | The stage to go back to |
 | `reason` | string | yes | Why, one line. A reason of only spaces is refused with flow.reason_missing `maxLength: 2000`, `not: {"pattern": "[\\n\\r]"}` |
 

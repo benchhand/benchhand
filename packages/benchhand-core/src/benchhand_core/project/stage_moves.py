@@ -12,7 +12,9 @@ past its cap (``record.too_large``), before anything is written.
   whatever its conditions say. It evaluates the transition's conditions before the move and returns each one, with
   a ``flow.condition_unmet`` warning for each that fails or is unknown. The one refusal is ``flow.no_transition``,
   a ``to`` that no transition out of the current stage names. The write is a one-path write of ``benchhand.toml``
-  from the bytes this call read, so an editor save in between is ``write.conflict`` and its bytes stay.
+  from the bytes this call read, so an editor save in between is ``write.conflict`` and its bytes stay. Its reply is
+  stored under its ``op_id`` before the write's plan goes, and a retry of that ``op_id`` returns it before anything
+  else is read.
 - :func:`loop_back` moves ``[flow] stage`` to any earlier stage and evaluates no condition. A blank reason is
   ``flow.reason_missing`` and a stage that isn't earlier ``flow.not_earlier``. It adds a ``proposed`` decision,
   titled for the move, with ``affects = ["flow"]`` and a body that names both stages and the reason, and it moves
@@ -39,7 +41,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import PlanKind
-from benchhand_contracts.models.store.result_schema import PlanReply, ResultRecord
+from benchhand_contracts.models.store.result_schema import AdvanceReply, Kind, PlanReply, ResultRecord
 
 from benchhand_core.flow.advisory import BuildChecks, FlowFacts, conditions, read_facts, transition_to
 from benchhand_core.flow.findings import NO_TRANSITION, NOT_EARLIER, REASON_MISSING
@@ -77,7 +79,7 @@ from benchhand_core.project.open import SettingsWrite, SettingsWritten, recheck_
 from benchhand_core.project.pending_save import SYNC_FAILED, settle_pending
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held, interrupted
 from benchhand_core.project.plan import stored_reply as finished_reply
-from benchhand_core.project.plan_records import read_result
+from benchhand_core.project.plan_records import read_result, result_too_large, utc_now, write_result
 from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes, too_large_finding
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.restore import process_umask
@@ -102,6 +104,7 @@ within the title's 500 (``contracts/project/decision.tsp``)."""
 _NOT_A_DECISION = "the loop back's decision isn't one the record loader reads, so nothing was written"
 _NOT_A_TABLE = "benchhand.toml's [flow] isn't a table, so its stage can't be read"
 _NOT_A_PLAN = "the stored reply of this op_id is no loop back's; name a new op_id"
+_NOT_AN_ADVANCE = "the stored reply of this op_id is no advance's; name a new op_id"
 _UNSYNCED = (
     "a ref of the loop back couldn't be synced to disk, so it reports no result yet; a retry syncs it again"
 )
@@ -212,8 +215,30 @@ def advance(
 ) -> Moved:
     """Move the stage of the project ``call`` names to ``to``, along a transition out of the current stage. The
     reply's conditions read the newest version's build with ``builds``; None leaves ``build`` unknown. The write is
-    told to ``written``."""
-    return _settled(call, lambda: _advance(call, op_id, to, builds), written)
+    told to ``written``. A retry of an ``op_id`` whose advance finished returns its stored reply before the current
+    stage is read, so it is never ``flow.no_transition`` for the move it already made (bead bhn-9rd01)."""
+    return _settled(call, lambda: _advanced(call, op_id) or _advance(call, op_id, to, builds), written)
+
+
+def _advanced(call: DecisionSite, op_id: str) -> Moved | None:
+    """The stored reply of ``op_id``'s advance, read before anything else; another operation's result is refused,
+    and None means there is none."""
+    stored = read_result(call.site, op_id)
+    if stored is None:
+        return None
+    if isinstance(stored, Finding):
+        return _refused(stored)
+    reply = stored.reply
+    if stored.kind is not Kind.flow or not isinstance(reply, AdvanceReply):
+        return _refused(error(RECORD_INVALID, CONFIG_FILE, _NOT_AN_ADVANCE))
+    payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
+    return Moved(payload, tuple(Finding.model_validate(each.model_dump()) for each in reply.warnings))
+
+
+def _advance_result(op_id: str, plan_id: str, reply: AdvanceReply) -> ResultRecord:
+    return ResultRecord(
+        format="benchhand.result/1", op_id=op_id, kind=Kind.flow, plan_id=plan_id, at=utc_now(), reply=reply
+    )
 
 
 def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None) -> Moved:
@@ -231,18 +256,35 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
     goal = _goal(settings, to)
     if isinstance(goal, Finding):
         return _refused(goal)
+    unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
+    reply = AdvanceReply.model_validate(
+        {
+            "from": facts.stage,
+            "stage": to,
+            "conditions": [each.model() for each in evaluated],
+            "warnings": unmet,
+        }
+    )
+    if (large := result_too_large(_advance_result(op_id, op_id, reply))) is not None:
+        return _refused(large)
+
+    def finish(plan_id: str) -> Finding | None:
+        stored = write_result(call.site, _advance_result(op_id, plan_id, reply))
+        return stored if isinstance(stored, Finding) else None
+
     write = OnePathWrite(
-        CONFIG_FILE, sha256_of(settings.data), goal, op_id=op_id, limit=TOML_CAP_BYTES, existing=True
+        CONFIG_FILE,
+        sha256_of(settings.data),
+        goal,
+        op_id=op_id,
+        limit=TOML_CAP_BYTES,
+        existing=True,
+        finish=finish,
     )
     result = write_one_path(call.folder, write)
     if not result.written:
         return _refused(*(result.findings or (conflict(CONFIG_FILE, ()),)))
-    unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
-    payload = {
-        "from": facts.stage,
-        "stage": to,
-        "conditions": [each.model().model_dump(mode="json", exclude_none=True) for each in evaluated],
-    }
+    payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
     return Moved(
         payload, (*unmet, *result.findings), SettingsWrite(sha256_of(settings.data), sha256_of(goal))
     )

@@ -14,7 +14,7 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `version` | [`ManifestSemver`](../store/manifest.md#manifestsemver) | yes | The saved version to restore, such as 0.1.0 `maxLength: 256` |
-| `op_id` | [`OperationId`](save.md#operationid) | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
+| `op_id` | [`OperationId`](save.md#operationid) | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
 
 No other properties are allowed.
 

@@ -30,6 +30,7 @@ resolves outside is refused before anything changes (FR-048)."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -46,7 +47,7 @@ from benchhand_core.codes import CODES
 from benchhand_core.storage.lock import store_lock_path
 from hypothesis import strategies as st
 
-from release_eval.boundary import Caller, ProjectCopies, call_results, first_code, worst
+from release_eval.boundary import Caller, ProjectCopies, call_results, first_code, without_minted, worst
 from release_eval.budget import Deadline
 from release_eval.fuzz import CaseSite, Judged, first_failure
 from release_eval.oracles import (
@@ -703,6 +704,11 @@ class TreeStateCell:
             refusal_leaves_no_trace(envelope, TreeChange(*outside)),
         )
         if sampled:
-            results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile.get(tool, ()))
+            sent = json.loads(arguments)
+            results[OracleId.O6] = deterministic(
+                without_minted(envelope, sent),
+                without_minted(envelopes[1], sent),
+                self.volatile.get(tool, ()),
+            )
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
         return first_failure(results, CaseSite(self.case_id, self.target, tool), run, first_code(envelope))

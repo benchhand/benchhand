@@ -36,7 +36,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | `OpUlid` | no | The call's id, a ULID, optional: a retry with the same op_id returns the first reply. A call that leaves it out gets a new one, which the result's op_id reports |
+| `op_id` | `OpUlid` | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
 | `action` | `RecordWriteExplorationAction = create\|add_round\|update_round` | yes | create writes a new exploration, add_round its next round, update_round its latest round |
 | `exploration` | `ProjectExplorationId` | no | The exploration a round belongs to |
 | `title` | `ProjectNonblankText` | no | create: the exploration's title, one line of at most 120 characters, which its folder's slug comes from |

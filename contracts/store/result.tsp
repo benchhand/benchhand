@@ -6,12 +6,15 @@
 // retry with the same op_id returns it and a replay after it only resumes (design-v8.7 §§3, 5 Restore; bead
 // bhn-gp6tx.2) [C-18, FI-8]. A named save's result (M2.8) joins this record with its own reply. A decision written without a
 // plan, a create, an update or an approval, stores its tool's reply (design-v8.7 §5 Decisions, step 5; bead
-// bhn-gp6tx.13) [INV-1, C-17].
+// bhn-gp6tx.13) [INV-1, C-17]. A flow.advance stores its tool's reply, so a retry of its op_id returns it (bead
+// bhn-9rd01).
 
 import "@typespec/json-schema";
 import "../project/decision.tsp";
 import "../project/exploration.tsp";
 import "../project/flow.tsp";
+import "../common/finding.tsp";
+import "../flow/guide.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -20,6 +23,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.5.0",
+      note: """
+        `store/result.schema.json` 0.5.0 stores the reply of `flow.advance` (bead `bhn-9rd01`): `reply` may be an `AdvanceReply`, with `from`, `stage`, `conditions` and `warnings`, the payload and the `flow.condition_unmet` warnings the move returned, under `kind` `flow`. A retry of the advance's `op_id` returns it before the current stage is read, so a retry after the move succeeded gets the first reply rather than `flow.no_transition`. Every 0.4.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.4.0 result stays valid.
+        """,
+    },
     #{
       version: "0.4.0",
       note: """
@@ -48,10 +57,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Result;
 
-/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write or a flow loop back. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
+/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
 @id("${ID_PREFIX}store/result.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model ResultRecord {
   format: "benchhand.result/1";
@@ -70,7 +79,16 @@ model ResultRecord {
     | DecisionReply
     | UndeterminedReply
     | ExplorationReply
-    | UndeterminedExplorationReply;
+    | UndeterminedExplorationReply
+    | AdvanceReply;
+}
+
+/** The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown. A retry of its op_id returns it */
+model AdvanceReply {
+  from: global.Project.Flow.FlowName;
+  stage: global.Project.Flow.FlowName;
+  conditions: global.Flow.Guide.GuideCondition[];
+  warnings: global.Common.Finding.Finding[];
 }
 
 /** A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again */

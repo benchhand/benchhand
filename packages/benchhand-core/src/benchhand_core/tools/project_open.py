@@ -358,12 +358,17 @@ def _opened(
     """Open ``folder`` and bind the session to it, while the session holds its first binding for ``folder``: the
     refusal of the open or of the folder's settings, or what it opened and the binding, or the envelope of a session
     that takes no binding. A new binding's settings are read before the open writes anything and again just before
-    it binds (``settle``)."""
-    session, settle, _ = over
+    it binds (``settle``). An ``init`` that ``gate`` doesn't confirm opens without ``init``, whatever the check before
+    the open found: a folder whose project id an editor removed since is then refused as ``project.not_found``, with
+    the token in its next action, rather than made a project without the user's yes."""
+    session, settle, gate = over
     if bound is None and (refusals := _errors(settle(folder))):
         return _SettingsRefused(refusals)
+    confirmed = gate is None or gate.accepts(folder, arguments.init_confirmation)
     opened = open_project(
-        folder, init=bool(arguments.init), adopt_repository=bool(arguments.adopt_repository)
+        folder,
+        init=bool(arguments.init) and confirmed,
+        adopt_repository=bool(arguments.adopt_repository),
     )
     if isinstance(opened, Refused):
         return opened

@@ -31,7 +31,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from _rc_mcp import INSTRUCTIONS, M1_TOOLS, Served, installed_contracts, v8_view
+from _rc_mcp import INSTRUCTIONS, M1_TOOLS, Served, confirmed_action, installed_contracts, v8_view
 from _rc_wheels import ROOT, UV, install_wheels
 
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
@@ -51,7 +51,8 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
     try:
         tools = served.request("tools/list", {})["tools"]
         refused = served.call("project.open", {"folder": str(project)})
-        opened = served.call("project.open", {"folder": str(project), "init": True})
+        confirmed = confirmed_action(refused, project)  # the user's yes to the init the refusal offers
+        opened = served.call("project.open", confirmed)
         guide = served.call("flow.guide", {})
         part = served.call("record.read", {"path": PART})
         doctor = served.call("env.doctor", {})
@@ -84,9 +85,7 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
         refused["findings"][0]["message"]
         == "benchhand.toml has no [project] id, so this folder isn't a project yet"
     )
-    assert [(action["tool"], action["arguments"]) for action in refused["next_actions"]] == [
-        ("project.open", {"folder": str(project), "init": True})
-    ]
+    assert set(confirmed) == {"folder", "init", "init_confirmation"}
     assert opened["status"] == "ok"
     assert (opened["payload"]["root"], opened["payload"]["source"]) == (str(project), "project_open")
     assert f'id = "{opened["payload"]["project_id"]}"' in (project / "benchhand.toml").read_text(
