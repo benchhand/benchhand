@@ -4,9 +4,10 @@
 
 """The bootstrap texts (spec 008, B9; FR-029, FR-030, SC-008; research R17).
 
-The server instructions and the bootstrap skill are two texts that point the agent at ``flow.guide`` and hold
-nothing else. Both come from ``BOOTSTRAP_MESSAGE``: the instructions are the constant, and the skill is made from it
-by ``render_skill``. Writing the skill into a host is ``harness.install`` (tests/test_cli_install.py).
+The server instructions and the bootstrap skill point the agent at ``flow.guide``; the instructions then give the agent
+map in brief (bead bhn-4nv94), which tests/api/test_walkthrough_guides.py checks through the server. Both start
+from ``BOOTSTRAP_MESSAGE``: the instructions open with the constant, and the skill is made from it by
+``render_skill``. Writing the skill into a host is ``harness.install`` (tests/test_cli_install.py).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from __future__ import annotations
 import re
 
 import yaml
-from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, SERVER_INSTRUCTIONS, render_skill
+from benchhand_core.guide.bootstrap import BOOTSTRAP_MESSAGE, render_skill, server_instructions
 
 MESSAGE = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
@@ -41,8 +42,9 @@ def test_the_message_is_fr_029s_text() -> None:
     assert BOOTSTRAP_MESSAGE == MESSAGE
 
 
-def test_the_first_512_characters_of_the_instructions_hold_the_whole_message() -> None:
-    assert MESSAGE in SERVER_INSTRUCTIONS[:512]
+def test_the_instructions_open_with_the_whole_message_within_512_characters() -> None:
+    assert server_instructions().startswith(MESSAGE)
+    assert len(MESSAGE) <= 512
 
 
 def test_the_skill_carries_the_message_once() -> None:

@@ -71,6 +71,20 @@
             "value": 1.2,
             "units": "mm"
           }
+        },
+        {
+          "code": "part.wall_below_minimum",
+          "severity": "error",
+          "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+          "subject": "LMP-0001",
+          "measured": {
+            "value": 0.8,
+            "units": "mm"
+          },
+          "limit": {
+            "value": 1.2,
+            "units": "mm"
+          }
         }
       ],
       "invalid": [
@@ -371,6 +385,63 @@
             "code": 12345,
             "severity": "error",
             "path": "design/parts/LMP-0001/part.yaml",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            }
+          }
+        },
+        {
+          "example": 7,
+          "mutation": "remove-property",
+          "pointer": "/code",
+          "instance": {
+            "severity": "error",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            }
+          }
+        },
+        {
+          "example": 7,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "code": "part.wall_below_minimum",
+            "severity": "error",
+            "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+            "subject": "LMP-0001",
+            "measured": {
+              "value": 0.8,
+              "units": "mm"
+            },
+            "limit": {
+              "value": 1.2,
+              "units": "mm"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 7,
+          "mutation": "wrong-type",
+          "pointer": "/code",
+          "instance": {
+            "code": 12345,
+            "severity": "error",
             "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
             "subject": "LMP-0001",
             "measured": {

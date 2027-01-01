@@ -12,6 +12,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.0.2",
+      note: """
+        `common/finding.schema.json` 2.0.2 adds an example, the reviewer's finding that the critique guide shows, which that guide now serves from the contract instead of a hand-written copy (bead `bhn-kycoq`). No shape changes. Migration note: none.
+        """,
+    },
+    #{
       version: "2.0.1",
       note: """
         `common/finding.schema.json` 2.0.1 names no finding code that M5.7 slice f3 deleted (bead `bhn-am9yq`; PR #1672 review r1, r2). The description of `FindingCode` and the first `@@example` cited `record.version_unsupported`, which went with the record store. Both cite `record.schema` now, and the example is the finding that loading a part's `part.toml` gives for a `supply` that the contract doesn't allow, at its pointer, line and column, in place of a record whose `record_version` wasn't supported. No accepted instance changes and no field or constraint changes. Migration note: none.
@@ -75,7 +81,7 @@ namespace Common.Finding;
 /** One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject */
 @summary("benchhand finding")
 @id("${ID_PREFIX}common/finding.schema.json")
-@extension("x-version", "2.0.1")
+@extension("x-version", "2.0.2")
 @extension(
   "if",
   #{
@@ -249,6 +255,17 @@ model FindingArgument {
     code: "manufacturing.wall_too_thin",
     severity: "error",
     path: "design/parts/LMP-0001/part.yaml",
+    message: "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+    subject: "LMP-0001",
+    measured: #{ value: 0.8, units: "mm" },
+    limit: #{ value: 1.2, units: "mm" },
+  }
+);
+@@example(
+  Finding,
+  #{
+    code: "part.wall_below_minimum",
+    severity: "error",
     message: "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
     subject: "LMP-0001",
     measured: #{ value: 0.8, units: "mm" },

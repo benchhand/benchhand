@@ -26,6 +26,12 @@ open, gets reference guidance: the stage's goal, the role's steps and the tools 
 ``reference`` true, and no open gate, next action or finding, because the engine's gate advice concerns only where
 the project is. The stage named as the current one gets the live guide.
 
+The live guide also lists ``transitions``, the stages ``flow.advance`` may move to (bhn-6p7we). A request with
+``compact`` leaves out the steps and the tools and says so (bhn-ymorx). A request with ``overview`` gets the agent
+map of :mod:`~benchhand_core.guide.overview` instead, whatever else it names (bhn-4nv94). Every fragment is rendered
+with its made parts filled in: its contract examples, its shipped example files and the kernel facts
+(:mod:`~benchhand_core.guide.generated`).
+
 A unit names one item of the record (FR-016; research R15). The guide then lists only the open gates and next
 actions that the engine's state says concern that item, and the findings whose subject is the unit; a value in a
 next action's arguments that equals the unit doesn't count. A unit that names no item is refused with
@@ -51,8 +57,10 @@ from benchhand_contracts.models.flow.guide_schema import (
     Fidelity,
     GuideCondition,
     GuideNoProjectPayload,
+    GuideOverviewPayload,
     GuideProjectPayload,
     GuideRequest,
+    GuideTool,
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
@@ -62,6 +70,8 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.envelope.builder import JOB_FOLLOW_UP_TOOL, ResultParts, build
 from benchhand_core.flow.loader import read_stages
 from benchhand_core.guide.fragments import SHIPPED_FLOW, FragmentInvalid, GuidePackage, GuideReader
+from benchhand_core.guide.generated import fill
+from benchhand_core.guide.overview import overview
 from benchhand_core.guide.tools import relevant_tools
 from benchhand_core.record.finding import Finding, Severity
 
@@ -196,6 +206,9 @@ class FlowState:
     project's stage itself."""
     phase: FlowStagePhase | None = None
     """The phase of the stage the project is at, as the flow in force gives it; None when no flow loaded."""
+    transitions: Sequence[str] | None = None
+    """The stages ``flow.advance`` may move to from the stage the project is at, in flow order; None when no flow
+    loaded."""
 
     @property
     def current(self) -> str:
@@ -247,6 +260,8 @@ def guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) -
 
 
 def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) -> Envelope:
+    if request.overview:
+        return _ok(GuideOverviewPayload(overview=overview(reader)), (), ())
     stages = _stages(reader)
     role = request.role or LEAD
     if role not in _roles(stages):
@@ -263,7 +278,7 @@ def _without_project(
     if request.unit is not None:
         return _refused(request, _unit_refusal(request.unit, ()), request.unit)
     if request.stage is not None:
-        return _reference_guide(reader, stages, role, request.stage, None)
+        return _reference_guide(reader, stages, role, request, None)
     return _no_project(reader, stages, role, state)
 
 
@@ -278,20 +293,20 @@ def _with_project(
             return _refused(request, _unit_refusal(unit, named), unit)
         item = named[0]
     if request.stage is not None and request.stage.value != state.current:
-        return _reference_guide(reader, stages, role, request.stage, unit)
-    if unit is None or item is None:
-        return _project(reader, stages, role, state, _whole(state))
-    return _project(reader, stages, role, state, _narrowed(state, unit, item))
+        return _reference_guide(reader, stages, role, request, unit)
+    view = _whole(state) if unit is None or item is None else _narrowed(state, unit, item)
+    return _project(reader, stages, (role, request.compact is True), state, view)
 
 
 def _reference_guide(
-    reader: GuideReader, stages: _Stages, role: str, stage: Stage, unit: str | None
+    reader: GuideReader, stages: _Stages, role: str, request: GuideRequest, unit: str | None
 ) -> Envelope:
     """The guidance of a stage that isn't the project's current one, or of any stage with no project open: the
     stage's goal, the role's steps and the tools its fragment lists, marked ``reference``. It holds no open gate,
     no next action and no finding, because the project isn't at the stage and the engine's gate advice concerns
     only where it is (bhn-tu5g8). ``unit`` is validated by the caller and echoed; it narrows nothing here, because
-    the steps and tools depend only on the stage and the role."""
+    the steps and tools depend only on the stage and the role. ``compact`` leaves the steps and tools out."""
+    stage = request.stage or _FIRST
     fragment = _reference(stages, stage, role)
     steps = _render(reader, fragment)
     goal = _goal(_render(reader, _reference(stages, stage, LEAD)))
@@ -303,14 +318,22 @@ def _reference_guide(
         fragment=fragment,
         reference=True,
         unit=unit,
-        steps=steps,
-        tools=tools,
         open_gates=[],
+        **_shown(steps, tools, compact=request.compact is True),
     )
     return _ok(payload, (), ())
 
 
-def _project(reader: GuideReader, stages: _Stages, role: str, state: FlowState, view: _View) -> Envelope:
+def _shown(steps: str, tools: list[GuideTool], *, compact: bool) -> dict[str, Any]:
+    """The payload's ``steps`` and ``tools``, or, for a ``compact`` request, only ``compact`` (bead bhn-ymorx)."""
+    return {"compact": True} if compact else {"steps": steps, "tools": tools}
+
+
+def _project(
+    reader: GuideReader, stages: _Stages, asked: tuple[str, bool], state: FlowState, view: _View
+) -> Envelope:
+    """The live guide of ``state`` for ``asked``, the role and whether the request set ``compact``."""
+    role, compact = asked
     fragment = _reference(stages, state.stage, role)
     steps = _render(reader, fragment)
     goal = _goal(_render(reader, _reference(stages, state.stage, LEAD)))
@@ -327,12 +350,12 @@ def _project(reader: GuideReader, stages: _Stages, role: str, state: FlowState, 
         role=role,
         fragment=fragment,
         unit=view.unit,
-        steps=steps,
-        tools=tools,
         open_gates=view.open_gates,
+        **_shown(steps, tools, compact=compact),
         flow_stage=state.flow_stage,
         phase=state.phase,
         conditions=None if state.conditions is None else list(state.conditions),
+        transitions=None if state.transitions is None else list(state.transitions),
         fidelity=state.fidelity,
     )
     return _ok(payload, view.findings, view.next_actions)
@@ -378,7 +401,7 @@ def _no_project(reader: GuideReader, stages: _Stages, role: str, state: NoProjec
 
 
 def _ok(
-    payload: GuideProjectPayload | GuideNoProjectPayload,
+    payload: GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload,
     findings: Sequence[Finding],
     next_actions: Sequence[EnvelopeNextAction],
 ) -> Envelope:
@@ -419,6 +442,7 @@ def _quoted(value: str) -> str:
 type _Stages = dict[str, dict[str, str]]
 """The guide fragments of each stage of the shipped flow, by stage id and then by role."""
 _STAGE_IDS = frozenset(stage.value for stage in Stage)
+_FIRST = next(iter(Stage))
 
 
 def _stages(reader: GuideReader) -> _Stages:
@@ -457,8 +481,9 @@ def _reference(stages: _Stages, stage: Stage | None, role: str) -> str:
 
 
 def _render(reader: GuideReader, fragment: str) -> str:
-    """The Markdown of ``fragment`` as written, without a whole file's REUSE comment header."""
-    return _REUSE_HEADER.sub("", reader.fragment(fragment), count=1)
+    """The Markdown of ``fragment`` with its made parts filled in (:func:`~benchhand_core.guide.generated.fill`),
+    without a whole file's REUSE comment header."""
+    return fill(reader, _REUSE_HEADER.sub("", reader.fragment(fragment), count=1))
 
 
 def _goal(lead: str) -> str:

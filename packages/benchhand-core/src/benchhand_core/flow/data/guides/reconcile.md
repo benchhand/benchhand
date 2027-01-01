@@ -23,16 +23,11 @@ The lead does this stage itself and dispatches the rework units. A rework unit i
    - `accepted_risk`: the user accepts the risk of a finding that stays. Ask the user first, and record their answer with `record.approve_decision` only after they have answered.
 7. A result that reads `unknown` stays unknown, with its own reason. The user's acceptance of one is a waiver at the release, and nowhere earlier: `release.prepare` lists each such (check, subject) pair in `waivable`, and `release.approve` takes the user's reason for it. A pair that reads `fail` is never waivable. Do not write a disposition that turns a `fail` or an `unknown` into a pass.
 8. When both reviews returned no findings, write one decision that says so. When they returned findings, every finding needs its disposition.
-9. Once every finding has a disposition, call `flow.advance` to move to the design freeze. The move only warns, so the lead holds it back until then.
+9. Once every finding has a disposition, call `flow.advance` to move to the design freeze, with `to` set to `design_freeze`. The move only warns, so the lead holds it back until then.
 
 A decline or an accepted risk never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs your reason in the decision. An accepted risk is a choice of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited: a later decision that names it in `supersedes` replaces it.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
-op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0X1
-title: Finding wall_below_minimum_1, declined
-body: Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.
-affects:
-  - LMP-0001
+```json https://benchhand.dev/contracts/record/write-decision.schema.json 5
 ```
 
 Report the findings by disposition, the changes you made with the version that holds them, the checks you reran, and the checks you did not need to rerun, with the reason. Give every file as an absolute path on its own line.

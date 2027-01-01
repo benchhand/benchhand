@@ -24,19 +24,11 @@ Goal: Set up each case on one integrated version, read its build's check results
 - `fea.strength` reads the stress outside the zones round the held and loaded faces, so it is never `pass` for the whole part: it is `unknown` with `fea.strength_regional`, or `fail` when the region fails. Claim whole-part strength only from evidence that covers the zones. Without the solver, both checks read `unknown` with `fea.solver_missing`.
 
 ```toml https://benchhand.dev/contracts/project/part.schema.json
-title = "Link"
-supply = "make"
-process = "cnc"
-
-[[load_case]]
-id = "reach"
-fixed = ["pivot_face"]
-forces = [{ feature = "head_seat", n = [0, 0, -8] }]
 ```
 
 ## Moving on
 
-Show the user a summary and ask whether the analysis is right: the version, each case's status and reasons, the requirements credited and left uncredited, the open findings and the `attach.outcome`. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, or a check fails, fix it, save a new version and build it. When an earlier stage's work has to change, call `flow.loop_back`. Otherwise call `flow.advance` to move on.
+Show the user a summary and ask whether the analysis is right: the version, each case's status and reasons, the requirements credited and left uncredited, the open findings and the `attach.outcome`. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, or a check fails, fix it, save a new version and build it. When an earlier stage's work has to change, call `flow.loop_back`. Otherwise call `flow.advance` to move on, with `to` set to `critique`.
 
 Report the summary with every value in its units and the assumptions, mesh and coverage behind it, whether the user agreed, and every file as an absolute path on its own line.
 

@@ -26,24 +26,11 @@ A change to a part, a material or an interface makes the earlier checks stale. S
 
 The light review checks the rules that a check can miss at this stage: every torque path and every axial retainer, the anchorage of covers and mounts, and each made part's walls against its process minimum. It is not the final critique.
 
-A shortened `parts/LMP-0004/part.toml` of a made part, to show its fields. The real file lists, in `[parameters]`, every parameter that its `model.py` reads, and a build of a part that leaves one out fails with `parameters.missing`:
-
-```toml https://benchhand.dev/contracts/project/part.schema.json
-title = "Lamp head housing"
-supply = "make"
-material = "petg"
-process = "fdm"
-finish = "Deburr; no sharp edges"
-mass_target_g = 62
-model = "model.py"
-
-[parameters]
-knuckle_r = 9.0
-```
+The `cad-part-designer` guide shows a whole `part.toml` and `model.py` that build, and how a part names its kernel.
 
 ## Moving on
 
-Show the user the summary before you move on, and ask whether the parts are right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason, or the user's words: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on.
+Show the user the summary before you move on, and ask whether the parts are right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason, or the user's words: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on, with `to` set to `detail`.
 
 Report the version, each unit with its result, the review verdicts, the `attach.outcome` of the build, and whether the user agreed. Give every file as an absolute path on its own line.
 

@@ -24,24 +24,12 @@ The lead orchestrates, and only the lead builds versions. One `cad-part-designer
 
 A change to a part, a fit or a tolerance makes its sheet and its checks stale. Save and build a new version, so its checks run again, from the earliest stage that the change affects.
 
-```yaml https://benchhand.dev/contracts/record/interfaces.schema.json
-interfaces:
-  - id: IF-001
-    from: base_sub
-    to: lower_link
-    type: motion
-    description: Base pivot axis. A shoulder pin turns in a bushing in the base boss.
-    limits:
-      rotation_deg: [-10, 80]
-      running_fit:
-        fit: 5 f7
-        hole: {PN: LMP-0008, feature: bore}
-        shaft: {PN: LMP-0005, feature: journal}
+```toml https://benchhand.dev/contracts/project/interfaces.schema.json
 ```
 
 ## Moving on
 
-Show the user the summary before you move on, and ask whether the detail is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on.
+Show the user the summary before you move on, and ask whether the detail is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on, with `to` set to `bom`.
 
 A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again. When the change belongs to an earlier stage, call `flow.loop_back` with that stage and the user's words as the reason.
 

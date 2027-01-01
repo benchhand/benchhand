@@ -63,6 +63,10 @@ TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""
 
 _GUIDES = "guides"
+_EXAMPLES = "examples"
+_EXAMPLE_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*\.[a-z0-9]+")
+_EXAMPLE_SUBJECT = "guide example"
+_NOT_AN_EXAMPLE = "A guide example is not a file name under examples/."
 _FLOW_SCHEMA = contract_id("flow/flow.schema.json")
 _FRAGMENT_DEF = f"{_FLOW_SCHEMA}#/$defs/FlowGuideFragment"
 _FRAGMENT_SUBJECT = "guide fragment"
@@ -195,6 +199,23 @@ class GuideReader:
     def tool_note(self, tool: str) -> str:
         """The section of the tool notes under the heading of ``tool``'s name."""
         return _section_of(self._guide_text(TOOL_NOTES, _NOTES_SUBJECT), slug(tool), _NOTES_SUBJECT)
+
+    def example(self, name: str) -> str:
+        """The text of the shipped example file ``name``, such as ``part/model.py``, a path under ``examples/`` beside
+        the flow of lower-case words, digits, ``-``, ``_`` and one ``.`` suffix per part, so it can't leave that
+        folder. A name of another form, or a file that can't be read, raises ``FragmentInvalid``."""
+        if _EXAMPLE_NAME.fullmatch(name) is None:
+            raise FragmentInvalid(_EXAMPLE_SUBJECT, _NOT_AN_EXAMPLE)
+        folder = posixpath.join(posixpath.dirname(self._package.flow), _EXAMPLES)
+        try:
+            data = self._read(folder, name)
+        except OSError as failure:
+            code = errno.errorcode.get(failure.errno or 0, "OSError")
+            raise FragmentInvalid(_EXAMPLE_SUBJECT, _UNREADABLE.format(errno=code)) from None
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise FragmentInvalid(_EXAMPLE_SUBJECT, _NOT_TEXT) from None
 
     def _guide_text(self, file: str, subject: str) -> str:
         try:

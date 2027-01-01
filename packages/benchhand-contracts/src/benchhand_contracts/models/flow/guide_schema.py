@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from pydantic import ConfigDict, Field, RootModel
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..record import common_schema
 from enum import Enum
@@ -34,6 +34,14 @@ class GuideRequest(ContractModel):
     """
     A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions
     """
+    compact: Literal[True] | None = None
+    """
+    Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there
+    """
+    overview: Literal[True] | None = None
+    """
+    Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores
+    """
 
 
 class GuideTool(ContractModel):
@@ -52,6 +60,21 @@ class GuideTool(ContractModel):
     note: Annotated[str, Field(min_length=1)]
     """
     The note from guides/tools.md
+    """
+
+
+class GuideOverviewPayload(ContractModel):
+    """
+    The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    overview: Annotated[str, Field(min_length=1)]
+    """
+    The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read
     """
 
 
@@ -181,13 +204,21 @@ class GuideProjectPayload(ContractModel):
     """
     The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role
     """
-    steps: Annotated[str, Field(min_length=1)]
+    steps: Annotated[str | None, Field(min_length=1)] = None
     """
-    The fragment's Markdown
+    The fragment's Markdown. Absent only when the request set compact
     """
-    tools: list[GuideTool]
+    tools: list[GuideTool] | None = None
     """
-    The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance
+    The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact
+    """
+    compact: Literal[True] | None = None
+    """
+    True when the request set compact: steps and tools are left out. Absent otherwise
+    """
+    transitions: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")]] | None = None
+    """
+    For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load
     """
     open_gates: list[gate_state_schema.GateState]
     """
@@ -203,8 +234,8 @@ class GuideProjectPayload(ContractModel):
     """
 
 
-class GuidePayload(RootModel[GuideProjectPayload | GuideNoProjectPayload]):
-    root: GuideProjectPayload | GuideNoProjectPayload
+class GuidePayload(RootModel[GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload]):
+    root: GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload
     """
-    The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+    The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
     """

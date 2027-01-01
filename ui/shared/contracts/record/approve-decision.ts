@@ -26,7 +26,7 @@ export interface RecordApproveDecisionArguments {
    */
   by?: string;
   /**
-   * Where they approved it: chat or app
+   * Where they approved it. `app` only when they answered in benchhand's own app form; `chat` for an answer in words anywhere else, in this conversation or in another tool such as an inbox, a message thread or a ticket, with their words as the quote
    */
   channel: "chat" | "app";
   /**

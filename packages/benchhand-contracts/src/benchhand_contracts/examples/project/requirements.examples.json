@@ -20,6 +20,39 @@
               }
             ]
           }
+        },
+        {
+          "REQ-008": {
+            "text": "The product targets one model, the lamp arm, and no other class of equipment.",
+            "rationale": "The user wants one lamp arm, not a family of arms.",
+            "priority": "must",
+            "criteria": "The record holds one product and no shared-platform parts."
+          },
+          "REQ-009": {
+            "text": "Power and data reach the lamp head only through the cable channel in the base and the links. No other route is allowed.",
+            "rationale": "The user wants no cable outside the arm.",
+            "priority": "must",
+            "criteria": "The channel runs unbroken from the base to the head, and no other opening exists."
+          }
+        },
+        {
+          "REQ-004": {
+            "text": "The structure supports a 0.8 kg head at full horizontal reach.",
+            "rationale": "Avoid excessive sag or structural failure in normal use.",
+            "priority": "must",
+            "quantity": "displacement",
+            "limit": {
+              "max": 2,
+              "unit": "mm"
+            },
+            "verified_by": [
+              {
+                "check": "fea.stiffness",
+                "subject": "LMP-0003/reach"
+              }
+            ],
+            "criteria": "Static analysis at the worst-case pose shows the required margin."
+          }
         }
       ],
       "invalid": [
@@ -52,6 +85,77 @@
           "pointer": "/REQ-007",
           "instance": {
             "REQ-007": [
+              "not-an-object"
+            ]
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "REQ-008": {
+              "text": "The product targets one model, the lamp arm, and no other class of equipment.",
+              "rationale": "The user wants one lamp arm, not a family of arms.",
+              "priority": "must",
+              "criteria": "The record holds one product and no shared-platform parts."
+            },
+            "REQ-009": {
+              "text": "Power and data reach the lamp head only through the cable channel in the base and the links. No other route is allowed.",
+              "rationale": "The user wants no cable outside the arm.",
+              "priority": "must",
+              "criteria": "The channel runs unbroken from the base to the head, and no other opening exists."
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/REQ-008",
+          "instance": {
+            "REQ-008": [
+              "not-an-object"
+            ],
+            "REQ-009": {
+              "text": "Power and data reach the lamp head only through the cable channel in the base and the links. No other route is allowed.",
+              "rationale": "The user wants no cable outside the arm.",
+              "priority": "must",
+              "criteria": "The channel runs unbroken from the base to the head, and no other opening exists."
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "REQ-004": {
+              "text": "The structure supports a 0.8 kg head at full horizontal reach.",
+              "rationale": "Avoid excessive sag or structural failure in normal use.",
+              "priority": "must",
+              "quantity": "displacement",
+              "limit": {
+                "max": 2,
+                "unit": "mm"
+              },
+              "verified_by": [
+                {
+                  "check": "fea.stiffness",
+                  "subject": "LMP-0003/reach"
+                }
+              ],
+              "criteria": "Static analysis at the worst-case pose shows the required margin."
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/REQ-004",
+          "instance": {
+            "REQ-004": [
               "not-an-object"
             ]
           }

@@ -67,7 +67,7 @@ def test_the_installed_server_lists_the_tools_and_opens_a_copy_of_lamp_fdm(tmp_p
     finally:
         served.kill()
 
-    assert served.initialized["instructions"] == INSTRUCTIONS
+    assert served.initialized["instructions"].startswith(INSTRUCTIONS)
     assert [tool["name"] for tool in tools] == v8_view(contracts)
     assert M1_TOOLS <= set(v8_view(contracts))
     by_name = {tool["name"]: tool for tool in tools}

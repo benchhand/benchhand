@@ -193,6 +193,12 @@ class FlowFacts:
         return stage_ids(self.flow.flow)
 
     @property
+    def targets(self) -> list[str]:
+        """The stages ``flow.advance`` may move to from the current stage, in flow order, each once."""
+        found = [edge.to for edge in self.flow.flow.transitions or () if edge.from_ == self.stage]
+        return list(dict.fromkeys(found))
+
+    @property
     def phase(self) -> FlowStagePhase | None:
         """The phase of the current stage, as the flow in force gives it; None when the flow holds no such stage."""
         return next((each.phase for each in self.flow.flow.stages or () if each.id == self.stage), None)

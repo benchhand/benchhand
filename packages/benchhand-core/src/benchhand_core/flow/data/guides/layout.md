@@ -23,29 +23,11 @@ The lead does this stage itself, as one unit, and asks no analyst or designer fo
 A change to the layout makes the earlier checks stale. Save and build a new version, so its checks run again.
 
 ```toml https://benchhand.dev/contracts/project/assembly.schema.json
-[subassembly.base_sub]
-title = "Base subassembly, base plate and pivot boss"
-
-[occurrence.base]
-pn = "LMP-0001"
-parent = "base_sub"
-
-[occurrence.lower-link]
-pn = "LMP-0002"
-
-[joint.j-001]
-type = "revolute"
-parent = "base"
-child = "lower-link"
-axis = [0, 0, 1]
-origin = [0, 0, 40]
-nominal = 0
-range = [-10, 80]
 ```
 
 ## Moving on
 
-The layout commits the approach, so only the project owner's own agreement in chat counts. Show the user the summary before you move on, and ask whether the layout is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on.
+The layout commits the approach, so only the project owner's own agreement in chat counts. Show the user the summary before you move on, and ask whether the layout is right. A preview, a passing check or an agent verdict is not the user's agreement, and the conditions of a move only warn. When the user wants a change, make it, save a new version and build it again. When the work of an earlier stage has to change, call `flow.loop_back` with that stage and the reason: it records the reason as a proposed decision, which the user approves with `record.approve_decision`. Otherwise call `flow.advance` to move on, with `to` set to `parts`.
 
 A failing check, or a change that the user names, sends the work back: fix it, save a new version and build it again.
 

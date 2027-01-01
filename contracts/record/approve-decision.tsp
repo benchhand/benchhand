@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.1",
+      note: """
+        `record/approve-decision.schema.json` 0.2.1 changes a description only (bead `bhn-t7y8r`): `channel` now says which value to record when the user answered outside benchhand, such as in a third-party inbox or a message tool. No shape changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `record/approve-decision.schema.json` 0.2.0 makes `by` optional on `record.approve_decision` (bead `bhn-41rth`). A call that omits it takes the name from the `[user]` table's `name` in the user's `benchhand.toml`, else git's `user.name` for the project's repository, and the decision's `[approval]` records which in `by_source` (`project/decision` 0.3.0); an explicit `by` wins and is recorded as `call`. With neither name set the call is refused with `decision.approval_missing`, naming both places. The change loosens a required argument, so it is additive. Migration note: none.
@@ -54,7 +60,7 @@ const recordApproveDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload */
 @summary("benchhand record.approve_decision arguments, provisional")
 @id("${ID_PREFIX}record/approve-decision.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.2.1")
 @extension("x-status", "provisional")
 @extension("x-tool", recordApproveDecisionTool)
 @extension("x-tool-payload", RecordApproveDecisionPayload)
@@ -75,7 +81,7 @@ model RecordApproveDecisionArguments {
   /** Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. */
   by?: Project.Decision.ProjectApprovalBy;
 
-  /** Where they approved it: chat or app */
+  /** Where they approved it. `app` only when they answered in benchhand's own app form; `chat` for an answer in words anywhere else, in this conversation or in another tool such as an inbox, a message thread or a ticket, with their words as the quote */
   channel: Project.Decision.ProjectApprovalChannel;
 
   /** The user's own words, at most 4000 characters */

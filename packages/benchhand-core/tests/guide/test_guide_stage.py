@@ -84,8 +84,9 @@ def test_non_current_stage_carries_reference_marker() -> None:
 
 
 def test_the_served_parts_guide_shows_a_part_toml_its_contract_accepts() -> None:
-    """The parts steps that flow.guide serves show one part.toml, in TOML, which project/part accepts."""
-    steps = call(stage_state(Stage.concept), stage="parts").payload["steps"]
+    """The parts steps that flow.guide serves the part designer show one part.toml, in TOML, which project/part
+    accepts (bead bhn-fbxmp)."""
+    steps = call(stage_state(Stage.concept), stage="parts", role="cad-part-designer").payload["steps"]
     part = "https://benchhand.dev/contracts/project/part.schema.json"
     opening = f"```toml {part}\n"
     assert steps.count(opening) == 1

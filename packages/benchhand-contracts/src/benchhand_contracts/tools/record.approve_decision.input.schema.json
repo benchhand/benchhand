@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.approve_decision.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.2.1",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/approve-decision.schema.json",
-    "version": "0.2.0"
+    "version": "0.2.1"
   },
   "title": "benchhand record.approve_decision arguments, provisional",
   "description": "Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload",
@@ -42,7 +42,7 @@
       "$ref": "#/$defs/project.decision.ProjectApprovalBy"
     },
     "channel": {
-      "description": "Where they approved it: chat or app",
+      "description": "Where they approved it. `app` only when they answered in benchhand's own app form; `chat` for an answer in words anywhere else, in this conversation or in another tool such as an inbox, a message thread or a ticket, with their words as the quote",
       "$ref": "#/$defs/project.decision.ProjectApprovalChannel"
     },
     "quote": {

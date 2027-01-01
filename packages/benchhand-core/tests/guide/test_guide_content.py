@@ -25,6 +25,8 @@ import pytest
 from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.loader import read_stages
+from benchhand_core.guide.fragments import GuidePackage, GuideReader
+from benchhand_core.guide.generated import fill
 from capability_catalogue.catalogue import load_catalogue
 from repo_support import CHECKOUT
 from strict_yaml import FormatError, parse_yaml
@@ -52,6 +54,8 @@ COVERED = (
 
 
 REQUIREMENTS = "https://benchhand.dev/contracts/record/requirements.schema.json"
+PROJECT_REQUIREMENTS = "https://benchhand.dev/contracts/project/requirements.schema.json"
+DEFAULT = re.compile(r" (?:Default|No default): ")
 
 # The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
 QUESTIONS = [
@@ -245,13 +249,18 @@ def stage(request: pytest.FixtureRequest) -> str:
     return request.param
 
 
+def served_text(path: Path) -> str:
+    """A guide file as the server renders it: its made parts filled in, as ``flow.guide`` serves them."""
+    return fill(GuideReader(GuidePackage.shipped(), lambda _read: None), path.read_text(encoding="utf-8"))
+
+
 def reference_problems(root: Path, stage_name: str, role: str, reference: str) -> list[str]:
     """What is wrong with one guide reference: no file, an anchor the file has no heading for, or an empty fragment."""
     path, _, anchor = reference.partition("#")
     where = f"{stage_name}/{role} -> {reference}"
     if not (root / path).is_file():
         return [f"{where}: no file {path}"]
-    text = (root / path).read_text(encoding="utf-8")
+    text = served_text(root / path)
     body = text if not anchor else section(text, anchor)
     if body is None:
         return [f"{where}: no heading with the anchor {anchor}"]
@@ -271,12 +280,12 @@ def resolution_problems(
 
 
 def guide_text(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
-    return (SHIPPED / guides[stage_name]["lead"].partition("#")[0]).read_text(encoding="utf-8")
+    return served_text(SHIPPED / guides[stage_name]["lead"].partition("#")[0])
 
 
 def lead_fragment(guides: Mapping[str, Mapping[str, str]], stage_name: str) -> str:
     path, _, anchor = guides[stage_name]["lead"].partition("#")
-    text = (SHIPPED / path).read_text(encoding="utf-8")
+    text = served_text(SHIPPED / path)
     return text if not anchor else section(text, anchor) or ""
 
 
@@ -318,7 +327,7 @@ def test_every_unit_section_of_a_stage_guide_is_served_to_each_role_it_briefs(
     lead = lead_fragment(shipped_guides, stage)
     unserved: list[str] = []
     for path in sorted({reference.partition("#")[0] for reference in roles.values()}):
-        text = (SHIPPED / path).read_text(encoding="utf-8")
+        text = served_text(SHIPPED / path)
         for anchor, briefed in unit_roles(text).items():
             unserved += [
                 f"{stage}: {path}#{anchor} briefs {role}, whose guide is {roles.get(role)}"
@@ -341,7 +350,7 @@ def test_missing_anchor_fails(tmp_path: Path, shipped_guides: dict[str, dict[str
     copy = tmp_path / "flow"
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
-    text = concept.read_text(encoding="utf-8")
+    text = served_text(concept)
     assert "\n# Variant unit\n" in text
     concept.write_text(text.replace("\n# Variant unit\n", "\n# Variant worker\n"), encoding="utf-8")
     problems = resolution_problems(copy, shipped_guides, ["concept"])
@@ -383,6 +392,9 @@ def fence_problems(fence: Fence, name: str) -> list[str]:
     schema_id = schema_id.strip()
     if not schema_id:
         return [f"{where}: the block names no contract $id"]
+    if schema_id.startswith("example:"):
+        # A shipped example file, such as the part designer's model.py: no contract holds its shape.
+        return []
     try:
         schema_at(schema_id)
     except UnknownSchemaError:
@@ -416,14 +428,16 @@ def test_examples_validate(stage: str, shipped_guides: dict[str, dict[str, str]]
 
 
 def test_every_covered_guide_has_an_example(stage: str, shipped_guides: dict[str, dict[str, str]]) -> None:
-    assert fences(guide_text(shipped_guides, stage)) != []
+    """A stage's guide shows an example in one of its fragments: the parts lead's sits in the part designer's."""
+    fragments = rendered_fragments(SHIPPED, shipped_guides, (stage,))
+    assert [name for name, text in fragments.items() if fences(text)] != []
 
 
 def test_every_rendered_role_fragment_of_the_shipped_flow_has_the_shape_of_its_role(
     stage: str, shipped_guides: dict[str, dict[str, str]]
 ) -> None:
     """Each role of the shipped flow renders one fragment. A lead fragment opens with a goal and holds validated
-    examples. A unit fragment opens with `You are` and holds no example: its brief and its report are prose."""
+    examples. A unit fragment opens with `You are`, and any example it holds validates too."""
     fragments = {name: text for name, text in rendered_fragments(SHIPPED, shipped_guides, (stage,)).items()}
     assert f"{stage}/lead" in fragments
     for name, text in fragments.items():
@@ -433,7 +447,6 @@ def test_every_rendered_role_fragment_of_the_shipped_flow_has_the_shape_of_its_r
             assert goal.startswith("Goal: ") and len(goal.split()) >= 12, name
         else:
             assert first_paragraph(text).startswith("You are "), name
-            assert fences(text) == [], name
 
 
 def test_an_example_with_an_unknown_id_fails() -> None:
@@ -584,7 +597,11 @@ def start_questions(specify: str) -> list[tuple[int, str]]:
 def test_start_questions_match_oracle(shipped_guides: dict[str, dict[str, str]]) -> None:
     assert QUESTIONS[4].endswith(TEST_PRINT_OFFER)
     assert QUESTIONS[4].removesuffix(TEST_PRINT_OFFER) + "?" == FIFTH
-    found = start_questions(guide_text(shipped_guides, "specify"))
+    asked = start_questions(guide_text(shipped_guides, "specify"))
+    # Each question ends with its default, or says it has none (bead bhn-9z7ad); the question before it is the oracle's.
+    split = [(number, DEFAULT.split(question, maxsplit=1)) for number, question in asked]
+    assert [number for number, parts in split if len(parts) != 2 or not parts[1].strip()] == []
+    found = [(number, parts[0].rstrip()) for number, parts in split]
     assert found == list(enumerate(EXPECTED_QUESTIONS, start=1))
     oracle = [question for number, question in enumerate(QUESTIONS, start=1) if number != 8]
     pairs = zip(EXPECTED_QUESTIONS, oracle, strict=True)
@@ -624,8 +641,8 @@ def requirement_texts(text: str) -> list[str]:
     holds the same words is no requirement."""
     texts: list[str] = []
     for fence in fences(text):
-        if fence.info.partition(" ")[2].strip() == REQUIREMENTS:
-            texts += [requirement["text"] for requirement in parse_yaml(fence.body)["requirements"]]
+        if fence.info.partition(" ")[2].partition(" ")[0] == PROJECT_REQUIREMENTS:
+            texts += [requirement["text"] for requirement in tomllib.loads(fence.body).values()]
     return texts
 
 
@@ -851,7 +868,7 @@ def rendered_fragments(
     for name in stage_names:
         for role, reference in guides[name].items():
             path, _, anchor = reference.partition("#")
-            text = (root / path).read_text(encoding="utf-8")
+            text = served_text(root / path)
             fragments[f"{name}/{role}"] = (section(text, anchor) or "") if anchor else text
     return fragments
 
@@ -922,7 +939,7 @@ def test_a_fragment_without_its_own_tools_list_fails(
     copy = tmp_path / "flow"
     shutil.copytree(SHIPPED / "guides", copy / "guides")
     concept = copy / "guides" / "concept.md"
-    text = concept.read_text(encoding="utf-8")
+    text = served_text(concept)
     unit_tools = "\n## Tools\n\n- `record.read`\n"
     assert unit_tools in text
     concept.write_text(text.replace(unit_tools, ""), encoding="utf-8")
@@ -1285,9 +1302,12 @@ def test_the_served_design_freeze_saves_builds_and_records_the_user_s_answer_bef
     assert _approval_holds(prose)
     _assert_served_tools(payload)
     (fence,) = fences(str(payload["steps"]))
-    assert fence.info == "yaml https://benchhand.dev/contracts/record/write-decision.schema.json"
+    assert fence.info.split()[:2] == [
+        "json",
+        "https://benchhand.dev/contracts/record/write-decision.schema.json",
+    ]
     assert fence_problems(fence, "design_freeze") == []
-    assert "agreed" not in str(parse_yaml(fence.body)["body"])
+    assert "agreed" not in str(json.loads(fence.body)["body"])
 
 
 def test_the_served_release_prepares_approves_composes_and_verifies_with_every_release_tool() -> None:
