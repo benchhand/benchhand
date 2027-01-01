@@ -1,0 +1,114 @@
+# Every part sits at the zero pose in assembly coordinates, in millimetres, as its model builds it, so no
+# occurrence has an `at` or a `rot`. See MAPPING.md.
+[subassembly.base_sub]
+title = "Base subassembly (base plate and pivot boss, its bushing)"
+
+[subassembly.arm_sub]
+title = "Arm subassembly (lower link, upper link, and head, with pins, bushing, insert, and rings)"
+
+[occurrence.base]
+pn = "LMP-0001"
+parent = "base_sub"
+
+[occurrence.base-bushing]
+pn = "LMP-0008"
+parent = "base_sub"
+
+[occurrence.upper-link]
+pn = "LMP-0003"
+parent = "arm_sub"
+
+[occurrence.head]
+pn = "LMP-0004"
+parent = "arm_sub"
+
+[occurrence.head-bushing]
+pn = "LMP-0009"
+parent = "arm_sub"
+
+[occurrence.head-insert]
+pn = "LMP-0010"
+parent = "arm_sub"
+
+# The head tilt, J-003 of the reference.
+[joint.j-003]
+type = "revolute"
+parent = "upper-link"
+child = "head"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [-45, 45]
+
+[joint.j-007]
+type = "fixed"
+parent = "base"
+child = "base-bushing"
+axis = [0, 0, 1]
+origin = [0, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-008]
+type = "fixed"
+parent = "head"
+child = "head-bushing"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-009]
+type = "fixed"
+parent = "head"
+child = "head-insert"
+axis = [0, 0, 1]
+origin = [430, 0, 50]
+nominal = 0
+range = [0, 0]
+
+# The three heat-set steps of reference/examples/lamp-arm/hw/assembly.yaml:177-197 in a sequence the order rules
+# accept (design-v8.7 §14, M4.8 [C-56]). The main build's base is LMP-0001, the first part the steps name, and
+# LMP-0003 is existing, in place from the start. One place of the head LMP-0004 onto it, at IF-006, installs the
+# only other product part; a sub-build per printed part would take more steps. The head pin and rings that hold the
+# head aren't in this fixture, so retained_by is an open fact.
+[[operation]]
+id = "heat_set_base_bushing"
+kind = "heat_set"
+part = "LMP-0008"
+into = "LMP-0001"
+interface = "IF-001"
+direction = [0, 0, -1]
+acceptance = { kind = "flush", features = ["top_end", "boss_top_face"] }
+instructions = ["Press the bushing in with the iron at the insert's temperature until it sits flush"]
+
+[[operation]]
+id = "place_head"
+kind = "place"
+part = "LMP-0004"
+into = "LMP-0003"
+interface = "IF-006"
+direction = [0, 0, -1]
+acceptance = { kind = "engaged", features = ["knuckle_seating_face"] }
+retained_by = { status = "unknown", reason = "the head pin and rings that hold the head on the upper link aren't in lamp-fdm" }
+instructions = ["Set the head's knuckle into the upper link's clevis and hold it there"]
+
+[[operation]]
+id = "heat_set_head_bushing"
+kind = "heat_set"
+part = "LMP-0009"
+into = "LMP-0004"
+interface = "IF-003"
+direction = [0, -1, 0]
+acceptance = { kind = "seated", features = ["head_underside", "counterbore_floor"] }
+instructions = ["Press the bushing into the head's counterbore with the iron until its head is seated"]
+
+[[operation]]
+id = "heat_set_socket_insert"
+kind = "heat_set"
+part = "LMP-0010"
+into = "LMP-0004"
+interface = "IF-005"
+direction = [0, 0, 1]
+acceptance = { kind = "flush", features = ["installed_end", "socket_boss_face"] }
+instructions = ["Press the lampholder insert into the socket boss with the iron until it sits flush"]

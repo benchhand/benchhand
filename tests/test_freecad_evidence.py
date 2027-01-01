@@ -92,6 +92,17 @@ ACCEPTANCE = [
     )
 ]
 """The document builder's acceptance from installed wheels on the lamp (M4.18), one case per sentence of it."""
+JOURNEY_MODULE = "test_acceptance_journey"
+FCSTD = "test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made"
+JOURNEY = [
+    (JOURNEY_MODULE, name)
+    for name in (
+        "test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it",
+        FCSTD,
+        "test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify",
+    )
+]
+"""M5.6's journey on lamp-fdm-full: the three cases that read its one release, with this FreeCAD."""
 ANALYSIS = [
     (
         "test_build_fea_ccx",
@@ -314,7 +325,7 @@ def test_the_required_cases_are_the_base_checks_the_export_and_read_back_and_the
         ("test_document_export_freecad", EXPORT),
         ("test_release_freecad", CANDIDATE),
     ]
-    assert REQUIRED[7:] == [*ACCEPTANCE, *SOLVER, *ANALYSIS, *MESH, *TOPOPT]
+    assert REQUIRED[7:] == [*ACCEPTANCE, *JOURNEY, *SOLVER, *ANALYSIS, *MESH, *TOPOPT]
 
 
 def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> None:
@@ -324,7 +335,7 @@ def test_a_green_leg_without_solver_cases_is_not_qualified(tmp_path: Path) -> No
     assert (code, evidence["result"]) == (1, "fail")
     assert evidence["reasons"] == [
         f"the required case {module}::{name} is not in the report"
-        for module, name in [*ACCEPTANCE, *SOLVER, *ANALYSIS, *MESH, *TOPOPT]
+        for module, name in [*ACCEPTANCE, *JOURNEY, *SOLVER, *ANALYSIS, *MESH, *TOPOPT]
     ]
 
 
@@ -429,6 +440,11 @@ def test_the_suite_revision_covers_the_acceptance_module_its_mcp_client_and_its_
         "tests/test_acceptance_document.py",
         "tests/_rc_mcp.py",
         "tests/fixtures/lamp-fdm/benchhand.toml",
+        "tests/test_acceptance_journey.py",
+        "tests/fixtures/lamp-fdm-full/benchhand.toml",
+        "tests/_rc_m4.py",
+        "tests/_rc_release.py",
+        "ui/viewer/scripts/probe.mjs",
     } <= set(tracked)
 
 
@@ -521,3 +537,69 @@ def test_two_supported_versions_on_one_platform_each_leave_a_passing_record_of_t
         "1.1.4": "b" * 64,
     }
     assert keys["1.2.0"] != keys["1.1.4"]
+
+
+def test_a_leg_that_proves_the_fcstd_alone_is_no_pass(tmp_path: Path) -> None:
+    """PR #1742 review (P1 #4): a dispatch that selects only the journey's FCStd case leaves the guide, the sheets,
+    the recipient's opening and the restored backup of that same release unproven, so the leg is no pass."""
+    fcstd_only = [case for case in REQUIRED if case[0] != JOURNEY_MODULE or case[1] == FCSTD]
+    code, evidence = run(tmp_path, report(fcstd_only), *GREEN)
+    assert (code, evidence["result"]) == (1, "fail")
+    assert evidence["reasons"] == [
+        f"the required case {module}::{name} is not in the report"
+        for module, name in JOURNEY
+        if name != FCSTD
+    ]
+
+
+def test_a_leg_whose_journey_cases_skipped_without_a_freecad_is_no_pass(tmp_path: Path) -> None:
+    code, evidence = run(tmp_path, report(REQUIRED, skipped=(FCSTD,)), *GREEN)
+    assert (code, evidence["result"]) == (1, "fail")
+    assert f"the required case {JOURNEY_MODULE}::{FCSTD} skipped" in evidence["reasons"]  # type: ignore[operator]
+
+
+def records(tmp_path: Path, junit: str) -> list[dict[str, object]]:
+    """A leg's record of this checkout's HEAD from ``junit``, as each Linux leg of the cut would write it."""
+    tmp_path.mkdir()
+    _, evidence = run(tmp_path, junit, *GREEN)
+    return [{**evidence, "platform": platform} for platform in freecad_evidence.CUT_PLATFORMS]
+
+
+def test_the_cut_credits_only_passing_linux_records_of_its_head(tmp_path: Path) -> None:
+    """PR #1742 review (P1 #4): the cut needs head-bound Linux evidence for the whole release. A full same-head pass
+    credits it; a missing leg, a skipped or FCStd-only leg, and a record of another commit don't."""
+    passed = records(tmp_path / "passed", PASSED)
+    head = str(passed[0]["commit"])
+    skipped = records(tmp_path / "skipped", report(REQUIRED, skipped=(FCSTD,)))
+    fcstd_only = records(
+        tmp_path / "fcstd", report([c for c in REQUIRED if c[0] != JOURNEY_MODULE or c[1] == FCSTD])
+    )
+    other = "0" * 40
+
+    assert freecad_evidence.credit_problems(passed, head) == []
+    assert freecad_evidence.credit_problems(passed[:1], head) == ["no evidence record of linux-aarch64"]
+    assert freecad_evidence.credit_problems([], head) == [
+        f"no evidence record of {platform}" for platform in freecad_evidence.CUT_PLATFORMS
+    ]
+    for failed in (skipped, fcstd_only):
+        problems = freecad_evidence.credit_problems(failed, head)
+        assert [problem.split(":")[0] for problem in problems] == [
+            f"the {platform} record of {head} is no pass" for platform in freecad_evidence.CUT_PLATFORMS
+        ]
+    assert freecad_evidence.credit_problems(passed, other) == [
+        f"the {platform} record is of {head}, not of the head {other}"
+        for platform in freecad_evidence.CUT_PLATFORMS
+    ]
+
+
+def test_the_credit_command_reads_the_records_and_exits_1_on_a_problem(tmp_path: Path) -> None:
+    passed = records(tmp_path / "passed", PASSED)
+    head = str(passed[0]["commit"])
+    paths = []
+    for each in passed:
+        paths.append(tmp_path / f"{each['platform']}.json")
+        paths[-1].write_text(json.dumps(each))
+
+    assert freecad_evidence.main(["credit", "--head", head, *map(str, paths)]) == 0
+    assert freecad_evidence.main(["credit", "--head", head, str(paths[0])]) == 1
+    assert freecad_evidence.main(["credit", "--head", head, str(tmp_path / "missing.json")]) == 1

@@ -37,7 +37,8 @@ The build keeps a small pointer in git, with the file's sha256 and size.
   A build made in one worktree can be released from another, and removing that worktree loses nothing.
 - A push sends the pointers and leaves the large files in the git dir.
   A clone has the pointers and not the bytes.
-- Benchhand deletes a large file only when no kept build, part-cache entry or running job names it, and the file is more than a day old.
+- Benchhand deletes a large file only when no ref of the repo names it (a kept build or a pending release) and no running job holds it, and the file is more than a day old.
+  The part cache keeps its own copies, so emptying it never deletes a large file.
 - A missing large file is reported, never filled in again.
   `benchhand verify` fails the build's `build` check, and `release.compose` refuses with `release.missing_output`, naming the zip entry.
 

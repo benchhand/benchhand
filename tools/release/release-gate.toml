@@ -107,6 +107,10 @@ cut = "bhn-bn3w.10"
 n = 11
 summary = ""
 acceptance = ""
+# The M5 gate (design-v8.7 §14 M5.6 [C-29, K-7]): the owner's own run of the installed-wheel journey, from an empty
+# folder and a brief, ending in the lamp-fdm-full and sheet-bracket releases. Owed: only the owner can run it, and
+# BENCHHAND_M5_OWNER_RUN names the backup of that run's repository; without it the scenario fails.
+owner_scenario = "gate-m5"
 cut = "bhn-bn3w.11"
 
 [[candidate]]
@@ -204,6 +208,11 @@ run = ["uv", "run", "--locked", "pytest", "-m", "m3_gate", "-p", "no:cacheprovid
 id = "gate-m4"
 title = "M4 gate: the installed wheels release a copy of the owner's gate-test record, verify it and open the zip as a recipient (BENCHHAND_GATE_TEST)"
 run = ["uv", "run", "--locked", "pytest", "-m", "m4_gate", "-p", "no:cacheprovider"]
+
+[[scenario]]
+id = "gate-m5"
+title = "M5 gate, owed: the installed wheels verify the owner's own M5.6 journey run and open its two releases as a recipient (BENCHHAND_M5_OWNER_RUN)"
+run = ["uv", "run", "--locked", "pytest", "-m", "m5_gate", "-p", "no:cacheprovider"]
 
 [[scenario]]
 id = "gate-m6"

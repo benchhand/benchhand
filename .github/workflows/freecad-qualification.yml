@@ -23,6 +23,11 @@ name: freecad-qualification
 # - builds lamp-fdm through that installed host's own model.build, on the real kernel-cadquery and this FreeCAD, and
 #   reads the published cad/lamp-fdm.FCStd back with a freecadcmd of its own (tests/test_acceptance_document.py; M4.18,
 #   bead bhn-hdcaj.18): the one run of the document builder's acceptance, which skips, and so fails here, without it;
+# - runs M5.6's installed-wheel journey on lamp-fdm-full with this FreeCAD (tests/test_acceptance_journey.py; bead
+#   bhn-dvcjf.6), and the three cases that read its one release: the guide, both sheets and the recipient's opening of
+#   the zip and of its viewer in a Chrome; cad/lamp-fdm-full.FCStd; and the restored backup. The heavy tier has no
+#   FreeCAD, so the FCStd case skips there and runs only here, and a leg without the other two on the same release is
+#   no pass (tools/ci/freecad_evidence.py's REQUIRED_CASES);
 # - runs the gmsh and CalculiX that the bundle ships beside `freecadcmd` (providers/freecad/tests/test_solver_tools_freecad.py
 #   and the last case of tests/test_solver_calculix_host.py): each starts with nothing but PATH, reports the version the
 #   solver provider accepts, and the provider finds both in the managed install through the real host (bead bhn-u9dh5);
@@ -48,7 +53,9 @@ name: freecad-qualification
 # matrix job holds the three legs, which keeps the repository within its job cap, and a run downloads FreeCAD, so it
 # would break the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs on a dispatch only: the
 # release workflows run no tests (owner, 2026-12-28), so a candidate tag no longer starts it, and the lead runs it by hand
-# as part of the local milestone gate before a cut. The gate job that reads the records is bhn-i3l0f.
+# on the cut's head as part of the local milestone gate before a cut, then checks the legs' records with
+# `python tools/ci/freecad_evidence.py credit --head <sha> freecad-evidence-*.json`: each Linux leg needs a passing
+# record of that commit. The gate job that reads the records is bhn-i3l0f.
 #
 # Promotion: 1.1.4 moves from `candidate` to `supported` in a change of its own (FR-054), and only on green, unskipped
 # results of this workflow on that promotion commit for all three legs, each with its evidence record for that
@@ -92,8 +99,25 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
+          node: "true"
           mise-tools: go
       - run: uv sync --all-packages --locked
+      # The journey's recipient opens the lamp's viewer offline through ui/viewer/scripts/probe.mjs (puppeteer-core) in
+      # a Chrome: the runner's Google Chrome where it has one, else Playwright's Chromium shell, which has a Linux arm64
+      # build where Google's Chrome has none.
+      - run: pnpm install --frozen-lockfile
+        working-directory: ui
+      - name: A Chrome for the recipient's viewer
+        run: |
+          mac="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          chrome=$(command -v google-chrome || true)
+          if [ -z "${chrome}" ] && [ -x "$mac" ]; then chrome=$mac; fi
+          if [ -z "${chrome}" ]; then
+            pnpm --dir ui --filter @benchhand/companion exec playwright install --with-deps --only-shell chromium
+            chrome=$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell | head -n 1)
+          fi
+          "$chrome" --version
+          echo "PUPPETEER_EXECUTABLE_PATH=$chrome" >> "$GITHUB_ENV"
       - name: Install FreeCAD ${{ env.FREECAD_VERSION }} from its pinned archive
         id: install
         run: |
@@ -110,6 +134,9 @@ jobs:
           providers/freecad/tests/test_document_export_freecad.py
           tests/test_release_freecad.py
           tests/test_acceptance_document.py
+          tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it
+          tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made
+          tests/test_acceptance_journey.py::test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       # M6.8a's render draws offscreen through VTK's EGL on Linux, which needs Mesa's EGL and software GL, as in
