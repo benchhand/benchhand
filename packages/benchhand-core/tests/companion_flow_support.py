@@ -34,6 +34,10 @@ MAX_BODY = 1_000_000
 """The most bytes of the flow body read; the real one is about 4 KB."""
 FORMAT_TIMEOUT = 120
 """Seconds the formatter gets."""
+UI = CHECKOUT / "ui"
+BIOME = UI / "node_modules" / ".bin" / "biome"
+"""The formatter ``pnpm install`` in ``ui/`` puts there. It is run directly: ``pnpm exec`` installs what is missing and
+writes its progress to stdout, which would end up in the flow file."""
 
 
 @contextlib.contextmanager
@@ -100,16 +104,11 @@ def _replace(path: Path, text: str) -> None:
 
 def _formatted(body: Any) -> str:
     """The source file's text: ``body`` indented and run through biome, with a final newline."""
+    if not BIOME.is_file():
+        raise SystemExit(f"no formatter at {BIOME}: run `pnpm install` in ui/")
     result = subprocess.run(
-        [
-            "pnpm",
-            "--dir",
-            str(CHECKOUT / "ui"),
-            "exec",
-            "biome",
-            "format",
-            "--stdin-file-path=lamp-flow.json",
-        ],
+        [str(BIOME), "format", "--stdin-file-path=lamp-flow.json"],
+        cwd=UI,
         input=json.dumps(body, indent=2, ensure_ascii=False) + "\n",
         capture_output=True,
         text=True,
