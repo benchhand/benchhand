@@ -17,6 +17,7 @@ CODES: Mapping[str, str] = {
     "record.list_paged": "record.list returned the first files of its listing, as many as fit the result bound; the next record.list with cursor set to next_cursor reads on",
     "record.list_unfit": "record.list can't fit even one file of the page in the result bound with its warnings and cursor, so it returns an error with no page and no cursor",
     "record.missing": "a required record file is missing",
+    "record.over_limit": "a record value is longer or more numerous than a build output holds, such as an id past 64 characters: the record reads it, and the save check and record.edit refuse it, naming the field, the limit and the size; the build stops at it with build.request_invalid, which names the same",
     "record.path_outside": (
         "a record path leads out of the design/ folder through a link, or design/ is itself a link, so it isn't read"
     ),
