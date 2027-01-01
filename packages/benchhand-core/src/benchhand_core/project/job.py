@@ -117,6 +117,21 @@ LINK_SKIPPED = "build.link_skipped"
 RECIPE_INVALID = "build.recipe_invalid"
 RECEIPT_TOO_LARGE = "build.receipt_too_large"
 CHECKS_TOO_LARGE = "build.checks_too_large"
+FILE_NAME_MAX = 255
+"""The most bytes of a file name on the file systems a project lives on."""
+STAGED_NAME_OVERHEAD = len(".") + len(".") + 16 + len(".tmp")
+"""The bytes ``_synced_temporary`` adds to a name for the file it writes first: ``.<name>.<16 hex>.tmp``."""
+JOB_FILE_NAME_MAX = FILE_NAME_MAX - STAGED_NAME_OVERHEAD
+"""The longest name, in bytes, ``publish_in_job`` and ``replace_in_job`` can make a file of."""
+KERNEL_PATH_MAX = 4095
+"""The most bytes of an absolute path a request names: ``KernelAbsPath`` holds 4,096 characters, and a path that
+long can't be opened by name on the host that has the largest ``PATH_MAX`` we meet, 4,096 with the NUL."""
+_REQUEST_SOURCES = ("parts/", "lib/")
+"""The folders whose files a part request lists as ``sources``."""
+OUTPUT_RESERVE = 512
+"""A conservative policy, not a measured path: the bytes left below the job folder for the folders and file a
+kernel's output is written at (``<stage>/parts/<pn>/manufacture.step`` and a request's own folders), which are
+made after the job starts."""
 MAX_FILES = 100_000
 """The most files one job materialises."""
 MAX_ENTRIES = 400_000
@@ -226,7 +241,7 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
     manifest = read_manifest(repo, commit, folder)
     if manifest is None or manifest.project_id != opened.project_id or manifest.project != folder:
         return _version_unknown(version, "its commit holds no manifest of this project a named save writes")
-    refused = _recipe_refusal(manifest, commit)
+    refused = _recipe_refusal(manifest, commit) or _too_deep(opened.folder, job_id, manifest)
     if refused is not None:
         return refused
     with hold_store_lock(site.store.common_dir, opened.project_id):
@@ -511,6 +526,47 @@ def _recipe_refusal(manifest: VersionManifest, commit: pygit2.Oid) -> Finding | 
         :2000
     ]
     return error(RECIPE_INVALID, ".benchhand/version/manifest.json", message)
+
+
+def path_max(folder: Path) -> int:
+    """The most bytes of an absolute path that opens by name on the file system of ``folder``: the host's
+    ``PATH_MAX`` (4,096 on Linux, 1,024 on macOS) less the NUL, and never more than ``KERNEL_PATH_MAX``."""
+    try:
+        host = os.pathconf(folder, "PC_PATH_MAX") - 1
+    except (OSError, ValueError):
+        return KERNEL_PATH_MAX
+    return min(host, KERNEL_PATH_MAX) if host > 0 else KERNEL_PATH_MAX
+
+
+def _named_by_request(manifest: VersionManifest) -> list[str]:
+    """The source paths a provider opens by an absolute name: the files of a part's folder and of ``lib/`` that a
+    part request's ``sources`` lists (``kernel/part_plan.py``), and each ``[build.inputs]`` file. Any other source
+    file is opened by descriptor, or by no one, so its length is no bound on a job."""
+    paths = [path for path in manifest.source if path.startswith(_REQUEST_SOURCES)]
+    return [*paths, *(entry.path for entry in manifest.inputs.values())]
+
+
+def _too_deep(project: Path, job_id: str, manifest: VersionManifest) -> Finding | None:
+    """``build.path_refused`` when the job folder's path, with the longest path below it that a request names
+    absolute, or ``OUTPUT_RESERVE`` when that is shorter, passes what the host opens by name, ``path_max``: a
+    longer one is refused as ``build.request_invalid`` or can't be opened. Checked before the folder is made."""
+    folder = f"{os.path.realpath(project)}/{STATE_DIR}/{TMP_DIR}/{JOB_PREFIX}{job_id}"
+    named = max((len(f"/{SOURCE_DIR}/{path}".encode()) for path in _named_by_request(manifest)), default=0)
+    below = max(OUTPUT_RESERVE, named)
+    held = len(os.fsencode(folder))
+    limit = path_max(project)
+    if held + below <= limit:
+        return None
+    what = (
+        f"the longest source path a request names, {named:,}"
+        if named > OUTPUT_RESERVE
+        else (f"the {OUTPUT_RESERVE:,} bytes a job reserves for its outputs")
+    )
+    message = (
+        f"the job folder {folder[:64]}… is {held:,} bytes and {what}, {held + below:,} in all, past the {limit:,} "
+        "a path opens by on this host, so no job is made; move the project to a shorter path"
+    )
+    return error(PATH_REFUSED, ".", message, subject=folder[:64])
 
 
 def _create_job_folder(project: Path, job_id: str) -> _Folders:

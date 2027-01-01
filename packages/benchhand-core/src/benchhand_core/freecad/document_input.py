@@ -47,13 +47,28 @@ from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentEx
 from pydantic import ValidationError
 
 from benchhand_core.project.checks.loaded import LoadedProject
+from benchhand_core.project.job import JOB_FILE_NAME_MAX
 from benchhand_core.project.load import MATERIALS_FILE, part_file
 from benchhand_core.record.finding import warning
 
-__all__ = ["DOCUMENT_REFUSED", "document_input", "document_name", "document_role", "project_name"]
+__all__ = [
+    "DOCUMENT_NAME_BYTES",
+    "DOCUMENT_NAME_CHARS",
+    "DOCUMENT_REFUSED",
+    "document_input",
+    "document_name",
+    "document_name_refusal",
+    "document_role",
+    "project_name",
+]
 
 DOCUMENT_REFUSED: Final = "build.document_refused"
 DOCUMENT_FOLDER: Final = "cad"
+DOCUMENT_NAME_CHARS: Final = 128
+"""The most characters of a document's name: ``CadAppProjectName``'s ``maxLength`` in ``cad-app/document-export``."""
+DOCUMENT_NAME_BYTES: Final = JOB_FILE_NAME_MAX - len(".FCStd")
+"""The most UTF-8 bytes of a document's name: the job publishes ``cad/<name>.FCStd`` through a staging file named
+``.<name>.FCStd.<16 hex>.tmp``, which has to fit a file name too."""
 _SUBJECT: Final = "project"
 _NO_ROTATION: Final = {"axis": [0.0, 0.0, 1.0], "deg": 0.0}
 _ORIGIN: Final = [0.0, 0.0, 0.0]
@@ -87,14 +102,27 @@ def document_name(project_path: str, settings: BenchhandConfig | None) -> str | 
     return _slug(project.title) if project.title is not None else None
 
 
+def document_name_refusal(name: str) -> str | None:
+    """Why a document can't be named ``name``, naming its length and the limit, or None when it can: at most
+    ``DOCUMENT_NAME_CHARS`` characters and ``DOCUMENT_NAME_BYTES`` bytes. The project folder's name can't be cut, so a
+    longer one is refused here, at the build's start, rather than when the scene is sent."""
+    size = len(name.encode())
+    if len(name) > DOCUMENT_NAME_CHARS:
+        return f"the project's name, {name[:32]}…, is {len(name):,} characters, past the {DOCUMENT_NAME_CHARS} a document's holds"
+    if size > DOCUMENT_NAME_BYTES:
+        return f"the project's name, {name[:32]}…, is {size:,} bytes, past the {DOCUMENT_NAME_BYTES} a document's file name holds"
+    return None
+
+
 _ROOT_PATHS = frozenset({"", "."})
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
 def _slug(title: str) -> str | None:
     """``title`` in lower case, each run of other characters than ASCII letters and digits one ``-``, and no ``-`` at
-    either end; None when nothing is left."""
-    slug = _NOT_SLUG.sub("-", title.lower()).strip("-")
+    either end, cut to ``DOCUMENT_NAME_CHARS`` characters, so a long title still names a document; None when nothing
+    is left."""
+    slug = _NOT_SLUG.sub("-", title.lower()).strip("-")[:DOCUMENT_NAME_CHARS].rstrip("-")
     return slug or None
 
 

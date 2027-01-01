@@ -186,6 +186,7 @@ from benchhand_core.project.save_outcome import outcome_findings
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.suggest import (
     PREVIOUS_DAMAGED,
+    TAG_NAME_MAX,
     Baseline,
     Suggestion,
     manifest_bump,
@@ -195,7 +196,14 @@ from benchhand_core.project.suggest import (
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.project.ulid import is_ulid
-from benchhand_core.project.version_tree import GITIGNORE, VersionTree, case_clash, not_portable, version_tree
+from benchhand_core.project.version_tree import (
+    GITIGNORE,
+    VersionTree,
+    case_clash,
+    not_portable,
+    path_too_long,
+    version_tree,
+)
 from benchhand_core.project.versions import (
     MANIFEST_CAP,
     TAGS,
@@ -737,7 +745,7 @@ class _Save:
     # Step 5
 
     def _name(self, saved: SavedVersions, derived: DerivedVersion, source: _Source) -> _Named:
-        portable = not_portable(source)
+        portable = not_portable(source) or path_too_long(source)
         if portable is not None:
             raise _Refused(portable)
         settings = self._settings(derived, saved)
@@ -796,6 +804,8 @@ class _Save:
         version prefix with it."""
         if not pygit2.reference_is_valid_name(f"{TAGS}{tag}"):
             raise _Refused(_prefix_invalid(tag))
+        if len(tag.encode()) > TAG_NAME_MAX:
+            raise _Refused(_tag_too_long(tag))
         if self.repo.references.get(f"{TAGS}{tag}") is not None:
             raise _Refused(_taken(tag))
         clash = overlapping(self.repo, tag, own)
@@ -1186,6 +1196,16 @@ def _git_invalid(invalid: ValidationError) -> Finding:
         "known and no version was made"
     )
     return error(SAVE_INVALID, CONFIG_FILE, message, subject="git")
+
+
+def _tag_too_long(tag: str) -> Finding:
+    size = len(tag.encode())
+    message = (
+        f"the tag {tag[:32]}… is {size:,} bytes, past the {TAG_NAME_MAX} git can write, because a loose tag is "
+        "written through a lock file in a file name of 255 bytes, so no version is made; choose a shorter version "
+        "name, since the tag prefix is fixed after the first version"
+    )
+    return error(TAG_PREFIX_INVALID, PROJECT, message, subject=tag[:64])
 
 
 def _prefix_changed(prefix: str, established: frozenset[str]) -> Finding:

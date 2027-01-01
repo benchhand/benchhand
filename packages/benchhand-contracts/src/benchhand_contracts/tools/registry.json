@@ -1726,11 +1726,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/version/save.schema.json#/$defs/VersionSavePayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "version.save.input.schema.json",
       "output_schema": "version.save.output.schema.json"

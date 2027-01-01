@@ -263,6 +263,40 @@ def test_an_edit_of_benchhand_toml_keeps_the_project_id(root: Path) -> None:
     assert (root / "benchhand.toml").read_text() == retitled
 
 
+def _prefixed(text: str, size: int) -> str:
+    """``text``, the file an open made, with a ``[git] tag_prefix`` of ``size`` characters in its ``[git]`` table."""
+    assert "[git]\n" in text
+    return text.replace("[git]\n", f'[git]\ntag_prefix = "{"p" * size}"\n', 1)
+
+
+def test_an_edit_sets_a_new_tag_prefix_of_at_most_218_bytes_and_refuses_one_of_219(root: Path) -> None:
+    """A new prefix leaves a version name of 32 room in a tag of 250 bytes; the next test covers one held already."""
+    text, start = read(root, "benchhand.toml")
+
+    refused = edit(root, "benchhand.toml", start, _prefixed(text, 219))
+    kept = edit(root, "benchhand.toml", start, _prefixed(text, 218))
+
+    assert (refused.status, codes(refused)) == (EnvelopeStatus.error, ["record.tag_prefix_too_long"])
+    assert "219 bytes, past the 218" in refused.findings[0].message
+    assert (kept.status, kept.findings) == (EnvelopeStatus.ok, [])
+    assert ("p" * 218) in (root / "benchhand.toml").read_text()
+
+
+def test_an_edit_that_leaves_a_long_tag_prefix_the_file_holds_already_is_written(root: Path) -> None:
+    """Reading is tolerant: a prefix of 219 characters was valid before any limit, so an edit of something else in
+    the file keeps it, and one that shortens it is written."""
+    text, start = read(root, "benchhand.toml")
+    long = _prefixed(text, 219)
+    (root / "benchhand.toml").write_text(long)
+    _, held = read(root, "benchhand.toml")
+
+    retitled = edit(root, "benchhand.toml", held, long.replace('title = "Lamp arm"', 'title = "Desk lamp"'))
+    _, held = read(root, "benchhand.toml")
+    shortened = edit(root, "benchhand.toml", held, long.replace("p" * 219, "p" * 10))
+
+    assert [(each.status, each.findings) for each in (retitled, shortened)] == [(EnvelopeStatus.ok, [])] * 2
+
+
 def test_an_edit_in_a_folder_no_open_recorded_writes_nothing(tmp_path: Path) -> None:
     folder = tmp_path / "lamp"
     shutil.copytree(LAMP_FDM, folder)

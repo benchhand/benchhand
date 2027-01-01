@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `version/save.schema.json` moves from 0.2.0 to 0.3.0, a breaking change, announced by the minor version while the contract is 0.x (bead `bhn-if30t`; bead `bhn-bj34o`). The `version` argument is bounded to 32 characters, from 256. A saved version's name reaches a sheet's `revision` (`kernel/inspect`'s `KernelSheetTitle`, at most 32) and the FreeCAD document's version name (at most 64), and its tag, with the prefix, is at most 250 bytes, so a longer name saved a version that no build could carry or no tag could hold. Migration note: a caller that chose a version of 33 to 256 characters is refused at `/version` with `chain.validation.argument_invalid`, where `save.version_order` or `save.write_failed` refused it before; no tool made such a version that a build could use. Choose a shorter one, or leave `version` out for the suggestion, which is never longer than 32.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `version/save.schema.json` moves from 0.1.0 to 0.2.0, a breaking change, announced by the minor version while the contract is 0.x (review of bead `bhn-gp6tx.12`). The payload, `VersionSavePayload`, is now one of two shapes, each with a typed `published`, the core's commit-point flag. `VersionSaved`, on `ok`, holds the fields 0.1.0's payload held and `published`, always true. `VersionSaveStopped`, on an `error` the save gives, holds only `published`: false for a refusal before the commit point, when no tag was made, and true for a save whose tag is published and whose settlement waits for the next open or benchhand write, which a retry with the same `op_id` finishes. An error before the save runs, such as `project.not_opened` or a busy project lock, carries no payload. The findings stay as the core gave them. `op_id` is now an `OperationId`, a ULID whose first character is at most 7, as `benchhand` makes one, so the schema refuses an ID above 128 bits at `/op_id`. The descriptor names `op_id` as its `idempotency_key`, so the audit and provenance digests of the arguments leave it out. Migration note: a consumer reads the payload's fields as before on `ok`, and `published` on `error`.
@@ -56,7 +62,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
 @id("${ID_PREFIX}version/save.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)
 @extension("x-tool-payload", VersionSavePayload)
@@ -70,8 +76,8 @@ model VersionSaveInput {
   /** A ULID you make for each new save; a retry with the same op_id returns the first reply */
   op_id: OperationId;
 
-  /** The version to save as, over the suggestion: a valid semver above the previous version */
-  @maxLength(256)
+  /** The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold */
+  @maxLength(32)
   version?: Store.Manifest.ManifestSemver;
 }
 

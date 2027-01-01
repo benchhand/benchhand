@@ -155,7 +155,7 @@ The git table of benchhand.toml (design-v8.3 §§1, 4, 12)
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `branch` | `GitBranchMode = ask\|always\|never` | no | Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always |
-| `tag_prefix` | `string` | no | The prefix of version tags, \<prefix>\<semver>; it holds no /, and is fixed after the first version |
+| `tag_prefix` | `string` | no | The prefix of version tags, \<prefix>\<semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through \<tag>.lock in a file name of 255: a save refuses a version whose tag, prefix and version together, would be longer, and an edit that sets a new prefix of more than 218 characters, which leaves a version name of 32 no room, is refused. A prefix already in the file is read whatever its length |
 
 ### `UserSettings`
 

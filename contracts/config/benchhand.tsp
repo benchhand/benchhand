@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.28.1",
+      note: """
+        `config/benchhand.schema.json` 0.28.1 changes one description only (beads `bhn-34d2w` and `bhn-bj34o`): `git.tag_prefix` says that a tag is at most 250 bytes, the prefix and the version together, because git writes a loose tag through `refs/tags/<tag>.lock` in a file name of 255 bytes. No key, type, default or bound changes, so the patch version goes up, and the schema holds no `maxLength` on the prefix: a file is read whatever its prefix length, so a project whose prefix was valid before still opens, builds and restores (a 219-character prefix and `0.1.0` made a tag of 224 bytes that git wrote). The limit binds only a value written now: `version.save` refuses a version whose tag would pass 250 bytes with `git.tag_prefix_invalid`, naming its length, and `record.edit` refuses a new `[git] tag_prefix` of more than 218 characters, the most that leaves room for a version name of 32 (`version/save` 0.3.0), with `record.tag_prefix_too_long`. Migration note: none. A longer prefix that a project already holds stays readable, and its saves go on while each tag fits 250 bytes; it can't be shortened in place, because the prefix is fixed after the first version.
+        """,
+    },
+    #{
       version: "0.28.0",
       note: """
         `config/benchhand.schema.json` 0.28.0 adds the optional `user` table, `UserSettings`, with one optional field, `name`: who the user is, for an approval whose call omits `by` (`release.approve`, `record.approve_decision`; bead `bhn-41rth`). Only the user's own file sets it: the loader ignores a `[user]` table in a project's `benchhand.toml` with a `settings.user_only` warning, so a committed file never names the approver. The change is additive, so the minor version goes up. Migration note: none, because a `0.27.1` file holds no `user` table.
@@ -113,7 +119,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("${ID_PREFIX}config/benchhand.schema.json")
-@extension("x-version", "0.28.0")
+@extension("x-version", "0.28.1")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -241,7 +247,7 @@ model GitSettings {
   /** Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always */
   branch?: GitBranchMode;
 
-  /** The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version */
+  /** The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through <tag>.lock in a file name of 255: a save refuses a version whose tag, prefix and version together, would be longer, and an edit that sets a new prefix of more than 218 characters, which leaves a version name of 32 no room, is refused. A prefix already in the file is read whatever its length */
   @pattern("^[A-Za-z0-9._-]+$")
   tag_prefix?: string = "v";
 }

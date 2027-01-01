@@ -33,6 +33,7 @@ CODES: Mapping[str, str] = {
     "release.version_unknown": "the project saved no version of that name, so there is nothing to release",
     "release.view_unserved": "on the MCP surface, the session wasn't served the gate view the approval names whole, every part retrieved and none lossy, so the approval is refused and nothing is written; when the saved result records that a refit dropped findings, retrieving again can't clear it: run release.prepare again",
     "release.zip_conflict": "the zip's name in exports/ holds other bytes than the zip composed now, so it is left as it is and nothing is tagged",
+    "release.zip_name_too_long": "the handover zip's name, <project>-<tag>-<sha8>.zip, would pass the 255 bytes a file name holds, so the release can't write it",
     "requirement.no_must": "the project has no must requirement, so requirements_met has nothing to judge and the release registry declares it not applicable",
     "requirement.not_evaluated": "a requirement has no requirements_met result, because the evaluator judges only must requirements, so serve shows it unknown and gives no credit",
     "requirement.not_measured": "a must requirement names no quantity, or one no check establishes, so nothing measures it; its author's met is only an assertion",

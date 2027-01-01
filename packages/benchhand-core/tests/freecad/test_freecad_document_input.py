@@ -13,7 +13,12 @@ import pytest
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.protocol_schema import CadAppDocumentExportInput
-from benchhand_core.freecad.document_input import document_input, document_name, document_role, project_name
+from benchhand_core.freecad.document_input import (
+    document_input,
+    document_name,
+    document_role,
+    project_name,
+)
 from benchhand_core.project.checks.loaded import load_project
 from repo_support import CHECKOUT
 
@@ -162,3 +167,12 @@ def test_a_root_project_names_its_document_after_its_id_else_its_title_and_a_sub
     settings = BenchhandConfig.model_validate({"project": project})
     assert document_name(path, settings) == expected
     assert document_name(".", None) is None
+
+
+@pytest.mark.parametrize("letters", [128, 129])
+def test_a_title_slug_is_cut_to_128_characters_and_never_ends_in_a_dash(letters: int) -> None:
+    settings = BenchhandConfig.model_validate({"project": {"title": "a" * letters}})
+
+    assert document_name(".", settings) == "a" * 128
+    dashed = BenchhandConfig.model_validate({"project": {"title": "a" * 127 + " b"}})
+    assert document_name(".", dashed) == "a" * 127

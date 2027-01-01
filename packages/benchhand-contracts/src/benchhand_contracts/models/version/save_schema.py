@@ -46,12 +46,12 @@ class VersionSaveInput(ContractModel):
     version: Annotated[
         str | None,
         Field(
-            max_length=256,
+            max_length=32,
             pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$",
         ),
     ] = None
     """
-    The version to save as, over the suggestion: a valid semver above the previous version
+    The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold
     """
 
 

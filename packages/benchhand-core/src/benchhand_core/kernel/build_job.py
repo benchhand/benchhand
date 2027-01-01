@@ -245,6 +245,7 @@ from benchhand_core.freecad.document_input import (
     DOCUMENT_REFUSED,
     document_input,
     document_name,
+    document_name_refusal,
     document_role,
 )
 from benchhand_core.kernel.assemble_stage import (
@@ -2382,6 +2383,13 @@ def _plan_document(call: BuildCall, built: _Rows) -> None:
         )
         message = f"the build has no FreeCAD document: {why}"
         built.document_gap = warning(DOCUMENT_REFUSED, KERNEL_OUT, message, subject=PROJECT)
+        built.findings.append(built.document_gap)
+        return
+    too_long = document_name_refusal(project)
+    if too_long is not None:
+        built.document_gap = warning(
+            DOCUMENT_REFUSED, KERNEL_OUT, f"the build has no FreeCAD document: {too_long}", subject=PROJECT
+        )
         built.findings.append(built.document_gap)
         return
     unserved = call.document.unserved()

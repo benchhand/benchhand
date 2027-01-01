@@ -30,7 +30,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 |---|---|---|---|
 | `message` | `string` | yes | What the version holds, in a line or a few: it goes into the manifest and the version commit's message |
 | `op_id` | `OperationId` | yes | A ULID you make for each new save; a retry with the same op_id returns the first reply |
-| `version` | `ManifestSemver` | no | The version to save as, over the suggestion: a valid semver above the previous version |
+| `version` | `ManifestSemver` | no | The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold |
 
 ### `VersionSavePayload` «union»
 

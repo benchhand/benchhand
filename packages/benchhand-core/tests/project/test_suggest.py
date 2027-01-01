@@ -734,17 +734,28 @@ LONG = "1" * 4301 + ".0.0"
 """A version whose major has more digits than Python converts by default, which the manifest's pattern allows."""
 
 
+def _version_of(length: int) -> str:
+    """A valid semver of ``length`` characters, above 1.2.3."""
+    return "2.0." + "9" * (length - len("2.0."))
+
+
 @pytest.mark.parametrize(
     ("chosen", "code"),
-    [("2.0." + "9" * 252, None), ("2.0." + "9" * 253, "save.version_order")],
-    ids=["256-characters", "257-characters"],
+    [(_version_of(32), None), (_version_of(33), "save.version_order")],
+    ids=["32-characters", "33-characters"],
 )
-def test_an_override_of_256_characters_is_taken_and_one_of_257_is_refused(
+def test_an_override_of_the_most_a_version_name_holds_is_taken_and_one_more_is_refused(
     chosen: str, code: str | None
 ) -> None:
     refusal = version_order(chosen, "1.2.3")
 
     assert (refusal.code if refusal is not None else None) == code
+
+
+def test_a_previous_of_the_read_cap_is_still_read_though_no_save_makes_a_name_that_long() -> None:
+    """Reading is tolerant: a tag another clone or an older save made, up to 256 characters, is still a version."""
+    assert version_order("3.0.0", _version_of(256)) is None
+    assert version_order("3.0.0", _version_of(257)) is not None
 
 
 @pytest.mark.parametrize(
@@ -1269,7 +1280,8 @@ def test_an_entity_document_whose_envelope_isnt_its_paths_is_refused(data: bytes
     assert (result.code, result.subject) == ("save.previous_damaged", REQ)
 
 
-NINES = "9" * 252
+NINES = "9" * 28
+"""The patch of ``1.2.<NINES>``, a version of exactly 32 characters."""
 
 
 @pytest.mark.parametrize(
@@ -1280,7 +1292,9 @@ NINES = "9" * 252
     ],
     ids=["patch", "major"],
 )
-def test_a_previous_whose_bump_would_pass_the_version_cap_is_refused(previous: str, edit: Edit) -> None:
+def test_a_previous_whose_bump_would_pass_the_version_name_limit_is_refused(
+    previous: str, edit: Edit
+) -> None:
     capture = dict(LAMP)
     edit(capture)
 
@@ -1290,12 +1304,12 @@ def test_a_previous_whose_bump_would_pass_the_version_cap_is_refused(previous: s
     assert (result.code, result.severity.value, result.subject, len(result.message) < 300) == (
         "save.version_too_long",
         "error",
-        previous[:64] + "…",
+        previous,
         True,
     )
 
 
-def test_a_previous_at_the_version_cap_whose_bump_stays_within_it_is_suggested() -> None:
+def test_a_previous_at_the_version_name_limit_whose_bump_stays_within_it_is_suggested() -> None:
     suggestion = _suggest(
         append("parts/LMP-0011/model.py", "DEPTH = 2.0\n"), baseline=_baseline(f"{NINES}.0.0")
     )

@@ -46,6 +46,7 @@ from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.run import plugin_outputs
 from benchhand_core.project.capture import glob_matches
 from benchhand_core.project.checks.links import part_of, placed_parts
+from benchhand_core.project.version_tree import SOURCE_ENTRY_PREFIX
 
 __all__ = [
     "SOURCE_PREFIX",
@@ -58,7 +59,7 @@ __all__ = [
 ]
 
 UNPLANNED_ENTRY = "release.unplanned_entry"
-SOURCE_PREFIX = "source/"
+SOURCE_PREFIX = SOURCE_ENTRY_PREFIX
 _RENAMED = {
     "report/index.html": "index.html",
     "report/report.pdf": "report.pdf",

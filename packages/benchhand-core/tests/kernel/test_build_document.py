@@ -579,6 +579,52 @@ def test_a_fresh_init_at_the_root_of_its_repository_names_its_document_after_its
     assert document_check(done)["status"] == "pass"
 
 
+def _named_folder(tmp_path: Path, name: str) -> tuple[World, str]:
+    project = world(tmp_path, subfolder=name, lamp=True)
+    return project, saved(project.save("the lamp")).version
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["q" * 128, "\U0001d538" * 56 + "aaa"],
+    ids=["128-characters", "227-bytes"],
+)
+def test_a_project_folder_name_at_the_limits_names_the_document_and_is_sent(
+    tmp_path: Path, name: str
+) -> None:
+    assert (len(name), len(name.encode())) in ((128, 128), (59, 227))
+    project, version = _named_folder(tmp_path, name)
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    assert [scene.project for _, scene in freecad.asked] == [name]
+    assert (done.job.folder / f"cad/{name}.FCStd").read_bytes() == DOCUMENT
+    assert "build.document_refused" not in codes(done)
+
+
+@pytest.mark.parametrize(
+    ("name", "measure"),
+    [
+        ("q" * 129, "129 characters, past the 128"),
+        ("\U0001d538" * 56 + "aaaa", "228 bytes, past the 227"),
+    ],
+    ids=["129-characters", "228-bytes"],
+)
+def test_a_project_folder_name_past_a_limit_has_no_document_and_the_finding_names_its_length(
+    tmp_path: Path, name: str, measure: str
+) -> None:
+    project, version = _named_folder(tmp_path, name)
+    freecad = FakeFreeCAD()
+
+    done = built(project, version, freecad)
+
+    (refused,) = [each for each in done.findings if each.code == "build.document_refused"]
+    assert measure in refused.message
+    assert freecad.asked == []
+    assert not any(each.startswith("cad/") for each in receipt_roles(done))
+
+
 def test_a_part_whose_material_isnt_in_materials_toml_sends_no_request_and_keeps_the_receipt(
     tmp_path: Path,
 ) -> None:
