@@ -6,8 +6,10 @@
 
 ``ui/companion/scripts/lamp-flow.json`` is the real ``GET /api/flow`` of a lamp-fdm copy at ``specify`` whose
 requirements.toml is emptied. ``test_companion_fixtures.py`` compares it with a fresh capture; ``task companion-flow``
-(``python -m companion_flow_support``) rewrites it from one, and ``fixtures/lamp/api/flow.json`` with it: nothing
-else is written, each file is replaced atomically, and the scratch project's git is isolated from the caller's."""
+(``python -m companion_flow_support``) rewrites it from one, and ``fixtures/lamp/api/flow.json`` with it, and
+``tests/flow-met.json`` with the same capture at ``specify`` with the requirements as they are (its
+conditions pass, with no reason): nothing else is written, each file is replaced atomically, and the scratch
+project's git is isolated from the caller's."""
 
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from repo_support import CHECKOUT
 REGENERATE = "task companion-flow"
 SOURCE = CHECKOUT / "ui" / "companion" / "scripts" / "lamp-flow.json"
 FIXTURE = CHECKOUT / "ui" / "companion" / "fixtures" / "lamp" / "api" / "flow.json"
+MET = CHECKOUT / "ui" / "companion" / "tests" / "flow-met.json"
 MAX_BODY = 1_000_000
 """The most bytes of the flow body read; the real one is about 4 KB."""
 FORMAT_TIMEOUT = 120
@@ -62,11 +65,13 @@ def isolated_git() -> Iterator[None]:
         os.environ.update(before)
 
 
-def capture_lamp_flow(tmp_path: Path) -> tuple[int, Any]:
-    """The status and decoded body of ``GET /api/flow`` on a lamp-fdm copy under ``tmp_path`` at ``specify`` with
-    its requirements emptied."""
+def capture_lamp_flow(tmp_path: Path, *, emptied: bool = True) -> tuple[int, Any]:
+    """The status and decoded body of ``GET /api/flow`` on a lamp-fdm copy under ``tmp_path`` at ``specify``, with
+    its requirements emptied unless ``emptied`` is false (then both conditions out of ``specify`` pass, with no
+    reason)."""
     project = world(tmp_path, lamp=True)
-    (project.folder / "requirements.toml").write_bytes(b"")
+    if emptied:
+        (project.folder / "requirements.toml").write_bytes(b"")
     with (project.folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
         settings.write('\n[flow]\nstage = "specify"\n')
     host = start(project.folder)
@@ -118,10 +123,19 @@ def _formatted(body: Any) -> str:
     return result.stdout
 
 
-def refresh(source: Path = SOURCE, fixture: Path = FIXTURE) -> None:
-    """Capture the flow and replace ``source`` and ``fixture``, and nothing else; both are formatted first."""
+def refresh(source: Path = SOURCE, fixture: Path = FIXTURE, met: Path | None = None) -> None:
+    """Capture the flow and replace ``source`` and ``fixture``, and ``met`` when it is given, and nothing else; the
+    source is formatted first."""
     with tempfile.TemporaryDirectory() as scratch, isolated_git():
         status, body = capture_lamp_flow(Path(scratch))
+    if met is not None:
+        with tempfile.TemporaryDirectory() as scratch, isolated_git():
+            met_status, met_body = capture_lamp_flow(Path(scratch), emptied=False)
+        if met_status != 200:  # noqa: PLR2004
+            raise SystemExit(f"GET /api/flow answered {met_status}; {met} is unchanged")
+        met_text = _formatted(met_body)
+        if not met.is_file() or met.read_text(encoding="utf-8") != met_text:
+            _replace(met, met_text)
     if status != 200:  # noqa: PLR2004
         raise SystemExit(f"GET /api/flow answered {status}; {source} is unchanged")
     text = _formatted(body)
@@ -134,7 +148,7 @@ def refresh(source: Path = SOURCE, fixture: Path = FIXTURE) -> None:
 
 def main() -> None:
     """``task companion-flow``."""
-    refresh()
+    refresh(met=MET)
 
 
 if __name__ == "__main__":

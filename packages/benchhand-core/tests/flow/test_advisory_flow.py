@@ -123,6 +123,20 @@ def test_the_guide_at_specify_with_requirements_emptied_warns_with_the_condition
     assert [action["tool"] for action in guided["next_actions"]] == ["env.doctor", "record.edit"]
 
 
+def test_a_passing_condition_has_no_reason_key_never_a_null_one(
+    run: tuple[Inputs, Any], tmp_path: Path
+) -> None:
+    """A condition with no reason leaves ``reason`` out of ``flow.guide``'s payload: the contract's ``reason`` is a
+    string or absent, and a ``null`` there fails the companion's validator (bead bhn-6fq7v)."""
+    guided = _opened(run, tmp_path, "specify").call(GUIDE, {})
+
+    assert guided["status"] == "ok", guided
+    assert guided["payload"]["conditions"] == [
+        {**REQUIREMENT, "result": "pass"},
+        {**INTERFACE, "result": "pass"},
+    ]
+
+
 def test_a_requirements_file_with_no_requirement_fails_its_condition_and_the_interfaces_pass(
     run: tuple[Inputs, Any], tmp_path: Path
 ) -> None:

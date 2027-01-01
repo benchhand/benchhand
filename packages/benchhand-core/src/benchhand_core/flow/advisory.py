@@ -143,6 +143,9 @@ class Condition:
     """Whether the condition is the project's own flow.toml's, not the shipped flow's."""
 
     def model(self) -> GuideCondition:
+        """The condition as the contract's shape. A condition with no reason leaves ``reason`` unset: the contract's
+        ``reason`` is a string that may be absent, never null, and every dump here drops what is unset."""
+        shown = {} if self.reason is None else {"reason": self.reason}
         return GuideCondition(
             to=self.to,
             pointer=self.pointer,
@@ -150,7 +153,7 @@ class Condition:
             message=self.message,
             next=self.next,
             result=self.result,
-            reason=self.reason,
+            **shown,
         )
 
     def finding(self) -> Finding | None:

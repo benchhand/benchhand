@@ -59,6 +59,7 @@ Where a guide's text disagrees with what a tool returns, follow the tool's resul
 A transition can carry conditions, each a CEL expression with a message and a next action, such as "the newest version has no save checks, or one that isn't pass".
 Every condition only warns: one that fails or is unknown comes back as the warning `flow.condition_unmet`, and the move goes ahead.
 A stage that no transition from the current stage leads to is refused with `flow.no_transition`.
+The move writes `[flow] stage` in `benchhand.toml` and takes effect at once. It changes no provider's launch, so you don't restart the server or a provider, or reconnect the tunnel: the next save or build call continues in the same session.
 
 `flow.loop_back` moves the project back to an earlier stage, with a reason.
 It records the move as a proposed decision that you approve.

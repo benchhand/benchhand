@@ -171,6 +171,27 @@ def test_each_route_s_body_validates_against_its_contract(
     assert answer.headers["cache-control"] == "no-store"
 
 
+def test_the_flow_body_of_a_stage_whose_conditions_pass_has_no_reason_key(lamp: Lamp) -> None:
+    """A condition that passes has no reason, and ``reason: null`` in the flow body failed the companion's validator,
+    so the record never loaded at such a stage (bead bhn-6fq7v). With the lamp at ``specify``, ``/api/flow`` is valid
+    against its contract and its passing conditions leave ``reason`` out instead of holding a ``null``."""
+    settings = lamp.project.folder / "benchhand.toml"
+    original = settings.read_bytes()
+    settings.write_bytes(original + b'\n[flow]\nstage = "specify"\n')
+    try:
+        answer = lamp.get("/api/flow")
+    finally:
+        settings.write_bytes(original)
+
+    assert (answer.status, answer.kind) == (200, "application/json"), answer.body[:300]
+    flow = answer.json()
+    assert violations(f"{SERVE}flow.schema.json", flow) == []
+    assert (flow["current"], [(each["result"], "reason" in each) for each in flow["conditions"]]) == (
+        "specify",
+        [("pass", False)] * 2,
+    )
+
+
 def test_the_model_route_gives_the_kept_build_s_glb_and_every_error_is_serve_error(lamp: Lamp) -> None:
     """``/api/model/<V>`` is the exact ``viewer/product.glb`` of the attached build, ``model/gltf-binary``; a
     version, route or method it doesn't have is ``serve/error``, which the schema accepts, with its code."""
