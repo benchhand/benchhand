@@ -137,6 +137,9 @@ jobs:
           tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it
           tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made
           tests/test_acceptance_journey.py::test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify
+          tests/test_acceptance_journey.py::test_the_release_is_prepared_approved_and_composed_with_a_waiver_of_each_waivable_pair
+          tests/test_acceptance_journey.py::test_the_mixed_lamp_release_checks_each_part_by_the_rules_and_the_machine_of_its_own_process
+          tests/test_acceptance_journey.py::test_the_mixed_lamp_release_holds_the_printed_parts_sheets_and_the_sheet_parts_cut_files_and_bend_tables
           providers/freecad/tests/test_solver_tools_freecad.py
           tests/test_solver_calculix_host.py
       # M6.8a's render draws offscreen through VTK's EGL on Linux, which needs Mesa's EGL and software GL, as in

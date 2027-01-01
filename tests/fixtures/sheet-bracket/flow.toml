@@ -2,7 +2,7 @@
 checks = ["schema", "references", "assembly_lint"]
 
 [build]
-checks = ["readback", "mass_target", "sheet.*"]
+checks = ["readback", "mass_target", "sheet.*", "cad.document"]
 
 [release]
 checks = ["save_checks", "build_checks", "outputs_present", "requirements_met", "drift_accepted", "machine_resolved"]
