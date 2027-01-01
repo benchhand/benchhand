@@ -239,7 +239,15 @@ const LAMP_PARTS = {
     size: [100, 12, 100],
     at: [0, 0, 0],
   },
-  "LMP-0003": { title: "Upper link", supply: "existing", color: "#9a9a9a", size: [300, 10, 24], at: [160, 30, 0] },
+  // The real build of lamp-fdm-full leaves the existing upper link out of its GLB: the model has no geometry of it.
+  "LMP-0003": {
+    title: "Upper link",
+    supply: "existing",
+    color: "#9a9a9a",
+    size: [300, 10, 24],
+    at: [160, 30, 0],
+    noModel: true,
+  },
   "LMP-0004": {
     title: "Lamp head housing",
     supply: "make",

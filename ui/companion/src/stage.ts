@@ -35,6 +35,20 @@ export function partOf(object: THREE.Object3D | null): string | null {
   return null;
 }
 
+/** What an occurrence is to the viewer, as the GLB's `extras.benchhand` mark names it (contracts/viewer/glb-extras):
+ * `make`, `buy`, `existing`, `context`, `tooling` or `construction`. Null when no ancestor carries a mark. */
+export function roleOf(object: THREE.Object3D | null): string | null {
+  for (let o = object; o; o = o.parent) {
+    const mark = (o.userData as { benchhand?: { kind?: unknown; role?: unknown } }).benchhand;
+    if (mark?.kind === "occurrence" && typeof mark.role === "string") return mark.role;
+  }
+  return null;
+}
+
+/** The roles whose geometry stands in for a part the product doesn't make: a bought part's vendor shape, a part that
+ * already exists, and the environment the product is checked against. They are drawn in the stand-in style. */
+export const STAND_IN_ROLES: ReadonlySet<string> = new Set(["buy", "existing", "context", "tooling"]);
+
 /** How one part is drawn: a colour and an opacity, a glow, or hidden; `dim` fades the part's own colour toward it. */
 export interface PaintSpec {
   color?: string;
@@ -61,6 +75,10 @@ export class View {
   readonly camera: THREE.PerspectiveCamera;
   root: THREE.Object3D | null = null;
   parts = new Map<string, PartMesh[]>();
+  /** Each part's edge lines, which show and hide with its faces. */
+  edges = new Map<string, THREE.Object3D[]>();
+  /** Each part's role, from its occurrence mark. */
+  roles = new Map<string, string>();
 
   constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string) {
     this.container = container;
@@ -98,13 +116,22 @@ export class View {
     if (this.root) this.scene.remove(this.root);
     this.root = gltf.scene;
     this.parts = new Map();
+    this.edges = new Map();
+    this.roles = new Map();
     this.root.traverse((o) => {
+      const pn = partOf(o);
+      if (o instanceof THREE.Line || o instanceof THREE.Points) {
+        if (pn) this.edges.set(pn, [...(this.edges.get(pn) ?? []), o]);
+        return;
+      }
       if (!(o instanceof THREE.Mesh)) return;
       const mesh = o as PartMesh;
-      const pn = partOf(mesh);
       mesh.userData.pn = pn;
       mesh.userData.base = mesh.material;
-      if (pn) this.parts.set(pn, [...(this.parts.get(pn) ?? []), mesh]);
+      if (!pn) return;
+      this.parts.set(pn, [...(this.parts.get(pn) ?? []), mesh]);
+      const role = roleOf(mesh);
+      if (role) this.roles.set(pn, role);
     });
     this.scene.add(this.root);
     return this.root;
@@ -119,6 +146,7 @@ export class View {
         const own = !spec || (!spec.color && !spec.dim && spec.opacity === undefined);
         mesh.material = own || !spec ? baseOf(mesh) : materialFor(spec, baseOf(mesh));
       }
+      for (const line of this.edges.get(pn) ?? []) line.visible = spec?.visible ?? true;
     }
   }
 
@@ -205,6 +233,11 @@ export class Stage {
     this.allControls = this.views.map((v) => {
       const c = new OrbitControls(this.camera, v.renderer.domElement);
       c.target = this.target;
+      // The CAD viewer's buttons: the left drags orbit, the right drags pan, the wheel zooms. A click without a drag
+      // picks (pick.ts); the right button opens no menu.
+      c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      c.enableZoom = true;
+      c.enablePan = true;
       return c;
     });
   }
@@ -244,6 +277,31 @@ export class Stage {
     const centre = box.getCenter(new THREE.Vector3());
     this.camera.position.add(centre.clone().sub(this.controls.target));
     this.target.copy(centre);
+  }
+
+  /** Frame one part: aim at it from the direction the camera looks now, at the distance that fits it in the pane.
+   * The shown version's view is asked first, then the compared one's (side by side), so an added or a removed part
+   * frames too. False when no view has geometry of it. */
+  frame(pn: string): boolean {
+    const view = [...this.views].reverse().find((v) => v.parts.get(pn)?.length);
+    const meshes = view?.parts.get(pn);
+    if (!view || !meshes?.length) return false;
+    const box = new THREE.Box3();
+    for (const m of meshes) box.expandByObject(m);
+    if (box.isEmpty()) return false;
+    const size = Math.max(box.getSize(new THREE.Vector3()).length(), 1e-6);
+    const centre = box.getCenter(new THREE.Vector3());
+    const pane = view.container;
+    const aspect = pane.clientWidth && pane.clientHeight ? pane.clientWidth / pane.clientHeight : 1;
+    const distance =
+      (size / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) * Math.max(1, 1 / aspect) * 1.4;
+    const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+    if (dir.lengthSq() === 0) dir.set(0.9, 0.6, 1.1).normalize();
+    this.target.copy(centre);
+    this.camera.position.copy(centre).add(dir.multiplyScalar(distance));
+    this.camera.near = Math.min(this.camera.near, size / 200);
+    this.camera.updateProjectionMatrix();
+    return true;
   }
 
   /** Turn the camera round the target by whole steps: `left` and `up` are -1, 0 or 1. */

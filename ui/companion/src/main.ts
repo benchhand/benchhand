@@ -174,6 +174,8 @@ async function boot(): Promise<void> {
   onModelShown((label) => {
     if (label === announceWhenShown) announce(copy.live.announceRelease(label));
     announceWhenShown = null;
+    // The Parts tab says which part has no geometry in the model, or a stand-in: it knows once the model shows.
+    if (state.tab === "parts") redrawPanel();
   });
   onEvent((e) => void onLive(rec, e));
   subscribe((_s, patch) => {

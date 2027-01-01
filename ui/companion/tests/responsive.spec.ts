@@ -25,7 +25,6 @@ const VIEWS = [
   "page=brief",
   "page=design",
   "page=develop",
-  "page=flow",
 ] as const;
 
 let site: Site;
@@ -267,7 +266,6 @@ for (const width of [375, 719, 1440]) {
       "Brief",
       "Design",
       "Develop and verify",
-      "Flow",
     ]);
     const backwards = stops.flatMap((s, i) => {
       const prev = stops[i - 1];

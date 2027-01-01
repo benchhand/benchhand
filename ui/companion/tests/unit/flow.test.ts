@@ -3,11 +3,11 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The flow's facts on the lamp's real `/api/flow` body (lamp-fdm at `specify` with its requirements.toml emptied, the
-// shipped flow): each stage under its own phase, an unknown condition counted as unmet, one edge per transition.
+// shipped flow): each stage under its own phase, an unknown condition counted as unmet.
 
 import { describe, expect, it } from "vitest";
 import type { ServeFlow } from "../../src/adapter/contract";
-import { edgesOf, evaluated, PHASES, phasesOf, unmet } from "../../src/flow";
+import { evaluated, PHASES, phasesOf, unmet } from "../../src/flow";
 import { fixture } from "./fixtures";
 
 const lamp = (): ServeFlow => fixture("flow", "lamp") as ServeFlow;
@@ -73,15 +73,5 @@ describe("evaluated", () => {
 
   it("fails when the current stage is none of the flow's stages, as a stage the project names and the flow lacks", () => {
     expect(evaluated({ ...lamp(), current: "sketch", conditions: [] })).toBe(false);
-  });
-});
-
-describe("edgesOf", () => {
-  it("gives one edge per transition, in order, with the conditions this read evaluated out of it", () => {
-    const flow = lamp();
-    const edges = edgesOf(flow);
-    expect(edges.map((e) => [e.from, e.to])).toEqual(flow.transitions.map((t) => [t.from, t.to]));
-    expect(edges).toHaveLength(12);
-    expect(edges.filter((e) => e.conditions.length).map((e) => [e.index, e.conditions.length])).toEqual([[2, 2]]);
   });
 });

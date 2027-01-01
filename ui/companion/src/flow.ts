@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Facts of the flow (`GET /api/flow`, contracts/serve/flow): the five phases with the stages of each, the conditions
-// out of the current stage that are unmet, and the transitions as edges. A function of the body only, with no words of
+// out of the current stage that are unmet, and whether the read evaluated them all. A function of the body only, with no words of
 // its own. Every condition is advice (O3): an unmet one blocks nothing, so nothing here says "blocked".
 
 import type { ServeFlow } from "./adapter/contract";
@@ -55,21 +55,3 @@ export function evaluated(flow: ServeFlow): boolean {
 
 /** The finding code an unmet condition comes with (flow.guide's warning, design-v8.7 §5 Flow graph). */
 export const CONDITION_UNMET = "flow.condition_unmet";
-
-/** One edge of the flow view per transition, in the flow's order, with the conditions out of it that this read
- * evaluated (only those out of the current stage are). */
-export interface Edge {
-  from: string;
-  to: string;
-  /** Its index in the body's `transitions`. */
-  index: number;
-  conditions: Condition[];
-}
-export function edgesOf(flow: ServeFlow): Edge[] {
-  return flow.transitions.map((t, index) => ({
-    from: t.from,
-    to: t.to,
-    index,
-    conditions: flow.conditions.filter((c) => c.pointer.startsWith(`/transitions/${index}/`)),
-  }));
-}

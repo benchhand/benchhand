@@ -98,6 +98,8 @@ describe("changesBetween", () => {
       { pn: "A-0005", message: "no geometry" },
       { pn: "A-0006", message: "the kernel stopped" },
     ]);
+    // Only the row the compare judged unchanged reads as the same.
+    expect(got.same).toEqual(["A-0001"]);
     expect(got.complete).toBe(false);
   });
 
@@ -234,7 +236,7 @@ describe("resultMarks", () => {
     ({ milestone: "build", check: "c", subject, status, message: "m" }) as CheckResult;
   const parts = new Set(["A-0001", "A-0002", "A-0003"]);
 
-  it("marks a part by its worst result, a failure over a doubt, and leaves passes unmarked", () => {
+  it("marks a part by its worst status in its own word: fail, then not verified, then warning, then pass", () => {
     const marks = record.resultMarks(
       [
         result("A-0001", "pass"),
@@ -242,13 +244,23 @@ describe("resultMarks", () => {
         result("A-0002", "fail"),
         result("A-0003", "warn"),
         result("A-0003", "pass"),
+        result("A-0003", "unknown"),
       ],
       parts,
     );
-    expect([...marks]).toEqual([
+    expect([...marks].sort()).toEqual([
+      ["A-0001", "pass"],
       ["A-0002", "fail"],
-      ["A-0003", "warn"],
+      ["A-0003", "unknown"],
     ]);
+  });
+
+  it("keeps a warning apart from a result not verified, and marks nothing for a part whose checks don't apply", () => {
+    const marks = record.resultMarks(
+      [result("A-0001", "warn"), result("A-0001", "pass"), result("A-0002", "not_applicable")],
+      parts,
+    );
+    expect([...marks]).toEqual([["A-0001", "warn"]]);
   });
 
   it("never lets a later doubt soften a failure, and ignores a subject that is no part of the version", () => {

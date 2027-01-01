@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // Part labels on the model: each changed part carries a boxed part number with one recorded change per line,
-// joined to the part by a leader. Labels sit in two columns at the pane's left and right edges, stacked by
+// joined to the part by a leader. With no compare, and on the Checks tab, each part shown carries its boxed number,
+// with "Stand-in" under it for a stand-in and its title in the button's name, so the labels work in every mode and
+// still leave the model in view on a phone. A click on a label selects its part (Shift, Cmd or Ctrl adds
+// it) and frames it, through the `onPick` that `setLabels` is given. Labels sit in two columns at the pane's left and right edges, stacked by
 // the height of their anchors, so they never overlap. A column that would run past the pane shows fewer lines
 // per label (3, then 1, then the part number alone); "+N more" opens the rest in place. A part whose centre
 // leaves the view keeps its label: the anchor clamps to the pane edge and an arrow there points the way.
@@ -16,6 +19,13 @@ import * as THREE from "three";
 import { copy } from "./copy";
 import { h } from "./dom";
 import { type Change, type PartChange, parameterLabel, valueText } from "./record";
+
+/** A label's kind: the compare's change of its part, or `same` for a part labelled without a compare. */
+export type LabelKind = Change | "same";
+/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title. */
+export type LabelPart = PartChange | { pn: string; change: "same"; title: string; note?: string };
+/** What a click on a label asks for: select the part, adding it with `add`, and frame it. */
+export type OnPick = (pn: string, add: boolean) => void;
 import { isHidden, isSelected, state } from "./state";
 import { type PartMesh, partOf, type View } from "./stage";
 
@@ -43,8 +53,10 @@ interface Anchor {
 /** One label: the part, what it says, the elements that show it and where it sits. */
 interface Entry {
   pn: string;
-  change: Change;
+  change: LabelKind;
   lines: Line[];
+  /** What the label's button names beside the part number: its title and note, for a label that shows neither. */
+  about: string[];
   centre: THREE.Vector3;
   meshes: PartMesh[];
   el: HTMLElement;
@@ -93,7 +105,9 @@ let lastKey = "";
 /** The lines a label shows for one part, in one pane: each changed parameter, then what the compare measured. A
  * single pane shows `before → after`. Side by side shows that pane's own value alone: the compared version's in
  * the first pane, the shown version's in the second. */
-function linesFor(p: PartChange, pane: number, side: boolean): Line[] {
+function linesFor(p: LabelPart, pane: number, side: boolean): Line[] {
+  // A stand-in says so on its label; any other part's label is its number alone, its title in the button's name.
+  if (p.change === "same") return p.note ? [{ name: p.note }] : [];
   const params: Line[] = p.parameters.map((x) => {
     const before = valueText(x.before);
     const after = valueText(x.after);
@@ -128,14 +142,19 @@ const lineEl = (l: Line) =>
 
 type Built = Omit<Entry, "el" | "items" | "more" | "key" | "level" | "w" | "h" | "want" | "rigid">;
 
-function entryEl(base: Built, paneIndex: number): Entry {
+/** Whether a click or key press adds to the selection. */
+const adds = (e: MouseEvent): boolean => e.shiftKey || e.metaKey || e.ctrlKey;
+
+function entryEl(base: Built, paneIndex: number, onPick: OnPick): Entry {
   const key = `${paneIndex}:${base.pn}`;
   const items = base.lines.map(lineEl);
   const more = h("button.callout-more", {
     type: "button",
     "data-key": `label:${key}`,
     "aria-expanded": "false",
-    onClick: () => {
+    onClick: (ev) => {
+      // Opening the rest of a label is not a pick of its part.
+      ev.stopPropagation();
       if (expanded.has(key)) expanded.delete(key);
       else expanded.add(key);
       e.level = -1;
@@ -148,10 +167,22 @@ function entryEl(base: Built, paneIndex: number): Entry {
       }
     },
   }) as HTMLButtonElement;
+  const pick = h(
+    "button.callout-pn",
+    {
+      type: "button",
+      "data-key": `label-pick:${key}`,
+      "aria-pressed": String(isSelected(base.pn)),
+      "aria-label": copy.viewer.labelPick(base.pn, base.about),
+      title: copy.viewer.labelPick(base.pn, base.about),
+    },
+    base.pn,
+  );
+  // The whole box picks, its part number being the button that holds focus and names what a click does.
   const el = h(
     `div.callout.change-${base.change}`,
-    { dataset: { pn: base.pn } },
-    h("div.callout-head", {}, h("span.callout-pn", {}, base.pn), more),
+    { dataset: { pn: base.pn }, onClick: (ev) => onPick(base.pn, adds(ev)) },
+    h("div.callout-head", {}, pick, more),
     h("ul.callout-list", {}, items),
   );
   const e: Entry = { ...base, el, items, more, key, level: -1, w: 0, h: 0, want: 0, rigid: { x: 0, y: 0 } };
@@ -197,7 +228,7 @@ function heightAt(e: Entry, n: number): number {
  * Build the labels for the panes. `parts` is the compare's part list ({pn, change, params}); `views` the stage's
  * views, the compared version first in side by side. A part with no geometry in a pane, or hidden, gets no label there.
  */
-export function setLabels(views: View[], parts: PartChange[], side: boolean): void {
+export function setLabels(views: View[], parts: LabelPart[], side: boolean, onPick: OnPick): void {
   layer = document.getElementById("callouts");
   if (!layer) return;
   const key = `${state.version}|${state.base}|${state.mode}`;
@@ -218,8 +249,16 @@ export function setLabels(views: View[], parts: PartChange[], side: boolean): vo
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
       const e = entryEl(
-        { pn: p.pn, change: p.change, lines: linesFor(p, i, side), centre: box.getCenter(new THREE.Vector3()), meshes },
+        {
+          pn: p.pn,
+          change: p.change,
+          lines: linesFor(p, i, side),
+          about: p.change === "same" && p.title ? [p.title] : [],
+          centre: box.getCenter(new THREE.Vector3()),
+          meshes,
+        },
         i,
+        onPick,
       );
       // A label that was on screen before this rebuild keeps its side, height and anchor point.
       Object.assign(e, memory.get(`${i}:${p.pn}`) ?? {});
@@ -474,7 +513,7 @@ function settleColumn(column: Entry[], top: number, dt: number, hold: boolean): 
   }
 }
 
-function arrow(x: number, y: number, angle: number, kind: Change): SVGElement {
+function arrow(x: number, y: number, angle: number, kind: LabelKind): SVGElement {
   const s = 7;
   const pts = [
     [s, 0],
@@ -493,7 +532,7 @@ function arrow(x: number, y: number, angle: number, kind: Change): SVGElement {
 }
 
 /** One leader: a halo in the surface colour under the line, both at sub-pixel points. */
-function leader(points: string, kind: Change, dim: boolean, e: Entry): SVGElement[] {
+function leader(points: string, kind: LabelKind, dim: boolean, e: Entry): SVGElement[] {
   const make = (cls: string) => {
     const el = document.createElementNS(NS, "polyline");
     el.setAttribute("points", points);
@@ -547,6 +586,7 @@ function trackEntry(e: Entry, pane: Pane, r: DOMRect, ox: number, oy: number, ma
   side(e, e.a.x, r.width, settle);
   e.el.style.maxWidth = `${maxW}px`;
   e.el.classList.toggle("is-selected", isSelected(e.pn));
+  e.el.querySelector(".callout-pn")?.setAttribute("aria-pressed", String(isSelected(e.pn)));
 }
 
 interface FrameContext {

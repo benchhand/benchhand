@@ -4,17 +4,21 @@
 
 // The model: the shown version's GLB, drawn by the Stage (stage.ts), with the change from the compared version
 // painted on it. Overlay adds the compared version's removed parts; side by side draws both on one camera. No
-// comparison shows the version alone, untinted. The open tab decides the paint: Checks paints parts with findings,
-// and otherwise the compare paints changed parts. Selected parts take the selection colour on every tab unless that
-// is turned off, and the other parts keep their change tint. Hidden parts are left out of every pane and its labels.
-// Part labels (labels.ts) follow the compare on every tab but Checks.
+// comparison shows the version alone, untinted. The open tab decides the paint: Checks paints each part by the worst
+// status of its checks, in that status's own colour, and otherwise the compare paints every part by its change:
+// added, removed, changed, unchanged or not compared, each in its own colour with a legend that names only the kinds
+// on screen. A stand-in (a bought, existing or environment part's geometry) is drawn translucent in every mode.
+// Selected parts take the selection colour on every tab unless that is turned off. Hidden parts are left out of
+// every pane and its labels. Part labels (labels.ts) name the compare's changed parts, and with no compare, or on
+// Checks, every part shown; a click on one selects and frames its part.
 
 import * as THREE from "three";
 import { getChecks, getParts, modelUrl } from "./adapter/api";
 import type { ServePartRow, ServeVersion } from "./adapter/contract";
 import { copy } from "./copy";
 import { byId, emptyState, errorState, fill, h, icon, iconButton, keepFocus } from "./dom";
-import { cameraMoving, clearLabels, placeLabels, setLabels } from "./labels";
+import { cameraMoving, clearLabels, type LabelPart, placeLabels, setLabels } from "./labels";
+import { drawPartsFold, initPartsFold, partsFoldToggle } from "./partsfold";
 import { bindPicking } from "./pick";
 import {
   byLabel,
@@ -24,28 +28,30 @@ import {
   nearestModel,
   type PartChange,
   type RecordModel,
+  type ResultMark,
   resultMarks,
   versionOf,
 } from "./record";
-import { isHidden, isSelected, set, state, subscribe } from "./state";
+import { isHidden, isSelected, picked, set, state, subscribe } from "./state";
 import { show } from "./timeline";
-import { type Look, loadScene, type PaintSpec, partOf, Stage, type View } from "./stage";
+import { type Look, loadScene, type PaintSpec, partOf, STAND_IN_ROLES, Stage, type View } from "./stage";
 
 let stage: Stage | null = null;
 let rec: RecordModel | null = null;
 let changes = new Map<string, PartChange>(); // PN -> the change
-let marks = new Map<string, "fail" | "warn">(); // PN -> fail | warn
+let same = new Set<string>(); // PNs the compare judged unchanged
+let marks = new Map<string, ResultMark>(); // PN -> the worst status of its checks
 /** Parts the framing leaves out. The record names none yet: the roles of a GLB's parts (M6.3a) will. */
 const reference: Set<string> = new Set();
-let titles = new Map<string, string>(); // PN -> title, from the shown version's parts
+let titles = new Map<string, string>(); // PN -> title, from the shown version's parts, in the record's order
 let loadedKey = "";
 /** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
 let drawn = 0;
 let lastSide = false;
 let labelled = false;
+/** The version whose model has loaded and shows, or null while none does: a part's geometry is known only then. */
+let shownModel: string | null = null;
 let prevSelected: string[] = [];
-/** The part the pick menu previews, painted in the selection colour while it is hovered or focused. */
-let preview: string | null = null;
 let fromViewer = false;
 const model = (): RecordModel => {
   if (!rec) throw new Error("the viewer is not initialised");
@@ -66,28 +72,53 @@ const paintColours = () => ({
   changed: cssVar("--color-changed"),
   added: cssVar("--color-added"),
   removed: cssVar("--color-removed"),
+  same: cssVar("--color-same"),
+  uncompared: cssVar("--color-ghost"),
   ghost: cssVar("--color-ghost"),
   select: cssVar("--color-select"),
+  standIn: cssVar("--color-stand-in"),
   fail: cssVar("--color-fail"),
+  unknown: cssVar("--color-unverified"),
   warn: cssVar("--color-warn"),
+  pass: cssVar("--color-pass"),
 });
 type Colours = ReturnType<typeof paintColours>;
+
+/** What the compare says of a part: its change, `same` when the compare judged it unchanged, `uncompared` when it
+ * could not judge it. Null with no compare. */
+type CompareKind = "changed" | "added" | "removed" | "same" | "uncompared";
+function compareKind(pn: string): CompareKind | null {
+  if (!state.base) return null;
+  // Only a part the compare judged unchanged reads as the same: one it gave no answer for, or no row, is not compared.
+  return changes.get(pn)?.change ?? (same.has(pn) ? "same" : "uncompared");
+}
+
+/** The opacity a stand-in is drawn at: see-through, so it reads as a shape standing in for a part, never as one. */
+const STAND_IN_OPACITY = 0.55;
+/** Whether a part's geometry in the shown version is a stand-in. */
+const isStandIn = (pn: string): boolean => STAND_IN_ROLES.has(stage?.views.at(-1)?.roles.get(pn) ?? "");
+
+/** What a part is painted as, for `data-paint` and the legend: its check mark on Checks, else its compare kind, else
+ * `standIn` or nothing. */
+function paintKind(pn: string): ResultMark | CompareKind | "standIn" | null {
+  if (state.tab === "checks") return marks.get(pn) ?? null;
+  return compareKind(pn) ?? (isStandIn(pn) ? "standIn" : null);
+}
 
 /** A part's paint from the open tab and the compare alone, whatever the selection. */
 function ownPaint(viewIndex: number, side: boolean, c: Colours): Look {
   return (pn) => {
     if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
+    const see = isStandIn(pn) ? STAND_IN_OPACITY : 1;
     if (state.tab === "checks") {
       const mark = marks.get(pn);
-      return mark ? { color: c[mark] } : { dim: c.ghost };
+      return mark ? { color: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
     }
-    if (!state.base) return null;
-    const ch = changes.get(pn)?.change;
-    if (ch) {
-      if (side && viewIndex === 0 && ch === "added") return { color: c.ghost, opacity: 0.2 };
-      return { color: c[ch], opacity: ch === "removed" ? 0.5 : 1 };
-    }
-    return state.mode === "single" ? null : { color: c.ghost, opacity: 0.45 };
+    const kind = compareKind(pn);
+    if (!kind) return see < 1 ? { color: c.standIn, opacity: see } : null;
+    if (side && viewIndex === 0 && kind === "added") return { color: c.ghost, opacity: 0.2 };
+    if (kind === "uncompared") return { color: c.uncompared, opacity: 0.45 * see };
+    return { color: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
   };
 }
 
@@ -98,21 +129,42 @@ function look(viewIndex: number, side: boolean): Look {
   const marking = state.selectColour && state.selected.length > 0;
   return (pn): PaintSpec | null | undefined => {
     if (isHidden(pn)) return { visible: false };
-    if (preview === pn) return { color: c.select, emissive: c.select, glow: 0.45 };
     if (marking && isSelected(pn)) return { color: c.select, emissive: c.select, glow: 0.3 };
     const paint = own(pn);
     return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
   };
 }
 
-const labelsWanted = (): boolean => state.labels && !!state.base && state.tab !== "checks" && changes.size > 0;
+/** The parts that get a label: with a compare and off Checks, the parts it changed; otherwise every part, by title. */
+function labelParts(views: View[]): LabelPart[] {
+  if (state.base && state.tab !== "checks") return [...changes.values()];
+  const pns = new Set(views.flatMap((v) => [...v.parts.keys()]));
+  return [...pns]
+    .filter((pn) => !reference.has(pn))
+    .map((pn) => ({
+      pn,
+      change: "same",
+      title: titles.get(pn) ?? "",
+      ...(isStandIn(pn) ? { note: copy.fold.standIn } : {}),
+    }));
+}
 
-/** Build or drop the part labels for the current compare. */
+/** Select a part from its label and frame it: the label says which part, the camera goes to it. A plain click
+ * always leaves that part selected, however often it is clicked; Shift, Cmd or Ctrl adds it or takes it out. */
+function pickFromLabel(pn: string, add: boolean): void {
+  if (!add || !isSelected(pn)) stage?.frame(pn);
+  fromViewer = true;
+  set({ selected: add ? picked(pn, true) : [pn] });
+  fromViewer = false;
+}
+
+/** Build or drop the part labels. */
 function refreshLabels(): void {
   const views = stage?.views ?? [];
   const ready = views.length > 0 && views.every((v) => v.root);
-  labelled = ready && labelsWanted();
-  if (labelled) setLabels(views, [...changes.values()], state.mode === "side" && views.length > 1);
+  const parts = ready && state.labels ? labelParts(views) : [];
+  labelled = parts.length > 0;
+  if (labelled) setLabels(views, parts, state.mode === "side" && views.length > 1, pickFromLabel);
   else clearLabels();
 }
 
@@ -137,19 +189,33 @@ function applyLights(view: { scene: THREE.Scene }): void {
   rim.intensity = lights.rim;
 }
 
+/** The legend kind whose colour a part is drawn in: `selected` for the selection colour, `own` for the GLB's own
+ * paint, and `other` for a colour no legend entry names, which would be a bug. */
+function paintedAs(pn: string, spec: PaintSpec | null | undefined, c: Colours): string {
+  if (!spec?.color) return "own";
+  if (spec.color === c.select) return "selected";
+  const kind = paintKind(pn);
+  return kind && spec.color === c[kind] ? kind : "other";
+}
+
 /** Paint one view, and say in its canvas's `data-tinted` which parts the compare tints there, as `PN:change`, so the
  * paint can be read without reading pixels. A part the selection or a hidden flag overrides is not listed. */
 function paintView(v: View, index: number, side: boolean): void {
   const c = paintColours();
   const paint = look(index, side);
   const tinted: string[] = [];
+  const painted: string[] = [];
   v.paint((pn) => {
     const spec = paint(pn);
     const kind = changes.get(pn)?.change;
     if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
+    if (spec?.visible !== false) painted.push(`${pn}:${paintedAs(pn, spec, c)}`);
     return spec;
   });
   v.renderer.domElement.dataset.tinted = tinted.sort().join(" ");
+  // Every shown part with the colour it is drawn in, named by the legend's kind, so the paint and the legend can be
+  // compared without reading pixels.
+  v.renderer.domElement.dataset.paint = painted.sort().join(" ");
 }
 
 function repaint(): void {
@@ -160,6 +226,7 @@ function repaint(): void {
   drawLegend();
   refreshLabels();
   drawViewControls();
+  drawPartsFold();
 }
 
 function drawLegend(): void {
@@ -168,13 +235,13 @@ function drawLegend(): void {
   const swatch = (kind: string, words: string) =>
     h(`span.swatch.swatch-${kind}`, {}, h("span.chip", { "aria-hidden": "true" }), words);
   const p = copy.viewer.paint;
-  let items: HTMLElement[] = [];
-  if (state.tab === "checks") {
-    items = marks.size ? [swatch("fail", p.fail), swatch("warn", p.warn)] : [];
-  } else if (state.base) {
-    const kinds = new Set([...changes.entries()].filter(([pn]) => !isHidden(pn)).map(([, c]) => c.change));
-    items = (["changed", "added", "removed"] as const).filter((k) => kinds.has(k)).map((k) => swatch(k, p[k]));
-  }
+  // The legend names the kinds the shown parts are painted as, and no other.
+  const shown = [...new Set((stage?.views ?? []).flatMap((v) => [...v.parts.keys()]))].filter((pn) => !isHidden(pn));
+  const kinds = new Set(shown.map(paintKind));
+  const order = ["fail", "unknown", "warn", "pass", "changed", "added", "removed", "same", "uncompared"] as const;
+  const items: HTMLElement[] = order.filter((k) => kinds.has(k)).map((k) => swatch(k, p[k]));
+  // A stand-in takes its own colour only where nothing else paints it; elsewhere its label and the parts list say so.
+  if (kinds.has("standIn")) items.push(swatch("stand-in", p.standIn));
   if (state.selectColour && state.selected.length) items.unshift(swatch("select", p.select));
   fill(el, items);
 }
@@ -247,7 +314,6 @@ function labelsToggle() {
       "aria-pressed": String(state.labels),
       "aria-keyshortcuts": "L",
       title: copy.viewer.labelsTip,
-      disabled: !state.base,
       onClick: () => set({ labels: !state.labels }),
     },
     icon("tag"),
@@ -319,7 +385,6 @@ function drawViewControls(): void {
   const labels = document.getElementById("labels-toggle") as HTMLButtonElement | null;
   if (labels) {
     labels.setAttribute("aria-pressed", String(state.labels));
-    labels.disabled = !state.base;
   }
   document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
   const note = document.getElementById("hidden-note");
@@ -401,6 +466,7 @@ function stageBody(cur: ServeVersion) {
     ? h(
         "div.viewer-tools",
         {},
+        partsFoldToggle(),
         iconButton("scan-search", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true, reference) }),
         cameraPad(),
         fullToggle(),
@@ -411,6 +477,7 @@ function stageBody(cur: ServeVersion) {
     {},
     views,
     h("div.callouts", { id: "callouts", role: "group", "aria-label": copy.viewer.labels }),
+    built ? h("div.parts-fold-host", { id: "parts-fold-host" }) : null,
     tools,
     h("div.legend", { id: "legend", "aria-label": copy.viewer.legend }),
   );
@@ -422,13 +489,22 @@ function dropViews(): void {
   stage.views = [];
 }
 
+/** What the shown model holds of a part: whether it draws any geometry of it, and whether that is a stand-in. Null
+ * while the shown version's model hasn't loaded, so nothing says a part has no geometry before the model is read. */
+export function modelGeometry(pn: string): { drawn: boolean; standIn: boolean } | null {
+  if (!shownModel || shownModel !== state.version) return null;
+  const view = stage?.views.at(-1);
+  return { drawn: !!view?.parts.get(pn)?.length, standIn: isStandIn(pn) };
+}
+
 /** What the model paints from: the compare's changes, the shown version's part titles and its check results. */
 interface PaintData {
   changes: Map<string, PartChange>;
+  same: Set<string>;
   titles: Map<string, string>;
-  marks: Map<string, "fail" | "warn">;
+  marks: Map<string, ResultMark>;
 }
-const noPaint = (): PaintData => ({ changes: new Map(), titles: new Map(), marks: new Map() });
+const noPaint = (): PaintData => ({ changes: new Map(), same: new Set(), titles: new Map(), marks: new Map() });
 
 /** Read what the model paints from, and give it back: nothing is published here, so a read that a newer draw
  * supersedes leaves the viewer as it was. A compare that didn't load leaves the model unpainted and says so in the
@@ -442,6 +518,7 @@ async function readPaint(cur: ServeVersion, want: ServeVersion | null): Promise<
   const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
   return {
     changes: new Map((changed?.parts ?? []).map((p) => [p.pn, p])),
+    same: new Set(changed?.same ?? []),
     titles,
     marks: resultMarks(checks?.checks.checks ?? [], new Set(titles.keys())),
   };
@@ -458,6 +535,7 @@ export async function drawViewer(force = false): Promise<void> {
     return;
   }
   loadedKey = key;
+  shownModel = null;
   drawn += 1;
   const gen = drawn;
   let paintFailure: string | null = null;
@@ -470,7 +548,7 @@ export async function drawViewer(force = false): Promise<void> {
   }
   // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
-  ({ changes, titles, marks } = data);
+  ({ changes, same, titles, marks } = data);
   clearLabels();
   const built = hasModel(cur);
   keepFocus(host(), () =>
@@ -501,6 +579,8 @@ export async function drawViewer(force = false): Promise<void> {
     await loadViews(gen, cur, mode === "side" ? usable : null, mode === "overlay" ? usable : null);
     if (gen !== drawn) return;
     document.getElementById("views")?.removeAttribute("aria-busy");
+    shownModel = cur.version;
+    drawPartsFold();
     for (const fn of shownListeners) fn(cur.version);
   } catch (err) {
     if (gen !== drawn) return;
@@ -530,13 +610,6 @@ async function loadViews(
     bindPicking(host(), {
       stage,
       reference,
-      titleOf: (pn) => titles.get(pn),
-      preview: (pn) => {
-        if (preview !== pn) {
-          preview = pn;
-          repaint();
-        }
-      },
       // A part picked on the model is already in view: the camera stays where the owner put it.
       select: (selected) => {
         fromViewer = true;
@@ -605,7 +678,7 @@ function labelsKey(e: KeyboardEvent): void {
   const k = e.key.toLowerCase();
   if ((k !== "l" && k !== "f") || e.ctrlKey || e.metaKey || e.altKey) return;
   const target = e.target instanceof Element ? e.target : null;
-  if (target?.closest("input, select, textarea, [contenteditable], .pick-menu")) return;
+  if (target?.closest("input, select, textarea, [contenteditable], .parts-fold")) return;
   // Single-key shortcuts work only while focus is in the viewer column, so typing elsewhere never sets them off.
   if (!target?.closest(".viewer-col")) return;
   if (k === "f") {
@@ -614,7 +687,6 @@ function labelsKey(e: KeyboardEvent): void {
     toggleFull();
     return;
   }
-  if (!state.base) return;
   e.preventDefault();
   set({ labels: !state.labels });
 }
@@ -630,6 +702,7 @@ function clearKey(e: KeyboardEvent): void {
 
 export function initViewer(record: RecordModel): void {
   rec = record;
+  initPartsFold({ parts: () => [...titles].map(([pn, title]) => ({ pn, title })), geometry: modelGeometry });
   const loop = () => {
     if (labelled && stage) placeLabels(stage.camera);
     requestAnimationFrame(loop);

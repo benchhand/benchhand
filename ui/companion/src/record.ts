@@ -120,6 +120,8 @@ export interface Changes {
   uncompared: Uncompared[];
   /** Entity changes the part lines don't hold: other kinds, and parameters of a part no row lists as changed. */
   record: RecordChange[];
+  /** The parts the compare judged unchanged, by hash or by an exact partition: the only parts read as the same. */
+  same: string[];
   /** The compare's own word that every part got an answer. */
   complete: boolean;
 }
@@ -211,7 +213,8 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
   const uncompared = d.parts.flatMap((row) =>
     row.state === "error" || row.state === "unknown" ? [{ pn: row.pn, message: row.message }] : [],
   );
-  return { parts, uncompared, record, complete: d.complete };
+  const same = d.parts.flatMap((row) => (row.state === "unchanged" ? [row.pn] : []));
+  return { parts, uncompared, record, same, complete: d.complete };
 }
 
 /** A value of the record as the page prints it: a number or a word as it is, a list in brackets, anything else as
@@ -223,14 +226,21 @@ export function valueText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Part number -> the worst result of a check that names it, "fail" or "warn" (not verified), over the part numbers
- * the version holds: only a result whose subject is a part of the version marks one. */
-export function resultMarks(results: readonly CheckResult[], parts: ReadonlySet<string>): Map<string, "fail" | "warn"> {
-  const out = new Map<string, "fail" | "warn">();
+/** A part's mark on the Checks tab: the worst status of the checks that name it. `pass` is a part whose every check
+ * that applies passed; a part whose checks are all not applicable gets no mark. */
+export type ResultMark = "fail" | "unknown" | "warn" | "pass";
+/** The order of the marks, worst first: the same order a version's tally takes (status.ts `countsStatus`). */
+const MARK_RANK: Record<ResultMark, number> = { fail: 0, unknown: 1, warn: 2, pass: 3 };
+
+/** Part number -> the worst status of a check that names it, in its own word: a failure over a result not verified,
+ * that over a warning, and that over a pass. Only a result whose subject is a part of the version marks one, and a
+ * `not_applicable` result marks nothing. */
+export function resultMarks(results: readonly CheckResult[], parts: ReadonlySet<string>): Map<string, ResultMark> {
+  const out = new Map<string, ResultMark>();
   for (const r of results) {
-    if (!parts.has(r.subject)) continue;
-    if (r.status === "fail") out.set(r.subject, "fail");
-    else if ((r.status === "unknown" || r.status === "warn") && !out.has(r.subject)) out.set(r.subject, "warn");
+    if (!parts.has(r.subject) || r.status === "not_applicable") continue;
+    const was = out.get(r.subject);
+    if (!was || MARK_RANK[r.status] < MARK_RANK[was]) out.set(r.subject, r.status);
   }
   return out;
 }
