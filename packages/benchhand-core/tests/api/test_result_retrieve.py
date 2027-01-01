@@ -533,12 +533,14 @@ def test_fallback_per_status(make: Callable[..., Rig], status: EnvelopeStatus) -
     if status is EnvelopeStatus.refused:
         assert sent.reason == "the staged build isn't finished"
         kept = sent.next_actions[:-1]  # the longest prefix of the whole's own actions that fits
+        assert 0 < len(kept) < len(whole.next_actions), kept  # some fit and some don't: a prefix, never none
         assert kept == whole.next_actions[: len(kept)]
     if status is EnvelopeStatus.pending:
         assert whole.job is not None
         assert sent.job == whole.job
         assert sent.next_actions[0].tool == "jobs.status"
         kept = sent.next_actions[1:-1]  # the longest prefix of the whole's own actions that fits
+        assert 0 < len(kept) < len(whole.next_actions) - 1, kept
         assert kept == whole.next_actions[1 : len(kept) + 1]
         assert sent.next_actions[0].arguments == {"job_id": whole.job.job_id}
         assert sent.next_actions[0].needs_user is False

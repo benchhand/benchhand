@@ -3794,7 +3794,7 @@ class KernelExportInput(ContractModel):
     """
     plates: Annotated[list[KernelExportPlate] | None, Field(max_length=1000)] = None
     """
-    The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, each once across the request, lying in their `rotation`
+    The print plates to lay out (design-v8.8 §14 M6.6a; provider/protocol 2.29.0): each plate's parts are parts of `parts`, lying in their `rotation`. A part's items may repeat, on one plate or across plates, one item per copy the BOM counts (provider/protocol 2.38.0), while the part is defined once in `parts` and `geometry`
     """
 
 

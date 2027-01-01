@@ -446,11 +446,10 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     saved = saved_whole(store, ctx, sent_handle(sent))
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
     [over] = [item for item in sent.findings if item.code == findings.RESULT_OVER_BOUND]
-    by_code = re.search(r" By code: (.*)\.$", over.message)
-    assert by_code is not None, over.message
-    counts = [part.split(" (")[0] for part in by_code[1].split("; ")]
-    # 300 + 5 + 2 saved, less the errors shown
-    assert counts == [f"check.interference {307 - len(errors)}", f"{LATE_CODE} {unsaved(sent)[1]}"]
+    # PR #1818 r1: an error is never given up for the summary by code, which doesn't fit beside them here; the
+    # over-bound finding still counts what is left out, by severity
+    assert " By code: " not in over.message, over.message
+    assert f"holds {300 - len(errors)} errors, 5 warnings and 2 information findings" in over.message
 
 
 # --- outbound validation withholds what a step after the cut broke, from the saved whole too -----------------------

@@ -25,7 +25,10 @@ joints still expects each one. ``drawing.sheet`` is expanded per made part with 
 number (design-v8.7 §10), and on each made part with none that needs a sheet, one a fit interface states an ISO 286
 class or limits for, since no maker gets them otherwise: that pair has the gap ``no_sheet``, which no result fills, so
 it reads ``unknown`` with ``drawing.sheet_missing`` and the release's ``build_checks`` lists it to waive (bead
-bhn-fy1tc). With no subject, one a list names stands on :data:`PROJECT`, declared inapplicable with
+bhn-fy1tc). The one exception is a custom flow whose milestone leaves ``drawing.sheet`` out: there the pair reads
+``check.excluded``, as every pair of a check the flow leaves out does, since the flow's choice is why no result is
+due; the pair stays ``unknown`` and the release still lists it to waive. With no subject, one a list names stands
+on :data:`PROJECT`, declared inapplicable with
 ``drawing.no_sheet``; and ``drawing.limit_source`` per stated limit such a sheet draws, on ``<PN>/<IF-nnn>``
 (C-10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,

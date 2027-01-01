@@ -39,7 +39,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
-from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.manifest_schema import ManifestAuthor
 from benchhand_contracts.models.version.diff_schema import VersionDiffInput
 from benchhand_contracts.models.version.list_schema import VersionListInput
@@ -51,7 +51,6 @@ from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.machines.library import Library, read_library
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.project.named_save import (
-    Checked,
     Saved,
     SaveRequest,
     SaveStopped,
@@ -75,7 +74,7 @@ from benchhand_core.project.version_list import list_versions
 from benchhand_core.project.versions import (
     read_manifest,
 )
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
 __all__ = [
@@ -156,7 +155,13 @@ def version_save_body(directory: Directory) -> ToolBody:
         except StorageBusyError as busy:
             return _error([busy.finding()])
         if isinstance(result, Saved):
-            return _ok(_save_payload(result), result.findings)
+            parts = ResultParts(
+                status=EnvelopeStatus.ok,
+                payload=_save_payload(result),
+                findings=[*_check_findings(result.checks), *result.findings],
+                check=[_verdict(result.checks, result.findings)],
+            )
+            return build(parts)
         return _error([result.finding, *result.findings], {"published": result.published})
 
     return body
@@ -184,22 +189,54 @@ def _dry_run(opened: Opened, request: SaveRequest) -> Envelope:
     parts = ResultParts(
         status=EnvelopeStatus.ok,
         payload=payload,
-        findings=list(result.findings),
-        check=[_dry_verdict(result)],
+        findings=[*_check_findings(result.checks), *result.findings],
+        check=[_verdict(result.checks, result.findings)],
     )
     return build(parts)
 
 
-_DRY_WEAK = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown})
+_WEAK = frozenset({CheckResultStatus.warn, CheckResultStatus.unknown})
+CHECK_NOT_PASSED = "save.check_not_passed"
+CHECKS_NOT_PASSED_COUNTED = "save.checks_not_passed_counted"
+CHECKS_NAMED = 50
+"""The most save checks that didn't pass a reply names one by one, the failing first; a count names the rest."""
+_CHECK_MESSAGE_MAX = 2000
+_CHECK_ACTION = (
+    "Fix what the check names and save again, or run version.save with dry_run to judge the fix first."
+)
 
 
-def _dry_verdict(result: Checked) -> Verdict:
-    """``fail`` with an error finding or a failing check, ``unknown`` with a ``warn`` or ``unknown`` check, else
-    ``pass``."""
-    statuses = {check.status for check in result.checks}
-    if CheckResultStatus.fail in statuses or any(item.severity is Severity.error for item in result.findings):
+def _check_findings(checks: Sequence[CheckResult]) -> list[Finding]:
+    """Each save check that didn't pass as a finding of the envelope, the failing ones first as errors, then each
+    ``warn`` or ``unknown`` as a warning, at most :data:`CHECKS_NAMED`, and a count of the rest: findings the cut
+    pages and never evicts, where ``payload.checks`` may be stood in whole (PR #1818 review r1)."""
+    failing = [each for each in checks if each.status is CheckResultStatus.fail]
+    weak = [each for each in checks if each.status in _WEAK]
+    found = [_check_finding(each) for each in [*failing, *weak][:CHECKS_NAMED]]
+    left = len(failing) + len(weak) - len(found)
+    if left:
+        message = f"{left} more save checks didn't pass; payload.checks holds them all"
+        found.append(info(CHECKS_NOT_PASSED_COUNTED, _PROJECT, message, subject="checks"))
+    return found
+
+
+def _check_finding(each: CheckResult) -> Finding:
+    made = error if each.status is CheckResultStatus.fail else warning
+    message = f"{each.check} reads {each.status.value} on {each.subject}: {each.message or ''}"[
+        :_CHECK_MESSAGE_MAX
+    ]
+    return made(
+        CHECK_NOT_PASSED, _PROJECT, message, subject=f"{each.check}/{each.subject}", action=_CHECK_ACTION
+    )
+
+
+def _verdict(checks: Sequence[CheckResult], findings: Sequence[Finding]) -> Verdict:
+    """The verdict of a save's checks, a dry run's or a saved version's: ``fail`` with an error finding or a failing
+    check, ``unknown`` with a ``warn`` or ``unknown`` check, else ``pass``."""
+    statuses = {check.status for check in checks}
+    if CheckResultStatus.fail in statuses or any(item.severity is Severity.error for item in findings):
         return Verdict.fail
-    return Verdict.unknown if statuses & _DRY_WEAK else Verdict.pass_
+    return Verdict.unknown if statuses & _WEAK else Verdict.pass_
 
 
 def _suggestion(suggestion: Suggestion) -> dict[str, Any]:

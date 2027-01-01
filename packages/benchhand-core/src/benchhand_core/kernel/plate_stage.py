@@ -25,10 +25,13 @@ FDM part it holds, built or reused:
    sha256 and size. Then each plate's files are published at its roles, create-only, and its readback kept. Any other
    reply keeps no plate.
 
-Each part is laid out as many times as the BOM counts it (``PlateInputs.quantities``; bead bhn-tbmso). The readback
-reaches each part's ``fdm.print_readback`` (:func:`~benchhand_core.process.fdm.plates.on_plate`) from each plate a
-copy of it is on: a pass stays a pass only when each of them read back as one, and plates that hold fewer copies
-than the BOM counts fail it (:func:`~benchhand_core.process.fdm.plates.short_of`)."""
+Each part is laid out as many times as the BOM counts it (``PlateInputs.quantities``; bead bhn-tbmso), each copy an
+item of the request while the part is defined once. The readback reaches each part's ``fdm.print_readback``
+(:func:`~benchhand_core.process.fdm.plates.on_plate`) from each plate a copy of it is on: a pass stays a pass only
+when each of them read back as one. Only the copies on a plate delivered count, one whose reply was verified and
+whose files were both published, and still held when the final measurement names what is present: fewer than the
+BOM counts, none included, fail the part (:func:`~benchhand_core.process.fdm.plates.short_of`), a reused part
+too."""
 
 from __future__ import annotations
 
@@ -56,6 +59,7 @@ from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, ma
 from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.hints import orientation_of
 from benchhand_core.process.fdm.plates import (
+    PLATE_FORMATS,
     Footprint,
     Layout,
     PlateLayout,
@@ -64,8 +68,10 @@ from benchhand_core.process.fdm.plates import (
     plate_failure,
     plate_roles,
     short_of,
+    shortfall,
 )
 from benchhand_core.process.fdm.readback import PRINT_READBACK, export_rotation
+from benchhand_core.process.outcome import finish
 from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, publish_in_job
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
@@ -107,13 +113,14 @@ class PlateInputs:
 @dataclass
 class PlateRun:
     """What the stage gave: whether it ``ran``, the roles it ``planned``, the plates each part has a copy on, in
-    order, how many copies the plates hold and the BOM counts, each plate's readback row and the sha256 of its
-    published files by format, what it ``published`` by role, and its findings."""
+    order, how many copies of each part each plate holds as laid out, by plate, how many the BOM counts, each
+    plate's readback row and the sha256 of its published files by format, what it ``published`` by role, and its
+    findings."""
 
     ran: bool = False
     planned: tuple[PlannedOutput, ...] = ()
     plate_of: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    placed: dict[str, int] = field(default_factory=dict)
+    copies: dict[str, dict[str, int]] = field(default_factory=dict)
     wanted: dict[str, int] = field(default_factory=dict)
     readback: dict[str, dict[str, Any]] = field(default_factory=dict)
     files: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -376,7 +383,7 @@ def run_plates(plates: Plates, job: Job, inputs: PlateInputs) -> PlateRun:
     found = layout(machine_id, volume, stage.footprints(entries))
     stage.run.planned = _plan(found)
     stage.run.plate_of = _plates_of(found)
-    stage.run.placed = dict(Counter(item.pn for plate in found.plates for item in plate.items))
+    stage.run.copies = {plate.name: dict(Counter(item.pn for item in plate.items)) for plate in found.plates}
     stage.run.wanted = {pn: max(inputs.quantities.get(pn, 1), 1) for pn in pns}
     if found.unplaced:
         stage.run.findings.append(_unrun(f"{', '.join(found.unplaced)} fits no plate of {machine_id}'s bed"))
@@ -404,28 +411,50 @@ def folded(
     the roles ``present``, those the final measurement found holding the bytes this build published, a plate's pass
     counts only while both of its roles are among them; a failure it found stands either way. Each of ``parts`` on
     a plate with no ``fdm.print_readback`` result in ``results``, one reused from the part cache, gets the failure
-    its plate found on it, if any (:func:`~benchhand_core.process.fdm.plates.plate_failure`)."""
+    its plate found on it, if any (:func:`~benchhand_core.process.fdm.plates.plate_failure`), or else the failure of
+    too few copies on the plates delivered (:func:`delivered`)."""
     if not run.ran:
         return tuple(results)
     found = [_on_plates(each, run, present) for each in results]
     seen = {each.subject for each in results if each.check == PRINT_READBACK}
     for pn in sorted(set(parts) - seen):
-        for plate in run.plate_of.get(pn, ()):
-            failed = plate_failure(pn, plate, _readback(run, plate, present), run.files.get(plate, {}))
-            if failed is not None:
-                found.append(failed)
-                break
+        failed = _reused_failure(pn, run, present)
+        if failed is not None:
+            found.append(failed)
     return tuple(found)
 
 
+def _reused_failure(pn: str, run: PlateRun, present: Collection[str] | None) -> CheckResult | None:
+    """A reused part's failure: the first its plates found on it, else too few copies on the plates delivered."""
+    for plate in run.plate_of.get(pn, ()):
+        failed = plate_failure(pn, plate, _readback(run, plate, present), run.files.get(plate, {}))
+        if failed is not None:
+            return failed
+    placed, wanted = delivered(run, pn, present), run.wanted.get(pn, 0)
+    return finish(pn, PRINT_READBACK, [shortfall(pn, placed, wanted)], {}) if placed < wanted else None
+
+
 def _on_plates(each: CheckResult, run: PlateRun, present: Collection[str] | None) -> CheckResult:
-    """``each`` with the readback of every plate its part has a copy on, then failed when they hold too few."""
+    """``each`` with the readback of every plate its part has a copy on, then failed when the plates delivered hold
+    too few of it."""
     plates = run.plate_of.get(each.subject, ())
     if not plates:
-        return on_plate(each, None, None, {})
+        each = on_plate(each, None, None, {})
     for plate in plates:
         each = on_plate(each, plate, _readback(run, plate, present), run.files.get(plate, {}))
-    return short_of(each, run.placed.get(each.subject, 0), run.wanted.get(each.subject, 1))
+    return short_of(each, delivered(run, each.subject, present), run.wanted.get(each.subject, 0))
+
+
+def delivered(run: PlateRun, pn: str, present: Collection[str] | None = None) -> int:
+    """How many copies of ``pn`` the plates delivered hold: each plate whose reply the stage credited, verified
+    against what it asked, with both of its files published, and, given the roles ``present``, both still held."""
+    return sum(
+        run.copies.get(plate, {}).get(pn, 0)
+        for plate in run.plate_of.get(pn, ())
+        if plate in run.readback
+        and set(run.files.get(plate, {})) == set(PLATE_FORMATS)
+        and (present is None or all(role in present for role in plate_roles(plate)))
+    )
 
 
 def _readback(run: PlateRun, plate: str | None, present: Collection[str] | None) -> dict[str, Any] | None:

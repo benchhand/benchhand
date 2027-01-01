@@ -179,32 +179,14 @@ def fallback(
     prefix of them that fits beside those, and counts the rest. Its ``chain.result.over_bound`` finding names the
     rest of ``left`` by code, then the findings of ``later`` it doesn't show. To make room for that summary in its
     shortest form, the fallback shows fewer of ``later``, the last first, each one it gives up named in the
-    summary; when the summary doesn't fit even with none of ``later`` shown, it is left out and the fallback shows
-    the most of ``later`` that fit. Raises ``ValueError`` when even the fallback without a stamp, the whole's
+    summary, but never an error: an error, which changes the result's status, always comes before any summary, so
+    when the summary doesn't fit beside the errors shown it is left out, and the errors stay. Raises
+    ``ValueError`` when even the fallback without a stamp, the whole's
     actions and any finding of ``left`` or ``later`` is over ``budget``; the caller then sends
     ``chain.result.cut_failed`` instead."""
     kept = _kept(whole, truncated, budget, left)
-    sent, summarised = _summarised_fallback(whole, truncated, budget, later, left, kept)
-    if summarised or not kept.errors:
-        return sent
-    bare, fits_bare = _summarised_fallback(whole, truncated, budget, later, left, _Kept((), kept.actions))
-    if not fits_bare:  # no summary fits even with no error shown: keep the errors
-        return sent
-    # the summary's shortest form outranks the last of the whole's errors shown, too: give up as many as free its
-    # bytes, then one more while it still doesn't fit
-    errors = list(kept.errors)
-    need = len(_summary(_by_code([*left[len(errors) - 1 :], *later]), 0))
-    while errors and need > 0:
-        need -= len(to_json(errors.pop().model_dump(mode="json", by_alias=True, exclude_unset=True))) + 1
-    while True:
-        fewer, summarised = _summarised_fallback(
-            whole, truncated, budget, later, left, _Kept(errors, kept.actions)
-        )
-        if summarised:
-            return fewer
-        if not errors:
-            return bare
-        errors.pop()
+    sent, _ = _summarised_fallback(whole, truncated, budget, later, left, kept)
+    return sent
 
 
 def _summarised_fallback(  # noqa: PLR0913 - the whole, its truncation and budget, and what the fallback shows of it
@@ -222,14 +204,22 @@ def _summarised_fallback(  # noqa: PLR0913 - the whole, its truncation and budge
     sent, shown_later = _fitted(whole, truncated, budget, later, kept)
     if not _by_code([*rest, *later[shown_later:]]):
         return sent, True
+    floor = _last_error(later[:shown_later])
     for shown in range(
-        shown_later, -1, -1
-    ):  # the summary's shortest form outranks the last of ``later`` shown
+        shown_later, floor - 1, -1
+    ):  # the summary's shortest form outranks the last of ``later`` shown, but never an error
         fewer = sent if shown == shown_later else _built(whole, truncated, budget, later, shown, kept)
         summarised = None if fewer is None else _summarised(fewer, [*rest, *later[shown:]], budget)
         if summarised is not None and summarised is not fewer:
             return summarised, True
     return sent, False
+
+
+def _last_error(findings: Sequence[GeneratedFinding]) -> int:
+    """How many of ``findings`` run up to their last error, which a summary may not take the place of."""
+    return max(
+        (index + 1 for index, item in enumerate(findings) if item.severity is Severity.error), default=0
+    )
 
 
 def shown_of(sent: Envelope) -> int:

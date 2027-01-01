@@ -89,7 +89,7 @@ const jobsStatusTool: Tool.Descriptor.ToolDescriptor = #{
 const jobsResultTool: Tool.Descriptor.ToolDescriptor = #{
   name: "jobs.result",
   title: "Job result",
-  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. A build job's succeeded status says only that the build ran to its end: for a build, the verdict is its checks' (fail with any failing check), each failing check is an error finding, and one information finding counts the checks by status.",
+  description: "Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. A build job's succeeded status says only that the build ran to its end: for a build, the verdict is its checks' (fail with any failing check), each failing check, up to the first 50, is an error finding, and one information finding counts the checks by status, the failures past the 50 included.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",

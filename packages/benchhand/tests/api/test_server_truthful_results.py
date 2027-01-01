@@ -17,18 +17,24 @@ fixture kernel provider:
 
 from __future__ import annotations
 
+import json
+import sys
+import zipfile
 from pathlib import Path
 from typing import Any
+from xml.etree import ElementTree
 
-import pytest
-from benchhand_core.kernel import plate_stage
 from benchhand_core.project.ulid import new_ulid
 from test_server_build import (  # noqa: F401  (_locked, _no_freecad, served and world are fixtures)
+    FAKE_KERNEL,
+    MANIFESTS,
+    SWEEPER,
     Served,
     World,
     _finished,
     _initialised,
     _locked,
+    _manifest,
     _no_freecad,
     _ok,
     _save,
@@ -36,6 +42,8 @@ from test_server_build import (  # noqa: F401  (_locked, _no_freecad, served and
     served,
     world,
 )
+
+CORE_3MF = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
 
 BROKEN_JOINTS = 10
 """Joints with neither a type nor an axis: each fails the assembly schema, and together they put a save's reply over
@@ -104,8 +112,9 @@ def test_a_dry_run_save_reports_the_record_errors_and_makes_no_version(
     assert (payload["dry_run"], payload["published"], payload["version"]) == (True, False, "0.1.0")
     assert _codes(checked, SCHEMA)
     assert _ok(server.call("version.list", {}))["versions"] == []
-    saved = _ok(server.call("version.save", {"message": "Saved", "op_id": op_id}))
-    assert (saved["version"], saved["retried"]) == ("0.1.0", False)
+    sent = server.call("version.save", {"message": "Saved", "op_id": op_id})
+    assert (_ok(sent)["version"], _ok(sent)["retried"]) == ("0.1.0", False)
+    assert sent["verdict"] == "fail", sent  # PR #1818 r1: the save's own reply carries its checks' verdict
 
 
 def test_jobs_result_of_a_build_whose_checks_fail_reads_fail_with_each_failure(
@@ -137,32 +146,69 @@ def test_jobs_result_of_a_build_whose_checks_fail_reads_fail_with_each_failure(
     assert f"{len(failed)} fail" in counted["message"]
 
 
+def _plate_items(plate: Path) -> list[str]:
+    """The part each build item of the plate 3MF ``plate`` places, by its object's name, in order."""
+    with zipfile.ZipFile(plate) as archive:
+        model = ElementTree.fromstring(archive.read("3D/3dmodel.model"))  # noqa: S314 - the build's own file
+    names = {
+        each.get("id"): each.get("name") for each in model.iterfind(f"{CORE_3MF}resources/{CORE_3MF}object")
+    }
+    return [str(names[each.get("objectid")]) for each in model.iterfind(f"{CORE_3MF}build/{CORE_3MF}item")]
+
+
+def _readbacks(at: World, job_id: str) -> dict[str, dict[str, Any]]:
+    """Each part's ``fdm.print_readback`` result in the job's ``checks.json``, by part number."""
+    checks = json.loads((at.lamp / ".benchhand" / "tmp" / f"job-{job_id}" / "checks.json").read_bytes())
+    return {each["subject"]: each for each in checks["checks"] if each["check"] == "fdm.print_readback"}
+
+
+def _spare_built(at: World, started: list[Served]) -> tuple[str, dict[str, Any]]:
+    """The lamp with a spare LMP-0001 built through the server: the job's id and its ``jobs.result``."""
+    with (at.lamp / "assembly.toml").open("a", encoding="utf-8") as assembly:
+        assembly.write(SPARE)
+    server = _opened(at, started)
+    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
+    _finished(server, job_id)
+    return str(job_id), server.call("jobs.result", {"job_id": job_id})
+
+
+def _errors(result: dict[str, Any]) -> list[tuple[str, str]]:
+    """Each error of a ``jobs.result``, the kept build's own too, as ``(code, message)``."""
+    kept = result.get("payload", {}).get("result", {})
+    findings = [*result.get("findings", []), *kept.get("findings", [])]
+    return [(each["code"], each["message"]) for each in findings if each["severity"] == "error"]
+
+
 def test_the_plates_place_a_part_as_many_times_as_the_bom_counts_it(
     world: World,  # noqa: F811 - the imported fixture
     served: list[Served],  # noqa: F811 - the imported fixture
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """bhn-tbmso: the plate held one of each part while the BOM needed two of some."""
-    asked: list[dict[str, Any]] = []
-    request = plate_stage._Stage._request  # noqa: SLF001 - the request the kernel is sent, as built
+    """bhn-tbmso: the plate held one of each part while the BOM needed two of some. The fixture kernel takes the
+    plates request only as the production exporter does and writes the plate's 3MF with its writer, so the published
+    plate holds two build items of LMP-0001."""
+    job_id, result = _spare_built(world, served)
 
-    def recorded(self: Any, *args: Any) -> Any:
-        found = request(self, *args)
-        if isinstance(found, dict):
-            asked.append(found)
-        return found
+    assert not _errors(result), _errors(result)
+    plate = world.lamp / ".benchhand" / "tmp" / f"job-{job_id}" / "print" / "plates" / "h2d-1.3mf"
+    assert sorted(_plate_items(plate)) == ["LMP-0001", "LMP-0001", "LMP-0004"]
+    assert _readbacks(world, job_id)["LMP-0001"]["status"] != "fail"
 
-    monkeypatch.setattr(plate_stage._Stage, "_request", recorded)  # noqa: SLF001
-    with (world.lamp / "assembly.toml").open("a", encoding="utf-8") as assembly:
-        assembly.write(SPARE)
-    server = _opened(world, served)
-    job_id = server.call("model.build", {"version": _save(server)})["job"]["jobId"]
-    assert _finished(server, job_id)["status"] == "succeeded"
 
-    (plates,) = asked
-    items = [item["pn"] for plate in plates["plates"] for item in plate["items"]]
-    assert sorted(items) == ["LMP-0001", "LMP-0001", "LMP-0004"]
-    assert [each["pn"] for each in plates["geometry"]] == ["LMP-0001", "LMP-0004"]
+def test_a_part_whose_copies_the_published_plates_don_t_hold_fails_its_print_readback_with_both_counts(
+    world: World,  # noqa: F811 - the imported fixture
+    served: list[Served],  # noqa: F811 - the imported fixture
+) -> None:
+    """bhn-tbmso: the copies laid out counted as printed though no plate came back. The kernel withholds the
+    lamp's one plate, so none of LMP-0001's two copies is on a published plate."""
+    manifest = world.tmp_path / "user-config" / MANIFESTS[1]
+    plain = json.dumps([sys.executable, str(FAKE_KERNEL), SWEEPER])
+    withheld = json.dumps([sys.executable, str(FAKE_KERNEL), SWEEPER, "withhold-plate"])
+    manifest.write_text(_manifest(SWEEPER).replace(plain, withheld), encoding="utf-8")
+    job_id, _ = _spare_built(world, served)
+
+    found = _readbacks(world, job_id)["LMP-0001"]
+    assert found["status"] == "fail", found
+    assert "0 of the 2 copies of LMP-0001" in found["message"], found
 
 
 HEAD_FIT = '\n[IF-003.fit]\nhole = "a"\ndesignation = "H7/g6"\n'

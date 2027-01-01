@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.38.0",
+      note: """
+        `provider/protocol.schema.json` 2.38.0, on top of 2.37.0, lets a `kernel/export` request repeat a part's plate items (bead `bhn-tbmso`): each item is one copy of its part, so a part the BOM counts twice has two items, on one plate or on two, and the plate's 3MF holds a build item for each. The part is still defined once, in `parts` and `geometry`. No key, type or bound changes.
+        Migration note: a request that 2.37.0 accepted still validates and means what it did. A provider that predates 2.38.0 refuses a request with a repeated item with `kernel.export_failed`, so the host keeps no plate of it and fails the part's `fdm.print_readback` on the copies no published plate holds; a caller that repeats items needs a provider at 2.38.0 or later.
+        """,
+    },
+    #{
       version: "2.36.0",
       note: """
         `provider/protocol.schema.json` 2.36.0 gives `KernelReach` the optional `unit_travels` (bead `bhn-i1lhf`): `true` for a part's own insertion path, the host's `assembly.insertion_access`. The envelope is the geometry of an occurrence of the reach's `unit`, which travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply; the obstacles are `in_place` less `unit`. The receiver, `receiving`, is an obstacle when the host lists it in `in_place`, with the engagement tolerance, and the new optional `fits` (`KernelReachFit`, at most 16) state the step's intended engagement regions, where an overlap with it is intended; an overlap at the installed pose that no fit explains leaves the receiver unbounded, never clear. A kernel provider lists the feature `reach-insertion` to be sent a reach that sets it.
@@ -378,7 +385,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.36.0")
+@extension("x-version", "2.38.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

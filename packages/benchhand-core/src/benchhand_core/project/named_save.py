@@ -260,6 +260,9 @@ TAG_PREFIX_INVALID = "git.tag_prefix_invalid"
 LOCK_LEFT = "save.lock_left"
 TOO_LARGE = "save.too_large"
 RESULT_EXPIRED = "save.result_expired"
+DRY_CAPTURES = 2
+"""How many times a dry run captures the checkout before a change under it declines the run: the first, and one
+retry."""
 RESULT_STALE = "save.result_stale"
 PENDING_ELSEWHERE = "save.pending_elsewhere"
 SAVED_ELSEWHERE = "save.saved_elsewhere"
@@ -505,9 +508,7 @@ class _Save:
             return SaveStopped(changed)
         saved = saved_versions(self.repo, self.site.project_id, self.site.project_path)
         try:
-            pin = self._pin()
-            head = self._head()
-            captured = self._capture(head, pin)
+            head, captured = self._dry_capture()
             source = _Source(self.repo, captured, self.prefix)
             if (linked := linked_project_file(source.links)) is not None:
                 raise _Refused(linked)
@@ -515,6 +516,26 @@ class _Save:
             return self._dry_named(saved, derived, source)
         except _Refused as refused:
             return SaveStopped(refused.finding, tuple(self.findings))
+
+    def _dry_capture(self) -> tuple[pygit2.Commit | None, Captured]:
+        """Step 2's capture without ``HEAD.lock``, whose pin still holds once it is read: a git command that changed
+        ``HEAD``, the index or its lock meanwhile could give a mix of two checkouts, so the capture is taken again
+        once, and a second change is ``save.checkout_changed`` (PR #1818 review r1)."""
+        for _ in range(DRY_CAPTURES):
+            pin = self._pin()
+            crossed("capture.started")
+            head = self._head()
+            captured = self._capture(head, pin)
+            try:
+                if self._pin() == pin:
+                    return head, captured
+            except _Refused:  # an index.lock taken meanwhile: the capture may be a mix
+                continue
+        message = (
+            "a git command changed the checkout while the dry run read it, twice, so nothing is judged; run it again "
+            "once the command ends"
+        )
+        raise _Refused(error(CHECKOUT_CHANGED, PROJECT, message))
 
     def _dry_named(self, saved: SavedVersions, derived: DerivedVersion, source: _Source) -> Checked:
         """Step 5 without its objects: the checks always, then the name the suggestion gives, when it gives one."""
