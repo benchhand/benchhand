@@ -26,7 +26,7 @@ Call it first in a session that has no project. With no arguments it reports the
 
 ## record.list
 
-Use it when you have no tool of your own to list the project folder. It names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes. A file it leaves out is named by a warning. A long list comes in pages: while `next_cursor` is present, call again with `cursor` set to it, and join the pages. Only a whole list says `complete: true`. Then read the files you need with `record.read`, `benchhand.toml` first.
+Use it when you have no tool of your own to list the project folder. It names every file a `version.save` would keep now, in path order, each with the `sha256` of its bytes. A file it leaves out is named by a warning, and `complete` is then false. While `next_cursor` is present, call again with `cursor` set to it. `complete` is true only for a reply that is the whole list; read `inventory_complete` for the list's own health. Read files with `record.read`.
 
 ## record.read
 
