@@ -115,6 +115,11 @@ bead = "M2.11"
 reason = "new v8 test module: record.edit over the one-path write on an opened lamp-fdm, through the shipped chain (M2.11a, bhn-gp6tx.17)"
 
 [[module]]
+path = "packages/benchhand-core/tests/record/test_record_edit_sheet_limits.py"
+disposition = "keep"
+reason = "new v8 test module: record.edit refuses a title, finish, material name, tolerance policy, scale or note no part sheet holds, at each limit and one past it, on an opened bracket-sheet (limits L1: bhn-it4fx, bhn-lobti, bhn-sfyrf, bhn-fla3u, bhn-2nqrr, bhn-1q9hw)"
+
+[[module]]
 path = "packages/benchhand-core/tests/record/test_units.py"
 disposition = "port"
 bead = "M2.7"
