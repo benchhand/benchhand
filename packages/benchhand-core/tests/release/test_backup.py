@@ -16,9 +16,7 @@ running, and the copy is copied again into a clean folder at another path. There
 verify --json`` runs as a process of its own, with an empty home, and its envelope is read.
 
 The interruption case kills a restore at its named step ``installed(spec.md)``, so the backup holds a pending write
-plan, which §1 says isn't disposable; the restored copy finishes it either way and keeps the edit.
-
-With the installed-wheel journey (tests/test_acceptance_journey.py) it is rc.11's acceptance, ``pytest -m rc11``."""
+plan, which §1 says isn't disposable; the restored copy finishes it either way and keeps the edit."""
 
 from __future__ import annotations
 
@@ -47,8 +45,6 @@ from project.save_support import World, saved, world
 
 from release.test_release_compose import approved, built, composed, entries
 from release.test_release_tag import _kill_at
-
-pytestmark = [pytest.mark.rc11]
 
 BENCHHAND = Path(sys.executable).with_name("benchhand")
 """The workspace's ``benchhand`` console script, beside this interpreter: the command the rule's restore is held to."""

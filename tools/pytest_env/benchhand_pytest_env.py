@@ -69,6 +69,11 @@ REFUSE_SKIPS = "--refuse-skips"
 """An acceptance run's option (spec 017, the eval smoke): ``task eval-smoke`` and the release gate's
 ``acceptance-eval-smoke`` both pass it, so a selection with a skip in it never passes either."""
 
+EXPECT_CASES = "--expect-cases"
+"""An acceptance run's list of the cases it must pass (the release gate's ``acceptance-rc11``): a file of node ids,
+one per line, each optionally followed by whitespace, ``#`` and a reason. A selection narrowed by ``PYTEST_ADDOPTS``
+(``-k``, ``--deselect``, a path) never passes the run."""
+
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
@@ -76,6 +81,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         action="store_true",
         default=False,
         help="an acceptance run: fail the session when a selected test skips in any phase, or when none passes",
+    )
+    parser.addoption(
+        EXPECT_CASES,
+        default=None,
+        metavar="FILE",
+        help="an acceptance run: refuse a selection that isn't exactly FILE's node ids, and fail the session unless "
+        "each one passed",
     )
 
 
@@ -143,10 +155,71 @@ class RefuseSkips:
             terminalreporter.write_line(f"{REFUSE_SKIPS}: {problem}; a skip is never an acceptance", red=True)
 
 
+def read_cases(path: Path) -> frozenset[str]:
+    """The node ids of an ``--expect-cases`` file: each line's text before whitespace and ``#``, blank lines and
+    comment lines left out."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    cases = (re.split(r"\s+#", line, maxsplit=1)[0].strip() for line in lines)
+    return frozenset(case for case in cases if case and not case.startswith("#"))
+
+
+class ExpectCases:
+    """Refuses a selection that leaves out a listed case or holds one the list doesn't name, and fails a session in
+    which a listed case didn't pass its call: a partial run is never an acceptance."""
+
+    def __init__(self, source: str, expected: frozenset[str]) -> None:
+        self.source = source
+        self.expected = expected
+        self.passed: set[str] = set()
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, items: list[pytest.Item]) -> None:
+        """After ``-m``, ``-k`` and ``--deselect`` have chosen: the selection must be the list, before any case runs."""
+        selected = {item.nodeid for item in items}
+        problems = []
+        if left_out := sorted(self.expected - selected):
+            problems.append(f"the selection leaves out {len(left_out)} expected cases: {', '.join(left_out)}")
+        if unlisted := sorted(selected - self.expected):
+            problems.append(f"it selects {len(unlisted)} cases the list doesn't name: {', '.join(unlisted)}")
+        if problems:
+            raise pytest.UsageError(f"{EXPECT_CASES} {self.source}: {'; '.join(problems)}")
+
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
+            self.passed.add(report.nodeid)
+
+    def missing(self) -> list[str]:
+        return sorted(self.expected - self.passed)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
+        if exitstatus == 0 and self.missing():
+            session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+    def pytest_terminal_summary(self, terminalreporter: Any) -> None:
+        if missing := self.missing():
+            terminalreporter.write_line(
+                f"{EXPECT_CASES} {self.source}: {len(missing)} expected cases didn't pass: {', '.join(missing)}",
+                red=True,
+            )
+
+
+def _expect_cases(config: pytest.Config) -> ExpectCases | None:
+    source = config.getoption("expect_cases", default=None)
+    if not source:
+        return None
+    expected = read_cases(config.rootpath / source)
+    if not expected:
+        raise pytest.UsageError(f"{EXPECT_CASES} {source}: the list names no case")
+    return ExpectCases(source, expected)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     if config.getoption("refuse_skips", default=False):
         markers = selected_markers(config.getoption("markexpr", default="") or "")
         config.pluginmanager.register(RefuseSkips(config.rootpath, markers), "benchhand-refuse-skips")
+    if (expect := _expect_cases(config)) is not None:
+        config.pluginmanager.register(expect, "benchhand-expect-cases")
 
 
 @pytest.fixture(scope="session")

@@ -25,7 +25,7 @@ and with M4's checks (tests/_rc_m4.py): every PDF readable; for the lamp, ``asse
 and the viewer opened offline in a Chrome (``PUPPETEER_EXECUTABLE_PATH`` or one on ``PATH``, with ``pnpm install`` in
 ui/).
 **The backup** is §1's rule: the repo copied with no benchhand process running, restored into a clean folder, where
-the installed ``benchhand verify`` passes.
+the installed ``benchhand verify`` passes. A restore of the lamp's backup with ``<C>/large/`` left out fails it.
 
 ``sheet-bracket`` and ``lamp-fdm-full``, the lamp with its steps, sheets and FCStd, run here. The lamp's run lowers the
 large-file threshold of the installed ``benchhand mcp`` (``LARGE_BYTES``), as ``release/test_backup.py`` does in
@@ -33,9 +33,10 @@ process, so its backup holds a released large output. Its FreeCAD document needs
 (``tools/ci/freecad_real.py``): without one, ``cad.document`` is waived like every other waivable pair, and the one
 case that reads the document skips, which the FreeCAD qualification workflow counts as a failure.
 
-It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier. With
-``release/test_backup.py`` it is rc.11's acceptance, ``pytest -m rc11 --refuse-skips``, so the release gate never
-credits the journey with a case skipped."""
+It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier. It is
+rc.11's acceptance, ``pytest -m rc11 --refuse-skips --expect-cases tools/release/acceptance-rc11-cases.txt``, so the
+release gate never credits the journey with a case skipped or left out of the selection. ``release/test_backup.py``
+runs the same backup cases in process, against the checkout, and isn't part of it."""
 
 from __future__ import annotations
 
@@ -63,8 +64,8 @@ JOURNEY_TIMEOUT_S = 3600
 pytestmark = [
     pytest.mark.wheel,
     pytest.mark.rc11,
-    # pytest-timeout's 120 s default would end a journey's first case; this bound holds in every run, `task test-wheel`'s
-    # too, long enough for the lamp's builds.
+    # pytest-timeout's 120 s default would end a journey's first case; this bound holds in every run,
+    # `task test-wheel`'s too, long enough for the lamp's builds.
     pytest.mark.timeout(JOURNEY_TIMEOUT_S),
     pytest.mark.xdist_group("journey"),
     pytest.mark.skipif(UV is None, reason="needs uv"),
@@ -591,3 +592,25 @@ def test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_fi
     code, envelope = lamp.restored
     assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
     assert envelope["payload"]["zip"]["present"] is True
+
+
+def test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_benchhand_verify(
+    candidate: Candidate, full: FullLamp, tmp_path: Path
+) -> None:
+    """[C-35] §1 says ``<C>/large/`` needs its own copy when the backup isn't the whole git dir: the lamp's restored
+    backup, copied again with its ``<C>/large/`` left out, holds a build that isn't whole, so the installed
+    ``benchhand verify`` fails the build and exits 1."""
+    lamp = full.journey
+    assert lamp.restored_folder is not None
+    folder = backed_up_and_restored(lamp.restored_folder, tmp_path)
+    large = sorted((folder.parent / ".git" / "benchhand").glob("*/large"))
+    assert large and _large_files(folder), "the lamp's backup holds no <C>/large/ to leave out"
+    for path in large:
+        shutil.rmtree(path)
+
+    code, envelope = benchhand_verify(candidate, folder, lamp.env)
+
+    assert (code, envelope["verdict"]) == (1, "fail"), envelope
+    checks = verdicts(envelope["payload"])
+    assert checks["build"] == "fail", checks
+    assert "pass" not in {checks["build"], checks["entries"]}, checks

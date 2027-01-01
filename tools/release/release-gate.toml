@@ -106,8 +106,9 @@ cut = "bhn-bn3w.10"
 [[candidate]]
 n = 11
 summary = "docs/phases/phase-5.md"
-# M5.6's installed-wheel journey, ending in the sheet-bracket and lamp-fdm-full releases and their restored backups,
-# with release/test_backup.py's backup cases (bead bhn-dvcjf.8, M5.R). A skip fails it, the lamp's FCStd case included.
+# M5.6's installed-wheel journey, ending in the sheet-bracket and lamp-fdm-full releases and their restored backups
+# (bead bhn-dvcjf.8, M5.R). A skip fails it, the lamp's FCStd case included, and so does a selection that isn't
+# exactly tools/release/acceptance-rc11-cases.txt.
 acceptance = "acceptance-rc11"
 # The M5 gate (design-v8.7 §14 M5.6 [C-29, K-7]): the owner's own run of the installed-wheel journey, from an empty
 # folder and a brief, ending in the lamp-fdm-full and sheet-bracket releases. Owed: only the owner can run it, and
@@ -175,8 +176,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"
 
 [[command]]
 id = "acceptance-rc11"
-title = "rc.11 acceptance: the installed wheels run the M5.6 journey to the sheet-bracket and lamp-fdm-full releases, a recipient opens each, and a backup by the rule passes verify"
-run = ["uv", "run", "--locked", "pytest", "-m", "rc11", "-p", "no:cacheprovider", "--refuse-skips"]
+title = "rc.11 acceptance: the installed wheels run the M5.6 journey to the sheet-bracket and lamp-fdm-full releases, a recipient opens each, a backup by the rule passes verify and one without its large files fails it"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc11", "-p", "no:cacheprovider", "--refuse-skips", "--expect-cases", "tools/release/acceptance-rc11-cases.txt"]
 
 [[command]]
 id = "acceptance-rc12"

@@ -51,9 +51,22 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc6": ("uv", "run", "--locked", "pytest", "-m", "rc6", "-p", "no:cacheprovider"),
     "acceptance-rc9": ("uv", "run", "--locked", "pytest", "-m", "rc9", "-p", "no:cacheprovider"),
     "acceptance-rc10": ("uv", "run", "--locked", "pytest", "-m", "rc10", "-p", "no:cacheprovider"),
-    # rc.11's is M5.6's journey from installed wheels with the backup cases; a skip fails it, so a host without the
-    # FreeCAD the lamp's document needs, or without uv, never passes it.
-    "acceptance-rc11": ("uv", "run", "--locked", "pytest", "-m", "rc11", "-p", "no:cacheprovider", "--refuse-skips"),
+    # rc.11's is M5.6's journey from installed wheels, its backups included; a skip fails it, so a host without the
+    # FreeCAD the lamp's document needs, or without uv, never passes it, and so does a selection that isn't exactly the
+    # listed cases, such as one a `-k` or `--deselect` in PYTEST_ADDOPTS narrowed.
+    "acceptance-rc11": (
+        "uv",
+        "run",
+        "--locked",
+        "pytest",
+        "-m",
+        "rc11",
+        "-p",
+        "no:cacheprovider",
+        "--refuse-skips",
+        "--expect-cases",
+        "tools/release/acceptance-rc11-cases.txt",
+    ),
     "acceptance-rc12": ("uv", "run", "--locked", "pytest", "-m", "rc12", "-p", "no:cacheprovider"),
     # The acceptance of every candidate from rc.10 on (spec 017): one stable selector, the simple suite and the corpus
     # replay. The fuzz targets run serially, so no xdist and no random order, and `--refuse-skips` fails a selection
