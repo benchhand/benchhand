@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.35.0",
+      note: """
+        `provider/protocol.schema.json` 2.35.0 lets the `features` select of a `step_query` write a `ribbed_bore` (`store/features` 0.3.0; bead `bhn-2ehl1`, design note bhn-7m48k sections 1 and 3). `KernelStepChosenFeature` gains the optional `ribs`, `tip`, `seat` and `flank`, and its `faces` becomes optional: a `ribbed_bore` names the faces of each region of the hole, `tip`, `seat`, `flank` and optionally `lead_in`, each by `face_list`'s index, and its rib count `ribs`. The kernel writes each face as a patch with its region and the count as `ribs`, and holds the table to what a build holds a `ribbed_bore` to (`kernel.features_invalid`'s checks), so a table it writes is one `recordFeatures` accepts and a press fit reads by its rib set. A `ribbed_bore` without `ribs`, `tip`, `seat` or `flank`, or with `faces`, a bore, shaft or plane_face with the fields of a `ribbed_bore` or without `faces`, a face named in two regions, a face of a kind its region can't take and a count the faces don't make are refused with `kernel.query_invalid`, naming the feature and why: what the schema can't say is the kernel's to refuse. The wire protocol stays 1.
+        Migration note: a request that 2.34.0 accepted still validates and means what it did, a `ribbed_bore` with a `faces` list included, which is still refused with `kernel.query_invalid`, now with a message that names the regions. A provider that predates 2.35.0 refuses a choice with `ribs`, `tip`, `seat` or `flank` with `invalid-params`, so a caller of them needs a provider at 2.35.0 or later.
+        """,
+    },
+    #{
       version: "2.34.0",
       note: """
         `provider/protocol.schema.json` 2.34.0 adds two selects to a `step_query` (bead `bhn-dyj9j`, design note bhn-7m48k section 1): `face_list`, which lists a STEP file's faces by B-rep index in pages of at most 500 (`KernelStepFaceListValue`), each row with its surface type, its axis and radius where it has them, and a witness point with the face's outward normal that the kernel has checked lies on that face alone, and `features`, which writes the `[features]` table of a part.toml as TOML text for faces the caller chose, each feature a `kind`, its faces and, for a bore, its `lead_in` faces (`KernelStepFeaturesValue`). The authoring aid of the table `recordFeatures` carries (2.32.0): before it, a table's witnesses came from a hand-made face listing. The kernel holds the written table to what a build holds it to (each witness on one face with its normal, each `support_type`, each kind's geometry), and refuses a table that fails with `kernel.query_invalid`, naming the feature and why, so it never writes a table a build would refuse. Both selects read the faces of the shape a build of the file as an imported part checks its table against, the file's one top-level shape as it reads back, and refuse a file that build refuses, with its reason. A page holds no more whole rows than the negotiated `maxMessageBytes` takes, and a table larger than it is refused. It writes no file. The wire protocol stays 1.
@@ -357,7 +364,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.34.0")
+@extension("x-version", "2.35.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
