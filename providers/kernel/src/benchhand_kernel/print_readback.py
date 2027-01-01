@@ -30,9 +30,10 @@ Each file is held against the STEP the request named, so two files that agree wi
 fail, and the STL against the 3MF as the 3MF places it, so a transform that is a little off moves the 3MF away from
 the STL.
 
-The oracles. lib3mf is the official ``lib3mf`` distribution; Linux arm64 has no wheel of it, and build123d installs
-``py-lib3mf`` there, which has a module of the same name and another interface. So on Linux arm64, or wherever the
-``lib3mf`` or ``trimesh`` distribution isn't installed or doesn't load, the readback is ``unknown`` with
+The oracles. lib3mf is the official ``lib3mf`` distribution, and on Linux arm64, which has no wheel of it, ``py-lib3mf``
+that build123d installs there: both ship the same generated ``Lib3MF`` binding over the same lib3mf 2.5 library, and
+differ only in the package around it (``lib3mf.get_wrapper`` is the official one's). So wherever neither lib3mf
+distribution, or no ``trimesh``, is installed or loads, the readback is ``unknown`` with
 ``readback.oracle_missing`` and no failure, and the files are still written: never a pass. A file with no failure whose
 bodies the bounded comparison can't judge (``print_shapes.NotCompared``) is ``unknown`` with
 ``readback.not_compared``."""
@@ -41,9 +42,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import io
-import platform
 import struct
-import sys
 import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -56,8 +55,11 @@ ORACLE_MISSING = "readback.oracle_missing"
 NOT_COMPARED = print_shapes.NOT_COMPARED
 """The reason of a readback whose bodies the bounded comparison couldn't judge, and the field of that row until the
 readback's row is made: never a field of a ``KernelPrintReadback``."""
-ORACLES = ("lib3mf", "trimesh")
-"""The distributions the readback needs, by their own names, not their modules'."""
+LIB3MF_DISTRIBUTIONS = ("lib3mf", "py-lib3mf")
+"""The distributions that give the ``lib3mf`` module, by their own names: the official one, and ``py-lib3mf`` where the
+official one has no wheel (Linux arm64). One of them is needed."""
+TRIMESH_DISTRIBUTION = "trimesh"
+"""The distribution of the STL's reader, by its own name, not its module's."""
 TRANSFORM_TOLERANCE = 1e-7
 """How far an entry of the 3MF's transform, as lib3mf's 32-bit floats give it, may be from the rotation at the six
 decimals it is written with: a 32-bit float lies within 6e-8 of a number up to 1."""
@@ -104,26 +106,32 @@ class Unreadable(Exception):
     """A file the readback doesn't read on, with the sentence that says why."""
 
 
-def oracle_available() -> bool:
-    """Whether lib3mf and trimesh can read the files here: never on Linux arm64, whose ``lib3mf`` module, if any, is
-    ``py-lib3mf``'s, and only where both distributions are installed."""
-    if sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}:
-        return False
+def _installed(name: str) -> bool:
     try:
-        for name in ORACLES:
-            importlib.metadata.distribution(name)
+        importlib.metadata.distribution(name)
     except importlib.metadata.PackageNotFoundError:
         return False
     return True
 
 
-def oracles() -> tuple[Any, Any, Any]:
-    """lib3mf's module and wrapper, and trimesh; ``ImportError``, ``OSError`` or ``AttributeError`` when one doesn't
-    load."""
-    import lib3mf  # noqa: PLC0415 - optional: not on Linux arm64
-    import trimesh  # noqa: PLC0415
+def oracle_available() -> bool:
+    """Whether lib3mf and trimesh can read the files here: where ``trimesh`` and one of the ``lib3mf`` distributions
+    are installed. Whether they load is ``oracles()``'s."""
+    return _installed(TRIMESH_DISTRIBUTION) and any(_installed(name) for name in LIB3MF_DISTRIBUTIONS)
 
-    return lib3mf, lib3mf.get_wrapper(), trimesh
+
+def oracles() -> tuple[Any, Any, Any]:
+    """lib3mf's binding module and wrapper, and trimesh; ``ImportError``, ``OSError`` or ``AttributeError`` when one
+    doesn't load. The binding, ``lib3mf.Lib3MF``, is the same in the official ``lib3mf`` and in ``py-lib3mf``, and
+    its ``Wrapper()`` opens the library beside it, and raises its own exception when it can't, which is an ``OSError``
+    here."""
+    import trimesh  # noqa: PLC0415
+    from lib3mf import Lib3MF  # noqa: PLC0415 - optional: whichever lib3mf distribution the lock gives the host
+
+    try:
+        return Lib3MF, Lib3MF.Wrapper(), trimesh
+    except Lib3MF.ELib3MFException as failure:
+        raise OSError(f"lib3mf's library doesn't load: {failure}") from None
 
 
 def package_size(package: bytes, limits: Limits) -> None:

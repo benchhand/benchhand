@@ -114,7 +114,7 @@ What this host lacks:
 
 | Check | Subjects | When | Reason |
 |---|---|---|---|
-| `fdm.print_readback` | GHA-0001, GHA-0002 | Linux arm64 | lib3mf has no Linux arm64 wheel, so the kernel here can't read the print files back. No host has read this record's print files back: CI never runs `gate-m4`. |
+| `fdm.print_readback` | GHA-0001, GHA-0002 | Linux arm64 | Before bhn-g0han, lib3mf had no Linux arm64 wheel, so the kernel here couldn't read the print files back; it now reads them with `py-lib3mf`. Expected, not observed: no host has read this record's print files back on arm64, and CI never runs `gate-m4`. |
 | `cad.document` | `project` | benchhand's FreeCAD lookup finds none | The test runs the lookup on the host before it isolates the flow's child, and passes the FreeCAD it finds to the child as `FREECADCMD`, a managed install too. Only when the lookup finds no FreeCAD is the missing document waived. |
 
 With the three seam fixes, `drift_accepted` (a first build) and `drawing.sheet` (no `[drawing]` table) read `not_applicable` and need no waiver.

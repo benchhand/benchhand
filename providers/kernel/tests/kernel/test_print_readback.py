@@ -12,18 +12,17 @@ failing by the field it breaks; pairs exported from a wrong shape, which agree w
 intended STEP, among them a bore left out and a plate's holes turned, whose volume, centre and bounds agree, and a
 filled hole beside a distant body; a 3MF whose transform is a little off; the readback's limits and its bounded
 comparison; a part far from the origin, turned; a part exported in one format, which
-earns no readback; and a Linux arm64 host, where build123d's ``py-lib3mf`` is installed and the readback is unknown
-and never a pass. The cases that read files back with lib3mf don't run on Linux arm64, which has no lib3mf; the
-arm64 workflow runs the module there (``.github/workflows/print-oracles.yml``)."""
+earns no readback; and a host where lib3mf doesn't load, whose readback is unknown and never a pass. Every case runs
+on every host: on Linux arm64, which has no official lib3mf wheel, build123d's ``py-lib3mf`` reads the files back
+(bhn-g0han; ``.github/workflows/print-oracles.yml`` runs the module there too)."""
 
 from __future__ import annotations
 
 import hashlib
-import importlib.util
+import importlib.metadata
 import io
 import math
 import os
-import platform
 import sys
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
@@ -65,9 +64,6 @@ from repo_support import CHECKOUT
 
 if os.environ.get("BENCHHAND_KERNEL_SUITE") != "build123d":
     pytest.skip("lib3mf and trimesh are in the build123d lock only", allow_module_level=True)
-
-LINUX_ARM64 = sys.platform == "linux" and platform.machine().lower() in {"aarch64", "arm64"}
-needs_oracle = pytest.mark.skipif(LINUX_ARM64, reason="Linux arm64 has no lib3mf: its readback is unknown")
 
 PN = "TST-0001"
 TURNED = {"axis": [1, 0, 0], "deg": 90}
@@ -242,7 +238,6 @@ def _bounds(vertices: list[tuple[float, float, float]]) -> tuple[tuple[float, ..
     )
 
 
-@needs_oracle
 def test_a_turned_part_has_its_stl_turned_and_its_3mf_placed_by_the_rotation_and_both_read_back(
     turned: tuple[bytes, bytes, dict[str, Any]],
 ) -> None:
@@ -255,7 +250,6 @@ def test_a_turned_part_has_its_stl_turned_and_its_3mf_placed_by_the_rotation_and
     assert result["output"]["readback"] == [PASS]
 
 
-@needs_oracle
 def test_a_part_without_a_rotation_is_exported_as_modelled_with_no_transform(tmp_path: Path) -> None:
     result = export_box(tmp_path, {"pn": PN})
     stl, package = files(tmp_path)
@@ -359,7 +353,6 @@ CASES: dict[str, tuple[Callable[[bytes, bytes], tuple[bytes, bytes]], list[str]]
 }
 
 
-@needs_oracle
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_a_print_file_changed_in_one_way_fails_the_readback_by_the_field_it_breaks(
     case: str, turned: tuple[bytes, bytes, dict[str, Any]]
@@ -371,7 +364,6 @@ def test_a_print_file_changed_in_one_way_fails_the_readback_by_the_field_it_brea
     assert [each["field"] for each in found["failures"]] == fields
 
 
-@needs_oracle
 def test_the_files_as_written_read_back_as_a_pass(turned: tuple[bytes, bytes, dict[str, Any]]) -> None:
     assert print_readback.read_back(PN, turned[0], turned[1], expected()) == PASS
 
@@ -425,7 +417,6 @@ WRONG: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
 }
 
 
-@needs_oracle
 @pytest.mark.parametrize("case", sorted(WRONG))
 def test_a_pair_made_from_a_wrong_shape_agrees_with_itself_and_fails_against_the_intended_step(
     case: str, exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
@@ -441,7 +432,6 @@ def test_a_pair_made_from_a_wrong_shape_agrees_with_itself_and_fails_against_the
     assert not fields & {"stl.triangles", "stl.bounds", "3mf.transform"}  # the pair agrees with itself
 
 
-@needs_oracle
 @pytest.mark.parametrize(
     "case",
     [
@@ -476,7 +466,6 @@ def test_the_intended_shapes_and_a_real_cylinder_read_back_as_a_pass(
     assert result["output"]["readback"] == [PASS]
 
 
-@needs_oracle
 def test_a_distant_body_widens_no_other_bodys_allowance_so_a_filled_hole_beside_it_fails_on_its_volume(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -489,7 +478,6 @@ def test_a_distant_body_widens_no_other_bodys_allowance_so_a_filled_hole_beside_
     assert {"3mf.volume", "3mf.bodies", "stl.bodies"} <= {each["field"] for each in found["failures"]}
 
 
-@needs_oracle
 def test_a_pair_the_bounded_comparison_cant_judge_is_unknown_with_not_compared_and_never_a_pass(
     turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -511,7 +499,6 @@ So each reads back as a pass or as unknown, and never as a fail: a reference fin
 false fails (M3.20, Known gaps). Where the bound can't hold the mesh, the readback is unknown, never a pass."""
 
 
-@needs_oracle
 @pytest.mark.parametrize("case", FILLETED)
 def test_a_filleted_cylinder_reads_back_as_a_pass_or_unknown_and_never_a_false_fail(
     case: tuple[float, float], exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]]
@@ -525,7 +512,6 @@ def test_a_filleted_cylinder_reads_back_as_a_pass_or_unknown_and_never_a_false_f
         assert found == unknown
 
 
-@needs_oracle
 def test_a_fillet_left_off_fails_on_its_bodies_where_the_reference_lies_past_its_budget(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -570,7 +556,6 @@ def test_the_vouch_vouches_for_lmp_0004_at_a_3_0_mm_wall_whose_every_face_the_bo
     assert reference.doubt is None
 
 
-@needs_oracle
 def test_lmp_0004s_files_at_its_2_4_mm_wall_read_unknown_with_not_compared_and_never_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -581,7 +566,6 @@ def test_lmp_0004s_files_at_its_2_4_mm_wall_read_unknown_with_not_compared_and_n
     assert result["output"]["readback"] == [{**PASS, "status": "unknown", "reason": "readback.not_compared"}]
 
 
-@needs_oracle
 def test_lmp_0004s_files_at_a_3_0_mm_wall_read_back_as_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -592,7 +576,6 @@ def test_lmp_0004s_files_at_a_3_0_mm_wall_read_back_as_a_pass(
     assert result["output"]["readback"] == [PASS]
 
 
-@needs_oracle
 def test_a_reference_past_its_budget_from_more_faces_than_the_readback_measures_is_unknown(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -646,7 +629,6 @@ def _pocketed(vertices: Vertices, triangle: tuple[int, int, int], radius: float,
     return [*ring, (p, q, s), (q, r, s), (r, p, s)]
 
 
-@needs_oracle
 def test_a_pocket_in_a_face_the_files_spread_points_miss_fails_and_is_never_a_pass() -> None:
     """The Ø60 mm cylinder's 1.2 mm fillet, whose reference lies past its budget from the torus, so it is measured on
     the B-rep. Both files hold a pocket 0.3 mm deep in a 0.02 mm patch near the centre of the flat top, more than
@@ -683,7 +665,6 @@ def test_a_pocket_in_a_face_the_files_spread_points_miss_fails_and_is_never_a_pa
     )
 
 
-@needs_oracle
 def test_a_face_no_triangle_of_the_file_lies_nearest_is_unknown_and_never_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -715,7 +696,6 @@ def test_a_face_no_triangle_of_the_file_lies_nearest_is_unknown_and_never_a_pass
     assert found == {**PASS, "status": "unknown", "reason": "readback.not_compared"}
 
 
-@needs_oracle
 def test_a_bore_left_out_where_the_reference_lies_past_its_budget_fails_and_is_never_unknown() -> None:
     """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø2 mm bore, within the volume allowance;
     the files are the cylinder's without it. No triangle of theirs samples the bore's face, but a point of the
@@ -732,7 +712,6 @@ def test_a_bore_left_out_where_the_reference_lies_past_its_budget_fails_and_is_n
     )
 
 
-@needs_oracle
 def test_a_point_over_a_reference_triangle_past_its_faces_trim_is_never_credited() -> None:
     """The Ø60 mm cylinder's 1.2 mm fillet, measured on the B-rep, with a Ø6 mm bore. The reference's triangles of
     the flat top reach past the bore's rim, over each chord of it, though the top's plane holds them. A point above
@@ -768,7 +747,6 @@ def test_a_point_over_a_reference_triangle_past_its_faces_trim_is_never_credited
         print_shapes.apart([print_shapes.Pair(body, reference, held)], deflection)
 
 
-@needs_oracle
 def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_never_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -801,7 +779,6 @@ def test_a_reference_the_exports_own_mesh_cant_be_compared_on_is_unknown_and_nev
         assert print_readback.read_back(PN, stl, package, stated) == status
 
 
-@needs_oracle
 def test_a_part_far_from_the_origin_turned_45_degrees_is_written_and_its_readback_keeps_its_0_001_mm(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -816,7 +793,6 @@ def test_a_part_far_from_the_origin_turned_45_degrees_is_written_and_its_readbac
     assert [each["field"] for each in found["failures"]] == ["stl.bounds", "stl.triangles"]
 
 
-@needs_oracle
 def test_a_part_far_from_the_origin_turned_30_degrees_reads_back_as_a_pass(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -826,7 +802,6 @@ def test_a_part_far_from_the_origin_turned_30_degrees_reads_back_as_a_pass(
     assert result["output"]["readback"] == [PASS]
 
 
-@needs_oracle
 def test_a_3mf_whose_transform_is_a_little_off_is_held_against_the_stl_as_it_places_the_mesh(
     exporter: Callable[..., tuple[bytes, bytes, dict[str, Any]]],
 ) -> None:
@@ -857,7 +832,6 @@ LIMITED: dict[str, tuple[dict[str, int], list[str]]] = {
 }
 
 
-@needs_oracle
 @pytest.mark.parametrize("case", sorted(LIMITED))
 def test_a_file_past_the_readbacks_limits_fails_on_its_field_and_is_not_read_on(
     case: str, turned: tuple[bytes, bytes, dict[str, Any]]
@@ -870,7 +844,6 @@ def test_a_file_past_the_readbacks_limits_fails_on_its_field_and_is_not_read_on(
     assert [each["field"] for each in found["failures"]] == fields
 
 
-@needs_oracle
 def test_an_stl_of_another_size_than_its_triangle_count_is_not_read_on(
     turned: tuple[bytes, bytes, dict[str, Any]],
 ) -> None:
@@ -880,12 +853,39 @@ def test_an_stl_of_another_size_than_its_triangle_count_is_not_read_on(
     ]
 
 
-@needs_oracle
 def test_without_lib3mf_the_readback_is_unknown_with_oracle_missing_and_never_a_pass(
     turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A host whose lib3mf doesn't import: unknown, as on a host without it."""
     monkeypatch.setitem(sys.modules, "lib3mf", None)
+    assert print_readback.read_back(PN, turned[0], turned[1], expected()) == {
+        "pn": PN,
+        "status": "unknown",
+        "failures": [],
+        "reason": "readback.oracle_missing",
+    }
+
+
+@pytest.mark.parametrize(
+    "absent",
+    [
+        pytest.param({"lib3mf", "py-lib3mf"}, id="neither-lib3mf-distribution"),
+        pytest.param({"trimesh"}, id="no-trimesh"),
+    ],
+)
+def test_a_kernel_environment_without_an_oracle_distribution_is_unknown_and_never_a_pass(
+    turned: tuple[bytes, bytes, dict[str, Any]], monkeypatch: pytest.MonkeyPatch, absent: set[str]
+) -> None:
+    """Each distribution is named alone: with neither ``lib3mf`` nor ``py-lib3mf``, or with no ``trimesh``, the
+    readback is unknown with no failure, whichever file is wrong (bhn-g0han)."""
+    real = importlib.metadata.distribution
+
+    def distribution(name: str) -> Any:
+        if name in absent:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return real(name)
+
+    monkeypatch.setattr(importlib.metadata, "distribution", distribution)
     assert print_readback.read_back(PN, turned[0], turned[1], expected()) == {
         "pn": PN,
         "status": "unknown",
@@ -932,7 +932,6 @@ def _rotations() -> list[dict[str, Any] | None]:
     ]
 
 
-@needs_oracle
 def test_a_hinted_fdm_part_exports_through_the_real_host_and_its_print_readback_passes(
     tmp_path: Path,
 ) -> None:
@@ -968,17 +967,3 @@ def test_a_part_exported_in_one_format_through_the_real_host_earns_no_print_read
     assert output.readback == []
     result = fdm_readback.print_readback(PN, output.readback)
     assert (result.status.value, result.reason) == ("unknown", "readback.missing")
-
-
-@pytest.mark.skipif(not LINUX_ARM64, reason="Linux arm64 only: build123d installs py-lib3mf there")
-def test_on_linux_arm64_the_export_writes_both_files_and_the_readback_is_unknown(tmp_path: Path) -> None:
-    """build123d's ``py-lib3mf`` gives a ``lib3mf`` module with another interface on Linux arm64; the readback is
-    unknown there, and the files are still written. Nothing is hidden: the locked environment as it is."""
-    assert (
-        importlib.util.find_spec("lib3mf") is not None
-    )  # py-lib3mf's module, which the readback must not use
-    found = through_host(tmp_path, prepared(tmp_path, {"pn": PN, "rotation": TURNED}))
-    assert sorted(each.name for each in found.artifacts) == ["exports/TST-0001.3mf", "exports/TST-0001.stl"]
-    assert found.result["output"]["readback"] == [
-        {"pn": PN, "status": "unknown", "failures": [], "reason": "readback.oracle_missing"}
-    ]
