@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/flow.guide.input.schema.json",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/flow/guide.schema.json",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
@@ -25,6 +25,14 @@
     "stage": {
       "description": "A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions",
       "$ref": "#/$defs/record.common.stage"
+    },
+    "compact": {
+      "description": "Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact",
+      "const": true
+    },
+    "overview": {
+      "description": "Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument",
+      "const": true
     }
   },
   "examples": [
@@ -35,6 +43,12 @@
     },
     {
       "stage": "layout"
+    },
+    {
+      "compact": true
+    },
+    {
+      "overview": true
     }
   ],
   "$defs": {

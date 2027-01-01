@@ -17,10 +17,11 @@ The served guides and their tools judged over MCP are packages/benchhand/tests/a
 from __future__ import annotations
 
 import dataclasses
-import re
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
+import tomlkit
 from benchhand_contracts.models.common.quantity_schema import Units
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
@@ -40,9 +41,7 @@ from .test_guide_content import fences, one_line
 from .test_guide_service import call, stage_state
 
 REACH, SIDE = "LMP-0003/reach", "LMP-0003/side"
-TWO_CASES = (
-    f'[{{ check = "fea.stiffness", subject = "{REACH}" }}, {{ check = "fea.stiffness", subject = "{SIDE}" }}]'
-)
+TWO_CASES = [{"check": "fea.stiffness", "subject": REACH}, {"check": "fea.stiffness", "subject": SIDE}]
 
 
 def _served(stage: str, role: str = "lead") -> Mapping[str, object]:
@@ -53,14 +52,16 @@ def _steps(stage: str) -> str:
     return one_line(str(_served(stage)["steps"]))
 
 
-def _served_requirement(pairs: str | None = None) -> RequirementsFile:
+def _served_requirement(pairs: list[dict[str, str]] | None = None) -> RequirementsFile:
     """The served specify example, `REQ-004`, loaded as a save loads `requirements.toml`, with its `verified_by`
     replaced by ``pairs`` when given."""
-    examples = {fence.info.rpartition("/")[2]: fence for fence in fences(str(_served("specify")["steps"]))}
-    body = examples["requirements.schema.json"].body
+    examples = {fence.info.split()[1]: fence for fence in fences(str(_served("specify")["steps"]))}
+    body = examples["https://benchhand.dev/contracts/project/requirements.schema.json"].body
     if pairs is not None:
-        body, count = re.subn(r"^verified_by = .*$", f"verified_by = {pairs}", body, flags=re.MULTILINE)
-        assert count == 1
+        document = tomllib.loads(body)
+        assert "verified_by" in document["REQ-004"]
+        document["REQ-004"]["verified_by"] = pairs
+        body = tomlkit.dumps(document)
     loaded = judge("requirements.toml", body, REQUIREMENTS)
     assert loaded.model is not None, loaded.findings
     return loaded.model

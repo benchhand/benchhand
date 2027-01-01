@@ -17,7 +17,7 @@ The lead does this stage itself. Nobody writes a bill of materials: it is derive
 3. Check each row against its part record. The quantity of a part follows from its occurrences and from the `kit` lines of the assembly files, so change a quantity by changing them, never by writing a row. The material, the process, make or buy, the supplier and the mass come from the part record. A bought part needs its identity: its designation, its manufacturer with its part number, or `sourcing` that says why it has none yet. The save check `references` reads `unknown` with `part.sourcing_unresolved` for a part that has no identity yet, and fails with `part.sourcing_missing` for one that has no designation, no manufacturer with part number and no `sourcing`: a supplier alone doesn't make a part orderable. Leave a value that no source gives empty, and list it as open. Never invent a part number, a price, a rating or a source.
 4. Change what is wrong with `record.edit` on the part or assembly file. Do not write a revision or a bill of materials: benchhand derives both.
 5. Save the version with `version.save` and build it with `model.build`, then read `attach.outcome` in its `jobs.result`: only `attached` means this build is now the version's build, and `kept` means the version had a whole build already, so this attempt and its checks are discarded. Read the checks of the version's build with `release.prepare`, and open `report/bom.csv` of the build for the rendered rows. Fix every mismatch they name, and save again.
-6. Call `flow.advance` to move to the analysis.
+6. Call `flow.advance` to move to the analysis, with `to` set to `analysis`.
 
 A change to a part, a quantity or a source makes the rows that depend on it stale. Save and build a new version, so the rows are derived again.
 
@@ -26,11 +26,6 @@ Cite the evidence of the check, never a summary: a clerk's summary is no substit
 A bought part that can be ordered, as its `part.toml` states it:
 
 ```toml https://benchhand.dev/contracts/project/part.schema.json
-title = "Shoulder pin"
-supply = "buy"
-material = "steel"
-designation = "ISO 2341 B 5x16"
-supplier = "Misumi"
 ```
 
 Report the rows that stay open with the reason, the result of each check you read and the version it ran on. Give every file as an absolute path on its own line.

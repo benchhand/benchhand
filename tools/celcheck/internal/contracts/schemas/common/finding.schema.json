@@ -3,7 +3,7 @@
   "$id": "https://benchhand.dev/contracts/common/finding.schema.json",
   "title": "benchhand finding",
   "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-  "x-version": "2.0.1",
+  "x-version": "2.0.2",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -200,6 +200,20 @@
       "code": "manufacturing.wall_too_thin",
       "severity": "error",
       "path": "design/parts/LMP-0001/part.yaml",
+      "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+      "subject": "LMP-0001",
+      "measured": {
+        "value": 0.8,
+        "units": "mm"
+      },
+      "limit": {
+        "value": 1.2,
+        "units": "mm"
+      }
+    },
+    {
+      "code": "part.wall_below_minimum",
+      "severity": "error",
       "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
       "subject": "LMP-0001",
       "measured": {

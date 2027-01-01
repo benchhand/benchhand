@@ -66,7 +66,7 @@ Use it to record how the concepts change while you brainstorm. Open an explorati
 
 ## record.approve_decision
 
-Use it only to record the user's own answer to a proposed decision: who answered, the channel, their words as a quote, and `accepted` or `rejected`, with the `decision_sha256` that `record.read` gave for the decision they read. Never approve a decision for the user.
+Use it only to record the user's own answer to a proposed decision: who answered, the channel (`app` only for benchhand's own app form, `chat` for their words anywhere else, such as another tool's inbox), their words as a quote, and `accepted` or `rejected`, with the `decision_sha256` that `record.read` gave for the decision they read. Never approve a decision for the user.
 
 ## model.build
 

@@ -19,16 +19,13 @@ The lead does this stage itself, and it always asks the user. Nothing in benchha
 5. Call `flow.guide` for the stage's advice. The move to the release warns until the newest build's `outputs_present` passes. The advice is no evidence of the version's build.
 6. Show the user the version, the build the view is of, the checks that aren't `pass` or `not_applicable`, the findings with their dispositions, and the open unknowns. Give every file as an absolute path on its own line.
 7. Write the freeze as a proposed decision with `record.write_decision`: its title names the version, and its body proposes the version and says that it waits for the user's answer. Ask the user whether the version is the design to release.
-8. Only after the user agrees, record their answer with `record.approve_decision`. Pass a new `op_id`, as `id` the decision that the write returned, such as `DR-003`, their name as `by` unless you leave it out to record their `[user] name` from `benchhand.toml`, else git's user name (confirm that name with them first; the approval records which in `by_source`), the channel, their words as the quote, `accepted`, and the `decision_sha256` that the write or `record.read` returned. Go on only when that call succeeds and returns `accepted`. Then call `flow.advance` to move to the release.
+8. Only after the user agrees, record their answer with `record.approve_decision`. Pass a new `op_id`, as `id` the decision that the write returned, such as `DR-003`, their name as `by` unless you leave it out to record their `[user] name` from `benchhand.toml`, else git's user name (confirm that name with them first; the approval records which in `by_source`), the channel, their words as the quote, `accepted`, and the `decision_sha256` that the write or `record.read` returned. Go on only when that call succeeds and returns `accepted`. Then call `flow.advance` to move to the release, with `to` set to `release`.
 
 Only the user's explicit approval opens the way past this stage. Never take approval from silence, a preview, a passing check, a successful build, an agent verdict or a release file. If the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, leave the decision proposed and the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval.
 
 A change after the freeze needs a new version: save and build it, and ask the user again. An edit to an accepted decision makes it read as proposed again, though its text still says `accepted`: the approval holds only while `status` and `approval.status` both read `accepted` and `approval.decision_sha256` equals the `decision_sha256` that `record.read` returns.
 
-```yaml https://benchhand.dev/contracts/record/write-decision.schema.json
-op_id: 01JFZ8Q4K2M7N3P5R6S8T9V0WX
-title: Freeze version 0.1.0 for release
-body: Proposed for release is version 0.1.0, as built. It waits for the user's answer.
+```yaml https://benchhand.dev/contracts/record/write-decision.schema.json 4
 ```
 
 Report the version, its build's `attach.outcome`, the build the release view is of, the checks that aren't `pass`, the decision, and whether the user agreed.

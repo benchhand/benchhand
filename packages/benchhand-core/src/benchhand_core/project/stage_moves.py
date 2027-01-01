@@ -90,7 +90,10 @@ __all__ = ["Moved", "advance", "loop_back"]
 
 _STAGE_KEYS: Sequence[str] = ("flow", "stage")
 _ADDED_MODE = 0o644
-_NO_TRANSITION = "no transition out of the current stage leads there, so the stage didn't move"
+_NO_TRANSITION = (
+    "no transition out of the current stage leads there, so the stage didn't move; the transitions of flow.guide "
+    "are the stages flow.advance may move to"
+)
 _REASON_MISSING = "a loop back records why it goes back: give a reason that isn't blank"
 _NOT_EARLIER = (
     "a loop back goes to a stage earlier in the flow than the current one, so the stage didn't move"

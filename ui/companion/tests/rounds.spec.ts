@@ -356,6 +356,37 @@ test("on a wide screen the concepts of a round are cards side by side, with the 
   expect(boxes.every((b) => b.sketchAbove)).toBe(true);
 });
 
+test("on a wide screen six concepts, the most a round keeps open, read as three columns of two rows", async ({
+  page,
+}) => {
+  // EX-002's round 1 with three more dropped concepts, copies of its `flat` one under ids of their own.
+  const body = (await fixture("explorations/EX-002", "lamp")) as {
+    rounds: { round: { concepts: { id: string; label: string }[] }; concepts: { id: string }[] }[];
+  };
+  const first = body.rounds[0];
+  if (!first) throw new Error("no round");
+  const at = first.concepts.findIndex((each) => each.id === "flat");
+  for (const n of [2, 3, 4]) {
+    first.round.concepts.push({ ...first.round.concepts[at]!, id: `flat-${n}`, label: `Flat base ${n}` });
+    first.concepts.push({ ...first.concepts[at]!, id: `flat-${n}` });
+  }
+  site.override("explorations/EX-002?version=0.3.0", { body: JSON.stringify(body) });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await design(page);
+  await tabOf(page, "EX-002", 1).click();
+  const boxes = await section(page, "EX-002")
+    .locator(".concept")
+    .evaluateAll((els) =>
+      els.map((el) => ({ left: Math.round(el.getBoundingClientRect().left), top: el.getBoundingClientRect().top })),
+    );
+  expect(boxes).toHaveLength(6);
+  const rows = [...new Set(boxes.map((b) => b.top))];
+  expect(rows).toHaveLength(2);
+  expect(rows.map((top) => boxes.filter((b) => b.top === top).length)).toEqual([3, 3]);
+  expect(new Set(boxes.map((b) => b.left)).size).toBe(3);
+  expect(await sideways(page)).toEqual([]);
+});
+
 test("on a phone the concepts of a round are a list, a small sketch beside the label and the score at the end", async ({
   page,
 }) => {

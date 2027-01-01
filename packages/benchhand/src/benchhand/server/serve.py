@@ -57,7 +57,7 @@ import anyio
 import anyio.to_thread
 from benchhand_contracts import Envelope
 from benchhand_core.config.in_force import SettingsInForce
-from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
+from benchhand_core.guide.bootstrap import server_instructions
 from benchhand_core.middleware import (
     Chain,
     LimitsRefused,
@@ -346,7 +346,7 @@ def _new_server(handlers: _Handlers) -> Server[Any]:
     server = Server(
         APP_NAME,
         version=version(APP_NAME),
-        instructions=SERVER_INSTRUCTIONS,
+        instructions=server_instructions(),
         on_list_tools=handlers.list_tools,
         on_call_tool=handlers.call_tool,
     )

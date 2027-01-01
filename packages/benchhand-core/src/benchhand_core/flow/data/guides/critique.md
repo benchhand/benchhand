@@ -16,22 +16,12 @@ The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a
 2. Read each final report when it arrives. A report that says background work is still running is partial: wait for its final report.
 3. Write each reviewer's verdict, findings and evidence as a proposed decision with `record.write_decision`, its body the report as the reviewer returned it and `affects` the parts and requirements it names. Do not edit or merge them. A verdict is the reviewer's, and the lead maps no severity to one itself.
 4. Separate the untested checks from the findings. Missing required evidence is untested. It is never a pass.
-5. When both verdicts are in, call `flow.advance` to move to the next stage. The move only warns, so the lead holds it back until both are in.
+5. When both verdicts are in, call `flow.advance` to move to the next stage, with `to` set to `reconcile`. The move only warns, so the lead holds it back until both are in.
 6. Reconcile each finding in the next stage. The lead owns the dispositions and the edits. A reviewer proposes, and the lead decides.
 
 Cite the check result, never a summary.
 
-```yaml https://benchhand.dev/contracts/common/finding.schema.json
-code: part.wall_below_minimum
-severity: error
-message: LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum
-subject: LMP-0001
-measured:
-  value: 0.8
-  units: mm
-limit:
-  value: 1.2
-  units: mm
+```yaml https://benchhand.dev/contracts/common/finding.schema.json 7
 ```
 
 A finding names its stable code, its subject, its severity and its outcome. It also carries:

@@ -26,6 +26,7 @@ Relationships in diagram 2:
 | GuidePayload | inheritance (the source is the parent) | GuideProjectPayload | — |
 | GuideNoProjectPayload | composition via `tools` | GuideTool | 0..* |
 | GuidePayload | inheritance (the source is the parent) | GuideNoProjectPayload | — |
+| GuidePayload | inheritance (the source is the parent) | GuideOverviewPayload | — |
 
 Types of other contracts, drawn as stubs: [`flow/gate-state`](gate-state.md).
 
@@ -40,6 +41,8 @@ In diagram 1.
 | `role` | `string` | no | An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name |
 | `unit` | `string` | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role |
 | `stage` | `stage` | no | A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions |
+| `compact` | `const true` | no | Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact |
+| `overview` | `const true` | no | Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument |
 
 ### `GuideCondition`
 
@@ -72,7 +75,7 @@ A tool of the guide, with its note
 
 In diagram 2.
 
-The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
 
 No fields of its own.
 
@@ -92,8 +95,10 @@ The guide with a project open: where the project is, the steps for a role, the t
 | `fragment` | `FlowGuideFragment` | yes | The fragment rendered, which shows when the lead's fragment stood in |
 | `reference` | `const true` | no | True when the stage is not the project's current one, or no project is open: the guidance is for reference and carries no live gate advice. Absent for the current stage |
 | `unit` | `string` | no | The unit asked for, validated against the record and echoed. For reference guidance it narrows nothing: the steps and tools depend only on the stage and the role |
-| `steps` | `string` | yes | The fragment's Markdown |
-| `tools` | `GuideTool[]` | yes | The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance |
+| `steps` | `string` | no | The fragment's Markdown. Absent only when the request set compact |
+| `tools` | `GuideTool[]` | no | The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact |
+| `compact` | `const true` | no | True when the request set compact: steps and tools are left out. Absent otherwise |
+| `transitions` | `FlowName[]` | no | For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load |
 | `open_gates` | `gate-state[]` | yes | The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) |
 | `conditions` | `GuideCondition[]` | no | Each condition of each transition out of the current stage, as this call evaluated it. Absent for reference guidance |
 | `fidelity` | `enum F0\|F1\|F2\|F3` | no | The form-check fidelity that the fidelity rule list gives the current stage. Absent for reference guidance |
@@ -111,3 +116,13 @@ The guide with no open project: the steps to open or start one (FR-020). It hold
 | `fragment` | `FlowGuideFragment` | yes | The fragment rendered, such as guides/open-project.md |
 | `steps` | `string` | yes | The fragment's Markdown |
 | `tools` | `GuideTool[]` | yes | The tools relevant now, each with its note |
+
+### `GuideOverviewPayload`
+
+In diagram 2.
+
+The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `overview` | `string` | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read |

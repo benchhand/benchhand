@@ -17,7 +17,7 @@ The lead does this stage itself. Read-only `source-<subject>` researchers may he
 3. Inspect the user's needs and any existing hardware.
 4. Ask the use-case questions below, a few at a time, before you select a material or a process.
 5. Write the product's use case from the answers into the brief, `spec.md`, with your own editor: `record.edit` doesn't change it. Keep the requirements, the preferences, the assumptions and the open questions in separate lists there.
-6. Once the use case is written, call `flow.advance` to move to the intent. The specify stage records the requirements in `requirements.toml` and asks the project-start questions, among them where the generated results are stored.
+6. Once the use case is written, call `flow.advance` to move to the intent, with `to` set to `intent`. The specify stage records the requirements in `requirements.toml` and asks the project-start questions, among them where the generated results are stored.
 
 Do not assume an available printer, material or process. A missing fact stays unknown. Never default a process, material, property, capability, tolerance, evidence result or service requirement: unknown is not a pass.
 
@@ -56,11 +56,6 @@ Resolve a question that is critical for safety or for the material before a fina
 A mandatory requirement is a table of `requirements.toml` with `priority = "must"`; a preference is a `should` or a `may`. Assumptions and open questions have no file of their own: write them in `spec.md`, each with its owner and, for an assumption, the check or the answer that would confirm it.
 
 ```toml https://benchhand.dev/contracts/project/requirements.schema.json
-[REQ-001]
-text = "The lamp head pivots at least 45 degrees in each direction relative to the upper link."
-rationale = "Users direct the light toward the work surface."
-priority = "must"
-criteria = "Measure the head travel on both sides of nominal. Each direction is at least 45 degrees."
 ```
 
 ## Service class

@@ -91,9 +91,10 @@ function roundBody(round: RoundView, scale: number): Child[] {
     ),
     round.summary ? h("p.round-summary.prose", {}, round.summary) : null,
     round.fateShown ? null : h("p.muted.fates-hidden", {}, c.fatesHidden(round.decision?.id ?? null)),
+    // The count sets the grid: five or six concepts, the most a round keeps open, sit three to a row (bead bhn-mkaqs).
     h(
       "ul.concepts",
-      {},
+      { "data-count": String(round.concepts.length) },
       round.concepts.map((x) => conceptCard(x, scale)),
     ),
   ];

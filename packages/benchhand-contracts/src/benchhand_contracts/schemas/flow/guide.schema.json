@@ -4,7 +4,7 @@
   "title": "benchhand guide request, provisional",
   "description": "Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -21,6 +21,14 @@
     "stage": {
       "description": "A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions",
       "$ref": "../record/common.schema.json#/$defs/stage"
+    },
+    "compact": {
+      "description": "Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact",
+      "const": true
+    },
+    "overview": {
+      "description": "Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument",
+      "const": true
     }
   },
   "examples": [
@@ -31,6 +39,12 @@
     },
     {
       "stage": "layout"
+    },
+    {
+      "compact": true
+    },
+    {
+      "overview": true
     }
   ],
   "$defs": {
@@ -60,13 +74,36 @@
       ]
     },
     "GuidePayload": {
-      "description": "The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)",
+      "description": "The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)",
       "oneOf": [
         {
           "$ref": "#/$defs/GuideProjectPayload"
         },
         {
           "$ref": "#/$defs/GuideNoProjectPayload"
+        },
+        {
+          "$ref": "#/$defs/GuideOverviewPayload"
+        }
+      ]
+    },
+    "GuideOverviewPayload": {
+      "description": "The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "overview"
+      ],
+      "properties": {
+        "overview": {
+          "description": "The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "overview": "# benchhand map\n\nStages: ground -> intent."
         }
       ]
     },
@@ -79,8 +116,6 @@
         "goal",
         "role",
         "fragment",
-        "steps",
-        "tools",
         "open_gates"
       ],
       "properties": {
@@ -120,15 +155,26 @@
           "minLength": 1
         },
         "steps": {
-          "description": "The fragment's Markdown",
+          "description": "The fragment's Markdown. Absent only when the request set compact",
           "type": "string",
           "minLength": 1
         },
         "tools": {
-          "description": "The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance",
+          "description": "The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact",
           "type": "array",
           "items": {
             "$ref": "#/$defs/GuideTool"
+          }
+        },
+        "compact": {
+          "description": "True when the request set compact: steps and tools are left out. Absent otherwise",
+          "const": true
+        },
+        "transitions": {
+          "description": "For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load",
+          "type": "array",
+          "items": {
+            "$ref": "../project/flow.schema.json#/$defs/FlowName"
           }
         },
         "open_gates": {

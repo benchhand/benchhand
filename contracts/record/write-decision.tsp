@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.1",
+      note: """
+        `record/write-decision.schema.json` 0.4.1 adds four examples, the decisions that the intent, concept, design-freeze and reconcile guides show, which those guides now serve from the contract instead of hand-written copies (bead `bhn-kycoq`). No shape changes. Migration note: none.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `record/write-decision.schema.json` 0.4.0 lowers the bound of `body` from 1,048,576 to 150,000 characters (bead `bhn-04j49`; the limits re-measure of bead `bhn-3muc.1`, section 1.5). At the defaults the chain refuses a call over 1,048,576 bytes (`chain.max_arguments_bytes`, `chain.validation.arguments_too_large`), and a body near the old bound passed the schema and was refused before the tool ran. The bound is the one that holds for every schema-valid call: sent as UTF-8 JSON that escapes only what JSON requires, a character takes at most 6 bytes (a control character's `\\u` escape), so the longest body, title, slug and lists, with the call's other arguments and keys, fit the default argument bound. A caller that escapes non-ASCII characters as `\\u` pairs can still pass the schema and be refused by the chain, which names its bound. Migration note: a caller that sent a body of more than 150,000 characters now fails the schema; it keeps a longer text in a file of the record that the decision names.
@@ -61,7 +67,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("${ID_PREFIX}record/write-decision.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.4.1")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -158,5 +164,38 @@ model RecordWriteDecisionPayload {
     rewritten: #["spec.md"],
     sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
     decision_sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+  }
+);
+@@example(
+  RecordWriteDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
+    title: "Route for the lamp arm, aluminium links and a printed base",
+    body: "Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer.",
+  }
+);
+@@example(
+  RecordWriteDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
+    title: "Variant B, with the low base",
+    body: "Proposed from the round the user read. The user's words, \"Variant B, with the low base\", go here once they have given them. It waits for the user's answer.",
+  }
+);
+@@example(
+  RecordWriteDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+    title: "Freeze version 0.1.0 for release",
+    body: "Proposed for release is version 0.1.0, as built. It waits for the user's answer.",
+  }
+);
+@@example(
+  RecordWriteDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0X1",
+    title: "Finding wall_below_minimum_1, declined",
+    body: "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
+    affects: #["LMP-0001"],
   }
 );

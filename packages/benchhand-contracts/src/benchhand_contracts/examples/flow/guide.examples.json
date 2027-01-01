@@ -11,6 +11,12 @@
         },
         {
           "stage": "layout"
+        },
+        {
+          "compact": true
+        },
+        {
+          "overview": true
         }
       ],
       "invalid": [
@@ -65,6 +71,40 @@
           "instance": {
             "stage": 12345
           }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "compact": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/compact",
+          "instance": {
+            "compact": "not-a-boolean"
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "overview": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/overview",
+          "instance": {
+            "overview": "not-a-boolean"
+          }
         }
       ]
     },
@@ -102,6 +142,39 @@
           "instance": {
             "tool": 12345,
             "note": "Run it first when a provider or FreeCAD is missing."
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuideOverviewPayload",
+      "valid": [
+        {
+          "overview": "# benchhand map\n\nStages: ground -> intent."
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/overview",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "overview": "# benchhand map\n\nStages: ground -> intent.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/overview",
+          "instance": {
+            "overview": 12345
           }
         }
       ]

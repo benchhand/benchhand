@@ -16,6 +16,29 @@
           "decision_id": "DR-003",
           "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
           "title": "Press-fit pivot pins, with a shoulder"
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
+          "title": "Route for the lamp arm, aluminium links and a printed base",
+          "body": "Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer."
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
+          "title": "Variant B, with the low base",
+          "body": "Proposed from the round the user read. The user's words, \"Variant B, with the low base\", go here once they have given them. It waits for the user's answer."
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+          "title": "Freeze version 0.1.0 for release",
+          "body": "Proposed for release is version 0.1.0, as built. It waits for the user's answer."
+        },
+        {
+          "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X1",
+          "title": "Finding wall_below_minimum_1, declined",
+          "body": "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
+          "affects": [
+            "LMP-0001"
+          ]
         }
       ],
       "invalid": [
@@ -86,6 +109,135 @@
             "decision_id": "DR-003",
             "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
             "title": "Press-fit pivot pins, with a shoulder"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/op_id",
+          "instance": {
+            "title": "Route for the lamp arm, aluminium links and a printed base",
+            "body": "Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WY",
+            "title": "Route for the lamp arm, aluminium links and a printed base",
+            "body": "Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/op_id",
+          "instance": {
+            "op_id": 12345,
+            "title": "Route for the lamp arm, aluminium links and a printed base",
+            "body": "Proposed route, from the comparison the user read. The links are CNC aluminium and the base is printed PETG. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/op_id",
+          "instance": {
+            "title": "Variant B, with the low base",
+            "body": "Proposed from the round the user read. The user's words, \"Variant B, with the low base\", go here once they have given them. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WZ",
+            "title": "Variant B, with the low base",
+            "body": "Proposed from the round the user read. The user's words, \"Variant B, with the low base\", go here once they have given them. It waits for the user's answer.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/op_id",
+          "instance": {
+            "op_id": 12345,
+            "title": "Variant B, with the low base",
+            "body": "Proposed from the round the user read. The user's words, \"Variant B, with the low base\", go here once they have given them. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "remove-property",
+          "pointer": "/op_id",
+          "instance": {
+            "title": "Freeze version 0.1.0 for release",
+            "body": "Proposed for release is version 0.1.0, as built. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
+            "title": "Freeze version 0.1.0 for release",
+            "body": "Proposed for release is version 0.1.0, as built. It waits for the user's answer.",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 4,
+          "mutation": "wrong-type",
+          "pointer": "/op_id",
+          "instance": {
+            "op_id": 12345,
+            "title": "Freeze version 0.1.0 for release",
+            "body": "Proposed for release is version 0.1.0, as built. It waits for the user's answer."
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "remove-property",
+          "pointer": "/op_id",
+          "instance": {
+            "title": "Finding wall_below_minimum_1, declined",
+            "body": "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
+            "affects": [
+              "LMP-0001"
+            ]
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X1",
+            "title": "Finding wall_below_minimum_1, declined",
+            "body": "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
+            "affects": [
+              "LMP-0001"
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 5,
+          "mutation": "wrong-type",
+          "pointer": "/op_id",
+          "instance": {
+            "op_id": 12345,
+            "title": "Finding wall_below_minimum_1, declined",
+            "body": "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
+            "affects": [
+              "LMP-0001"
+            ]
           }
         }
       ]

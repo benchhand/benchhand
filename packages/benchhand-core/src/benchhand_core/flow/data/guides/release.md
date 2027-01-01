@@ -53,25 +53,6 @@ Only the user's explicit approval opens the way past this stage. Never take appr
 After `release.sign_failed`, or a crash, call `release.compose` again: the approval stays pending until the tag is there. To drop a pending approval before it is composed, and only when the user asks, call `release.withdraw` with the `pending_commit` that `release.approve` returned.
 
 ```json https://benchhand.dev/contracts/release/approve.schema.json
-{
-  "version": "0.1.0",
-  "view_sha256": "c5194e48fd5d7a1c2d5926a8391d1ed969bbdee03cb6d823e12120ee68c3458f",
-  "by": "Sam Owner",
-  "channel": "chat",
-  "quote": "Yes, release 0.1.0 with those waivers.",
-  "waivers": [
-    {
-      "check": "fdm.min_feature",
-      "subject": "LMP-0004",
-      "reason": "The thin rib is cosmetic and carries no load."
-    },
-    {
-      "check": "references",
-      "subject": "project",
-      "reason": "LMP-0010 is bought once a supplier is chosen; the first batch uses the insert on hand."
-    }
-  ]
-}
 ```
 
 Report the version, the release tag, the zip as an absolute path with its sha256, whether the tag is signed, each waiver with its reason, and the verdict of each `version.verify` check.

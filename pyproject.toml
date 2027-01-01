@@ -215,6 +215,8 @@ exclude = [
   "tests/fixtures/lamp-*/parts/*/model.py",
   # The sweep fixtures' geometry scripts import build123d, which only the kernel's environment holds.
   "tests/fixtures/*-sweep*/parts/*/model.py",
+  # The parts guide's example model imports build123d too (bead bhn-fbxmp).
+  "packages/benchhand-core/src/benchhand_core/flow/data/examples",
   "tests/fixtures/hinge-hold/parts/*/model.py",
   "tests/fixtures/fea-*/parts/*/model.py",
   "tests/fixtures/topopt-*/parts/*/model.py",

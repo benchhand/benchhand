@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/flow.guide.output.schema.json",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -178,7 +178,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "2.0.1",
+      "x-version": "2.0.2",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -375,6 +375,20 @@
           "code": "manufacturing.wall_too_thin",
           "severity": "error",
           "path": "design/parts/LMP-0001/part.yaml",
+          "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
+          "subject": "LMP-0001",
+          "measured": {
+            "value": 0.8,
+            "units": "mm"
+          },
+          "limit": {
+            "value": 1.2,
+            "units": "mm"
+          }
+        },
+        {
+          "code": "part.wall_below_minimum",
+          "severity": "error",
           "message": "LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum",
           "subject": "LMP-0001",
           "measured": {
@@ -1067,14 +1081,37 @@
         }
       ]
     },
+    "flow.guide.GuideOverviewPayload": {
+      "description": "The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "overview"
+      ],
+      "properties": {
+        "overview": {
+          "description": "The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "examples": [
+        {
+          "overview": "# benchhand map\n\nStages: ground -> intent."
+        }
+      ]
+    },
     "flow.guide.GuidePayload": {
-      "description": "The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)",
+      "description": "The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)",
       "oneOf": [
         {
           "$ref": "#/$defs/flow.guide.GuideProjectPayload"
         },
         {
           "$ref": "#/$defs/flow.guide.GuideNoProjectPayload"
+        },
+        {
+          "$ref": "#/$defs/flow.guide.GuideOverviewPayload"
         }
       ]
     },
@@ -1087,8 +1124,6 @@
         "goal",
         "role",
         "fragment",
-        "steps",
-        "tools",
         "open_gates"
       ],
       "properties": {
@@ -1128,15 +1163,26 @@
           "minLength": 1
         },
         "steps": {
-          "description": "The fragment's Markdown",
+          "description": "The fragment's Markdown. Absent only when the request set compact",
           "type": "string",
           "minLength": 1
         },
         "tools": {
-          "description": "The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance",
+          "description": "The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact",
           "type": "array",
           "items": {
             "$ref": "#/$defs/flow.guide.GuideTool"
+          }
+        },
+        "compact": {
+          "description": "True when the request set compact: steps and tools are left out. Absent otherwise",
+          "const": true
+        },
+        "transitions": {
+          "description": "For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/project.flow.FlowName"
           }
         },
         "open_gates": {

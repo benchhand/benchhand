@@ -87,11 +87,15 @@ def decision_site(root: Path | None, session: ProjectSession | None = None) -> D
     return DecisionSite(opened, PlanSite(store, state, opened.folder, opened.project_path))
 
 
-def answer(written: Written, tool: str, again: str = _AGAIN) -> Envelope:
-    """The envelope of a decision write: ``ok`` with the reply, else ``refused`` or ``error``."""
+def answer(
+    written: Written, tool: str, again: str = _AGAIN, then: Sequence[EnvelopeNextAction] = ()
+) -> Envelope:
+    """The envelope of a decision write: ``ok`` with the reply and the next actions ``then``, else ``refused`` or
+    ``error``."""
     if written.reply is not None:
         payload = written.reply.model_dump(mode="json", exclude_none=True)
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=written.findings))
+        parts = ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=written.findings, next_actions=then)
+        return build(parts)
     return _failed(written.findings, tool, again)
 
 

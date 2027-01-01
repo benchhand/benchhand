@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable
 
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.record.write_exploration_schema import (
     RecordWriteExplorationAction as Action,
 )
@@ -43,6 +44,11 @@ from benchhand_core.tools.record_write_decision import answer, decision_site
 __all__ = ["TOOL", "record_write_exploration_body"]
 
 TOOL = "record.write_exploration"
+_SAVE_REASON = (
+    "save a version so the user sees this round in 3D: the viewer reads saved versions, never the folder; pass a "
+    "new op_id"
+)
+_SERVE_REASON = "start the viewer, or find it running, and give the user the URL it returns to compare the concepts"
 _AGAIN = (
     "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
 )
@@ -85,6 +91,20 @@ def record_write_exploration_body(
         site = decision_site(call.context.project_root, session)
         if not isinstance(site, DecisionSite):
             return answer(Written(None, (site,)), TOOL, _AGAIN)
-        return answer(_write(site, arguments, today()), TOOL, _AGAIN)
+        return answer(_write(site, arguments, today()), TOOL, _AGAIN, _shown(arguments))
 
     return body
+
+
+def _shown(arguments: Arguments) -> list[EnvelopeNextAction]:
+    """The calls that show a round written to the user in 3D: ``version.save``, then ``serve.start``, whose URL
+    the user gets (bead bhn-jas5j). A new exploration has no concepts to show yet."""
+    if arguments.action is Action.create:
+        return []
+    message = f"Concept round of {arguments.exploration}"
+    return [
+        EnvelopeNextAction(
+            tool="version.save", arguments={"message": message}, reason=_SAVE_REASON, needs_user=False
+        ),
+        EnvelopeNextAction(tool="serve.start", arguments={}, reason=_SERVE_REASON, needs_user=False),
+    ]

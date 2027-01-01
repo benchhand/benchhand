@@ -2,9 +2,9 @@
 // Source: contracts/flow/guide.tsp
 
 /**
- * The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
+ * The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt)
  */
-export type GuidePayload = GuideProjectPayload | GuideNoProjectPayload;
+export type GuidePayload = GuideProjectPayload | GuideNoProjectPayload | GuideOverviewPayload;
 
 /**
  * Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source
@@ -35,6 +35,14 @@ export interface GuideRequest {
     | "reconcile"
     | "design_freeze"
     | "release";
+  /**
+   * Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact
+   */
+  compact?: true;
+  /**
+   * Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument
+   */
+  overview?: true;
 }
 /**
  * A tool of the guide, with its note
@@ -99,13 +107,23 @@ export interface GuideProjectPayload {
    */
   unit?: string;
   /**
-   * The fragment's Markdown
+   * The fragment's Markdown. Absent only when the request set compact
    */
-  steps: string;
+  steps?: string;
   /**
-   * The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance
+   * The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact
    */
-  tools: GuideTool[];
+  tools?: GuideTool[];
+  /**
+   * True when the request set compact: steps and tools are left out. Absent otherwise
+   */
+  compact?: true;
+  /**
+   * For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load
+   *
+   * Items: A stage id or rule-list name
+   */
+  transitions?: string[];
   /**
    * The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061)
    */
@@ -141,7 +159,7 @@ export interface GateState {
  */
 export interface GuideCondition {
   /**
-   * The stage the transition leads to
+   * A stage id or rule-list name
    */
   to: string;
   /**
@@ -187,4 +205,13 @@ export interface GuideNoProjectPayload {
    * The tools relevant now, each with its note
    */
   tools: GuideTool[];
+}
+/**
+ * The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed
+ */
+export interface GuideOverviewPayload {
+  /**
+   * The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read
+   */
+  overview: string;
 }

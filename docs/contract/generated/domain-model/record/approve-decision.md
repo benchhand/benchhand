@@ -23,7 +23,7 @@ Diagram 1 has no relationships.
 | `decision_sha256` | `string` | yes | The digest of the decision's content that the user approved, as record.read returned it |
 | `status` | `ProjectApprovedStatus = accepted\|rejected` | yes | The status the user chose |
 | `by` | `ProjectApprovalBy` | no | Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one. |
-| `channel` | `ProjectApprovalChannel = chat\|app` | yes | Where they approved it: chat or app |
+| `channel` | `ProjectApprovalChannel = chat\|app` | yes | Where they approved it. `app` only when they answered in benchhand's own app form; `chat` for an answer in words anywhere else, in this conversation or in another tool such as an inbox, a message thread or a ticket, with their words as the quote |
 | `quote` | `ProjectApprovalQuote` | yes | The user's own words, at most 4000 characters |
 
 ### `RecordApproveDecisionPayload`

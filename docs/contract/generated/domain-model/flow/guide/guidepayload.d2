@@ -40,8 +40,10 @@ direction: right
     "fragment": "FlowGuideFragment" { constraint: "req" }
     "reference": "const true"
     "unit": "string"
-    "steps": "string" { constraint: "req" }
-    "tools": "GuideTool[]" { constraint: "req" }
+    "steps": "string"
+    "tools": "GuideTool[]"
+    "compact": "const true"
+    "transitions": "FlowName[]"
     "open_gates": "gate-state[]" { constraint: "req" }
     "conditions": "GuideCondition[]"
     "fidelity": "enum F0|F1|F2|F3"
@@ -56,6 +58,12 @@ direction: right
     "steps": "string" { constraint: "req" }
     "tools": "GuideTool[]" { constraint: "req" }
   }
+  "flow_guide__GuideOverviewPayload": {
+    class: owned
+    label: "GuideOverviewPayload  «type»"
+    shape: sql_table
+    "overview": "string" { constraint: "req" }
+  }
 }
 "stub__flow_gate_state": {
   class: stub
@@ -65,6 +73,7 @@ direction: right
 
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideNoProjectPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
+"aggregate__flow_guide__GuidePayload"."flow_guide__GuideOverviewPayload" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuidePayload": { class: inheritance }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."tools" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideTool": "tools [0..*]" { class: composition }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."open_gates" -> "stub__flow_gate_state": "open_gates [0..*]" { class: association }
 "aggregate__flow_guide__GuidePayload"."flow_guide__GuideProjectPayload"."conditions" -> "aggregate__flow_guide__GuidePayload"."flow_guide__GuideCondition": "conditions [0..*]" { class: composition }

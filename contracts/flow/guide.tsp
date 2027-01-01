@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `flow/guide.schema.json` 0.7.0 answers the rc.11 design walkthrough (beads `bhn-6p7we`, `bhn-ymorx` and `bhn-4nv94`). `GuideProjectPayload` gains `transitions`, for live guidance the stages `flow.advance` may move to from the stage the project is at, in flow order, so an agent never guesses a `to`. `GuideRequest` gains `compact` and `overview`. With `compact` the payload leaves out `steps` and `tools`, which the agent has read already, and says so with `compact: true`; `steps` and `tools` are therefore optional, present on every reply without `compact`. With `overview` the payload is the new `GuideOverviewPayload`: one `overview`, the agent map of the stages, their transitions, the tool families and where the examples are, made from the shipped flow and the tool registry; `overview` takes no other argument. A consumer that reads `steps` or `tools` unconditionally breaks only on a reply to a request that set `compact`, so the change is breaking for 0.x in that one case and the minor version goes up. Migration note: a consumer that sets `compact` reads `steps` and `tools` as optional.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `flow/guide.schema.json` 0.6.0 gives `GuideProjectPayload` an optional `phase`, the `project/flow` `FlowStagePhase` of the stage the project is at, as the flow in force gives it (design-v8.8-m6 §M6.2, O31 (b); bead `bhn-bn3w.9.7`). It is filled for live guidance with the conditions, and absent for reference guidance and when the flow doesn't load. The field is optional, so the change is additive. Migration note: none.
@@ -67,7 +73,7 @@ namespace Flow.Guide;
 const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
   name: "flow.guide",
   title: "Guide for the current stage",
-  description: "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one.",
+  description: "Returns the guidance of a stage, which is the project's current one unless a stage is asked for. For the current stage it gives the stage and its goal, the steps for a role, the tools relevant now, the open gates with what each needs, the stages flow.advance may move to, and the next action. For another stage, or with no project open, it gives reference guidance, marked reference: the stage's goal, the steps for a role and the tools its guide lists, with no open gates and no next action. compact leaves out the steps and the tools once you have read them. overview returns the agent map instead: the stages in order, their transitions, what each tool family is for and where the examples are. A role must be an agent profile that the flow names, and a unit an item of the record. Without an open project and with no stage, returns the steps to open or start one.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -79,7 +85,7 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
 @id("${ID_PREFIX}flow/guide.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)
@@ -94,6 +100,12 @@ model GuideRequest {
 
   /** A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions */
   stage?: Records.Common.stage;
+
+  /** Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact */
+  compact?: true;
+
+  /** Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument */
+  overview?: true;
 }
 
 /** A tool of the guide, with its note */
@@ -105,11 +117,19 @@ model GuideTool {
   note: string;
 }
 
-/** The payload of flow.guide: a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt) */
+/** The payload of flow.guide: the agent map for overview, else a GuideProjectPayload with a project open, else a GuideNoProjectPayload (lead decision bhn-c1dt) */
 @oneOf
 union GuidePayload {
   project: GuideProjectPayload,
   noProject: GuideNoProjectPayload,
+  overview: GuideOverviewPayload,
+}
+
+/** The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed */
+model GuideOverviewPayload {
+  /** The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read */
+  @minLength(1)
+  overview: string;
 }
 
 /** The guide with a project open: where the project is, the steps for a role, the tools relevant now and the open gates. The object is closed */
@@ -141,12 +161,18 @@ model GuideProjectPayload {
   @minLength(1)
   unit?: string;
 
-  /** The fragment's Markdown */
+  /** The fragment's Markdown. Absent only when the request set compact */
   @minLength(1)
-  steps: string;
+  steps?: string;
 
-  /** The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance */
-  tools: GuideTool[];
+  /** The tools, each with its note: those relevant now to the project for live guidance, those the stage's fragment lists for reference guidance. Absent only when the request set compact */
+  tools?: GuideTool[];
+
+  /** True when the request set compact: steps and tools are left out. Absent otherwise */
+  compact?: true;
+
+  /** For live guidance, the stages flow.advance may move to from the stage the project is at, in flow order: the to of each transition out of it. Absent for reference guidance and when the flow doesn't load */
+  transitions?: global.Project.Flow.FlowName[];
 
   /** The open gates and what each needs, from spec 001's gate-state reader, which ignores pending decisions and applies pending VOIDs (FR-017, FR-061) */
   open_gates: global.Flow.GateState.GateState[];
@@ -209,6 +235,12 @@ model GuideNoProjectPayload {
 @@example(GuideRequest, #{});
 @@example(GuideRequest, #{ role: "cad-part-designer", unit: "PN-0001" });
 @@example(GuideRequest, #{ stage: Records.Common.stage.layout });
+@@example(GuideRequest, #{ compact: true });
+@@example(GuideRequest, #{ overview: true });
+@@example(
+  GuideOverviewPayload,
+  #{ overview: "# benchhand map\n\nStages: ground -> intent." }
+);
 @@example(
   GuideTool,
   #{

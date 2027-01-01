@@ -61,7 +61,7 @@ from benchhand_core.project.plan import ABORT, RESULT_RECORDED, RESUME, Directio
 from benchhand_core.tools.project_open import needs_user
 from benchhand_core.tools.write_replay import stale_binding
 
-__all__ = ["FIRST_ACTION", "OPEN", "REPLAY", "OpenProjectSource", "flow_guide_body"]
+__all__ = ["FIRST_ACTION", "OPEN", "REPLAY", "SERVE", "OpenProjectSource", "flow_guide_body"]
 
 OPEN = "project.open"
 FIRST_ACTION = "env.doctor"
@@ -70,6 +70,12 @@ _FIRST_STAGE = next(iter(Stage))
 _UNBOUND_REASON = "no project is open in this session; open the project's folder, or create a project in one"
 _OPEN_REASON = "open this session's project folder"
 _FIRST_REASON = "check that the environment is ready before any build, the stage guide's first step"
+SERVE = "serve.start"
+_PREVIEW_STAGE = Stage.concept.value
+_PREVIEW_REASON = (
+    "show the user the concept variants in 3D: start the viewer and give the user the URL it returns; each saved "
+    "round then shows there"
+)
 _REPLAY_REASON = (
     "a write plan of this project was interrupted, and no benchhand write runs until it is finished; resume reaches "
     "its target, and abort, only when the user asked to go back or a resume is refused, goes back"
@@ -156,15 +162,22 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         )
     evaluated = conditions(facts)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
+    # At the concept stage the user compares the variants in 3D, so the viewer starts with the stage (bhn-jas5j).
+    preview = [_preview()] if facts.stage == _PREVIEW_STAGE else []
     return FlowState(
         stage=_stage(facts.stage),
         flow_stage=_own(facts.stage),
-        next_actions=[first, *_condition_actions(evaluated)],
+        next_actions=[first, *preview, *_condition_actions(evaluated)],
         findings=[*unmet, *facts.limitations],
         conditions=[each.model() for each in evaluated],
         fidelity=None if facts.fidelity is None else Fidelity(facts.fidelity),
         phase=facts.phase,
+        transitions=facts.targets,
     )
+
+
+def _preview() -> EnvelopeNextAction:
+    return EnvelopeNextAction(tool=SERVE, arguments={}, reason=_PREVIEW_REASON, needs_user=False)
 
 
 def _condition_actions(evaluated: list[Condition]) -> list[EnvelopeNextAction]:

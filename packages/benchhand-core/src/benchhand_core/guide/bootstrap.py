@@ -3,12 +3,18 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The bootstrap message (spec 008, FR-029, FR-030; ADR-0011; design plan §9): the server instructions, which the
-MCP server delivers byte for byte as its ``initialize`` result's ``instructions`` (spec 014, FR-010). The message
-fits in its first 512 characters, so a host that cuts the instructions there keeps all of it."""
+MCP server delivers byte for byte as its ``initialize`` result's ``instructions`` (spec 014, FR-010). The instructions
+open with the message, so a host that cuts them at 512 characters keeps all of it, and then give the agent map in brief
+(bead bhn-4nv94): the stages in order, the tool families, and the call that gives the whole map."""
 
 from __future__ import annotations
 
-__all__ = ["BOOTSTRAP_MESSAGE", "SERVER_INSTRUCTIONS", "SKILL_NAME", "render_skill"]
+import functools
+
+from benchhand_core.guide.fragments import GuidePackage, GuideReader
+from benchhand_core.guide.overview import brief
+
+__all__ = ["BOOTSTRAP_MESSAGE", "INSTRUCTIONS_BUDGET_BYTES", "SKILL_NAME", "render_skill", "server_instructions"]
 
 BOOTSTRAP_MESSAGE = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
@@ -16,8 +22,15 @@ BOOTSTRAP_MESSAGE = (
 )
 """The one message the server instructions and the bootstrap skill both carry (FR-029, FR-030)."""
 
-SERVER_INSTRUCTIONS = BOOTSTRAP_MESSAGE
-"""The server instructions: the bootstrap message and nothing else."""
+INSTRUCTIONS_BUDGET_BYTES = 1_024
+"""The most the server instructions may hold, in UTF-8 bytes: a host loads them into every session's context."""
+
+
+@functools.cache
+def server_instructions() -> str:
+    """The server instructions: the bootstrap message, then the agent map in brief, made from the shipped flow and
+    the tool registry so it can't go stale."""
+    return f"{BOOTSTRAP_MESSAGE}\n\n{brief(GuideReader(GuidePackage.shipped(), lambda _read: None))}"
 
 SKILL_NAME = "benchhand"
 """The folder and the ``name`` of the bootstrap skill."""
