@@ -38,6 +38,10 @@ snapshot, admits no new build, lease or warm-up under the old launch, and adopts
 admitted before has ended, nested leases, cache writes and solver credit included. A caller held back longer than
 ``RELOAD_WAIT_SECONDS`` is refused with ``held_back``, and the queued change is still adopted when the running
 work ends. No build, lease or warm-up spans two launches.
+
+A doctor or setup run judges one snapshot taken inside one admission (``ProviderHost.evidence``). A change taken or
+queued while it runs supersedes what it judged: ``change_pending`` says so, and ``is_pending`` tells it from a
+refusal, so the run reports that a change is pending rather than pass on the launch the change replaces.
 """
 
 from __future__ import annotations
@@ -109,6 +113,32 @@ def held_back(names: Collection[str], seconds: float) -> ProviderFailure:
         f"{seconds:g} s, so the call is refused: the change applies when the running build ends",
         detail={"fix": "Call again when the running build ends: the change applies then."},
     )
+
+
+PENDING = "pending"
+"""The ``detail`` key ``change_pending`` sets, which ``is_pending`` reads."""
+
+
+def change_pending(names: Collection[str]) -> ProviderFailure:
+    """The refusal of a doctor or setup result that a change taken or queued while it ran superseded: a change to how
+    ``names`` start, or, with none, to a setting no provider starts with. The result judged the snapshot the change
+    replaces, so it is no pass; run again once the running work ends, when the change applies."""
+    listed = ", ".join(sorted(names))
+    what = f"how {listed} {'starts' if len(names) == 1 else 'start'}" if names else "the providers' settings"
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"a change to {what} is pending: it was taken or queued while the call ran, so the call's results judged "
+        "the launch it replaces",
+        detail={
+            "fix": "Run the call again once the running build ends: the change applies then.",
+            PENDING: True,
+        },
+    )
+
+
+def is_pending(failure: ProviderFailure) -> bool:
+    """Whether ``failure`` is ``change_pending``'s, a superseded result rather than a file that was refused."""
+    return bool((failure.detail or {}).get(PENDING))
 
 
 def reload_unfinished(seconds: float) -> ProviderFailure:

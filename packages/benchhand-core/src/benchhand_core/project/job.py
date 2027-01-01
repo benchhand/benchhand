@@ -87,6 +87,7 @@ __all__ = [
     "RECIPE_INVALID",
     "SOURCE_DIR",
     "VERSION_UNKNOWN",
+    "FileIdentity",
     "Job",
     "StagedInput",
     "checks_too_large",
@@ -96,8 +97,10 @@ __all__ = [
     "open_job",
     "open_job_folder",
     "publish_in_job",
+    "publish_own_in_job",
     "saved_commit",
     "replace_in_job",
+    "withdraw_in_job",
     "write_receipt",
 ]
 
@@ -354,18 +357,46 @@ def publish_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
     not at all, each folder on the way made and opened from the one above it with no link followed. Gives the
     path, or ``build.path_refused`` when the job's folder is no longer the directory the job made or a folder on
     the way is a link. A file already at ``relative`` raises ``FileExistsError``."""
+    published = publish_own_in_job(job, relative, data)
+    return published if isinstance(published, Finding) else job.folder / relative
+
+
+def publish_own_in_job(job: Job, relative: str, data: bytes) -> FileIdentity | Finding:
+    """:func:`publish_in_job`, giving the identity of the file it made, which :func:`withdraw_in_job` takes to remove
+    that file and no other."""
     *folders, name = relative.split("/")
     try:
         fd = _folder_below(job, folders, relative)
     except _Refused as stopped:
         return stopped.finding
     try:
-        _publish(fd, _entry_name(name, relative), data)
+        return _publish(fd, _entry_name(name, relative), data)
     except _Refused as stopped:
         return stopped.finding
     finally:
         os.close(fd)
-    return job.folder / relative
+
+
+def withdraw_in_job(job: Job, relative: str, own: FileIdentity) -> Finding | None:
+    """Remove the file at ``relative`` below the job directory only while it is the file ``own`` names, the one a
+    :func:`publish_own_in_job` of this job made: the same inode, holding the same bytes. The file is first moved
+    aside to a name of its own, in one step, and checked there, so a file another writer put at ``relative`` or
+    rewrote meanwhile is never removed: it is moved back, never over a file that took its place since, and else
+    kept beside it under the name it was moved to (ADR-0026). Each folder on the way is opened from the one above it
+    with no link followed. None once nothing of ``own`` is there, or ``build.path_refused`` as
+    :func:`publish_in_job` gives it."""
+    *folders, name = relative.split("/")
+    try:
+        fd = _folder_below(job, folders, relative)
+    except _Refused as stopped:
+        return stopped.finding
+    try:
+        _withdraw(fd, _entry_name(name, relative), own)
+    except _Refused as stopped:
+        return stopped.finding
+    finally:
+        os.close(fd)
+    return None
 
 
 def make_new_job_folder(job: Job, relative: str) -> Path | Finding:
@@ -599,13 +630,22 @@ def _write_at(folder: int, name: str, data: bytes, mode: int) -> None:
         os.close(fd)
 
 
-def _publish(folder: int, name: str, data: bytes) -> None:
+@dataclass(frozen=True)
+class FileIdentity:
+    """A file the job published: its device, its inode and the sha256 of the bytes it was made with."""
+
+    device: int
+    inode: int
+    sha256: str
+
+
+def _publish(folder: int, name: str, data: bytes) -> FileIdentity:
     """Publish ``data`` as ``name`` in the open ``folder``, whole or not at all and never over anything there: a
     synced temporary file, renamed to ``name`` with no replace, then the folder synced. A failed write unlinks its
     own temporary file, never published. Where the file system has no no-replace rename, the file is published by a
     link and keeps its temporary name too, which the job's removal takes with it. ``FileExistsError`` when
-    ``name`` is taken."""
-    temporary = _synced_temporary(folder, name, data)
+    ``name`` is taken. Gives the identity of the file made."""
+    temporary, identity = _synced_temporary(folder, name, data)
     try:
         renamed = rename_new_at(folder, temporary, folder, name)
     except BaseException:
@@ -614,11 +654,12 @@ def _publish(folder: int, name: str, data: bytes) -> None:
     if not renamed:
         os.link(temporary, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
     os.fsync(folder)
+    return identity
 
 
-def _synced_temporary(folder: int, name: str, data: bytes) -> str:
-    """A new temporary file of ``data`` beside ``name`` in the open ``folder``, synced: its name. A failed write
-    unlinks it."""
+def _synced_temporary(folder: int, name: str, data: bytes) -> tuple[str, FileIdentity]:
+    """A new temporary file of ``data`` beside ``name`` in the open ``folder``, synced: its name and identity. A
+    failed write unlinks it."""
     temporary = f".{name}.{secrets.token_hex(8)}.tmp"
     try:
         fd = os.open(temporary, _CREATE, 0o644, dir_fd=folder)
@@ -627,12 +668,57 @@ def _synced_temporary(folder: int, name: str, data: bytes) -> str:
             while view:
                 view = view[os.write(fd, view) :]
             os.fsync(fd)
+            info = os.fstat(fd)
         finally:
             os.close(fd)
     except BaseException:
         _unlink_own(folder, temporary)
         raise
-    return temporary
+    return temporary, FileIdentity(info.st_dev, info.st_ino, hashlib.sha256(data).hexdigest())
+
+
+def _withdraw(folder: int, name: str, own: FileIdentity) -> None:
+    """:func:`withdraw_in_job` in the open ``folder``."""
+    aside = f".{name}.{secrets.token_hex(8)}.withdrawn"
+    try:
+        os.rename(name, aside, src_dir_fd=folder, dst_dir_fd=folder)
+    except FileNotFoundError:
+        return
+    if _is_own(folder, aside, own):
+        os.unlink(aside, dir_fd=folder)
+    else:
+        _put_back(folder, aside, name)
+    os.fsync(folder)
+
+
+def _is_own(folder: int, name: str, own: FileIdentity) -> bool:
+    """Whether ``name`` in the open ``folder`` is the file ``own`` names, holding its bytes; a link is none."""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0), dir_fd=folder)
+    except OSError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if (info.st_dev, info.st_ino) != (own.device, own.inode):
+            return False
+        digest = hashlib.sha256()
+        while chunk := os.read(fd, 1 << 20):
+            digest.update(chunk)
+    finally:
+        os.close(fd)
+    return digest.hexdigest() == own.sha256
+
+
+def _put_back(folder: int, aside: str, name: str) -> None:
+    """Move another writer's file at ``aside`` back to ``name``, never over a file that took ``name`` since; it
+    then stays at ``aside``."""
+    try:
+        if rename_new_at(folder, aside, folder, name):
+            return
+        os.link(aside, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+    except FileExistsError:
+        return
+    os.unlink(aside, dir_fd=folder)
 
 
 def replace_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
@@ -649,7 +735,7 @@ def replace_in_job(job: Job, relative: str, data: bytes) -> Path | Finding:
         return stopped.finding
     try:
         entry = _entry_name(name, relative)
-        temporary = _synced_temporary(fd, entry, data)
+        temporary, _identity = _synced_temporary(fd, entry, data)
         try:
             os.replace(temporary, entry, src_dir_fd=fd, dst_dir_fd=fd)
         except BaseException:

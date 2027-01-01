@@ -128,7 +128,7 @@ from benchhand_core.kernel.process_stage import PRINT_KERNEL
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
-from benchhand_core.project.job import Job, publish_in_job
+from benchhand_core.project.job import FileIdentity, Job, publish_own_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -298,6 +298,9 @@ class Reused:
     process: PartCacheProcess | None = None
     process_sha256: str | None = None
     """The sha256 of the entry's ``process.json`` the lookup verified, which ``process`` was read from."""
+    own: Mapping[str, FileIdentity] = field(default_factory=dict)
+    """The identity of each file the publication made, by role: a refused reuse removes only these
+    (``project.job.withdraw_in_job``), never a file another writer put in their place."""
 
 
 def _inputs(
@@ -608,9 +611,10 @@ def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
     bytes the lookup hashed, each create-only. The finding of a write the job's folder refused."""
     files: dict[str, VerifiedArtifact] = {}
     paths: dict[str, str] = {}
+    own: dict[str, FileIdentity] = {}
     for role, relative, data in placed.rows:
         try:
-            published = publish_in_job(job, relative, data)
+            published = publish_own_in_job(job, relative, data)
         except FileExistsError:
             message = f"{relative} already holds a file, so {placed.pn}'s reused output isn't written over it"
             return error("build.path_refused", relative, message, subject=placed.pn)
@@ -619,7 +623,8 @@ def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
         name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-    return Reused(placed.key, files, paths, placed.process, placed.process_sha256)
+        own[role] = published
+    return Reused(placed.key, files, paths, placed.process, placed.process_sha256, own)
 
 
 def source_changed(

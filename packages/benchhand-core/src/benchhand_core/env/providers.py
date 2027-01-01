@@ -44,6 +44,7 @@ import os
 import re
 import time
 from collections.abc import Callable, Collection, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -62,13 +63,17 @@ from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import WarmStart
+from benchhand_core.providers.inputs import InputFile
 from benchhand_core.providers.inspection import Inspection, ProviderInspection
+from benchhand_core.providers.reload import is_pending
 
 __all__ = [
     "ENVIRONMENT_STEP_PREFIX",
+    "EvidenceHost",
     "MANIFESTS_CHECK_ID",
     "NAME_RESERVED",
     "Places",
+    "ProviderEvidence",
     "ProviderView",
     "WarmOf",
     "ProviderEnvironmentCheck",
@@ -77,6 +82,7 @@ __all__ = [
     "ProviderManifestCheck",
     "provider_checks",
     "provider_names",
+    "superseded_checks",
     "warm_provider",
 ]
 
@@ -95,6 +101,23 @@ class ProviderView(Protocol):
     def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
         """The refusal of the first lock of the providers ``names`` that no longer holds the bytes its manifest's
         sha256 names, else None: the check a build makes first, which ``check_inputs`` leaves out."""
+        ...
+
+
+class ProviderEvidence(ProviderView, Protocol):
+    """One snapshot of the host a doctor or setup run judges (``ProviderHost.evidence``, ``HostEvidence``): its
+    ``check_inputs`` also refuses once a change was taken or queued since, with ``reload.change_pending``."""
+
+    def input_files(self) -> tuple[InputFile, ...]:
+        """Each settings and manifest file of the snapshot, with its root, path and the digest it validated."""
+        ...
+
+
+class EvidenceHost(Protocol):
+    """What a doctor or setup run reads the providers through: one admission with its snapshot at a time."""
+
+    def evidence(self) -> AbstractContextManager[ProviderEvidence]:
+        """One admission of the host and the snapshot it holds then (``ProviderHost.evidence``)."""
         ...
 
 
@@ -130,6 +153,12 @@ _CHANGED_REASON = (
 _CHANGED_FIX = (
     "Fix the file the finding names, or let the running calls end, then run benchhand doctor again."
 )
+_PENDING_REASON = (
+    "A change to the providers' settings or manifests was taken or queued while the doctor ran, so this check "
+    "judged the launch the change replaces."
+)
+_PENDING_FIX = "Run benchhand doctor again once the running calls end: the change applies then."
+_PENDING_SETUP_FIX = "Run benchhand setup again once the running calls end: the change applies then."
 _RESTART_FIX = "Fix the file the finding names, or let the running calls end, then run benchhand setup again."
 _REPLAN_FIX = "The providers changed since the plan was made: run benchhand setup again for a new plan."
 _GAP_FIX = (
@@ -227,17 +256,41 @@ def provider_checks(
     )
 
 
-def _changed_fields(failure: ProviderFailure, places: Places) -> dict[str, object]:
-    """The fields of a check the input check refused: fixed text, the refusal's code and its message, which names
-    the file and the error the fix points at, with each absolute path in it made safe (FR-065)."""
-    return {
-        "reason": _CHANGED_REASON,
-        "fix": _CHANGED_FIX,
+def _changed_fields(failure: ProviderFailure, places: Places) -> tuple[CheckStatus, dict[str, object]]:
+    """The status and fields of a check the input check refused: ``unknown`` with fixed text for a change that
+    superseded what the check judged (``reload.is_pending``), else ``fail`` with fixed text; both with the refusal's
+    code and its message, which names the file and the error the fix points at, with each absolute path in it made
+    safe (FR-065)."""
+    pending = is_pending(failure)
+    return CheckStatus.unknown if pending else CheckStatus.fail, {
+        "reason": _PENDING_REASON if pending else _CHANGED_REASON,
+        "fix": _PENDING_FIX if pending else _CHANGED_FIX,
         "facts": [
             DoctorFact(name="code", value=failure.code),
             DoctorFact(name="message", value=places.text(failure.message)),
         ],
     }
+
+
+def superseded_checks(
+    checks: Sequence[DoctorCheck],
+    ids: Collection[str],
+    failure: ProviderFailure,
+    places: Places | None = None,
+) -> list[DoctorCheck]:
+    """``checks`` with each check of ``ids``, the provider checks, that didn't fail or read unknown given the
+    fields of ``failure``, the refusal the doctor's last input check gave once its checks ran: a change taken or
+    queued after a check judged the snapshot leaves that check no pass (``_changed_fields``)."""
+    status, fields = _changed_fields(failure, places or Places())
+    return [
+        DoctorCheck.model_validate(
+            {"id": each.id, "title": each.title, "owner": each.owner, "required": each.required}
+            | {"status": status, **fields}
+        )
+        if each.id in ids and each.status not in (CheckStatus.fail, CheckStatus.unknown)
+        else each
+        for each in checks
+    ]
 
 
 def _by_severity(findings: Sequence[Finding]) -> list[Finding]:
@@ -303,11 +356,10 @@ class _Provider:
     def _changed(self) -> DoctorCheck | None:
         """The failed check when the host's input check refuses the session's discovery, else None."""
         failure = self._host.check_inputs()
-        return (
-            None
-            if failure is None
-            else self._check(CheckStatus.fail, **_changed_fields(failure, self._places))
-        )
+        if failure is None:
+            return None
+        status, fields = _changed_fields(failure, self._places)
+        return self._check(status, **fields)
 
     def _check(self, status: CheckStatus, **fields: object) -> DoctorCheck:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
@@ -405,11 +457,8 @@ class ProviderLocationsCheck:
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if (failure := self._host.check_inputs()) is not None:
-            return [
-                DoctorCheck.model_validate(
-                    {**identity, "status": CheckStatus.fail, **_changed_fields(failure, self._places)}
-                )
-            ]
+            status, fields = _changed_fields(failure, self._places)
+            return [DoctorCheck.model_validate({**identity, "status": status, **fields})]
         inspection = self._host.inspect()
         findings = _by_severity([each for each in inspection.findings if each.code in _LOCATION_CODES])
         facts = [fact for finding in findings for fact in _finding_facts(finding, self._places)]
@@ -607,6 +656,12 @@ def _failed_fix(name: str, failure: ProviderFailure | None = None) -> str:
 # --- setup ---------------------------------------------------------------------------------------------------
 
 
+def _setup_fix(failure: ProviderFailure) -> str:
+    """The fix of a setup step the input check refused: run setup again once a pending change applies, else fix the
+    file the finding names."""
+    return _PENDING_SETUP_FIX if is_pending(failure) else _RESTART_FIX
+
+
 def warm_provider(
     discover: Callable[[], Discovery],
     start: Callable[[Discovery], WarmStart],
@@ -649,8 +704,12 @@ class ProviderEnvironmentSource:
     The plan raises, and a step fails without starting a warm-up, when the host's input check refuses the session's
     discovery; a step that ran fails the same way when the check refuses it after the wait for the warm-up, whether
     the warm-up ended or not, rather than report an environment the settings no longer name or a generic build
-    failure. A finished environment counts, in the plan and after a step's warm-up, only while the provider's lock
-    still holds the bytes its manifest's sha256 names (``check_locks``), which the build and any cached marker's key
+    failure. The plan and each step read one snapshot, taken inside one admission of the host
+    (``ProviderHost.evidence``); a step's warm-up is nested in it, so the host adopts no launch change until the step
+    has reported. A change taken or queued meanwhile refuses the plan, and fails the step, as a pending change
+    (``reload.change_pending``), so a step is never reported done, or left out of the plan, for the launch the change
+    replaces (bead bhn-6esof). A finished environment counts, in the plan and after a step's warm-up, only while
+    the provider's lock still holds the bytes its manifest's sha256 names (``check_locks``), which the build and any cached marker's key
     came from: a lock edited or removed meanwhile fails the step with the lock's finding and plans the build again
     (PR #1572 review, ADR-0026)."""
 
@@ -658,7 +717,7 @@ class ProviderEnvironmentSource:
 
     def __init__(
         self,
-        host: ProviderView,
+        host: EvidenceHost,
         warm: WarmOf,
         cache: Path,
         *,
@@ -670,9 +729,16 @@ class ProviderEnvironmentSource:
         self._wait_s = wait_s
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
-        if (failure := self._host.check_inputs()) is not None:
-            raise failure
-        inspection = self._host.inspect()
+        with self._host.evidence() as view:
+            if (failure := view.check_inputs()) is not None:
+                raise failure
+            steps = self._planned(view, context)
+            if (failure := view.check_inputs()) is not None:  # a change taken or queued as the plan was made
+                raise failure
+        return steps
+
+    def _planned(self, view: ProviderView, context: SetupContext) -> list[SetupStep]:
+        inspection = view.inspect()
         segments = provider_id_segments(provider_names(inspection))
         steps = []
         for entry in inspection.providers:
@@ -685,7 +751,7 @@ class ProviderEnvironmentSource:
                 continue
             if state.warm_up == "running":
                 continue
-            if state.availability in _FINISHED and self._host.check_locks((entry.name,)) is None:
+            if state.availability in _FINISHED and view.check_locks((entry.name,)) is None:
                 continue  # a finished environment counts only while its lock holds the bytes it was built from
             steps.append(self._step(entry, segments[entry.name], context))
         return steps
@@ -704,25 +770,30 @@ class ProviderEnvironmentSource:
         )
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
-        if (failure := self._host.check_inputs()) is not None:
-            return StepFailed(failure.code, _RESTART_FIX)
-        name = self._runnable(step)
+        # the step's warm-up is nested in the admission, so no launch change lands until the step has reported
+        with self._host.evidence() as view:
+            return self._ran(step, context, view)
+
+    def _ran(self, step: SetupStep, context: SetupContext, view: ProviderView) -> StepOutcome:
+        if (failure := view.check_inputs()) is not None:
+            return StepFailed(failure.code, _setup_fix(failure))
+        name = self._runnable(step, view)
         if name is None:
             return StepFailed(_ENVIRONMENT_FAILED, _REPLAN_FIX)
-        if (failure := self._host.check_locks((name,))) is not None:
+        if (failure := view.check_locks((name,))) is not None:
             return StepFailed(failure.code, _LOCK_SETUP_FIX)
         warmed = self._warm(name, self._wait_s)
-        if (failure := self._host.check_inputs()) is not None:
-            return StepFailed(failure.code, _RESTART_FIX)
-        if (failure := self._host.check_locks((name,))) is not None:
+        if (failure := view.check_inputs()) is not None:
+            return StepFailed(failure.code, _setup_fix(failure))
+        if (failure := view.check_locks((name,))) is not None:
             return StepFailed(failure.code, _LOCK_SETUP_FIX)  # the build's bytes are no longer the lock's
         if not warmed:
             return StepFailed(_ENVIRONMENT_FAILED, _failed_fix(name))
-        return self._outcome(name, context)
+        return self._outcome(name, context, view)
 
-    def _runnable(self, step: SetupStep) -> str | None:
-        """The runnable provider that builds an environment whose step ``step`` is, or None when there is none now."""
-        inspection = self._host.inspect()
+    def _runnable(self, step: SetupStep, view: ProviderView) -> str | None:
+        """The runnable provider of ``view`` that builds an environment whose step ``step`` is, or None."""
+        inspection = view.inspect()
         segments = provider_id_segments(provider_names(inspection))
         return next(
             (
@@ -735,11 +806,11 @@ class ProviderEnvironmentSource:
             None,
         )
 
-    def _outcome(self, name: str, context: SetupContext) -> StepOutcome:
+    def _outcome(self, name: str, context: SetupContext, view: ProviderView) -> StepOutcome:
         entry = next(
             (
                 each
-                for each in self._host.inspect().providers
+                for each in view.inspect().providers
                 if each.name == name and each.authorization == "runnable"
             ),
             None,

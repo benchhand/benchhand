@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import site
 import sys
@@ -681,6 +682,46 @@ def test_a_lock_changed_after_the_last_check_before_a_hit_is_published_commits_n
     assert "kernel-build123d" in named, rebuilt.findings
 
 
+@pytest.mark.usefixtures("wheels")
+def test_a_refused_hit_takes_back_only_its_own_files_never_one_another_writer_put_in_their_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: as above. PR-justified: PR #1771 review r3 (P1), ADR-0026 lost data. LMP-0001's verified entry is
+    published; then, before the publication commits, another writer atomically replaces one of its print files with
+    other bytes, and the exporter's lock changes bytes under its manifest. The commit's lock check refuses the hit:
+    no reused row is committed, the other published files are taken back, and the replacement keeps its bytes. The
+    gate is the publish call's return, so no timing decides it. The fix2 code unlinked every published path, the
+    replacement included."""
+    real_publish = build_job.publish
+    replaced: list[tuple[Path, bytes]] = []
+
+    def publish_then_replace(job: Any, out_dir: Path, placed: Any) -> Any:
+        published = real_publish(job, out_dir, placed)
+        if placed.pn == "LMP-0001" and not replaced and not isinstance(published, Finding):
+            target = next(
+                job.folder / relative
+                for relative in published.paths.values()
+                if relative.startswith("print/")
+            )
+            other = b"another writer's bytes\n"
+            aside = target.with_name(target.name + ".theirs")
+            aside.write_bytes(other)
+            os.replace(aside, target)  # a new file at the path, as an editor's save makes it
+            _lock_only(tmp_path, "kernel-build123d")
+            replaced.append((target, other))
+        return published
+
+    monkeypatch.setattr(build_job, "publish", publish_then_replace)
+    _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
+
+    (target, other), *_ = replaced
+    assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
+    assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
+    assert target.read_bytes() == other  # the replacement survives
+    left = sorted(each.name for each in (rebuilt.job.folder / "print").glob("LMP-0001*"))
+    assert left == [target.name], left  # the files the publication made are taken back
+
+
 def _entries_of(root: Path, pn: str) -> list[Path]:
     """The part-cache entries below ``root`` that hold ``pn``."""
     return [
@@ -734,8 +775,8 @@ def test_a_lock_changed_after_an_entry_is_written_aside_commits_no_cache_entry(
 
     (pn,) = changed
     assert not _entries_of(tmp_path, pn)  # the entry written aside was never placed
-    receipt = done.job.folder / "receipt.json"
-    rows = [each for each in _receipt_parts(done) if each["pn"] == pn] if receipt.exists() else []
+    rows = [each for each in _receipt_parts(done) if each["pn"] == pn]
+    assert rows, "the receipt names the part"  # so the next line judges a row, not an empty list
     assert all("key" not in row for row in rows), rows
 
 

@@ -396,6 +396,7 @@ from benchhand_core.project.job import (
     open_job_folder,
     publish_in_job,
     replace_in_job,
+    withdraw_in_job,
     write_receipt,
 )
 from benchhand_core.project.load import (
@@ -1582,10 +1583,14 @@ def _publish_hit(stage: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> Non
 
 
 def _unpublish(job: Job, published: Reused) -> None:
-    """Remove the files a refused reuse published below the job directory, create-only moments before."""
-    for relative in published.paths.values():
-        with suppress(OSError):
-            (job.folder / relative).unlink()
+    """Remove the files a refused reuse published below the job directory, create-only moments before: each only
+    while it is the very file the publication made, with its bytes (``withdraw_in_job``), so a file another writer
+    put in its place or rewrote meanwhile stays."""
+    for role, relative in published.paths.items():
+        own = published.own.get(role)
+        if own is not None:
+            with suppress(OSError):
+                withdraw_in_job(job, relative, own)
 
 
 def _record_reused(

@@ -77,7 +77,7 @@ import dataclasses
 import hashlib
 import threading
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -169,6 +169,7 @@ from benchhand_core.providers.inspection import Inspection, inspect_discovery
 from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.reload import (
     RELOAD_WAIT_SECONDS,
+    change_pending,
     held_back,
     invalid_discovery,
     invalid_settings,
@@ -219,6 +220,40 @@ _ADMISSIONS: ContextVar[tuple[_Admission, ...]] = ContextVar("benchhand_provider
 if TYPE_CHECKING:
     from benchhand_core.middleware.provenance import RegisteredProvider
     from benchhand_core.middleware.step import ToolReport
+
+
+@dataclass(frozen=True)
+class HostEvidence:
+    """What a doctor or setup run judges of the host: one snapshot, taken inside one admission
+    (``ProviderHost.evidence``), so every check, plan and stamp reads one launch of each provider and one set of
+    manifests. ``refusal`` is the admission's own when the host didn't admit the run: a changed file that doesn't
+    validate, or a queued change that didn't clear in time. Then every input check gives it, so no result passes."""
+
+    host: ProviderHost
+    snapshot: HostSnapshot
+    refusal: ProviderFailure | None = None
+
+    def inspect(self) -> Inspection:
+        """The inspection of the snapshot, each environment's state the warm-up's of the snapshot's launch."""
+        return self.host.inspect(self.snapshot)
+
+    def check_inputs(self) -> ProviderFailure | None:
+        """None while the host holds the snapshot and its files hold their bytes; else the admission's refusal, a
+        changed file's, or ``change_pending`` for a change taken or queued since (``ProviderHost.superseded``)."""
+        return self.refusal or self.host.superseded(self.snapshot)
+
+    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+        """``ProviderHost.check_locks`` of the locks the snapshot's manifests name."""
+        return self.host.check_locks(names, self.snapshot)
+
+    def input_files(self) -> tuple[InputFile, ...]:
+        """The settings and manifest files of the snapshot, with the digests its discovery validated."""
+        return self.host.input_files(snapshot=self.snapshot)
+
+
+def _changed_launches(held: Mapping[str, str], found: Mapping[str, str]) -> set[str]:
+    """The providers whose launch digest differs between ``held`` and ``found``, either side's alone included."""
+    return {name for name in {*held, *found} if held.get(name) != found.get(name)}
 
 
 @dataclass(frozen=True)
@@ -435,6 +470,32 @@ class ProviderHost:
         with self._lock:
             return self._pending is not None
 
+    @contextmanager
+    def evidence(self) -> Iterator[HostEvidence]:
+        """One admission (``admit``) for a doctor or setup run, with the snapshot the host holds once it is admitted:
+        every check, plan and stamp of the run reads that snapshot (``HostEvidence``). A refused admission raises
+        nothing here: the evidence carries the refusal, which every input check then gives, so no result passes."""
+        refusal = None
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(self.admit())
+            except ProviderFailure as failure:
+                refusal = failure
+            yield HostEvidence(self, self._current(), refusal)
+
+    def superseded(self, snapshot: HostSnapshot) -> ProviderFailure | None:
+        """None while the host holds ``snapshot`` with no change queued and its files still hold the bytes it
+        validated. Else the refusal of a changed file that doesn't validate, or ``change_pending``: a change was
+        taken or queued since ``snapshot`` was taken, so a result judged on it is superseded. A changed file is
+        loaded first, as ``check_inputs`` does."""
+        if (refusal := self._refresh()) is not None:
+            return refusal
+        with self._lock:
+            target = self._pending or self._snapshot
+        if target is snapshot:
+            return None
+        return change_pending(_changed_launches(snapshot.launches, {} if target is None else target.launches))
+
     def _held(self) -> _Admission | None:
         """The admission of this host the running context holds, or None."""
         return next((each for each in _ADMISSIONS.get() if each.host is self and each.active), None)
@@ -453,10 +514,7 @@ class ProviderHost:
         if passed or pending is None:
             return None
         held = self._current().launches
-        changed = {
-            name for name in {*held, *pending.launches} if held.get(name) != pending.launches.get(name)
-        }
-        return held_back(changed, self._reload_wait_s)
+        return held_back(_changed_launches(held, pending.launches), self._reload_wait_s)
 
     def _leave(self) -> None:
         """End one admitted piece of work; the last to end adopts a queued launch change."""
@@ -508,11 +566,11 @@ class ProviderHost:
         launches = launch_digests(found)
         return HostSnapshot(generation, loaded, found, limits, policy, addon_fetch_timeout_s, launches)
 
-    def inspect(self) -> Inspection:
-        """Every discovered provider, each unauthorized location and the findings, from one snapshot: an
-        environment's state is the warm-up's of the launch that snapshot holds. Starts no provider process, and
-        installs, downloads and builds nothing (FR-045, SC-009)."""
-        snapshot = self._current()
+    def inspect(self, snapshot: HostSnapshot | None = None) -> Inspection:
+        """Every discovered provider, each unauthorized location and the findings, from one snapshot, ``snapshot`` or
+        the one the host holds now: an environment's state is the warm-up's of the launch that snapshot holds.
+        Starts no provider process, and installs, downloads and builds nothing (FR-045, SC-009)."""
+        snapshot = snapshot or self._current()
         return inspect_discovery(snapshot.discovery, lambda name: self._state_of(name, snapshot))
 
     def warm(self, inputs: OpenedInputs, discovery: Discovery | None = None) -> WarmStart:
@@ -741,7 +799,11 @@ class ProviderHost:
             return self._lease_once(name, report, inputs)
         if (held := self._pass_barrier(enter=True)) is not None:
             return ProviderLease(None, None, held)
-        leased = self._lease_once(name, report, inputs)
+        try:
+            leased = self._lease_once(name, report, inputs)
+        except BaseException:
+            self._leave()  # an unexpected failure of the lease's setup ends its admission too
+            raise
         if leased.failure is not None:
             self._leave()
         else:
@@ -817,15 +879,19 @@ class ProviderHost:
         ]
         return settings_target_changed(snapshot.loaded.reads) or target_changed(links)
 
-    def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
+    def input_files(
+        self, providers: Sequence[str] | None = None, *, snapshot: HostSnapshot | None = None
+    ) -> tuple[InputFile, ...]:
         """The files the host read, each under its project path or named root with the sha256 of the bytes it
         read (FR-066): every ``benchhand.toml`` the loader read and every manifest discovery read, runnable,
         unselected, refused by a collision or invalid. With names, it adds the lock of each ``uv`` or ``freecad`` provider among
         them that names one, which this call's start reads if its lease is the one that starts the process; a lock
         that resolves outside its provider's package is left out, since it is never opened. A name that isn't
         runnable adds nothing. The list holds what the host read so far, whatever a call does next, so a call that
-        fails before negotiation reports it all."""
-        files = (file for file in self._call_files(providers, self._current()) if file.refusal is None)
+        fails before negotiation reports it all. ``snapshot`` gives those of that snapshot, not the one held now."""
+        files = (
+            file for file in self._call_files(providers, snapshot or self._current()) if file.refusal is None
+        )
         return _distinct_files(list(files))
 
     def _call_files(self, providers: Sequence[str] | None, snapshot: HostSnapshot) -> tuple[InputFile, ...]:
@@ -941,14 +1007,17 @@ class ProviderHost:
         if self._warmer is not None:
             self._warmer.adopt_bounds(**_warmer_bounds(new.limits))
 
-    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
+    def check_locks(
+        self, names: Collection[str], snapshot: HostSnapshot | None = None
+    ) -> ProviderFailure | None:
         """The reuse check of the locks of the runnable providers ``names``: None while each one's manifest names
         holds the bytes its sha256 names, which every key the host resolved for it came from, else the first
         refusal (``check_lock``). A warm-up keeps the lock bytes it opened, and preflight keys from those, so without
         this a part stored under that key would be reused after its provider's lock changed or was removed, which a
         build of the part would refuse (bead bhn-qmn20). A name that isn't runnable, or a provider with no lock,
-        checks nothing. Starts nothing and reloads nothing."""
-        snapshot = self._current()
+        checks nothing. Starts nothing and reloads nothing. ``snapshot`` checks the locks its manifests name, rather
+        than the held snapshot's."""
+        snapshot = snapshot or self._current()
         roots = self._roots_of(snapshot)
         for provider in (each for each in snapshot.discovery.providers if each.name in names):
             lock = lock_file(provider, roots)

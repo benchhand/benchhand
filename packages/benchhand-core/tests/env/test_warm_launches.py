@@ -10,43 +10,68 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from api.host_support import call_report
 from api.wheel_support import FakeUv, lock_for
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.env.doctor_schema import CheckStatus
+from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.env.providers import ProviderEnvironmentCheck, ProviderEnvironmentSource, warm_provider
-from benchhand_core.env.setup import SetupPlanner
+from benchhand_core.env.setup import SetupContext, SetupPlanner, StepFailed
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.providers import ProviderHost
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
 from benchhand_core.providers.environments.warmer import PrepareOf
 from benchhand_core.providers.inputs import InputRoots
 from benchhand_core.providers.inspection import ProviderInspection
 
-from .provider_support import UV, Session, manifest_text, session
+from .provider_support import SYSTEM, UV, Session, manifest_text, session
 from .test_warm import Machine, machine_of
 
 WAIT_SECONDS = 120.0
 LOCK = "lock.txt"
 
 
-def _locked(lock: str) -> str:
-    """The ``uv`` environment of a manifest that names ``lock`` by its sha256."""
+def _locked(lock: str, path: str = LOCK) -> str:
+    """The ``uv`` environment of a manifest that names ``lock``, at ``path``, by its sha256."""
     return (
-        f'{UV}\n\n[environment.lock]\npath = "{LOCK}"\nsha256 = "{hashlib.sha256(lock.encode()).hexdigest()}"'
+        f'{UV}\n\n[environment.lock]\npath = "{path}"\nsha256 = "{hashlib.sha256(lock.encode()).hexdigest()}"'
     )
 
 
-def _pin(live: Session, lock: str) -> None:
-    """Give beta the lock ``lock``, with a manifest that names it: a valid edit that changes how beta starts."""
+def _pin(live: Session, lock: str, path: str = LOCK) -> None:
+    """Give beta the lock ``lock`` at ``path``, with a manifest that names it: a valid edit that changes how beta
+    starts. At another path than ``LOCK``, the earlier lock stays as it was, so a check of it still passes."""
     folder = live.user / "beta"
-    (folder / LOCK).write_text(lock)
-    (folder / "benchhand-provider.toml").write_text(manifest_text("beta", _locked(lock)))
+    (folder / path).write_text(lock)
+    (folder / "benchhand-provider.toml").write_text(manifest_text("beta", _locked(lock, path)))
+
+
+@contextmanager
+def _running_build(host: ProviderHost) -> Iterator[None]:
+    """Work admitted by the host on a thread of its own for the length of the block, as a running build is: a launch
+    change found meanwhile is queued, not adopted."""
+    admitted, done = threading.Event(), threading.Event()
+
+    def work() -> None:
+        with host.admit():
+            admitted.set()
+            done.wait(WAIT_SECONDS)
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        assert admitted.wait(WAIT_SECONDS)
+        yield
+    finally:
+        done.set()
+        worker.join(WAIT_SECONDS)
 
 
 def _environment(live: Session) -> CheckStatus:
@@ -142,15 +167,22 @@ def _doctor(machine: Machine) -> Envelope:
     return machine.chain.call("env.doctor", b"{}", context)
 
 
+NEW_LOCKS = pytest.mark.parametrize("path", [LOCK, "lock-b.txt"], ids=["lock-in-place", "separate-lock"])
+
+
+@NEW_LOCKS
 def test_a_doctor_that_inspected_a_ready_launch_neither_passes_nor_stamps_a_lock_another_call_found(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     """PR #1771 review r2 (P1.3): the doctor's environment check of beta reads the ready warm-up of beta's lock.
     Then, before the check reads the lock, another call finds a valid new lock and manifest. The doctor is admitted
     work, so the host adopts no launch while it runs: the check judges the launch it inspected, whose lock no longer
     holds its bytes, so it doesn't pass, and the call carries no stamp, since a change is queued. The other call's
     check is made as the inspection returns, on a thread of its own, so no timing decides it. The old code adopted
-    the new lock there, so the check passed an environment no one warmed for it.
+    the new lock there, so the check passed an environment no one warmed for it. With the new lock at another path
+    (PR #1771 review r3, P1), the earlier lock still holds its bytes, so the check of the launch it inspected
+    passes; the doctor's last input check finds the change queued since, and the check reads ``unknown``: a change
+    is pending (bead bhn-6esof). The fix2 code passed it, unstamped.
 
     Over 1 s: a warm-up through the real warmer and builder, then a doctor call through the chain. PR-justified:
     the one run of a doctor check across a concurrent adoption, which the nightly run finds too late."""
@@ -162,7 +194,7 @@ def test_a_doctor_that_inspected_a_ready_launch_neither_passes_nor_stamps_a_lock
     def entries_then_change(self: ProviderEnvironmentCheck) -> list[ProviderInspection]:
         entries = real_entries(self)
         if not found:
-            _pin(live, lock + "# another lock\n")
+            _pin(live, lock + "# another lock\n", path)
             other = threading.Thread(target=lambda: found.append(live.host.check_inputs()))
             other.start()
             other.join(WAIT_SECONDS)
@@ -217,3 +249,110 @@ def test_the_first_warmer_a_host_makes_takes_the_bounds_the_host_holds_then(
     finally:
         host.close()
     assert pool == 2
+
+
+def _beta_checks(envelope: Envelope) -> dict[str, str]:
+    assert envelope.payload is not None
+    return {each["id"]: each["status"] for each in envelope.payload["checks"] if each["id"].endswith(".beta")}
+
+
+def test_a_doctor_the_barrier_held_back_past_its_wait_passes_nothing_and_stamps_nothing(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """PR #1771 review r3 (P1): beta's ready launch A is warmed; while a build runs, a valid edit gives beta a new lock
+    at another path and is queued. The doctor waits at the barrier and gives up: its admission is refused, and the
+    refusal is every provider check's, so none passes and the call carries no stamp. The fix2 code dropped the
+    refusal and passed A, whose lock still held its bytes.
+
+    Over 1 s: a warm-up through the real warmer and builder, then a doctor call through the chain. PR-justified:
+    the one run of a refused doctor admission, which the nightly run finds too late."""
+    live, lock = _live(tmp_path, wheels, fake_uv)
+    machine = machine_of(live, tmp_path)
+    live.host._reload_wait_s = 0.2  # noqa: SLF001 - the barrier's wait, short so the doctor gives up at once
+    try:
+        assert live.warmer.start(live.host.discover()).ended.wait(WAIT_SECONDS)
+        with _running_build(live.host):
+            _pin(live, lock + "# another lock\n", "lock-b.txt")
+            assert live.host.check_inputs() is None and live.host.queued()
+            envelope = _doctor(machine)
+    finally:
+        live.host.close()
+    checks = _beta_checks(envelope)
+    assert checks == {"provider.manifest.beta": "fail", "provider.environment.beta": "fail"}, checks
+    assert envelope.provenance is None
+
+
+def test_a_doctor_stamps_no_unselected_declaration_taken_after_its_checks(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1771 review r3 (P1): the doctor's checks judged the unselected provider gamma's manifest; then gamma's
+    declared hook changes. No launch changes, so the host takes the edit live as the checks end. The stamp names the
+    bytes the checks judged or none: the last input check finds the host holds another snapshot, so gamma's check
+    reads ``unknown`` and the call carries no stamp. The fix2 code stamped the new digest against the old facts.
+
+    Over 1 s: a doctor call through the chain. PR-justified: the one run of the doctor's stamp across a live
+    adoption, which the nightly run finds too late."""
+    live = session(
+        tmp_path, wheels, fake_uv, {"beta": SYSTEM, "gamma": SYSTEM}, select=("beta",), reload=True
+    )
+    machine = machine_of(live, tmp_path)
+    gamma = live.user / "gamma" / "benchhand-provider.toml"
+    checked = hashlib.sha256(gamma.read_bytes()).hexdigest()
+    real_run = ProviderEnvironmentCheck.run
+
+    def run_then_declare(self: ProviderEnvironmentCheck) -> Sequence[DoctorCheck]:
+        result = list(real_run(self))
+        if self.id == "provider.environment.gamma":
+            gamma.write_text(gamma.read_text().replace('id = "solve"', 'id = "solve-more"'))
+        return result
+
+    monkeypatch.setattr(ProviderEnvironmentCheck, "run", run_then_declare)
+    try:
+        envelope = _doctor(machine)
+        taken = live.host.check_inputs() is None and not live.host.queued()
+    finally:
+        live.host.close()
+    assert taken  # a declaration edit of an unselected provider is live
+    assert envelope.payload is not None
+    (check,) = [each for each in envelope.payload["checks"] if each["id"] == "provider.manifest.gamma"]
+    assert check["status"] == "unknown", check
+    edited = hashlib.sha256(gamma.read_bytes()).hexdigest()
+    assert edited != checked
+    assert envelope.provenance is None
+
+
+def test_setup_never_plans_or_reports_done_a_launch_a_queued_change_replaces(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """PR #1771 review r3 (P1): beta's launch A is ready, and while a build runs a valid edit gives beta a new lock B
+    at another path, queued. Setup's plan waits at the barrier and is refused with the pending change, never an
+    empty plan that reads A's ready folder as B's. Then, with A's step planned before the edit, the step's warm-up
+    ends and the edit is queued before the step reports: the step fails as a pending change, never done. The fix2
+    code planned nothing for B, and reported A's step done while B was queued.
+
+    Over 1 s: warm-ups through the real warmer and builder. PR-justified: the one run of setup across a queued launch
+    change, which the nightly run finds too late."""
+    live, lock = _live(tmp_path, wheels, fake_uv)
+    live.host._reload_wait_s = 0.2  # noqa: SLF001 - the barrier's wait, short so the plan gives up at once
+    context = SetupContext(live.project.resolve(), tmp_path / "home")
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
+    try:
+        source = ProviderEnvironmentSource(live.host, warm, live.cache)
+        (step,) = source.plan(context)  # nothing is built yet
+        with _running_build(live.host):
+
+            def warm_then_edit(name: str, wait_s: float) -> bool:
+                ended = warm(name, wait_s)
+                _pin(live, lock + "# another lock\n", "lock-b.txt")
+                assert live.host.check_inputs() is None and live.host.queued()
+                return ended
+
+            outcome = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache).run(step, context)
+            assert live.warmer.state("beta", live.host.launch_digests()["beta"]).availability == "ready"
+            with pytest.raises(ProviderFailure) as refused:
+                source.plan(context)
+    finally:
+        live.host.close()
+    assert isinstance(outcome, StepFailed), outcome
+    assert outcome.code == "infra.provider.manifest_changed"
+    assert refused.value.code == "infra.provider.manifest_changed"

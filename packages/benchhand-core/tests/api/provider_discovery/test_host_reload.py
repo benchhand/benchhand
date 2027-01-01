@@ -346,3 +346,30 @@ def test_an_env_passthrough_edit_restarts_the_provider_with_the_names_it_now_lis
     finally:
         host.close()
     assert seen == ["seen", None]
+
+
+def test_a_lease_whose_setup_raises_ends_its_admission(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1771 review r3 (follow-up): a standalone lease is admitted at the barrier before it is set up. A setup
+    that raises where no refusal was expected ends that admission too, so a launch change found next is adopted at
+    once rather than queued behind work that no longer runs. The fix2 code kept the admission, and every later
+    caller waited out the barrier."""
+    write_resident_synth(tmp_path)
+    host = _host(tmp_path, site, reload_wait_s=0.5)
+
+    def broken(*_args: object) -> object:
+        raise RuntimeError("an unexpected failure of the lease's setup")
+
+    monkeypatch.setattr(host, "_lease_once", broken)
+    try:
+        launch = host.launch_digests()["synth"]
+        with pytest.raises(RuntimeError):
+            host.lease("synth")
+        _bump(tmp_path)
+        checked = host.check_inputs()
+        adopted = host.launch_digests()["synth"]
+    finally:
+        host.close()
+    assert checked is None
+    assert adopted != launch  # no admitted work holds the change back

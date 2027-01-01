@@ -671,8 +671,9 @@ def test_a_manifest_edited_after_the_doctors_checks_is_never_stamped_as_checked(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #1771 review r1 (P1): a valid manifest edit that lands after the doctor's checks ran and before it stamps
-    the call is taken by the host, but the checks judged the earlier bytes: the stamp names neither, and the call is
-    left unstamped. The old code stamped the new manifest's digest, which no check judged. The edit is made at the
+    the call is taken by the host, but the checks judged the earlier bytes: the check reads ``unknown``, a change is
+    pending, and the call is left unstamped (bead bhn-6esof). The old code stamped the new manifest's digest, which no
+    check judged. The edit is made at the
     end of the checks, so no timing decides it."""
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
@@ -698,10 +699,11 @@ def test_a_manifest_edited_after_the_doctors_checks_is_never_stamped_as_checked(
     edited = _sha(listed.read_bytes())
     assert edited != checked
     assert envelope.payload is not None
-    facts = {f["name"]: f["value"] for f in _checks(envelope.payload)["provider.manifest.listed"]["facts"]}
-    assert facts["version"] == "1.2.3"  # the checks judged the earlier bytes
-    stamped = [] if envelope.provenance is None else [item.sha256 for item in envelope.provenance.inputs]
-    assert edited not in stamped
+    check = _checks(envelope.payload)["provider.manifest.listed"]
+    facts = {f["name"]: f["value"] for f in check["facts"]}
+    assert check["status"] == "unknown"  # the checks judged the earlier bytes, which the edit superseded
+    assert facts["code"] == "infra.provider.manifest_changed"
+    assert envelope.provenance is None  # the old code stamped the edited digest
 
 
 def test_a_collision_message_names_no_losing_absolute_pin(
