@@ -1510,6 +1510,16 @@ model KernelQueryInvalidOutput {
 }
 
 @@example(
+  KernelReachFit,
+  #{
+    id: "IF-005",
+    a: "head",
+    b: "head/insert",
+    a_region: #{ min: #[-6.3, -6.3, 0.0], max: #[6.3, 6.3, 12.7] },
+  }
+);
+
+@@example(
   KernelInterferenceOccurrence,
   #{
     occurrence: "arm-upper",

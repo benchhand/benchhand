@@ -3630,6 +3630,28 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "id": "IF-005",
+  "a": "head",
+  "b": "head/insert",
+  "a_region": {
+    "min": [
+      -6.3,
+      -6.3,
+      0
+    ],
+    "max": [
+      6.3,
+      6.3,
+      12.7
+    ]
+  }
+}
+```
+
 ### `KernelReachEnvelope`
 
 The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
