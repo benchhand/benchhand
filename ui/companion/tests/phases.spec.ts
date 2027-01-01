@@ -6,8 +6,10 @@
 // §M6.2, bead bhn-bn3w.9.7), on the lamp: its `/api/flow` is the real body of lamp-fdm at `specify` with its
 // requirements.toml emptied (test_companion_fixtures.py compares the two), so it is the shipped flow.
 
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { fixture, type Site, startSite } from "./site";
+import { fixture, root, type Site, startSite } from "./site";
 
 interface FlowBody {
   current: string;
@@ -473,4 +475,24 @@ test("the flow view open when the stream tells flow.stage_changed marks the stag
   await expect(page.locator("li.flow-unmet-line")).toHaveCount(0);
   await expect(page.locator("span.flow-unmet")).toHaveCount(0);
   await expect(page.locator("section.flow-unmet")).toContainText("No condition out of Concept is unmet.");
+});
+
+test("the record loads at a stage whose conditions have no reason: the host leaves reason out, never null (bhn-6fq7v)", async ({
+  page,
+}) => {
+  // The real body of lamp-fdm at `specify` with its requirements as they are: both conditions pass and carry no
+  // reason (test_companion_fixtures.py compares the file with a fresh capture). The page's validator takes a reason
+  // that is a string or absent, so a null there blanked the whole record.
+  const flow = JSON.parse(await readFile(path.join(root, "tests/flow-met.json"), "utf8")) as FlowBody;
+  expect(flow.conditions.map((c) => [c.result, "reason" in c])).toEqual([
+    ["pass", false],
+    ["pass", false],
+  ]);
+  site.override("flow", { body: JSON.stringify(flow) });
+  await page.goto(site.url);
+
+  await expect(page.locator(".step")).toHaveCount(3);
+  await expect(page.locator(".stage-title")).not.toBeEmpty();
+  await expect(page.locator("#panel-body")).not.toContainText("didn't load");
+  await expect(page.locator("body")).not.toContainText("didn't load");
 });

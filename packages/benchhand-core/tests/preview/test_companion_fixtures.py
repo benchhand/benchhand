@@ -21,7 +21,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_core.preview.api_record import reading
 from benchhand_core.project.explorations import concept_total
-from companion_flow_support import REGENERATE, capture_lamp_flow
+from companion_flow_support import MET, REGENERATE, capture_lamp_flow
 from repo_support import CHECKOUT
 
 ROOT = CHECKOUT / "ui" / "companion" / "fixtures"
@@ -267,3 +267,19 @@ def test_the_lamp_s_flow_is_the_body_the_host_serves_for_lamp_fdm_at_specify_wit
             ("no interface is written yet", "record.edit(interfaces.toml)", "unknown"),
         ],
     )
+
+
+@pytest.mark.enable_socket
+def test_the_flow_of_a_stage_whose_conditions_pass_is_a_valid_body_with_no_reason_and_the_fixture_is_its_capture(
+    tmp_path: Path,
+) -> None:
+    """The record must load at a stage whose conditions have no reason (bead bhn-6fq7v): the real ``GET /api/flow``
+    of a lamp-fdm copy at ``specify`` passes both conditions, leaves ``reason`` out (never ``null``, which the page's
+    validator rejects) and is a body of the contract; ``tests/flow-met.json`` is that capture, which the
+    browser test of the record's load reads."""
+    status, body = capture_lamp_flow(tmp_path, emptied=False)
+
+    assert status == 200  # noqa: PLR2004
+    assert violations(f"{SERVE}flow.schema.json", body) == []
+    assert [(each["result"], "reason" in each) for each in body["conditions"]] == [("pass", False)] * 2
+    assert body == json.loads(MET.read_text()), f"the reasonless flow fixture is stale: run `{REGENERATE}`"

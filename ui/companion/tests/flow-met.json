@@ -1,0 +1,277 @@
+{
+  "current": "specify",
+  "stages": [
+    {
+      "id": "ground",
+      "title": "Ground",
+      "phase": "brief",
+      "guides": {
+        "lead": "guides/ground.md"
+      },
+      "outputs": ["benchhand.toml"]
+    },
+    {
+      "id": "intent",
+      "title": "Intent",
+      "phase": "brief",
+      "guides": {
+        "lead": "guides/intent.md"
+      },
+      "outputs": []
+    },
+    {
+      "id": "specify",
+      "title": "Specify",
+      "phase": "brief",
+      "guides": {
+        "lead": "guides/specify.md"
+      },
+      "outputs": ["requirements.toml", "interfaces.toml"]
+    },
+    {
+      "id": "concept",
+      "title": "Concept",
+      "phase": "design",
+      "guides": {
+        "lead": "guides/concept.md#concept",
+        "cad-concept-designer": "guides/concept.md#variant-unit"
+      },
+      "outputs": []
+    },
+    {
+      "id": "layout",
+      "title": "Layout",
+      "phase": "design",
+      "guides": {
+        "lead": "guides/layout.md"
+      },
+      "outputs": ["assembly.toml", "parts/"]
+    },
+    {
+      "id": "parts",
+      "title": "Parts",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/parts.md",
+        "cad-part-designer": "guides/parts-units.md#part-unit",
+        "cad-sourcing-researcher": "guides/parts-units.md#sourcing-unit",
+        "cad-mech-reviewer": "guides/parts-units.md#light-review",
+        "cad-dfm-reviewer": "guides/parts-units.md#light-review"
+      },
+      "outputs": []
+    },
+    {
+      "id": "detail",
+      "title": "Detail",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/detail.md#detail",
+        "cad-part-designer": "guides/detail.md#detail-unit"
+      },
+      "outputs": []
+    },
+    {
+      "id": "bom",
+      "title": "BOM",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/bom.md#bill-of-materials",
+        "cad-clerk": "guides/bom.md#clerk-chore"
+      },
+      "outputs": []
+    },
+    {
+      "id": "analysis",
+      "title": "Analysis",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/analysis.md#analysis",
+        "cad-analyst": "guides/analysis.md#analysis-case"
+      },
+      "outputs": []
+    },
+    {
+      "id": "critique",
+      "title": "Critique",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/critique.md#critique",
+        "cad-mech-reviewer": "guides/critique.md#mechanical-review",
+        "cad-dfm-reviewer": "guides/critique.md#dfm-review"
+      },
+      "outputs": []
+    },
+    {
+      "id": "reconcile",
+      "title": "Reconcile",
+      "phase": "develop",
+      "guides": {
+        "lead": "guides/reconcile.md"
+      },
+      "outputs": []
+    },
+    {
+      "id": "design_freeze",
+      "title": "Design freeze",
+      "phase": "issue",
+      "guides": {
+        "lead": "guides/design-freeze.md"
+      },
+      "outputs": []
+    },
+    {
+      "id": "release",
+      "title": "Release",
+      "phase": "issue",
+      "guides": {
+        "lead": "guides/release.md"
+      },
+      "outputs": []
+    }
+  ],
+  "transitions": [
+    {
+      "from": "ground",
+      "to": "intent"
+    },
+    {
+      "from": "intent",
+      "to": "specify"
+    },
+    {
+      "from": "specify",
+      "to": "concept",
+      "when": [
+        {
+          "cel": "record.requirements.size() > 0",
+          "message": "no requirement is written yet",
+          "next": "record.edit(requirements.toml)"
+        },
+        {
+          "cel": "record.interfaces.size() > 0",
+          "message": "no interface is written yet",
+          "next": "record.edit(interfaces.toml)"
+        }
+      ]
+    },
+    {
+      "from": "concept",
+      "to": "layout"
+    },
+    {
+      "from": "layout",
+      "to": "parts",
+      "when": [
+        {
+          "cel": "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")",
+          "message": "the newest version has no save checks, or one that isn't pass",
+          "next": "version.save"
+        },
+        {
+          "cel": "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")",
+          "message": "the newest version has no build, or a build check that isn't pass",
+          "next": "model.build"
+        }
+      ]
+    },
+    {
+      "from": "parts",
+      "to": "detail",
+      "when": [
+        {
+          "cel": "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")",
+          "message": "the newest version has no save checks, or one that isn't pass",
+          "next": "version.save"
+        },
+        {
+          "cel": "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")",
+          "message": "the newest version has no build, or a build check that isn't pass",
+          "next": "model.build"
+        }
+      ]
+    },
+    {
+      "from": "detail",
+      "to": "bom",
+      "when": [
+        {
+          "cel": "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")",
+          "message": "the newest version has no save checks, or one that isn't pass",
+          "next": "version.save"
+        },
+        {
+          "cel": "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")",
+          "message": "the newest version has no build, or a build check that isn't pass",
+          "next": "model.build"
+        }
+      ]
+    },
+    {
+      "from": "bom",
+      "to": "analysis"
+    },
+    {
+      "from": "analysis",
+      "to": "critique",
+      "when": [
+        {
+          "cel": "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")",
+          "message": "the newest version has no save checks, or one that isn't pass",
+          "next": "version.save"
+        },
+        {
+          "cel": "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")",
+          "message": "the newest version has no build, or a build check that isn't pass; a joint sweep that was not run because its hook passed its deadline names the providers.timeouts key to raise in benchhand.toml, so raise it before building again",
+          "next": "model.build"
+        },
+        {
+          "cel": "build.checks.exists(c, c.check == \"joint_sweep\" && c.status == \"pass\")",
+          "message": "no joint sweep of the newest build passes",
+          "next": "model.build"
+        },
+        {
+          "cel": "build.checks.filter(c, c.check.startsWith(\"fea.\")).all(c, c.status == \"pass\" || c.check == \"fea.strength\" && c.status == \"unknown\" && has(c.reason) && c.reason == \"fea.strength_regional\")",
+          "message": "a static analysis check of the newest build fails, or is unknown for more than regional strength",
+          "next": "model.build"
+        }
+      ]
+    },
+    {
+      "from": "critique",
+      "to": "reconcile"
+    },
+    {
+      "from": "reconcile",
+      "to": "design_freeze"
+    },
+    {
+      "from": "design_freeze",
+      "to": "release",
+      "when": [
+        {
+          "cel": "build.checks.exists(c, c.check == \"outputs_present\") && build.checks.filter(c, c.check == \"outputs_present\").all(c, c.status == \"pass\")",
+          "message": "the newest build has no outputs_present result, or one that isn't pass",
+          "next": "model.build"
+        }
+      ]
+    }
+  ],
+  "conditions": [
+    {
+      "to": "concept",
+      "pointer": "/transitions/2/when/0",
+      "cel": "record.requirements.size() > 0",
+      "message": "no requirement is written yet",
+      "next": "record.edit(requirements.toml)",
+      "result": "pass"
+    },
+    {
+      "to": "concept",
+      "pointer": "/transitions/2/when/1",
+      "cel": "record.interfaces.size() > 0",
+      "message": "no interface is written yet",
+      "next": "record.edit(interfaces.toml)",
+      "result": "pass"
+    }
+  ]
+}
