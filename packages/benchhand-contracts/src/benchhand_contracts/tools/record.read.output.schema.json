@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.read.output.schema.json",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-    "version": "0.5.1"
+    "version": "0.6.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1151,13 +1151,16 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "record.read.RecordReadPayload": {
-      "description": "What record.read returns: the file's path as the call named it, its text as written and the sha256 of its bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)",
+      "description": "What record.read returns: the file's path as the call named it, the text of the page read as written, the range of bytes it holds with the file's total size and the next page's offset, and the sha256 of the whole file's bytes, the start a write of the file names. A decision file under decisions/ that reads as a decision also gives decision_sha256, the digest of its content that record.approve_decision binds (design-v8.7 §5 Decisions; bead bhn-gp6tx.13)",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "path",
         "text",
-        "sha256"
+        "sha256",
+        "total_size",
+        "offset",
+        "length"
       ],
       "properties": {
         "path": {
@@ -1166,12 +1169,36 @@
           "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
         },
         "text": {
-          "description": "The file's text, decoded as UTF-8, with its line endings as written. On the MCP surface a text past the result bound (20,000 bytes by default, spec 008 FR-037) can't be shown: result.retrieve can't split one string, so such a file reads only on the command line for now",
+          "description": "The page's text, the bytes from offset to offset + length decoded as UTF-8, with its line endings as written: the whole file when the call named no range and it fits the result bound (20,000 bytes by default, spec 008 FR-037)",
           "type": "string"
         },
         "sha256": {
-          "description": "The sha256 of the file's bytes, the text as UTF-8: an edit with record.edit starts from it",
+          "description": "The sha256 of the whole file's bytes, the same on every page: an edit with record.edit starts from it, and a change between pages means the file changed",
           "$ref": "#/$defs/record.common.sha256"
+        },
+        "total_size": {
+          "description": "The size of the whole file in bytes",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "offset": {
+          "description": "Where the page starts in the file, in bytes",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "length": {
+          "description": "How many bytes of the file the page holds: the length of text as UTF-8",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
+        },
+        "next_offset": {
+          "description": "Where the next page starts, offset + length; absent when the page ends the file",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4194304
         },
         "decision_sha256": {
           "description": "For a decision: the sha256 of the RFC 8785 bytes of its entity without status and approval",
@@ -1182,7 +1209,19 @@
         {
           "path": "benchhand.toml",
           "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
-          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+          "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+          "total_size": 42,
+          "offset": 0,
+          "length": 42
+        },
+        {
+          "path": "parts/LMP-0001/part.toml",
+          "text": "pn = \"LMP-0001\"\ntitle = \"Arm\"\n",
+          "sha256": "9f2b6a6c0e8d4e1b7a3c5d9e2f4a6b8c0d1e3f5a7b9c1d3e5f7a9b1c3d5e7f90",
+          "total_size": 61440,
+          "offset": 0,
+          "length": 30,
+          "next_offset": 30
         }
       ]
     },

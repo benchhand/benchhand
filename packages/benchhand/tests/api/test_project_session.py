@@ -978,7 +978,7 @@ def test_binding_snapshot_applies_the_valid_value_of_a_file_whose_other_value_fa
 
     assert opened["status"] == "ok", _codes(opened)
     assert OUT_OF_RANGE in _codes(opened)
-    assert read.get("truncated") is not None  # the valid value applies
+    assert "next_offset" in read["payload"]  # the valid value applies: record.read pages to the 16 KiB bound
     assert "chain.max_arguments_bytes" not in facts  # the start's 1 MiB stays, as its default
     assert facts.get("envelope.result_bound_bytes") == "16384 (project, benchhand.toml)"
     assert TOO_LARGE in _codes(over)

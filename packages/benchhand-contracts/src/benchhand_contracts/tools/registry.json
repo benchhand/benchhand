@@ -1097,7 +1097,7 @@
       "descriptor": {
         "name": "record.read",
         "title": "Read a record file",
-        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of its bytes, which record.edit takes as start, and doesn't check it against its contract. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
+        "description": "Returns the text of one file of the open project, named by its path relative to the project folder, such as benchhand.toml or parts/LMP-0001/part.toml. Call record.list first to learn which files the record holds, or list the project folder with your own tools, and read benchhand.toml first. Gives an error, and no text, for a path that a link leads out of the project folder, for a path into .git/ or into .benchhand/ other than .benchhand/version/, and for a file that is missing, isn't a regular file, isn't UTF-8 text or is past the size bound. Returns the text as written, with the sha256 of the whole file's bytes, which record.edit takes as start, and doesn't check it against its contract. Reads a large file in pages: offset and length count bytes of the UTF-8 text, and a page never splits a character, so it may hold a few bytes less than length. Every reply gives total_size, the range it holds as offset and length, and next_offset, where the next page starts, absent at the end. A read whose text is past the result bound returns its first page with the warning record.read_paged: call record.read again with offset set to next_offset until next_offset is absent, and join the texts. Each page gives the whole file's sha256: when it differs between pages, the file changed meanwhile, so read it again from offset 0. Changes nothing. It reads only a file that exists: create a new file with your own editor.",
         "access": "read",
         "stage_gate_class": "none",
         "execution_mode": "sync",
@@ -1112,11 +1112,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"

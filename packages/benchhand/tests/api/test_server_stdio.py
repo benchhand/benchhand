@@ -292,6 +292,9 @@ def test_an_unbound_server_opens_lamp_fdm_and_names_the_next_action(unbound: Cli
         "path": "parts/LMP-0001/part.toml",
         "text": (lamp / "parts/LMP-0001/part.toml").read_text(encoding="utf-8"),
         "sha256": hashlib.sha256((lamp / "parts/LMP-0001/part.toml").read_bytes()).hexdigest(),
+        "total_size": (lamp / "parts/LMP-0001/part.toml").stat().st_size,
+        "offset": 0,
+        "length": (lamp / "parts/LMP-0001/part.toml").stat().st_size,
     }
 
     doctor = unbound.call("env.doctor", {})

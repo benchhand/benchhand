@@ -71,8 +71,10 @@ class _RunInputs:
         return None
 
 
-def call(root: Path | None, arguments: Any, *, state: Path | None = None) -> Envelope:
-    """``record.read`` through the shipped registry, wiring and chain on the ``mcp`` surface."""
+def call(
+    root: Path | None, arguments: Any, *, state: Path | None = None, surface: Surface = Surface.mcp
+) -> Envelope:
+    """``record.read`` through the shipped registry, wiring and chain, on the ``mcp`` surface unless named."""
     _registry, chain = build_chain(
         _RunInputs(root),
         defined_flags=defined_flags(FLAGS_FILE),
@@ -83,7 +85,7 @@ def call(root: Path | None, arguments: Any, *, state: Path | None = None) -> Env
         session_id="session",
         call_id="call",
         benchhand_version="0.0.0",
-        surface=Surface.mcp,
+        surface=surface,
         state_dir=state,
     )
     return chain.call("record.read", json.dumps(arguments).encode(), context)
@@ -113,6 +115,12 @@ def shown(envelope: Envelope) -> dict[str, Any]:
 
 def codes(envelope: Envelope) -> list[str]:
     return [finding.code for finding in envelope.findings]
+
+
+def whole(text: str) -> dict[str, int]:
+    """The range fields of a page that holds the whole of ``text``."""
+    size = len(text.encode("utf-8"))
+    return {"total_size": size, "offset": 0, "length": size}
 
 
 def sha256_of(text: str) -> str:
@@ -166,6 +174,7 @@ def test_record_read_returns_the_text_of_a_project_file_as_written(root: Path) -
         "path": "benchhand.toml",
         "text": PROJECT,
         "sha256": sha256_of(PROJECT),
+        **whole(PROJECT),
     }
 
 
@@ -176,6 +185,7 @@ def test_record_read_returns_a_file_in_a_project_subfolder(root: Path) -> None:
         "path": "parts/LMP-0001/part.toml",
         "text": PART,
         "sha256": sha256_of(PART),
+        **whole(PART),
     }
 
 
@@ -186,6 +196,7 @@ def test_record_read_returns_a_committed_version_file(root: Path) -> None:
         "path": ".benchhand/version/manifest.json",
         "text": "{}\n",
         "sha256": sha256_of("{}\n"),
+        **whole("{}\n"),
     }
 
 
@@ -296,7 +307,12 @@ def test_a_link_inside_the_project_is_followed_and_stamped_as_its_target(root: P
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
+    assert shown(result)["payload"] == {
+        "path": "alias.toml",
+        "text": PROJECT,
+        "sha256": sha256_of(PROJECT),
+        **whole(PROJECT),
+    }
     assert [item["path"] for item in shown(result)["provenance"]["inputs"]] == ["benchhand.toml"]
 
 
@@ -325,7 +341,12 @@ def test_a_link_swapped_after_its_resolution_still_reads_and_reports_the_one_tar
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
+    assert shown(result)["payload"] == {
+        "path": "alias.toml",
+        "text": PROJECT,
+        "sha256": sha256_of(PROJECT),
+        **whole(PROJECT),
+    }
     assert [(item["path"], item["sha256"]) for item in shown(result)["provenance"]["inputs"]] == [
         ("benchhand.toml", hashlib.sha256(PROJECT.encode()).hexdigest())
     ]
@@ -339,7 +360,12 @@ def test_a_link_swapped_into_git_state_after_the_private_check_is_never_read(
 
     result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT, "sha256": sha256_of(PROJECT)}
+    assert shown(result)["payload"] == {
+        "path": "alias.toml",
+        "text": PROJECT,
+        "sha256": sha256_of(PROJECT),
+        **whole(PROJECT),
+    }
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
@@ -397,7 +423,7 @@ def test_an_empty_file_is_the_empty_text(root: Path) -> None:
 
     assert (result.status, shown(result)["payload"]) == (
         EnvelopeStatus.ok,
-        {"path": "notes.md", "text": "", "sha256": sha256_of("")},
+        {"path": "notes.md", "text": "", "sha256": sha256_of(""), **whole("")},
     )
 
 
@@ -449,3 +475,44 @@ def test_a_call_with_no_project_is_an_error(tmp_path: Path) -> None:
     assert [(f.code, f.message) for f in result.findings] == [
         ("flow.migration.no_project", "the call names no project, so there is no record to read")
     ]
+
+
+# Pages (bead bhn-j971k)
+
+LARGE = "# a note: Ø ±0.05, € — 🔩\n" * 2000
+
+
+def test_a_range_that_fits_the_bound_is_that_page_with_no_warning(root: Path) -> None:
+    (root / "notes.md").write_bytes(LARGE.encode())
+    size = len(LARGE.encode())
+
+    result = call(root, {"path": "notes.md", "offset": 0, "length": 500})
+
+    payload = shown(result)["payload"]
+    assert (result.status, result.findings, result.next_actions) == (EnvelopeStatus.ok, [], [])
+    assert (payload["offset"], payload["total_size"], payload["sha256"]) == (0, size, sha256_of(LARGE))
+    assert payload["text"].encode() == LARGE.encode()[: payload["length"]]
+    assert 497 <= payload["length"] <= 500 and payload["next_offset"] == payload["length"]
+
+
+def test_off_the_mcp_surface_a_file_past_the_bound_reads_whole(root: Path) -> None:
+    (root / "notes.md").write_bytes(LARGE.encode())
+
+    result = call(root, {"path": "notes.md"}, surface=Surface.cli)
+
+    assert (result.status, codes(result)) == (EnvelopeStatus.ok, [])
+    assert shown(result)["payload"] == {
+        "path": "notes.md",
+        "text": LARGE,
+        "sha256": sha256_of(LARGE),
+        **whole(LARGE),
+    }
+
+
+def test_the_stamp_of_a_page_names_the_whole_files_digest(root: Path) -> None:
+    (root / "notes.md").write_bytes(LARGE.encode())
+
+    result = call(root, {"path": "notes.md", "offset": 0, "length": 100})
+
+    inputs = shown(result)["provenance"]["inputs"]
+    assert [(item["path"], item["sha256"]) for item in inputs] == [("notes.md", sha256_of(LARGE))]

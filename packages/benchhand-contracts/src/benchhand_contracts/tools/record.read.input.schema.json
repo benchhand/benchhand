@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.read.input.schema.json",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/read.schema.json",
-    "version": "0.5.1"
+    "version": "0.6.0"
   },
   "title": "benchhand record.read arguments, provisional",
   "description": "Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read",
@@ -19,6 +19,18 @@
       "description": "The file to read, such as parts/LMP-0001/part.toml",
       "type": "string",
       "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+    },
+    "offset": {
+      "description": "Where the page starts, in bytes of the file's UTF-8 text from its start; 0 when left out. It must start a character: pass a next_offset a page gave",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4194304
+    },
+    "length": {
+      "description": "The most bytes the page holds; the whole rest of the file when left out. A page ends before a character it would split, so it may hold fewer, and on the MCP surface it holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4194304
     }
   },
   "examples": [
@@ -27,6 +39,11 @@
     },
     {
       "path": "parts/LMP-0001/part.toml"
+    },
+    {
+      "path": "parts/LMP-0001/part.toml",
+      "offset": 17000,
+      "length": 16000
     }
   ]
 }
