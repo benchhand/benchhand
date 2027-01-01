@@ -9,6 +9,12 @@ it, and ``drawing``'s imports Typst, so a worker inside the package would load T
 module imports nothing heavy at its top: ``main`` limits the address space and the CPU time first, and only then imports
 the painter's stages (``drawing.paint.render``).
 
+On macOS the child sets no address-space limit. Darwin's ``RLIMIT_AS`` caps the size of the whole map, the dyld shared
+cache and reserved regions included, and the kernel refuses a limit below the map's current size
+(``vm_map_set_size_limit``, ``EINVAL``), which Python raises as ``ValueError``: the child would end with code 1 before
+it read the sheet (bhn-4x22w). There the parent holds the child's resident size to the same bound instead
+(``drawing.paint``).
+
 The sheet's text comes on stdin, at most ``MAX_SHEET_BYTES``. The child writes one JSON object on stdout: ``{"pdf":
 <base64>}`` or ``{"findings": [{"code", "message"}]}``. The parent (``drawing.paint.paint_sheet``) owns the deadline
 and kills the child's process group when it passes."""
@@ -30,9 +36,21 @@ def _limit(kind: int, value: int) -> None:
     resource.setrlimit(kind, (value if hard == resource.RLIM_INFINITY else min(value, hard), hard))
 
 
+def limits_address_space(platform: str | None = None) -> bool:
+    """Whether the child limits its own address space on ``platform`` (default: this one). On macOS it doesn't, and the
+    parent watches its resident size instead."""
+    return (sys.platform if platform is None else platform) != "darwin"
+
+
+def apply_limits(memory_bytes: int, cpu_seconds: int, platform: str | None = None) -> None:
+    """Limit this process: the address space where ``platform`` can hold one, then the CPU time."""
+    if limits_address_space(platform):
+        _limit(resource.RLIMIT_AS, memory_bytes)
+    _limit(resource.RLIMIT_CPU, cpu_seconds)
+
+
 def main() -> int:
-    _limit(resource.RLIMIT_AS, int(os.environ[MEMORY_ENV]))
-    _limit(resource.RLIMIT_CPU, int(os.environ[CPU_ENV]))
+    apply_limits(int(os.environ[MEMORY_ENV]), int(os.environ[CPU_ENV]))
     from benchhand_core.drawing.guard import MAX_SHEET_BYTES, OVER_BUDGET  # noqa: PLC0415 - after the limits
     from benchhand_core.drawing.paint import SheetRefusedError, render  # noqa: PLC0415
 

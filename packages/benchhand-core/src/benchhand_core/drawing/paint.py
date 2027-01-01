@@ -52,7 +52,14 @@ RENDER_LIMIT = "sheet.render_limit"
 MAX_PDF_BYTES = 64 * 1024 * 1024
 _REPLY_SLACK = 1024 * 1024
 """What a reply holds beside its PDF: the JSON around the base64."""
-_STDERR_TAIL = 300
+_STDERR_TAIL = 2000
+"""How much of the child's stderr a finding names: a traceback's last frames and its exception line."""
+_WATCH_S = 0.25
+"""The pause between two reads of the child's resident size, where the child can't limit its own address space."""
+_BLIND_S = 10.0
+"""How long a live child may go with no readable resident size before the render is refused."""
+_PS = "/bin/ps"
+_PS_TIMEOUT_S = 5.0
 _STDERR_KEPT = 8192
 _CHUNK = 65536
 _REAP_SECONDS = 5.0
@@ -60,7 +67,8 @@ _REAP_SECONDS = 5.0
 
 @dataclass(frozen=True)
 class RenderLimits:
-    """What the child that renders a sheet may use: wall-clock seconds, then address space in bytes."""
+    """What the child that renders a sheet may use: wall-clock seconds, then memory in bytes. The memory is the child's
+    address space; on macOS, which can't limit that, it is the child's resident size, watched by the parent."""
 
     timeout_s: float = 120.0
     memory_bytes: int = 6 * 1024**3
@@ -307,26 +315,105 @@ def _take(
             raise _refused(OVER_BUDGET, f"the renderer's reply is over {_reply_cap()} bytes")
 
 
-def _exchange(process: subprocess.Popen[bytes], data: bytes, timeout_s: float) -> tuple[bytes, bytes]:
+def _resident_bytes(pid: int, timeout_s: float = _PS_TIMEOUT_S) -> int | None:
+    """The resident size of process ``pid`` in bytes, read with ``ps`` within ``timeout_s``; None when it can't be read
+    (the process has ended, or ``ps`` gave nothing in time)."""
+    try:
+        done = subprocess.run(  # noqa: S603 - a fixed program and a number, never a shell
+            [_PS, "-o", "rss=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=timeout_s,
+        )
+        return int(done.stdout.strip()) * 1024 if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+class _ResidentWatch:
+    """Reads a child's resident size on the monotonic clock, one read every ``_WATCH_S`` however often the caller steps,
+    and refuses the render (``sheet.render_limit``) for a reading past the limit, or for a child that is alive and
+    unreadable for ``_BLIND_S``. A reading past the limit counts even if the child has ended since: it was alive when
+    read. A child that has ended and can't be read is no failed read."""
+
+    def __init__(self, process: subprocess.Popen[bytes], limit_bytes: int) -> None:
+        self._process = process
+        self._limit = limit_bytes
+        self._next_at = self._seen_at = time.monotonic()
+
+    def due_in(self) -> float:
+        """Seconds until the next read."""
+        return max(self._next_at - time.monotonic(), 0.0)
+
+    def step(self, deadline: float) -> None:
+        """Read the size if a read is due, within the time left to ``deadline``."""
+        now = time.monotonic()
+        if now < self._next_at:
+            return
+        resident = _resident_bytes(self._process.pid, min(_PS_TIMEOUT_S, max(deadline - now, 0.001)))
+        now = self._next_at = time.monotonic()
+        self._next_at += _WATCH_S
+        if resident is None:
+            if self._process.poll() is None and now - self._seen_at > _BLIND_S:
+                raise _refused(
+                    RENDER_LIMIT,
+                    f"the renderer's resident memory couldn't be read for {_BLIND_S:g} s while it ran",
+                )
+            return
+        self._seen_at = now
+        if resident > self._limit:
+            raise _refused(
+                RENDER_LIMIT,
+                f"the renderer's resident memory, {resident} bytes, passed its {self._limit} byte limit",
+            )
+
+
+def _finish(process: subprocess.Popen[bytes], deadline: float, watch: _ResidentWatch | None) -> None:
+    """Wait for the child to end by ``deadline``, watching its size until it does."""
+    while process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(process.args, 0)
+        try:
+            process.wait(timeout=remaining if watch is None else min(remaining, watch.due_in()))
+        except subprocess.TimeoutExpired:
+            pass
+        if watch is not None and process.poll() is None:
+            watch.step(deadline)
+
+
+def _exchange(
+    process: subprocess.Popen[bytes], data: bytes, timeout_s: float, resident_limit: int | None = None
+) -> tuple[bytes, bytes]:
     """Send ``data`` to the child and read its two streams to their end within ``timeout_s``. Stdout is held to the most
     a reply with a PDF within its cap can be, so a runaway child fills no more than that; stderr keeps its last bytes.
-    ``subprocess.TimeoutExpired`` at the deadline."""
+    With ``resident_limit``, the child's resident size is read every ``_WATCH_S``, on the clock and not once per chunk,
+    until the child ends, and a child past it is refused. ``subprocess.TimeoutExpired`` at the deadline."""
     deadline = time.monotonic() + timeout_s
     out, err = bytearray(), bytearray()
     sent, view = 0, memoryview(data)
+    watch = None if resident_limit is None else _ResidentWatch(process, resident_limit)
     with selectors.DefaultSelector() as selector:
         _watch(process, selector)
         while selector.get_map():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise subprocess.TimeoutExpired(process.args, timeout_s)
-            for key, _ in selector.select(remaining):
+            for key, _ in selector.select(remaining if watch is None else min(remaining, watch.due_in())):
                 if key.data == "in":
                     sent = _feed(process, selector, view, sent)
                 else:
                     _take(key, selector, out, err)
-    process.wait(timeout=max(deadline - time.monotonic(), 0.001))
+            if watch is not None:
+                watch.step(deadline)
+    _finish(process, deadline, watch)
     return bytes(out), bytes(err)
+
+
+def _resident_limit(limits: RenderLimits) -> int | None:
+    """The resident size the parent holds the child to, where the child can't limit its own address space."""
+    return None if paint_worker.limits_address_space() else limits.memory_bytes
 
 
 def _child(text: str, limits: RenderLimits) -> tuple[int, bytes, bytes]:
@@ -344,7 +431,7 @@ def _child(text: str, limits: RenderLimits) -> tuple[int, bytes, bytes]:
         start_new_session=True,
     ) as process:
         try:
-            out, err = _exchange(process, text.encode("utf-8"), limits.timeout_s)
+            out, err = _exchange(process, text.encode("utf-8"), limits.timeout_s, _resident_limit(limits))
         except subprocess.TimeoutExpired:
             raise _refused(
                 RENDER_LIMIT, f"the renderer ran past its {limits.timeout_s:g} s deadline"
