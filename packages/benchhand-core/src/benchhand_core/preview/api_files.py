@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import mimetypes
 import re
+import subprocess
+from collections.abc import Iterator
 from http import HTTPStatus
 from typing import Final
 
@@ -37,6 +39,8 @@ MOST_FILES: Final = 100_000
 """The most files ``serve/files`` lists, which its contract holds."""
 _MOST_ENTRIES: Final = 1_000_000
 """The most tree entries one listing looks at, so a huge tree is refused and never walked to its end."""
+CHUNK_BYTES: Final = 64 * 1024
+"""The most bytes of a file held at once while the file route gives it."""
 _OCTETS: Final = "application/octet-stream"
 _DRIVE: Final = re.compile(r"[A-Za-z]:")
 
@@ -115,7 +119,29 @@ def file_bytes(saved: Saved, segments: tuple[str, ...]) -> Reply:
         message = f"{path} holds {size} bytes, over the {FILE_MAX_BYTES} the file route gives"
         raise ApiError.api_refusal(HTTPStatus.NOT_FOUND, NOT_FOUND, message, path)
     kind = mimetypes.guess_type(path, strict=True)[0] or _OCTETS
-    return Reply(HTTPStatus.OK, entry.data, kind)
+    chunks = _blob_chunks(saved.store.repo, entry.id)
+    return Reply(HTTPStatus.OK, b"", kind, stream=chunks, length=size)
+
+
+def _blob_chunks(repo: pygit2.Repository, oid: pygit2.Oid) -> Iterator[bytes]:
+    """The bytes of blob ``oid`` in reads of at most :data:`CHUNK_BYTES`, from ``git cat-file``, so the file is never
+    held whole. Nothing starts until the first chunk is asked for, and the child is ended when the reader is closed,
+    however far it got. A child that fails or ends short raises, so the connection breaks and a truncated file is
+    never taken for a whole one."""
+    command = ["git", "--git-dir", repo.path, "cat-file", "blob", str(oid)]
+    with subprocess.Popen(  # noqa: S603 - a fixed program and argument list, never a shell
+        command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0
+    ) as child:
+        try:
+            stdout = child.stdout
+            if stdout is None:  # pragma: no cover - PIPE always gives one
+                raise OSError("git cat-file gave no output pipe")
+            while chunk := stdout.read(CHUNK_BYTES):
+                yield chunk
+            if child.wait() != 0:
+                raise OSError(f"git cat-file of {oid} failed")
+        finally:
+            child.kill()
 
 
 def served_file(saved: Saved, path: str) -> bool:

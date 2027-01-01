@@ -547,7 +547,7 @@ def test_a_link_or_a_hidden_entry_in_a_version_s_tree_is_neither_listed_nor_serv
     assert not {"evil.png", ".cad/x.png", "C:notes.md"} & set(paths)
     assert refused == [404, 404, 404]
     assert api_files.file_bytes(doctored, ("spec.md",)).status == 200
-    assert api_files.file_bytes(doctored, ("notes", "C:notes.md")).body == b"below"
+    assert b"".join(api_files.file_bytes(doctored, ("notes", "C:notes.md")).stream or ()) == b"below"
 
 
 def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: pytest.MonkeyPatch) -> None:
