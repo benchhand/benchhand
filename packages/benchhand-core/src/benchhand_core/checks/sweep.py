@@ -78,6 +78,7 @@ __all__ = [
     "REPLY_INCONSISTENT",
     "SweepSubject",
     "authored_travel",
+    "fit_regions",
     "not_run",
     "sweep_input",
     "sweep_results",
@@ -187,6 +188,23 @@ def _fits(
             if depth is not None and interface.fit is not None and not (at_b in ends_a and at_a in ends_b):
                 row["surfaces"] = _surfaces(interface, a.path, b.path, depth)
             yield row
+
+
+def fit_regions(
+    ident: str, interface: ProjectInterface, instances: Sequence[Instance], one: str, other: str
+) -> list[dict[str, Any]]:
+    """The rows of the touching ``interface`` that pair the instance paths ``one`` and ``other``, with the regions its
+    ends state, as a part's own insertion path takes them (``KernelReachFit``): none for an interface of another kind
+    or one that states no region, which explains nothing."""
+    if interface.kind not in _TOUCHING:
+        return []
+    rows = _fits(ident, interface, instances, _by_name(instances))
+    keep = ("id", "a", "b", "a_region", "b_region")
+    return [
+        {key: row[key] for key in keep if key in row}
+        for row in rows
+        if {row["a"], row["b"]} == {one, other} and ("a_region" in row or "b_region" in row)
+    ]
 
 
 def _surfaces(interface: ProjectInterface, a: str, b: str, depth: float) -> dict[str, Any]:

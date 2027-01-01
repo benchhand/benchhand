@@ -518,8 +518,9 @@ def test_the_authored_steps_are_the_record_s_operations_in_order(tmp_path: Path)
 
     assert [step["id"] for step in authored_steps(lamp)] == [
         "heat_set_base_bushing",
-        "place_head",
+        "bench_head",
         "heat_set_head_bushing",
         "heat_set_socket_insert",
+        "place_head",
     ]
     assert authored_steps(tmp_path) == []

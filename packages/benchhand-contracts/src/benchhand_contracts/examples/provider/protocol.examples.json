@@ -9074,6 +9074,96 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachFit",
+      "valid": [
+        {
+          "id": "IF-005",
+          "a": "head",
+          "b": "head/insert",
+          "a_region": {
+            "min": [
+              -6.3,
+              -6.3,
+              0
+            ],
+            "max": [
+              6.3,
+              6.3,
+              12.7
+            ]
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "a": "head",
+            "b": "head/insert",
+            "a_region": {
+              "min": [
+                -6.3,
+                -6.3,
+                0
+              ],
+              "max": [
+                6.3,
+                6.3,
+                12.7
+              ]
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "IF-005",
+            "a": "head",
+            "b": "head/insert",
+            "a_region": {
+              "min": [
+                -6.3,
+                -6.3,
+                0
+              ],
+              "max": [
+                6.3,
+                6.3,
+                12.7
+              ]
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "a": "head",
+            "b": "head/insert",
+            "a_region": {
+              "min": [
+                -6.3,
+                -6.3,
+                0
+              ],
+              "max": [
+                6.3,
+                6.3,
+                12.7
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelReachEnvelopeFile",
       "valid": [
         {

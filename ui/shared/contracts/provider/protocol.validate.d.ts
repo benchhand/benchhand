@@ -110,6 +110,7 @@ export declare const validateKernelSweepSurfaces: ValidateFunction;
 export declare const validateKernelSweepFitKind: ValidateFunction;
 export declare const validateKernelToolReachInput: ValidateFunction;
 export declare const validateKernelReach: ValidateFunction;
+export declare const validateKernelReachFit: ValidateFunction;
 export declare const validateKernelReachEnvelope: ValidateFunction;
 export declare const validateKernelReachEnvelopeFile: ValidateFunction;
 export declare const validateKernelMountDistanceInput: ValidateFunction;

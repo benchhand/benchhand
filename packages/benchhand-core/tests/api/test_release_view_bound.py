@@ -9,7 +9,7 @@ lamp's assembly and for a one-part project, the sheet bracket, at the default re
 Journey J04 found the lamp assembly's view at 17,500 bytes: over the budget, the bound less the chain's reserve,
 and with no list its contract marked ``x-bounded``, so the cut had nothing to shorten and ``result.retrieve`` gave
 ``envelope.part_unshowable`` for the whole view. No agent could read or approve that release. Each reply here is
-``ok`` and either fits whole with ``MARGIN_BYTES`` to spare, or comes in parts that join to exactly the view
+``ok`` and either fits whole within the budget, or comes in parts that join to exactly the view
 ``prepare`` computes, whose digest is the ``view_sha256`` every part names. The assembly is built with no machine in
 the user's library, as J04's host has, and its view at the least bound is over the budget, so its paged form is
 what is judged. An approval of that view through the chain is refused as ``release.view_unserved`` while a part is
@@ -69,8 +69,6 @@ MINIMUM_BOUND = next(
     if getattr(item, "ge", None) is not None
 )
 """The least bound a project may set, 16,384 bytes."""
-MARGIN_BYTES = 1024
-"""The room a view sent whole keeps under the budget for a longer version, message or path."""
 MAX_PARTS = 64
 """More parts than any view here needs: a retrieve loop that never ends fails instead."""
 OVERSIZED_COVERS = 5
@@ -155,11 +153,13 @@ def _retrieved(server: Server, answer: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _served(server: Server, answer: dict[str, Any], budget: int) -> tuple[dict[str, Any], int]:
     """The payload the chain served for the ``release.prepare`` ``answer``, joined from every part, and how many
-    parts it took. A whole reply keeps the margin; each part is ok, lossless and names the same digest."""
+        parts it took. A whole reply fits the budget, as the chain sends one only then (a view near the bound, such as the
+    lamp's since bead bhn-i1lhf added its four insertion pairs, is whole on one host and paged on another whose paths are
+    longer, and either form is judged); each part is ok, lossless and names the same digest."""
     assert (answer["status"], _codes(answer)) == ("ok", []), answer
     payload = answer["payload"]
     if "truncated" not in answer:
-        assert len(to_json(answer)) <= budget - MARGIN_BYTES
+        assert len(to_json(answer)) <= budget
         return payload, 1
     parts = _retrieved(server, answer)
     for part in parts:

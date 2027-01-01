@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.35.1",
+  "x-version": "2.36.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -4843,6 +4843,18 @@
         },
         "envelope": {
           "$ref": "#/$defs/KernelReachEnvelope"
+        },
+        "unit_travels": {
+          "description": "`true` for a part's own insertion path (provider protocol 2.36.0): the envelope is the geometry of an occurrence of `unit`, and the whole unit travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply to it. The obstacles are `in_place` less `unit`, and `receiving`, the receiver the part ends engaged in, is one of them when the host lists it in `in_place`. The receiver takes the engagement tolerance instead: over the first 1/64 mm of travel the envelope may meet it, and the pose at the band's far end must show no overlap with it that a fit of `fits` doesn't explain. An overlap with the receiver at the installed pose that no fit explains can't be told from a wall the part is pressed through, so the receiver is then left unbounded over the whole travel, `reach.clearance_unbounded`, never clear. A provider lists the feature `reach-insertion` to be sent a reach that sets it. Absent, `false`",
+          "type": "boolean"
+        },
+        "fits": {
+          "description": "The intended engagement regions of a part's own insertion path (provider protocol 2.36.0): the step's `fit` or `contact` interface, once for each pair of instance paths it names, `a` or `b` the reach's `base` and the other an obstacle. At each sample an overlap component of that pair inside every region the fit states is intended, one on a region's boundary and outside none is ambiguous and leaves the reach `unknown` with `reach.clearance_unbounded`, and any other is a `reach.collision`; between samples the pair is certified on what is left of each region's occurrence once the region's interior is cut, as `joint_sweep` reads a fit region. A fit that states no region explains nothing. Only a reach that sets `unit_travels` may carry them",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/KernelReachFit"
+          }
         }
       },
       "required": [
@@ -4905,6 +4917,100 @@
           "reach_mm": 20,
           "envelope": {
             "pn": "TST-0209"
+          }
+        }
+      ]
+    },
+    "KernelReachFit": {
+      "description": "A fit or contact interface of a part's own insertion path: its id as the record has it, its two ends' instance paths and the region each end states, a box in that end's occurrence's frame, in mm",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "a": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "b": {
+          "$ref": "#/$defs/KernelInstancePath"
+        },
+        "a_region": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        "b_region": {
+          "description": "Axis-aligned bounds, in mm",
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            },
+            "max": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3
+            }
+          },
+          "required": [
+            "min",
+            "max"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "a",
+        "b"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "IF-005",
+          "a": "head",
+          "b": "head/insert",
+          "a_region": {
+            "min": [
+              -6.3,
+              -6.3,
+              0
+            ],
+            "max": [
+              6.3,
+              6.3,
+              12.7
+            ]
           }
         }
       ]
