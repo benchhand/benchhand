@@ -12,8 +12,9 @@ the report's levels, here and not with the core's own function, and checks each 
 - A report ``not_converged`` ran all five levels, and both results are ``unknown`` with ``fea.not_converged`` and no
   ``measured``.
 - A report ``converged`` has at least two levels, and the largest displacement and the largest stress outside the
-  zone each changed by less than 3 % of the later value between its last two. ``fea.stiffness`` passes with the
-  finest level's displacement in mm. ``fea.strength`` is never ``pass``: FEA reads no stress inside the exclusion
+  zone each changed by less than 3 % of the later value between its last two. ``fea.stiffness`` measures the
+  finest level's displacement in mm, and passes or fails only with the limit of a requirement that judged it; with
+  none it is ``unknown`` with ``limit.missing`` (bead bhn-s25t2). ``fea.strength`` is never ``pass``: FEA reads no stress inside the exclusion
   zones, so it credits only the region outside them (bead bhn-1n1pz). When the stress is eligible, the report's
   ``regional_safety_factor`` is the material's strength over the finest level's stress, and the report holds no
   whole-part ``safety_factor``: below 1 the result is ``fail`` with that factor measured, and otherwise ``unknown``
@@ -135,8 +136,11 @@ def _stiffness_faults(report: Mapping[str, Any], row: Mapping[str, Any]) -> list
     faults: list[Fault] = []
     if not _close(stated, float(finest["max_displacement_mm"])):
         faults.append(("report", "displacement_misreported"))
-    if (row.get("status"), row.get("reason")) != ("pass", None):
-        faults.append((STIFFNESS, "not_pass"))
+    outcome = (row.get("status"), row.get("reason"))
+    if outcome in {("pass", None), ("fail", None)} and row.get("limit") is None:
+        faults.append((STIFFNESS, "judged_without_limit"))
+    elif outcome not in {("pass", None), ("fail", None), ("unknown", "limit.missing")}:
+        faults.append((STIFFNESS, "status_unexpected"))
     return faults + _measured_faults(STIFFNESS, row.get("measured"), "displacement", "mm", stated)
 
 

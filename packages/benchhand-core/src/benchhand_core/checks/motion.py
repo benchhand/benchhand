@@ -42,7 +42,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any, Final
 
 from benchhand_contracts import violations
@@ -67,11 +66,11 @@ from benchhand_contracts.models.project.requirements_schema import (
     RequirementsFile,
 )
 from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, DynamicsHoldOutput
-from benchhand_contracts.quantity import UnitEntry, unit_entry
+from benchhand_contracts.quantity import unit_entry
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.checks.expected import hold_subject
-from benchhand_core.checks.limits import of_requirement
+from benchhand_core.checks.limits import judged_by, lies_within, requirement_limits
 from benchhand_core.checks.mass import LIMIT_MISSING
 from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
@@ -480,18 +479,13 @@ def _contradiction(
 def _limits(requirements: RequirementsFile | None, subject: str) -> list[tuple[str, Limit | None]]:
     """Each requirement of ``drift`` that ``motion.hold`` on ``subject`` verifies, by id, with its limit, None for
     one with no limit."""
-    found: list[tuple[str, Limit | None]] = []
-    for req_id, requirement in (requirements.root if requirements is not None else {}).items():
-        pairs = requirement.verified_by or []
-        if requirement.quantity == QUANTITY and any(p.check == CHECK and p.subject == subject for p in pairs):
-            found.append((req_id, requirement.limit))
-    return found
+    return requirement_limits(requirements, CHECK, QUANTITY, subject)
 
 
 def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit | None]]) -> CheckResult:
     shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} over motion case {case}"
     measured = CheckResultMeasured(quantity=QUANTITY, value=drift.value, unit=Units(drift.unit.value))
-    verdicts = [(req_id, _within(drift, limit)) for req_id, limit in limits]
+    verdicts = [(req_id, lies_within(drift.value, drift.unit.value, limit)) for req_id, limit in limits]
     beyond = [req_id for req_id, verdict in verdicts if verdict is False]
     unjudged = [req_id for req_id, verdict in verdicts if verdict is None]
     subject = hold_subject(case, drift.joint)
@@ -514,34 +508,9 @@ def _limited(
     limits: Sequence[tuple[str, Limit | None]],
     verdicts: Sequence[tuple[str, bool | None]],
 ) -> CheckResult:
-    """``result`` with the typed limit it was judged by when exactly one requirement of drift bounds its subject and
-    the drift was compared with it; with several there is no one limit to show, and each stays in the requirements."""
-    limit = limits[0][1] if len(limits) == 1 else None
-    if limit is None or verdicts[0][1] is None:
-        return result
-    return result.model_copy(update={"limit": of_requirement(QUANTITY, limit)})
-
-
-def _within(drift: DynamicsDrift, limit: Limit | None) -> bool | None:
-    """Whether ``drift`` lies within ``limit``, compared in the canonical unit of its dimension; None when there is
-    no limit, its unit has another dimension than the drift's, or a bound is no finite number. The conversion is
-    exact, so no factor rounds a nonzero bound to zero or moves a value across it."""
-    if limit is None:
-        return None
-    have, bound = unit_entry(drift.unit.value), unit_entry(limit.unit.value)
-    if have is None or bound is None or bound.dimension != have.dimension:
-        return None
-    edges = (limit.min, limit.max)
-    if any(edge is not None and not math.isfinite(edge) for edge in edges):
-        return None
-    value = _canonical(drift.value, have)
-    low, high = (_canonical(edge, bound) if edge is not None else None for edge in edges)
-    return (low is None or value >= low) and (high is None or value <= high)
-
-
-def _canonical(value: float, entry: UnitEntry) -> Fraction:
-    """``value`` in its dimension's canonical unit, as an exact fraction of the floats it is made of."""
-    return Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
+    """``result`` with the typed limit it was judged by (:func:`~benchhand_core.checks.limits.judged_by`)."""
+    limit = judged_by(QUANTITY, limits, verdicts)
+    return result if limit is None else result.model_copy(update={"limit": limit})
 
 
 def _result(

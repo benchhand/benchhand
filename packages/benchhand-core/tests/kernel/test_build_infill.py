@@ -144,7 +144,8 @@ def test_the_build_report_holds_the_regional_figures_and_the_matched_strength_ch
     assert case["solve"]["regional_safety_factor"] == pytest.approx(8.0)
     assert "safety_factor" not in case["solve"]
     assert (case["strength"]["status"], case["strength"]["reason"]) == ("unknown", "fea.strength_regional")
-    assert case["stiffness"]["status"] == "pass"
+    # The lamp states no displacement requirement, so a converged displacement credits no stiffness (bhn-s25t2).
+    assert (case["stiffness"]["status"], case["stiffness"]["reason"]) == ("unknown", "limit.missing")
 
 
 def test_a_failing_regional_safety_factor_fails_the_part_and_gives_no_suggestion(tmp_path: Path) -> None:

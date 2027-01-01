@@ -53,6 +53,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.project.materials_schema import MaterialMechanical
 from benchhand_contracts.models.project.part_schema import LoadCase, PartFile
+from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_provider import contract
 
@@ -193,6 +194,8 @@ class Analysed:
     """The picture of each case solved here whose provider drew one (:func:`_draw`), by part number and case id."""
     image_errors: dict[tuple[str, str], str] = field(default_factory=dict)
     """Why a case solved here that was asked for a picture has none, by part number and case id."""
+    requirements: RequirementsFile | None = None
+    """The record's requirements, whose displacement limits judge ``fea.stiffness``."""
 
     def add(self, pn: str, found: Sequence[CheckResult]) -> None:
         self.results.setdefault(pn, []).extend(found)
@@ -283,11 +286,13 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
     cancelled: Callable[[], bool],
     cached: Mapping[str, Sequence[AnalysisReport]] | None = None,
     images: bool = False,
+    requirements: RequirementsFile | None = None,
 ) -> Analysed:
     """Solve and judge every load case of ``parts``. ``mechanical`` gives a part's material data; ``cached`` the
     reports a reused part's cache entry holds, by part number, which are judged with no solve. With ``images``, each
-    case solved here that reached a report is also drawn at its finest level (:func:`_draw`)."""
-    done = Analysed()
+    case solved here that reached a report is also drawn at its finest level (:func:`_draw`). ``requirements`` give
+    the displacement limits ``fea.stiffness`` is judged by."""
+    done = Analysed(requirements=requirements)
     for each in parts:
         material = mechanical(each.part)
         reused = (cached or {}).get(each.pn)
@@ -328,7 +333,8 @@ def _cached(reports: Sequence[AnalysisReport], case: LoadCase) -> AnalysisReport
 
 def _judge(done: Analysed, report: AnalysisReport, material: MaterialMechanical | None) -> None:
     done.reports[(report.part, report.load_case)] = report
-    done.add(report.part, results(report, None if material is None else material.strength_mpa))
+    strength = None if material is None else material.strength_mpa
+    done.add(report.part, results(report, strength, done.requirements))
 
 
 def _features(case: LoadCase) -> list[str]:

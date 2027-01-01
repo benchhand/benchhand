@@ -67,8 +67,9 @@ def _converged(rows: Rows, *, eligible: bool, strength_mpa: float = STRENGTH_MPA
 
     rows = _with_report(rows, change)
     report = rows[STRENGTH]["report"]
-    rows[STIFFNESS].update(status="pass", measured=_measured("displacement", report["displacement_mm"], "mm"))
-    rows[STIFFNESS].pop("reason")
+    # The lamp states no displacement requirement, so its stiffness isn't judged (bead bhn-s25t2).
+    measured = _measured("displacement", report["displacement_mm"], "mm")
+    rows[STIFFNESS].update(status="unknown", reason="limit.missing", measured=measured)
     if eligible and report["regional_safety_factor"] < 1:
         measured = _measured("safety_factor", report["regional_safety_factor"], "dimensionless")
         rows[STRENGTH].update(status="fail", measured=measured)
@@ -136,6 +137,13 @@ def _labelled_converged(rows: Rows) -> Rows:
     )
     for row in rows.values():
         row.pop("reason")
+    return rows
+
+
+def _stiffness_passed_without_limit(rows: Rows) -> Rows:
+    """Bead bhn-s25t2: a converged displacement that no requirement's limit judged, credited as a pass."""
+    rows[STIFFNESS].update(status="pass")
+    rows[STIFFNESS].pop("reason")
     return rows
 
 
@@ -247,6 +255,7 @@ def test_a_converged_study_is_evidence_with_its_strength_regional_failed_or_with
     [
         (_stopped_after_two_levels, None, ("report", "levels_not_exhausted")),
         (_labelled_converged, None, ("report", "change_not_under_criterion")),
+        (_stiffness_passed_without_limit, True, (STIFFNESS, "judged_without_limit")),
         (_stiffness_in_metres, True, (STIFFNESS, "measured_quantity_or_unit")),
         (_stiffness_off_the_report, True, (STIFFNESS, "measured_disagrees_with_report")),
         (_strength_measured_while_ineligible, False, (STRENGTH, "judged_without_eligibility")),

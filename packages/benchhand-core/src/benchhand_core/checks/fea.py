@@ -29,8 +29,10 @@ core's judgement of the levels a load case was solved at:
   region's peak, which the report holds as ``regional_safety_factor``. The bands just outside each zone stay in the
   report and the message as evidence of whether the stress rises toward a zone, above ``BAND_SHARE`` of the peak, and
   gate nothing.
-- *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` passes with its
-  ``displacement`` in mm. ``fea.strength`` is never ``pass``. When the stress is eligible and the material states
+- *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` measures its
+  ``displacement`` in mm and is judged by the limit of each requirement of ``displacement`` that it verifies, like
+  ``motion.hold``'s drift: within each is a ``pass``, outside any a ``fail``, and no limit ``unknown`` with
+  ``limit.missing`` (bead bhn-s25t2), since a converged model alone says nothing about stiffness. ``fea.strength`` is never ``pass``. When the stress is eligible and the material states
   ``strength_mpa``, a regional safety factor below 1 is a ``fail`` with it measured, since a region that fails proves
   the part fails, but only when the stress exceeds the strength on both levels compared or at the peak by more than
   the convergence band (:func:`_exceeds`); any other is ``unknown`` with ``fea.strength_regional``, no ``measured``, and the regional figures
@@ -56,10 +58,19 @@ from benchhand_contracts.models.process.check_result_schema import (
     CheckResultMilestone,
     CheckResultStatus,
 )
+from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.solver.analysis_schema import AnalysisCode, AnalysisReport
 
 from benchhand_core.checks.expected import load_case_subject
-from benchhand_core.checks.limits import at_least
+from benchhand_core.checks.limits import (
+    RequirementLimit,
+    at_least,
+    judged_by,
+    lies_within,
+    of_requirement,
+    requirement_limits,
+)
+from benchhand_core.checks.mass import LIMIT_MISSING
 
 __all__ = [
     "BAND_SHARE",
@@ -99,6 +110,8 @@ NOT_CONVERGED: Final = "fea.not_converged"
 INELIGIBLE: Final = "fea.strength_ineligible"
 REGIONAL: Final = "fea.strength_regional"
 MATERIAL_MISSING: Final = "fea.material_missing"
+DISPLACEMENT: Final = "displacement"
+"""The quantity ``fea.stiffness`` measures, which a requirement's limit judges."""
 
 
 def level_sizes(diagonal_mm: float) -> list[float]:
@@ -324,24 +337,57 @@ def _levels_text(report: AnalysisReport) -> str:
     )
 
 
-def results(report: AnalysisReport, strength_mpa: float | None) -> list[CheckResult]:
+def results(
+    report: AnalysisReport, strength_mpa: float | None, requirements: RequirementsFile | None = None
+) -> list[CheckResult]:
     """``fea.strength`` and ``fea.stiffness`` of the case ``report`` is of. Only a converged report sets
-    ``measured``; any other gives both ``unknown`` with its code and its values per level."""
+    ``measured``; any other gives both ``unknown`` with its code and its values per level. ``requirements`` give the
+    displacement limits ``fea.stiffness`` is judged by (:func:`_stiffness`)."""
     pn, case = report.part, report.load_case
     if report.status.value != "converged" or report.displacement_mm is None:
         why = f"the solve is {report.status.value} ({_levels_text(report) or 'no level ran'})"
         return unknown_results(pn, case, report.code or NOT_CONVERGED, why, report)
     subject = load_case_subject(pn, case)
-    stiffness = _result(
-        STIFFNESS,
-        subject,
-        CheckResultStatus.pass_,
-        f"{subject}: largest displacement {report.displacement_mm:.4g} mm, converged over "
-        f"{len(report.levels)} levels ({LABEL})",
-        measured=CheckResultMeasured(quantity="displacement", value=report.displacement_mm, unit=Units.mm),
-        report=report,
+    limits = requirement_limits(requirements, STIFFNESS, DISPLACEMENT, subject)
+    return [_strength(report, subject, strength_mpa), _stiffness(report, report.displacement_mm, limits)]
+
+
+def _stiffness(
+    report: AnalysisReport, displacement: float, limits: Sequence[tuple[str, RequirementLimit | None]]
+) -> CheckResult:
+    """``fea.stiffness`` of a converged report, whose largest ``displacement`` is judged against the limit of every requirement of ``displacement``
+    that verifies it (bead bhn-s25t2): ``pass`` when the largest displacement lies within each, ``fail`` when it lies
+    outside any, and ``unknown`` with ``limit.missing`` when no requirement gives a limit that can bound it. A
+    converged displacement with nothing to judge it by credits nothing."""
+    subject = load_case_subject(report.part, report.load_case)
+    measured = CheckResultMeasured(quantity=DISPLACEMENT, value=displacement, unit=Units.mm)
+    verdicts = [(req_id, lies_within(displacement, Units.mm.value, limit)) for req_id, limit in limits]
+    beyond = [req_id for req_id, verdict in verdicts if verdict is False]
+    unjudged = [req_id for req_id, verdict in verdicts if verdict is None]
+    shown = (
+        f"{subject}: the largest displacement is {displacement:.4g} mm, converged over {len(report.levels)} mesh "
+        f"levels ({LABEL})"
     )
-    return [_strength(report, subject, strength_mpa), stiffness]
+    fields: dict[str, object] = {"measured": measured, "report": report}
+    if beyond:
+        message = f"{shown}, outside the limit of {', '.join(beyond)}"
+        limit = judged_by(DISPLACEMENT, limits, verdicts)
+        return _result(STIFFNESS, subject, CheckResultStatus.fail, message, limit=limit, **fields)
+    if unjudged or not verdicts:
+        note = (
+            f"but {', '.join(unjudged)} gives no displacement limit in a length unit to judge it by"
+            if unjudged
+            else "but no requirement sets a displacement limit for this load case, so stiffness isn't judged. "
+            "Add a requirement with quantity displacement and a limit in mm, verified by fea.stiffness on "
+            f"{subject}"
+        )
+        return _result(
+            STIFFNESS, subject, CheckResultStatus.unknown, f"{shown}, {note}", code=LIMIT_MISSING, **fields
+        )
+    message = f"{shown}, within the limit of {', '.join(req for req, _ in verdicts)}"
+    first = limits[0][1]
+    limit = of_requirement(DISPLACEMENT, first) if first is not None else None
+    return _result(STIFFNESS, subject, CheckResultStatus.pass_, message, limit=limit, **fields)
 
 
 def _strength(report: AnalysisReport, subject: str, strength_mpa: float | None) -> CheckResult:
@@ -403,21 +449,33 @@ def _exceeds(report: AnalysisReport, strength_mpa: float) -> bool:
 
 
 def withhold_legacy_pass(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The ``checks.json`` rows a verified build holds, each ``fea.strength`` ``pass`` a build before bead bhn-1n1pz
-    published turned ``unknown`` with ``fea.strength_regional`` and no ``measured``: FEA never credits the whole
-    part's strength, and a stored pass is that credit. The row stays, as a copy; the receipted bytes aren't
-    touched."""
-    return [
-        _withheld(row) if row.get("check") == STRENGTH and row.get("status") == "pass" else row
-        for row in rows
-    ]
+    """The ``checks.json`` rows a verified build holds, each FEA ``pass`` an older build published turned ``unknown``:
+    a ``fea.strength`` pass from before bead bhn-1n1pz, with ``fea.strength_regional`` and no ``measured``, as FEA
+    never credits the whole part's strength; and a ``fea.stiffness`` pass with no ``limit``, from before bead
+    bhn-s25t2, with ``limit.missing``, as no displacement limit judged it. The row stays, as a copy; the receipted
+    bytes aren't touched."""
+    return [_withheld(row) if _legacy_pass(row) else row for row in rows]
+
+
+def _legacy_pass(row: Mapping[str, Any]) -> bool:
+    if row.get("status") != "pass":
+        return False
+    return row.get("check") == STRENGTH or (row.get("check") == STIFFNESS and row.get("limit") is None)
 
 
 def _withheld(row: Mapping[str, Any]) -> dict[str, Any]:
+    subject = row.get("subject")
+    if row.get("check") == STIFFNESS:
+        message = (
+            f"{subject}: an older build marked stiffness as passed with no displacement limit to judge it by, so it "
+            "counts as unknown. Add a requirement with quantity displacement and a limit in mm, verified by "
+            "fea.stiffness, then build again"
+        )
+        return {**row, "status": "unknown", "reason": LIMIT_MISSING, "message": message}
     kept = {key: value for key, value in row.items() if key != "measured"}
     message = (
-        f"{row.get('subject')}: a build before bead bhn-1n1pz credited the whole part's strength from FEA, which "
-        f"reads the stress only {_held_region(row)}, so it counts as unknown"
+        f"{subject}: an older build marked the whole part's strength as passed, but FEA reads the stress only "
+        f"{_held_region(row)}, so it counts as unknown"
     )
     return {**kept, "status": "unknown", "reason": REGIONAL, "message": message}
 

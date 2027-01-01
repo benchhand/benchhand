@@ -137,7 +137,8 @@ The build checks look at the built geometry:
 - `fea.strength` and `fea.stiffness` solve the load case at finer and finer meshes;
 - the `fdm.*` checks judge the bracket against your printer, such as whether it fits the build volume.
 
-`fea.stiffness` passes with the measured displacement only when both the displacement and the stress converge.
+`fea.stiffness` passes only when both the displacement and the stress converge and the displacement lies within the limit of `REQ-001`.
+Without a requirement that sets a displacement limit, it reads `unknown` with `limit.missing`.
 A sharp inner corner, such as where the rib meets the leg, makes the stress rise with each finer mesh, so the solve reads `fea.not_converged` and both checks stay unknown.
 Rounding those corners with fillets lets it converge.
 `fea.strength` reads unknown with `fea.strength_regional` at best, because the analysis reads no stress near the held and loaded faces.

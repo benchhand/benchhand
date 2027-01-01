@@ -639,7 +639,8 @@ def test_a_cached_report_with_a_whole_part_safety_factor_gets_no_strength_credit
         "fea.strength_regional",
         None,
     )
-    assert stiffness.status.value == "pass"
+    # No requirement gives a displacement limit, so stiffness isn't judged (bead bhn-s25t2).
+    assert (stiffness.status.value, stiffness.reason) == ("unknown", "limit.missing")
 
 
 def test_a_build_without_a_solver_leaves_both_checks_not_built(tmp_path: Path) -> None:
