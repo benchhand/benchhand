@@ -108,17 +108,7 @@ class Server:
     def serving_children(self) -> list[str]:
         """The command line of each process the server started that runs ``serve``: its provider processes run no
         serve (Linux's ``/proc``; none read elsewhere)."""
-        tasks = Path(f"/proc/{self.process.pid}/task")
-        if not tasks.is_dir():
-            return []
-        found = []
-        for task in tasks.iterdir():
-            for pid in (task / "children").read_text().split():
-                with contextlib.suppress(OSError):
-                    line = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode()
-                    if "serve" in line.split() or "'serve'" in line:
-                        found.append(line)
-        return found
+        return serving_command_lines(Path("/proc"), self.process.pid)
 
     def end_input(self) -> int:
         """Close the client's end of stdin, as a client that goes away does, and give the exit status."""
@@ -130,6 +120,27 @@ class Server:
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             self.process.wait(WAIT_S)
+
+
+def serving_command_lines(proc: Path, pid: int) -> list[str]:
+    """The command line of each child of ``pid`` under ``proc`` that runs ``serve``. A task or process that exits
+    mid-walk (``ENOENT``, ``ESRCH``) has no children, and is skipped."""
+    tasks = proc / str(pid) / "task"
+    if not tasks.is_dir():
+        return []
+    found = []
+    with contextlib.suppress(OSError):
+        for task in tasks.iterdir():
+            try:
+                children = (task / "children").read_text().split()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            for child in children:
+                with contextlib.suppress(OSError):
+                    line = (proc / child / "cmdline").read_bytes().replace(b"\0", b" ").decode()
+                    if "serve" in line.split() or "'serve'" in line:
+                        found.append(line)
+    return found
 
 
 @pytest.fixture
@@ -170,6 +181,22 @@ def _server(tmp_path: Path, servers: list[Server], *extra: str) -> Server:
     server = Server(["--project", str(lamp), *extra], _environ(tmp_path))
     servers.append(server)
     return server
+
+
+def test_a_task_that_vanishes_between_the_listing_and_its_children_read_has_no_children(
+    tmp_path: Path,
+) -> None:
+    """A fake ``/proc``: task 11 is listed but its ``children`` file is gone, as when the thread exits after the
+    listing; task 10 has a serving child, and child 7 has exited too."""
+    task = tmp_path / "5" / "task"
+    (task / "10").mkdir(parents=True)
+    (task / "11").mkdir()
+    (task / "10" / "children").write_text("6 7 ")
+    (tmp_path / "6").mkdir()
+    (tmp_path / "6" / "cmdline").write_bytes(b"benchhand\0serve\0")
+
+    assert serving_command_lines(tmp_path, 5) == ["benchhand serve "]
+    assert serving_command_lines(tmp_path, 99) == []
 
 
 def test_serve_start_gives_a_url_that_answers_once_and_serve_stop_ends_it(
