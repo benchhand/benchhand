@@ -26,6 +26,12 @@ from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.journal import JobJournal
 from benchhand_core.storage.lock import hold_folder_lock
+from repo_support import CHECKOUT
+from wait_support import poll
+
+PYTEST_ENV = CHECKOUT / "tools" / "pytest_env"
+WAIT_PRELUDE = f"import sys\nsys.path.insert(0, {str(PYTEST_ENV)!r})\nfrom wait_support import wait_until\n"
+"""The start of a child program that waits on an event: the child's path lacks tools/pytest_env, so it names it."""
 
 
 class EmptyResult:
@@ -55,17 +61,13 @@ FAMILY = textwrap.dedent("""
 
 # A child that dies on SIGTERM and a grandchild that ignores it. The child writes both pids once the
 # grandchild reports that it ignores SIGTERM.
-LINGERER = textwrap.dedent("""
+LINGERER = WAIT_PRELUDE + textwrap.dedent("""
     import os, signal, subprocess, sys, time
     ready = sys.argv[1] + ".ready"
     grandchild = subprocess.Popen([sys.executable, "-c", "import signal, sys, time; "
                                    "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
                                    "open(sys.argv[1], 'w').close(); time.sleep(600)", ready])
-    deadline = time.monotonic() + 60
-    while not os.path.exists(ready):
-        if time.monotonic() > deadline:
-            sys.exit("the grandchild never reported that it ignores SIGTERM")
-        time.sleep(0.01)
+    wait_until(lambda: os.path.exists(ready), 60, what="the grandchild to report that it ignores SIGTERM")
     with open(sys.argv[1] + ".tmp", "w") as out:
         out.write(f"{os.getpid()} {grandchild.pid}")
     os.replace(sys.argv[1] + ".tmp", sys.argv[1])
@@ -77,18 +79,14 @@ LINGERER = textwrap.dedent("""
 # second argument is a handshake prefix: once the output file is open the command creates "<prefix>.opened"
 # (atomically), then waits for "<prefix>.go" before filling it. The test decides how long the file stays
 # open and empty, with no sleeps.
-LEAVER = textwrap.dedent("""
+LEAVER = WAIT_PRELUDE + textwrap.dedent("""
     import os, subprocess, sys, time
     grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
     with open(sys.argv[1] + ".tmp", "w") as out:
         if len(sys.argv) > 2:
             open(sys.argv[2] + ".opened.tmp", "w").close()
             os.replace(sys.argv[2] + ".opened.tmp", sys.argv[2] + ".opened")
-            deadline = time.monotonic() + 120
-            while not os.path.exists(sys.argv[2] + ".go"):
-                if time.monotonic() > deadline:
-                    sys.exit("the test never said go")
-                time.sleep(0.01)
+            wait_until(lambda: os.path.exists(sys.argv[2] + ".go"), 120, what="the test to say go")
         out.write(str(grandchild.pid))
     os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 """)
@@ -127,9 +125,6 @@ def running(pid: int) -> bool:
 
 def wait_until(predicate: Callable[[], Any], timeout: float = 10.0) -> bool:
     """Whether `predicate` became true within `timeout` seconds; a predicate exception propagates."""
-    # Local import: the plain-Python child in test_job_result.py imports this module without pytest's pythonpath.
-    from wait_support import poll  # noqa: PLC0415
-
     return poll(predicate, timeout)
 
 
@@ -221,7 +216,11 @@ class Pids:
 
     def sleeper(self) -> subprocess.Popen[bytes]:
         """A live session leader that is no job."""
-        sleep = [sys.executable, "-c", "import time; time.sleep(600)"]
+        sleep = [
+            sys.executable,
+            "-c",
+            "import time; time.sleep(600)",
+        ]  # alive until `Pids` kills it; nothing waits
         process = subprocess.Popen(sleep, start_new_session=True)
         self.known.append(process.pid)
         return process

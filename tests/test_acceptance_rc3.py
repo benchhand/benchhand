@@ -159,13 +159,17 @@ from benchhand_core.envelope import ResultParts, build
 from benchhand_core.jobs import Answered, JobService, JobSpec, JobStart, Started, job_status, start_job
 
 project = Path(sys.argv[2])
+# The checkout's shared wait, which the installed wheels lack.
+sys.path.insert(0, str(Path(sys.argv[1]) / "tools" / "pytest_env"))
+from wait_support import wait_until
+
 ARGV = {
     "rc3/short": [
         sys.executable,
         "-c",
         "import json, os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write(json.dumps({'swept': 3}))",
     ],
-    "rc3/long": [sys.executable, "-c", "import time; time.sleep(600)"],
+    "rc3/long": [sys.executable, "-c", "import time; time.sleep(600)"],  # a job that runs until the test kills it
 }
 service = JobService(project)
 started = []
@@ -180,25 +184,25 @@ def body(call):
     return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 
+def reached(job_id, status):
+    answer = job_status(service, job_id)
+    return isinstance(answer, Answered) and answer.handle.status is status
+
+
 def run(kind, status, call_id):
     raw = json.dumps({"kind": kind, "arguments": {}}).encode()
     wire = chain.call("rc3.start", raw, context(project, call_id)).to_wire()
     assert wire["status"] == "pending", wire
     job_id = started.pop()
-    deadline = time.monotonic() + 60
-    while time.monotonic() < deadline:
-        answer = job_status(service, job_id)
-        if isinstance(answer, Answered) and answer.handle.status is status:
-            return job_id
-        time.sleep(0.05)
-    raise AssertionError(f"job {job_id} did not reach {status.value}")
+    wait_until(lambda: reached(job_id, status), 60, what=f"job {job_id} to reach {status.value}", interval=0.05)
+    return job_id
 
 
 chain = one_tool_chain("rc3.start", ExecutionMode.sync_or_job, body, idempotency_key="idempotency_key")
 short = run("rc3/short", JobStatus.succeeded, "call-1")
 long = run("rc3/long", JobStatus.running, "call-2")
 print(json.dumps({"short": short, "long": long}), flush=True)
-time.sleep(600)
+time.sleep(600)  # the process stays up until the test kills it: what the test restarts from
 """
 )
 

@@ -39,7 +39,6 @@ import stat
 import subprocess
 import sys
 import threading
-import time
 import tomllib
 import zipfile
 from base64 import urlsafe_b64encode
@@ -65,10 +64,13 @@ from release_gate.dist import (
     OWN_PROVIDERS,
     own_version,
 )
+from wait_support import wait_until
 
 pytestmark = [pytest.mark.wheel, pytest.mark.skipif(UV is None, reason="needs uv")]
 
 ROOT = Path(__file__).resolve().parents[1]
+SWEEP_BUILD_S = 3600
+"""How long the sweep's build job may take before the wait for it gives up."""
 BRACKET = ROOT / FLATMAT.folder / "tests" / "fixtures" / "BRK-0001.step"
 """sheet-bracket's BRK-0001: a 40 mm U of 2 mm DC01, 30 mm deep. At a K of 0.42 its flat length is
 32 + 2 * 16 + 2 * (pi / 2) * (2 + 0.42 * 2) = 72.922123 mm (packages/benchhand-core/tests/api/test_sheet_flatmat_host.py)."""
@@ -451,9 +453,15 @@ def _built_lamp(candidate: Candidate, tmp_path: Path) -> tuple[dict[str, Any], P
         assert started["status"] == "pending", started
         job_id = started["job"]["jobId"]
         # The job ends on its own: each provider call has its deadline (the default 300 s for the sweep), and the
-        # wheel tier's pytest timeout bounds the test.
-        while _ok(server.call("jobs.status", {"job_id": job_id}))["status"] in ("queued", "running"):
-            time.sleep(1)
+        # wheel tier's pytest timeout bounds the test. The wait's own bound only keeps a lost job from hanging it.
+        wait_until(
+            lambda: (
+                _ok(server.call("jobs.status", {"job_id": job_id}))["status"] not in ("queued", "running")
+            ),
+            SWEEP_BUILD_S,
+            what="the sweep's build job to end",
+            interval=1.0,
+        )
         result = _ok(server.call("jobs.result", {"job_id": job_id}))
         server.close()
     finally:
@@ -659,10 +667,15 @@ def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> t
         started = server.call("model.build", {"version": saved["version"]})
         assert started["status"] == "pending", started
         job_id = started["job"]["jobId"]
-        deadline = time.monotonic() + LAMP_BUILD_S
-        while _payload(server.call("jobs.status", {"job_id": job_id}))["status"] in ("queued", "running"):
-            assert time.monotonic() < deadline, "the lamp's build didn't finish"
-            time.sleep(2)
+        wait_until(
+            lambda: (
+                _payload(server.call("jobs.status", {"job_id": job_id}))["status"]
+                not in ("queued", "running")
+            ),
+            LAMP_BUILD_S,
+            what="the lamp's build to finish",
+            interval=2.0,
+        )
         result = _payload(server.call("jobs.result", {"job_id": job_id}))
         server.close()
     finally:

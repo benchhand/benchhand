@@ -52,6 +52,7 @@ from job_support import (
 )
 from wait_support import wait_until
 
+# A job that runs until the test ends it: nothing waits on the sleep.
 SLEEP = python("import time; time.sleep(600)")
 WRITER_WAIT_MS = 300
 KEY = "build:LMP-0003"
@@ -301,7 +302,9 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
                 if slow[0]:
                     clock[0] += 0.4
                 else:
-                    time.sleep(0.1)  # a loaded host: real time passes, the hold's clock does not
+                    # A deliberate stall, not a wait: a loaded host lets real time pass while the hold's clock does not,
+                    # and the start must still go through.
+                    time.sleep(0.1)
 
     monkeypatch.setattr(service_module, "JobsDatabaseFile", SlowInsertDatabase)
     service = open_service(project, services)

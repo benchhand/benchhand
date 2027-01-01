@@ -48,6 +48,7 @@ from benchhand_core.jobs.limits import RESULT_MAX_BYTES
 from benchhand_core.middleware.digest import canonical_json
 from job_support import (
     EMPTY_RESULT,
+    PYTEST_ENV,
     STARTUP_SECONDS,
     ServiceChild,
     journal_row,
@@ -311,11 +312,13 @@ def chain_service_child(project: Path, arguments: dict[str, JsonValue], argv: li
     """Run ``CHAIN_SERVICE_CHILD`` for `project`, which starts the job `argv` of a jobs.start call with `arguments`.
     Returns once the child reported the job id; the caller kills it."""
     tests = str(Path(__file__).resolve().parents[1])
+    support = str(PYTEST_ENV)  # the shared wait, which api.chain_jobs imports: the child's path needs it too
     process = subprocess.Popen(
         python(CHAIN_SERVICE_CHILD, str(project), json.dumps(arguments), json.dumps(argv)),
         stdout=subprocess.PIPE,
         text=True,
-        env=os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, [tests, os.environ.get("PYTHONPATH")]))},
+        env=os.environ
+        | {"PYTHONPATH": os.pathsep.join(filter(None, [tests, support, os.environ.get("PYTHONPATH")]))},
     )
     assert process.stdout is not None
     child = ServiceChild(process, [])

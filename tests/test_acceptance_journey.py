@@ -44,7 +44,6 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
-import time
 import tomllib
 import zipfile
 from dataclasses import dataclass, field
@@ -61,6 +60,7 @@ from _rc_release import ALL_PASS, DXF_HEAD, benchhand_verify, open_viewer, recip
 from _rc_wheels import ROOT, UV
 from benchhand_core.project.ulid import new_ulid
 from freecad_real import real_freecadcmd, wanted_version
+from wait_support import wait_until
 
 JOURNEY_TIMEOUT_S = 3600
 """Each case's bound, its module fixture's journey included, when a run keeps pytest-timeout's limit."""
@@ -230,10 +230,14 @@ def _build(served: Served, journey: Journey) -> str:
     journey.replies["build"] = started = served.call("model.build", {"version": version})
     assert started["status"] == "pending", started
     job_id = started["job"]["jobId"]
-    deadline = time.monotonic() + BUILD_S
-    while served.call("jobs.status", {"job_id": job_id})["payload"]["status"] in ("queued", "running"):
-        assert time.monotonic() < deadline, f"the build of {version} didn't end within {BUILD_S} s"
-        time.sleep(POLL_S)
+    wait_until(
+        lambda: (
+            served.call("jobs.status", {"job_id": job_id})["payload"]["status"] not in ("queued", "running")
+        ),
+        BUILD_S,
+        what=f"the build of {version} to end",
+        interval=POLL_S,
+    )
     journey.replies["result"] = served.call("jobs.result", {"job_id": job_id})
     built = journey.payload("result")["result"]
     # A build that failed attaches nothing, so release.prepare would refuse it as release.not_built with no word of

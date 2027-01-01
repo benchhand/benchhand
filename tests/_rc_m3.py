@@ -50,7 +50,6 @@ import hashlib
 import json
 import os
 import shutil
-import time
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -65,6 +64,7 @@ from _rc_mcp import Served, open_or_init
 from benchhand_contracts import violations
 from benchhand_core.checks.expected import names
 from benchhand_core.project.ulid import new_ulid
+from wait_support import wait_until
 
 M3_TOOLS = {"model.build", "jobs.status", "jobs.result", "jobs.cancel"}
 """The build and job tools of design-v8.7 §14's M3.7 row, which the installed server must list."""
@@ -72,6 +72,8 @@ CHECKS = "https://benchhand.dev/contracts/store/checks.schema.json"
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 BUILD_S = 3600
 """How long one build may take: the first builds every provider environment the start warm-up and the build need."""
+BUILD_POLL_S = 2.0
+"""Seconds between two `jobs.status` calls on a build: each is a request to the server."""
 BUILDS = ("A", "B", "C")
 SPEC = "spec.md"
 PRINT_FILES = ("3mf", "stl")
@@ -251,13 +253,14 @@ def _build(served: Served, run: M3Run, name: str) -> None:
     run.replies[f"build.{name}"] = started = served.call("model.build", {"version": version})
     assert started["status"] == "pending", started
     job_id = started["job"]["jobId"]
-    deadline = time.monotonic() + BUILD_S
-    while True:
-        status = served.call("jobs.status", {"job_id": job_id})
-        if run_status(status) not in ("queued", "running"):
-            break
-        assert time.monotonic() < deadline, f"the build of {version} didn't end within {BUILD_S} s"
-        time.sleep(2)
+    seen: list[dict[str, Any]] = []
+
+    def ended() -> bool:
+        seen.append(served.call("jobs.status", {"job_id": job_id}))
+        return run_status(seen[-1]) not in ("queued", "running")
+
+    wait_until(ended, BUILD_S, what=f"the build of {version} to end", interval=BUILD_POLL_S)
+    status = seen[-1]
     run.replies[f"status.{name}"] = status
     run.replies[f"result.{name}"] = served.call("jobs.result", {"job_id": job_id})
     kept = run.payload(f"result.{name}")["result"]

@@ -13,7 +13,6 @@ import signal
 import subprocess
 import sys
 import textwrap
-import time
 from pathlib import Path
 
 import pytest
@@ -27,7 +26,10 @@ from benchhand_solver_calculix.runs import (
     single_thread_environment,
 )
 from conftest import stand_in
+from wait_support import wait_until
 
+PATIENCE = 60.0
+"""How long a wait for a process to start or end may take before the test fails: a loaded host is slow, a hang is not."""
 BOUNDS = RunBounds(timeout_s=30, max_output_bytes=1024)
 SHORT = RunBounds(timeout_s=2.0, max_output_bytes=1024)
 """For a run that must pass its time bound, which its tool outlasts: a run that mustn't gets ``BOUNDS``, since a loaded host is slow to start."""
@@ -56,9 +58,10 @@ def test_a_run_past_its_time_bound_is_ended_with_fea_timeout_and_its_children_wi
         "tool",
         f"""
         import subprocess, sys, time
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        # A tool that outlasts its bound: the run must end it and its child, so both hang until they are ended.
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         open({str(pid_file)!r}, "w").write(str(child.pid))
-        time.sleep(60)
+        time.sleep(600)
         """,
     )
     with pytest.raises(ToolTimeout) as refused:
@@ -88,7 +91,8 @@ def test_a_run_that_writes_past_its_output_bound_is_ended_with_fea_solver_failed
     program = stand_in(
         tmp_path / "bin",
         "tool",
-        "import sys, time\nsys.stdout.write('x' * 5000)\nsys.stdout.flush()\ntime.sleep(60)\n",
+        # A tool that hangs after its flood: the output bound ends it, not its exit.
+        "import sys, time\nsys.stdout.write('x' * 5000)\nsys.stdout.flush()\ntime.sleep(600)\n",
     )
     with pytest.raises(ToolOutputOverflow) as refused:
         _run(tmp_path, program, bounds=RunBounds(timeout_s=30, max_output_bytes=1024))
@@ -114,10 +118,11 @@ def test_what_the_caller_raises_while_the_run_goes_on_ends_the_tool_and_its_chil
         tmp_path / "bin",
         "tool",
         f"""
+        # A tool that runs until the caller's check ends it and its child.
         import os, subprocess, sys, time
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         open({str(pid_file)!r}, "w").write(f"{{os.getpid()}} {{child.pid}}")
-        time.sleep(60)
+        time.sleep(600)
         """,
     )
 
@@ -137,17 +142,15 @@ def test_what_the_caller_raises_while_the_run_goes_on_ends_the_tool_and_its_chil
 
 
 def _wait_until_gone(pid: int) -> None:
-    """Return once ``pid`` no longer runs. A process that is never ended keeps this waiting, and the test's own
-    timeout fails it: no bound on the time it takes is asserted."""
-    while _alive(pid):
-        time.sleep(0.02)
+    """Return once ``pid`` no longer runs. A process that is never ended fails the test at ``PATIENCE``, which is a
+    hang guard: no bound on the time it takes is asserted."""
+    wait_until(lambda: not _alive(pid), PATIENCE, what=f"process {pid} to end")
 
 
 def _wait_for(path: Path, process: subprocess.Popen[bytes]) -> None:
     """Return once ``path`` is there, failing at once if ``process`` ends first."""
-    while not path.exists():
-        assert process.poll() is None, "the provider ended before the tool started"
-        time.sleep(0.02)
+    wait_until(lambda: path.exists() or process.poll() is not None, PATIENCE, what=f"{path.name} to appear")
+    assert path.exists(), "the provider ended before the tool started"
 
 
 def test_a_tool_that_floods_its_output_is_stopped_after_the_bound_and_most_of_it_never_written(
@@ -188,6 +191,7 @@ def test_a_tool_is_ended_when_the_provider_that_started_it_is_killed(tmp_path: P
         tmp_path / "bin",
         "tool",
         f"""
+        # A tool that runs until its provider is killed and the watchdog ends it and its child.
         import os, subprocess, sys, time
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         open({str(pid_file)!r} + ".tmp", "w").write(f"{{os.getpid()}} {{child.pid}}")
@@ -229,10 +233,12 @@ def test_what_a_tool_started_is_ended_when_the_provider_is_killed_and_the_tool_t
         tmp_path / "bin",
         "tool",
         f"""
+        # The tool's child hangs until the watchdog ends it, which is what the test looks for.
         import os, subprocess, sys, time
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
         open({str(pid_file)!r} + ".tmp", "w").write(str(child.pid))
         os.rename({str(pid_file)!r} + ".tmp", {str(pid_file)!r})
+        # The tool ends when the test says (`go`), after the provider is dead: a child process polls its own gate.
         while not os.path.exists({str(go)!r}):
             time.sleep(0.001)
         """,
@@ -280,6 +286,7 @@ def test_a_watchdog_whose_provider_is_gone_before_it_looks_ends_its_session(tmp_
         tmp_path / "bin",
         "tool",
         f"""
+        # A tool that runs until the watchdog ends its session: the provider dies before the watchdog looks.
         import os, subprocess, sys, time
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
         open({str(pid_file)!r} + ".tmp", "w").write(f"{{os.getpid()}} {{child.pid}}")

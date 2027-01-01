@@ -31,13 +31,13 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import hold_store_lock
 from conftest import Pids
-from job_support import rows
+from job_support import PYTEST_ENV, rows
 
 WRITER = """
 import json, os, sys
 from contextlib import closing
 from pathlib import Path
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = [sys.argv[1], sys.argv[6]]
 from benchhand_core.jobs.database import JobsDatabaseFile
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal
@@ -96,6 +96,7 @@ def test_two_processes_write_the_journal_under_sqlite_s_lock_alone(opened: Opene
                     str(common),
                     opened.project_id,
                     prefix,
+                    str(PYTEST_ENV),
                 ],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
