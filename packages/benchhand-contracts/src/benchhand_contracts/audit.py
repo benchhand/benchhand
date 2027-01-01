@@ -20,9 +20,10 @@ from pydantic import model_validator
 
 from .checked import ContractRefusal, SchemaCheckedModel
 from .models.tool import audit_schema
+from .schema_ids import contract_id
 from .validation import ContractViolation
 
-AUDIT_SCHEMA_ID = "https://benchhand.dev/contracts/tool/audit.schema.json"
+AUDIT_SCHEMA_ID = contract_id("tool/audit.schema.json")
 
 
 class AuditEntry(SchemaCheckedModel, audit_schema.AuditEntry):

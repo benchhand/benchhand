@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at
 from benchhand_contracts.quantity import unit_entry
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import Finding, error
@@ -94,7 +95,7 @@ class RecordSchemaError(RecordError):
 
 UNIT_UNKNOWN = "record.unit_unknown"
 UNIT_DIMENSION_MISMATCH = "record.unit_dimension_mismatch"
-_QUANTITY_UNITS_ENUM = "https://benchhand.dev/contracts/common/quantity.schema.json#/$defs/units/enum"
+_QUANTITY_UNITS_ENUM = contract_id("common/quantity.schema.json#/$defs/units/enum")
 
 
 class _Classified(NamedTuple):

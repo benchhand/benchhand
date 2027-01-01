@@ -47,6 +47,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelPartResult,
     KernelPartStatus,
 )
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.process import KILL_SECONDS
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
@@ -86,7 +87,7 @@ STEP_ROLE = "step"
 GLB_ROLE = "glb"
 FEATURES_ROLE = "features"
 RECORD_ROLE = "part-build"
-_PARTS_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelBuildPartsOutput"
+_PARTS_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelBuildPartsOutput")
 _POLL_S = 0.25
 STOP_ALLOWANCE_S = _POLL_S + CANCEL_GRACE_SECONDS + KILL_SECONDS + STDERR_SETTLE_SECONDS
 """The longest a stage's request takes to end once its build job is cancelled: one poll of the cancel, the

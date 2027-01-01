@@ -97,6 +97,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.store.machine_snapshot_schema import MachineSnapshot
 from benchhand_contracts.models.store.part_cache_process_schema import PartCacheMeasurement, PartCacheProcess
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks.expected import PROJECT, Parts
@@ -161,8 +162,8 @@ _EXPORT = "export"
 _FDM = "fdm"
 _MEASURED = frozenset({"inspect", "wall_thickness", "mass_props", "support_map"})
 """The ``kernel/inspect`` operations whose one entry per part the build hands a plugin as its measurement."""
-_INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
-_EXPORT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelExportOutput"
+_INSPECT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
+_EXPORT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelExportOutput")
 _MESSAGE_MAX = 4000
 _UNFOLD_STEP_MAX = 256 * 1024**2
 """The most bytes of a STEP copied for an unfold: ``sheet-flatmat``'s own cap on the STEP it reads."""

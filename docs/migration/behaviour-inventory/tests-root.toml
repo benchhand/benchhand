@@ -282,6 +282,11 @@ disposition = "keep"
 reason = "contract generator tooling (ADR-0017); M1.3 regenerates through it"
 
 [[module]]
+path = "tests/test_contracts_id_prefix.py"
+disposition = "keep"
+reason = "the $id prefix has one source: a moved prefix reaches the generator, the Python runtime and the Go tool (ADR-0017, bhn-bimk1)"
+
+[[module]]
 path = "tests/test_contracts_gen_tools.py"
 disposition = "keep"
 reason = "the tool registry target of the generator stays (ADR-0017); cel stays under O3 (c)"

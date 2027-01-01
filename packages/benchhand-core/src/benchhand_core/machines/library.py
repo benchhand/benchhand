@@ -26,6 +26,7 @@ from typing import Any
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.config.lines import MAX_DEPTH, depth_over, parse_error_position
 from benchhand_core.project.faults import fault_point
@@ -61,7 +62,7 @@ __all__ = [
 LIBRARY_FILE = "machines.toml"
 LIBRARY_INVALID = "machine.library_invalid"
 LIBRARY_UNREADABLE = "machine.library_unreadable"
-LIBRARY_SCHEMA = "https://benchhand.dev/contracts/config/machine-library.schema.json"
+LIBRARY_SCHEMA = contract_id("config/machine-library.schema.json")
 APP_FOLDER = "benchhand"
 
 

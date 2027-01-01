@@ -41,6 +41,7 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.location_schema import WorktreeLocation
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pygit2.ffi import C, ffi
 
@@ -82,7 +83,7 @@ WORKTREE_ID_NAME = "worktree-id"
 _LOCATION_SUFFIX = "location"
 _ID_CAP = 64  # bytes of a worktree-id file read; an id is 26
 _BLOB_CAP = 64 * 1024  # bytes of a location blob read; one holds a path
-LOCATION_SCHEMA = "https://benchhand.dev/contracts/store/location.schema.json"
+LOCATION_SCHEMA = contract_id("store/location.schema.json")
 _SKIP_WORKTREE = 1 << 14  # GIT_INDEX_ENTRY_SKIP_WORKTREE, in an index entry's extended flags
 
 

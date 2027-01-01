@@ -50,6 +50,7 @@ from benchhand_contracts.models.env.setup_schema import (
     StepKind,
     StepState,
 )
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
@@ -112,7 +113,7 @@ machine, or ``FREECADCMD`` names a FreeCAD that isn't supported. What needs Free
 WITHOUT_FREECAD = ("drawings", "assemblies", "FEA")
 """What stays unavailable until a supported FreeCAD is present (FR-035)."""
 
-_STEP_SCHEMA = "https://benchhand.dev/contracts/env/setup.schema.json#/$defs/SetupStep"
+_STEP_SCHEMA = contract_id("env/setup.schema.json#/$defs/SetupStep")
 _TOOL = "env.setup"
 """The subject of a finding about the whole call."""
 
@@ -491,7 +492,7 @@ def _wellformed(outcome: object) -> bool:
             return False
 
 
-_FINDING_CODE_SCHEMA = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/FindingCode"
+_FINDING_CODE_SCHEMA = contract_id("common/finding.schema.json#/$defs/FindingCode")
 
 
 def _freecad_after(outcome: StepOutcome) -> _Freecad:

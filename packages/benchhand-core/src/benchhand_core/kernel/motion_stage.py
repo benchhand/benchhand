@@ -45,6 +45,7 @@ from benchhand_contracts.models.project.assembly_schema import ProjectJoint, Pro
 from benchhand_contracts.models.project.part_schema import PartDeclaredMass
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
 from benchhand_contracts.models.provider.protocol_schema import KernelMassPropsOutput
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.checks import motion
 from benchhand_core.kernel.link import KernelReply
@@ -74,10 +75,8 @@ LOW_FLOOR: Final = 0.001
 """The low end of an estimated mass, as a fraction of the solid mass, for a part whose infill isn't stated or is 0 %:
 its walls weigh something, and the run needs a mass above 0."""
 _OPERATION: Final = "mass_props"
-_INPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldInput"
-_INSPECT_OUTPUT: Final = (
-    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
-)
+_INPUT: Final = contract_id("provider/protocol.schema.json#/$defs/DynamicsHoldInput")
+_INSPECT_OUTPUT: Final = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
 
 
 class Requests(Protocol):

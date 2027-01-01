@@ -80,6 +80,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     Status,
 )
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 
@@ -231,7 +232,7 @@ def read_verified(ref: KernelFileRef, what: str, root: Path) -> bytes:
     return data
 
 
-FEATURES_SCHEMA = "https://benchhand.dev/contracts/store/features.schema.json"
+FEATURES_SCHEMA = contract_id("store/features.schema.json")
 
 
 def _constant(name: str) -> float:

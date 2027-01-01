@@ -58,6 +58,7 @@ from benchhand_contracts.models.cel.bundle_schema import (
     RulesBundle,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue, ValidationError
 
@@ -85,7 +86,7 @@ from benchhand_core.storage.inside import (
     read_regular,
 )
 
-BUNDLE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/bundle.schema.json"
+BUNDLE_SCHEMA_ID = contract_id("cel/bundle.schema.json")
 LIST_SUFFIX: Final = ".cel.toml"
 BUNDLE_SUFFIX: Final = ".celbundle.json"
 PROJECT_LISTS: Final = "rules"

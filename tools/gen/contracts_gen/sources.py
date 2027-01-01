@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -100,6 +100,24 @@ class Contract:
     @property
     def schema_id(self) -> str:
         return self.schema["$id"]
+
+
+def id_prefix_of(contracts: Sequence[Contract]) -> str:
+    """The ``$id`` prefix the published schemas of ``contracts`` share, such as ``https://example.org/contracts/``:
+    each ``$id`` is the prefix and the schema's path. What the generators take as the prefix of the tree they
+    were given, whatever checkout they run in. Refuses a schema whose ``$id`` isn't the prefix and its path, and
+    schemas that don't share one prefix."""
+    prefixes: dict[str, str] = {}
+    for contract in contracts:
+        if not contract.schema_id.endswith(f"/{contract.rel_path}"):
+            raise ContractSourceError(
+                f"{contract.rel_path}: its $id {contract.schema_id} doesn't end in its path"
+            )
+        prefixes.setdefault(contract.schema_id.removesuffix(contract.rel_path), contract.rel_path)
+    if len(prefixes) != 1:
+        found = ", ".join(f"{prefix} ({path})" for prefix, path in sorted(prefixes.items()))
+        raise ContractSourceError(f"the schemas don't share one $id prefix: {found or 'no schemas'}")
+    return next(iter(prefixes))
 
 
 def write_class_named(contracts: list[Contract], root_names: Mapping[str, str], out_dir: Path) -> None:

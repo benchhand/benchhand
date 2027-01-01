@@ -37,6 +37,7 @@ from benchhand_contracts.models.envelope.envelope_schema import (
     EnvelopeTruncation,
 )
 from benchhand_contracts.models.envelope.retrieve_schema import RetrievedPart
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.envelope.bounded import (
     RESULT_BOUND_BYTES,
@@ -65,7 +66,7 @@ from benchhand_core.middleware.step import CallContext
 from benchhand_core.record.finding import Finding, argument
 
 GUIDE_TOOL = "flow.guide"
-_HANDLE_SCHEMA = "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/properties/handle"
+_HANDLE_SCHEMA = contract_id("envelope/retrieve.schema.json#/properties/handle")
 _GUIDE_REASON = "see where the flow stands, and call the original tool again from there"
 _PLACEHOLDER_HANDLE = "0" * 32
 _PAYLOAD_KEYS = 64

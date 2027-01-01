@@ -38,6 +38,7 @@ from benchhand_contracts.models.project.machines_schema import ProjectMachines
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import ContractViolation
 from pydantic import BaseModel, ValidationError
 
@@ -48,7 +49,7 @@ from benchhand_core.record.errors import described
 from benchhand_core.record.finding import error, pointer
 
 RECORD_SCHEMA = "record.schema"
-CONTRACTS = "https://benchhand.dev/contracts/project/"
+CONTRACTS = contract_id("project/")
 FRONT_MATTER = re.compile(r"\A\+\+\+\r?\n(?P<front>(?:.*?\n)?)\+\+\+(?:\r?\n|\Z)(?P<body>.*)\Z", re.DOTALL)
 
 

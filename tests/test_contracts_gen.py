@@ -220,7 +220,8 @@ def test_the_source_takes_x_history_off_the_namespace_keyed_by_the_contract() ->
             "namespaces": [
                 _namespace([{"version": "1.1.0", "note": "B"}, {"version": "1.0.0", "note": "A"}])
             ],
-        }
+        },
+        "https://benchhand.dev/contracts/",
     )
     assert source.history == {
         "demo/widget.schema.json": (HistoryEntry("1.1.0", "B"), HistoryEntry("1.0.0", "A"))
@@ -242,7 +243,9 @@ def test_the_source_takes_x_history_off_the_namespace_keyed_by_the_contract() ->
 )
 def test_an_x_history_that_is_not_versioned_notes_newest_first_is_refused(history: Any, message: str) -> None:
     with pytest.raises(HistoryError, match=re.escape(message)):
-        Source.from_json({"declarations": [], "namespaces": [_namespace(history)]})
+        Source.from_json(
+            {"declarations": [], "namespaces": [_namespace(history)]}, "https://benchhand.dev/contracts/"
+        )
 
 
 @pytest.mark.parametrize(
@@ -1424,51 +1427,95 @@ def test_compare_sees_a_change_of_the_same_size_and_mtime_between_two_calls(tmp_
     assert compare(tmp_path / "committed", tmp_path / "fresh") == [f"changed  {rel_dir}/file.txt"]
 
 
-def _id_prefix_repo(tmp_path: Path, text: str) -> Path:
-    (tmp_path / "contracts").mkdir()
-    (tmp_path / "contracts" / "id-prefix.tsp").write_text(text, encoding="utf-8")
+def _id_prefix_tree(tmp_path: Path, text: str) -> Path:
+    """A contracts directory that holds only ``id-prefix.tsp`` with ``text``."""
+    (tmp_path / "id-prefix.tsp").write_text(text, encoding="utf-8")
     return tmp_path
 
 
-def test_id_prefix_is_read_from_the_one_tsp_file_and_is_the_published_id_prefix():
-    from contracts_gen.id_prefix import read_id_prefix
-    from contracts_gen.normalise import BASE_URI
+def _prefix_file(prefix: str, pattern: str) -> str:
+    """``id-prefix.tsp`` text for ``prefix``, whose pattern is written as TypeSpec does, a doubled backslash for each one."""
+    return f'const ID_PREFIX = "{prefix}";\nconst ID_PREFIX_PATTERN = "{pattern}";\n'
 
-    prefix = read_id_prefix()
-    assert BASE_URI == prefix
-    ids = {
-        json.loads(p.read_text(encoding="utf-8"))["$id"]
-        for p in (REPO_ROOT / SCHEMAS_OUT).rglob("*.schema.json")
-    }
-    assert ids
-    assert all(schema_id.startswith(prefix) for schema_id in ids)
+
+def test_id_prefix_is_read_from_the_tree_being_compiled_not_the_checkout(tmp_path):
+    from contracts_gen.id_prefix import read_id_prefix
+
+    tree = _id_prefix_tree(tmp_path, _prefix_file("https://other.example/c/", "https://other\\\\.example/c/"))
+    assert read_id_prefix(tree) == "https://other.example/c/"
+    assert read_id_prefix(REPO_ROOT / CONTRACTS_DIR) == "https://benchhand.dev/contracts/"
 
 
 @pytest.mark.parametrize(
     ("text", "message"),
     [
         ('const ID_PREFIX_PATTERN = "https://a\\\\.example/c/";\n', "no line `const ID_PREFIX"),
-        (
-            'const ID_PREFIX = "https://a.example/c";\nconst ID_PREFIX_PATTERN = "https://a\\\\.example/c";\n',
-            "ends in a slash",
-        ),
-        (
-            'const ID_PREFIX = "https://a.example/c/";\nconst ID_PREFIX_PATTERN = "https://a.example/c/";\n',
-            "regular expression",
-        ),
+        (_prefix_file("https://a.example/c", "https://a\\\\.example/c"), "ends in a slash"),
+        (_prefix_file("https://a.example/c/", "https://a.example/c/"), "regular expression"),
+        (_prefix_file("http://a.example/c/", "http://a\\\\.example/c/"), "https URL"),
+        # `re.escape` writes a hyphen as `\-`, which Ajv's Unicode-mode patterns refuse outside a class.
+        (_prefix_file("https://a-b.example/c/", "https://a\\\\-b\\\\.example/c/"), "regular expression"),
     ],
 )
-def test_id_prefix_refuses_a_file_that_is_not_one_prefix_and_its_escaped_pattern(tmp_path, text, message):
+def test_id_prefix_refuses_a_file_that_is_not_one_prefix_and_its_ecmascript_pattern(tmp_path, text, message):
     from contracts_gen.id_prefix import IdPrefixError, read_id_prefix
 
     with pytest.raises(IdPrefixError, match=re.escape(message)):
-        read_id_prefix(_id_prefix_repo(tmp_path, text))
+        read_id_prefix(_id_prefix_tree(tmp_path, text))
 
 
-def test_id_prefix_accepts_a_prefix_whose_pattern_is_its_escape(tmp_path):
+@pytest.mark.parametrize(
+    ("prefix", "pattern"),
+    [
+        ("https://a.example/c/", "https://a\\\\.example/c/"),
+        ("https://benchhand-next.dev/contracts/", "https://benchhand-next\\\\.dev/contracts/"),
+        ("https://a.example:8443/c/d/", "https://a\\\\.example:8443/c/d/"),
+    ],
+)
+def test_id_prefix_accepts_a_prefix_whose_pattern_is_its_ecmascript_escape(tmp_path, prefix, pattern):
     from contracts_gen.id_prefix import read_id_prefix
 
-    text = (
-        'const ID_PREFIX = "https://a.example/c/";\nconst ID_PREFIX_PATTERN = "https://a\\\\.example/c/";\n'
+    assert read_id_prefix(_id_prefix_tree(tmp_path, _prefix_file(prefix, pattern))) == prefix
+
+
+@pytest.mark.parametrize("prefix", ["https://a.example/c/", "https://benchhand-next.dev/contracts/"])
+def test_the_pattern_for_a_prefix_compiles_in_ecmascript_unicode_mode_and_python_and_matches_only_it(prefix):
+    """The pattern is what Ajv (ECMAScript, Unicode mode) and Python's ``re`` both compile, and it is the prefix."""
+    from contracts_gen.id_prefix import ecma_pattern
+
+    pattern = ecma_pattern(prefix)
+    assert re.fullmatch(pattern, prefix)
+    assert not re.fullmatch(pattern, prefix.replace(".", "x"))
+    node = shutil.which("node")
+    assert node is not None
+    script = "const r = new RegExp(process.argv[1], 'u'); process.exit(r.test(process.argv[2]) ? 0 : 1)"
+    assert subprocess.run([node, "-e", script, f"^{pattern}$", prefix], check=False).returncode == 0
+    assert (
+        subprocess.run([node, "-e", script, f"^{pattern}$", prefix.replace(".", "x")], check=False).returncode
+        == 1
     )
-    assert read_id_prefix(_id_prefix_repo(tmp_path, text)) == "https://a.example/c/"
+
+
+def _strings(node: Any) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    children = node.values() if isinstance(node, dict) else node if isinstance(node, list) else []
+    return [text for child in children for text in _strings(child)]
+
+
+def test_a_published_pattern_that_names_the_prefix_is_the_prefix_as_a_pattern() -> None:
+    """The three contracts that name the prefix in a ``pattern`` hold ``ecma_pattern`` of it, so that the
+    ``$id`` a schema names is the one the generator compiled."""
+    from contracts_gen.id_prefix import ecma_pattern, read_id_prefix
+
+    pattern = ecma_pattern(read_id_prefix(REPO_ROOT / CONTRACTS_DIR))
+    held = [
+        path.relative_to(REPO_ROOT / SCHEMAS_OUT).as_posix()
+        for path in sorted((REPO_ROOT / SCHEMAS_OUT).rglob("*.schema.json"))
+        if any(pattern in text for text in _strings(json.loads(path.read_text(encoding="utf-8"))))
+    ]
+    assert held == [
+        "cel/scope.schema.json",
+        "server/contracts-describe.schema.json",
+        "tool/registry.schema.json",
+    ]

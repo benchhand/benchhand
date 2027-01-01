@@ -16,8 +16,9 @@ from typing import ClassVar
 
 from .checked import SchemaCheckedModel
 from .models.record import verification_row_schema
+from .schema_ids import contract_id
 
-VERIFICATION_ROW_SCHEMA_ID = "https://benchhand.dev/contracts/record/verification-row.schema.json"
+VERIFICATION_ROW_SCHEMA_ID = contract_id("record/verification-row.schema.json")
 
 
 class VerificationRow(SchemaCheckedModel, verification_row_schema.VerificationRow):

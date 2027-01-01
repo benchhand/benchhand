@@ -68,6 +68,7 @@ from benchhand_contracts.models.project.requirements_schema import (
 )
 from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, DynamicsHoldOutput
 from benchhand_contracts.quantity import UnitEntry, unit_entry
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.checks.expected import hold_subject
 from benchhand_core.checks.limits import of_requirement
@@ -112,7 +113,7 @@ TIMEOUT: Final = "motion.timeout"
 MASS_ESTIMATED: Final = "motion.mass_estimated"
 
 _UNITS: Final = {ProjectJointType.revolute: Units.deg, ProjectJointType.prismatic: Units.mm}
-_OUTPUT: Final = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/DynamicsHoldOutput"
+_OUTPUT: Final = contract_id("provider/protocol.schema.json#/$defs/DynamicsHoldOutput")
 _MESSAGE_CAP: Final = 4000
 _SECONDS: Final = "s"
 _GRAMS: Final = "g"

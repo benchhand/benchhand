@@ -22,9 +22,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.schema_ids import ID_PREFIX
 from decoded import BASE, DATA_KEYWORDS, REPO_ROOT, SCHEMA_MAPS, _git, new_schemas, old_schemas
 
-CONTRACTS = "https://benchhand.dev/contracts/"
+CONTRACTS = ID_PREFIX
 OLD_EXAMPLES = "packages/benchhand-contracts/src/benchhand_contracts/examples"
 NEW_EXAMPLES = REPO_ROOT / OLD_EXAMPLES
 TIMESTAMP_ID = f"{CONTRACTS}jobs/job.schema.json#/$defs/Timestamp"

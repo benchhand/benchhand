@@ -79,6 +79,7 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
 from benchhand_contracts.models.store.build_failed_schema import BuildFailedLog
 from benchhand_contracts.models.store.large_pointer_schema import LargePointer
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.checks.matching import CHECK_EXCLUDED
@@ -146,8 +147,8 @@ KEPT: Final = "kept"
 FAILED: Final = "failed"
 _LOG_FORMAT: Final = "benchhand.build-failed/1"
 _LARGE_FORMAT: Final = "benchhand.large/1"
-_RECEIPT_SCHEMA: Final = "https://benchhand.dev/contracts/store/receipt.schema.json"
-_CHECKS_SCHEMA: Final = "https://benchhand.dev/contracts/store/checks.schema.json"
+_RECEIPT_SCHEMA: Final = contract_id("store/receipt.schema.json")
+_CHECKS_SCHEMA: Final = contract_id("store/checks.schema.json")
 _LOG_FINDINGS: Final = 1000
 _POINTER_CAP: Final = 4096
 _MESSAGE_MAX: Final = 4000

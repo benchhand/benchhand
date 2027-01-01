@@ -206,6 +206,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
 
@@ -445,7 +446,7 @@ __all__ = [
 
 CHECKS_FILE = "checks.json"
 CHECKS_FORMAT = "benchhand.checks/1"
-CHECKS_SCHEMA = "https://benchhand.dev/contracts/store/checks.schema.json"
+CHECKS_SCHEMA = contract_id("store/checks.schema.json")
 CHECKS_INVALID = "build.checks_invalid"
 CORE_PRODUCER = "benchhand"
 PROJECT = "project"

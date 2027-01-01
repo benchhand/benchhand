@@ -24,6 +24,7 @@ from typing import Protocol
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.project import system_git
@@ -41,7 +42,7 @@ from .probe import (
     run_probe,
 )
 
-DOCTOR_CHECK_SCHEMA_ID = "https://benchhand.dev/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
+DOCTOR_CHECK_SCHEMA_ID = contract_id("env/doctor.schema.json#/$defs/DoctorCheck")
 
 _SEGMENT = re.compile(r"^[a-z0-9_]+$")
 _NO_FIX = "Correct the file the message names, then run benchhand doctor again."

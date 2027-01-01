@@ -61,6 +61,7 @@ from typing import Any
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.store.manifest_schema import ManifestBumpLevel, ManifestBumpReason
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_core.machines.library import Library
@@ -115,7 +116,7 @@ SNAPSHOT_DAMAGED = "version.snapshot_damaged"
 MACHINE_NOT_COMPARED = "version.machine_not_compared"
 WORKING = "@working"
 """The name of the live project folder as a side of a diff."""
-_SNAPSHOT_SCHEMA = "https://benchhand.dev/contracts/store/machine-snapshot.schema.json"
+_SNAPSHOT_SCHEMA = contract_id("store/machine-snapshot.schema.json")
 _PROJECT = "."
 
 

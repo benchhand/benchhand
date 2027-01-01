@@ -29,6 +29,7 @@ from benchhand_contracts.models.store.machine_snapshot_schema import (
     MachineSnapshot,
     MachineSource,
 )
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.machines.resolve import ResolvedMachine
 from benchhand_core.middleware.digest import canonical_json
@@ -48,7 +49,7 @@ __all__ = [
 SNAPSHOT_DIR = ".benchhand/version/machines"
 SNAPSHOT_CAP: Final = 1 << 20
 """The most bytes of one snapshot :func:`read_snapshot_bytes` reads."""
-_SCHEMA = "https://benchhand.dev/contracts/store/machine-snapshot.schema.json"
+_SCHEMA = contract_id("store/machine-snapshot.schema.json")
 FORMATS = {
     "fdm": MachineFormat.benchhand_machine_fdm_1,
     "sheet": MachineFormat.benchhand_machine_sheet_1,

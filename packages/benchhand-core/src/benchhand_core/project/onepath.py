@@ -84,6 +84,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
 from benchhand_contracts.models.store.result_schema import DecisionReply, ExplorationReply
 from benchhand_contracts.models.store.slot_check_schema import PutBack
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
@@ -149,7 +150,7 @@ PLAN_NAME = "plan.json"
 GOAL_NAME = "goal"
 INSTALLED_NAME = "installed"
 PLAN_FORMAT = "benchhand.plan/1"
-PLAN_SCHEMA = "https://benchhand.dev/contracts/store/one-path-plan.schema.json"
+PLAN_SCHEMA = contract_id("store/one-path-plan.schema.json")
 _NEW_FILE_MODE = 0o644  # a file the write creates, narrowed by the umask (design-v8.7 §5, Write plans)
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 

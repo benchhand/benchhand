@@ -55,11 +55,12 @@ from benchhand_contracts.models.jobs.job_schema import (
     ProcessIdentity,
     ReRunCall,
 )
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
 
-JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
+JOB_CONTRACT = contract_id("jobs/job.schema.json")
 _ENTRY_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobJournalEntry"
 _JOB_ID_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobId"
 

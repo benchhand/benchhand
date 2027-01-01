@@ -49,6 +49,7 @@ from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.database import LockHold
 from benchhand_core.jobs.errors import LAUNCH_FAILED
@@ -62,7 +63,7 @@ from benchhand_core.storage.lock import BUSY, StorageBusyError
 
 OWNER_MAX_BYTES = 4096
 """The most bytes of `owner.json` read: a record of three short fields."""
-_OWNER_SCHEMA = "https://benchhand.dev/contracts/store/job-owner.schema.json"
+_OWNER_SCHEMA = contract_id("store/job-owner.schema.json")
 _OWNER_MAX_DEPTH = 4  # the record is one object of scalars; a little room for a later format
 _UNKNOWN = "unknown"  # what `project/job.py` writes for a start identity or a host it couldn't read
 _ROOT_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC

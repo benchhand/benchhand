@@ -75,6 +75,7 @@ from typing import Any
 from benchhand_contracts import violations
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectOperation
 from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import schema_at
 
 from benchhand_core.kernel.scene import SceneRefusedError, build_scene
@@ -96,7 +97,7 @@ from benchhand_core.record.rules.steps.model import (
 from benchhand_core.record.rules.steps.normalize import normalize_step
 
 OPERATIONS = "operation"
-_CONTRACTS = "https://benchhand.dev/contracts/project/"
+_CONTRACTS = contract_id("project/")
 OPERATION_SCHEMA = _CONTRACTS + "assembly.schema.json#/$defs/ProjectOperation"
 SUPPLIES = frozenset(each.value for each in PartSupply)
 """The supplies a part.toml can state; any other value leaves whether a part is existing unknown."""

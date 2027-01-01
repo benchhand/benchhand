@@ -32,6 +32,7 @@ from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_contracts.models.tool.registry_schema import ContractReference, ToolRegistryEntry
+from benchhand_contracts.schema_ids import contract_id
 from referencing.exceptions import CannotDetermineSpecification, Unresolvable
 from referencing.jsonschema import UnknownDialect
 
@@ -44,8 +45,8 @@ from benchhand_core.record.finding import Finding, error, pointer
 REGISTRY_FILE = "registry.json"
 REGISTRY_FOLDER: Traversable = files("benchhand_contracts") / "tools"
 """The folder of the generated ``registry.json`` and the bundled schemas in the installed contracts package."""
-REGISTRY_SCHEMA_ID = "https://benchhand.dev/contracts/tool/registry.schema.json"
-TOOLS_BASE_URI = "https://benchhand.dev/contracts/tools/"
+REGISTRY_SCHEMA_ID = contract_id("tool/registry.schema.json")
+TOOLS_BASE_URI = contract_id("tools/")
 """The ``$id`` of a bundled schema is its file name below this base, as the generator writes it."""
 PUBLISHED_FAILURES = (
     OSError,

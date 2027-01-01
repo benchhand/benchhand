@@ -28,6 +28,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelJointSweepOutput,
     KernelName,
 )
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel
 
 from benchhand_core.kernel.build_stage import REPLY_INVALID
@@ -55,7 +56,7 @@ SWEEP_HOOK = "kernel/inspect"
 SWEEP_OUT = "sweep"
 """The sweep's output folder in the job directory, fresh for its one request. The sweep writes no file."""
 _OPERATION = "joint_sweep"
-_INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
+_INSPECT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
 
 
 @dataclass(frozen=True)

@@ -16,10 +16,11 @@ from collections.abc import Sequence
 from typing import Any
 
 from benchhand_contracts import ContractViolation, violations
+from benchhand_contracts.schema_ids import contract_id
 
 __all__ = ["CHECK_RESULT_SCHEMA", "breach_reason", "first_breach"]
 
-CHECK_RESULT_SCHEMA = "https://benchhand.dev/contracts/process/check-result.schema.json"
+CHECK_RESULT_SCHEMA = contract_id("process/check-result.schema.json")
 
 
 def breach_reason(breach: ContractViolation) -> str:

@@ -63,6 +63,21 @@ def write_python(
     )
 
 
+ID_PREFIX_MODULE = "_id_prefix.py"
+"""The module of ``models`` that holds the ``$id`` prefix of the tree compiled."""
+
+
+def write_id_prefix(id_prefix: str, out_dir: Path) -> None:
+    """Write ``_id_prefix.py`` into ``out_dir``: the ``$id`` prefix of the published schemas as a constant, so
+    that a runtime consumer builds the ``$id`` of a schema from the packaged contracts and never spells the prefix
+    itself (``benchhand_contracts.schema_ids``)."""
+    text = (
+        f'"""The ``$id`` prefix of every published schema. {GENERATED_NOTICE}"""\n\n'
+        f"ID_PREFIX = {json.dumps(id_prefix)}\n"
+    )
+    (out_dir / ID_PREFIX_MODULE).write_text(text, encoding="utf-8")
+
+
 def _run_datamodel_codegen(
     contracts: list[Contract], schemas_dir: Path, out_dir: Path, root_names: Mapping[str, str]
 ) -> None:

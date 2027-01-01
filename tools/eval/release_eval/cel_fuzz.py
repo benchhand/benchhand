@@ -45,6 +45,7 @@ from urllib.parse import urldefrag, urljoin
 
 import tomlkit
 from benchhand_contracts import schema_at
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import DECLARATION_SUFFIX, read_scope_declaration
@@ -68,7 +69,7 @@ from release_eval.oracles import (
 )
 from release_eval.runner import ContainedRun
 
-BUNDLE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/bundle.schema.json"
+BUNDLE_SCHEMA_ID = contract_id("cel/bundle.schema.json")
 DOCUMENTED_EXIT_CODES = (0,)
 CEL_CODE = re.compile(r"^cel\.[a-z_]+(?:\.[a-z_]+)*$")
 EXPECTATIONS = ("accept", "refuse", "either")

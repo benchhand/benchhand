@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.findings import CHECK_OUTPUT_TYPE
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
@@ -30,7 +31,7 @@ from benchhand_core.cel.profile import read_scope_declaration
 from benchhand_core.flow.expressions import NotAnExpression, standalone_expressions
 from strict_yaml import FormatError, parse_yaml
 
-FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
+FLOW_SCHEMA = contract_id("flow/flow.schema.json")
 """The contract of the old flow.yaml, which the gate machinery of M5.7e still reads."""
 SLOTS: Mapping[str, ScopeSlot] = {
     "gates": ScopeSlot.gate_requirement,

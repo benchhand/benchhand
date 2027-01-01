@@ -48,8 +48,8 @@ from pydantic import BaseModel, ValidationError
 from referencing import Registry
 
 from .examples import contract_registry
-from .normalise import BASE_URI, DATA_KEYWORDS, SCHEMA_DIALECT, SCHEMA_MAPS, LiftedTool
-from .sources import REPO_ROOT, Contract
+from .normalise import DATA_KEYWORDS, SCHEMA_DIALECT, SCHEMA_MAPS, LiftedTool
+from .sources import REPO_ROOT, Contract, id_prefix_of
 
 REGISTRY_FILE = "registry.json"
 REGISTRY_CONTRACT = "tool/registry.schema.json"
@@ -59,8 +59,9 @@ ENVELOPE_CONTRACT = "envelope/envelope.schema.json"
 UNSUPPORTED_KEYWORDS = ("$anchor", "$dynamicAnchor", "$dynamicRef", "$recursiveAnchor", "$recursiveRef")
 FRAGMENT_SAFE = "/!$&'()*+,;=:@?"
 """The characters RFC 3986 allows in a fragment besides the unreserved ones; any other is percent-encoded."""
-TOOLS_BASE_URI = f"{BASE_URI}tools/"
-"""The ``$id`` of a bundled schema is its file name below this base, so it never collides with a contract's."""
+TOOLS_DIR = "tools/"
+"""The ``$id`` of a bundled schema is its file name below this directory of the contracts' ``$id`` prefix, so it
+never collides with a contract's."""
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 
 
@@ -87,6 +88,7 @@ def write_tool_registry(  # noqa: PLR0913 - the public and the internal folder, 
             f"no folder for the internal registry, which holds {', '.join(map(str, internal))}"
         )
     by_path = {contract.rel_path: contract for contract in contracts}
+    tools_base = f"{id_prefix_of([by_path[REGISTRY_CONTRACT]])}{TOOLS_DIR}"
     schemas = contract_registry(contracts)
     for tool in tools:
         _check_contract(tool.descriptor, by_path[DESCRIPTOR_CONTRACT], schemas, by_path[tool.rel_path].source)
@@ -96,13 +98,17 @@ def write_tool_registry(  # noqa: PLR0913 - the public and the internal folder, 
     if findings:
         lines = [f"  {finding.code} {finding.path}: {finding.message}" for finding in findings]
         raise ToolRegistryError("the tool descriptors fail their checks:\n" + "\n".join(lines))
-    _write_registry([tool for tool in tools if not tool.internal], by_path, schemas, out_dir)
+    _write_registry([tool for tool in tools if not tool.internal], by_path, schemas, out_dir, tools_base)
     if internal_dir is not None:
-        _write_registry([tool for tool in tools if tool.internal], by_path, schemas, internal_dir)
+        _write_registry([tool for tool in tools if tool.internal], by_path, schemas, internal_dir, tools_base)
 
 
 def _write_registry(
-    tools: Sequence[LiftedTool], by_path: dict[str, Contract], schemas: Registry, out_dir: Path
+    tools: Sequence[LiftedTool],
+    by_path: dict[str, Contract],
+    schemas: Registry,
+    out_dir: Path,
+    tools_base: str,
 ) -> None:
     entries = [_entry(tool, by_path) for tool in tools]
     registry = {"tools": sorted(entries, key=lambda entry: entry["descriptor"]["name"])}
@@ -110,7 +116,7 @@ def _write_registry(
     bundles = {
         file: bundle
         for tool, entry in zip(tools, entries, strict=True)
-        for file, bundle in _bundles(tool, entry, by_path)
+        for file, bundle in _bundles(tool, entry, by_path, tools_base)
     }
     out_dir.mkdir(parents=True, exist_ok=True)
     _write_json(out_dir / REGISTRY_FILE, registry)
@@ -223,7 +229,9 @@ def _check_contract(instance: Any, contract: Contract, schemas: Registry, what: 
 # --- the bundled schemas -----------------------------------------------------------------------------------
 
 
-def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contract]) -> list[tuple[str, Any]]:
+def _bundles(
+    tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contract], tools_base: str
+) -> list[tuple[str, Any]]:
     """The file name and contents of the tool's bundled input schema and bundled output schema."""
     if tool.payload_ref is None:  # _entry refuses it first
         raise ToolRegistryError(f"tool {entry['descriptor']['name']}: it names no payload contract")
@@ -231,7 +239,7 @@ def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contrac
     input_path, input_fragment = _resolve(tool.rel_path, input_ref, by_path)
     inputs = _Bundler(by_path, (input_path, unquote(input_fragment)))
     input_header = {"x-version": entry["input"]["version"], "x-contract": entry["input"]}
-    input_bundle = _finish(entry["input_schema"], input_header, inputs.root_body(), inputs)
+    input_bundle = _finish(entry["input_schema"], input_header, inputs.root_body(), inputs, tools_base)
 
     outputs = _Bundler(by_path, (ENVELOPE_CONTRACT, ""))
     envelope = outputs.root_body()
@@ -247,7 +255,7 @@ def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contrac
         "x-contract": _reference(ENVELOPE_CONTRACT, "#", by_path),
         "x-payload": entry["payload"],
     }
-    output_bundle = _finish(entry["output_schema"], output_header, envelope, outputs)
+    output_bundle = _finish(entry["output_schema"], output_header, envelope, outputs, tools_base)
     _check_examples(entry["output_schema"], output_bundle, examples)
     return [(entry["input_schema"], input_bundle), (entry["output_schema"], output_bundle)]
 
@@ -276,12 +284,14 @@ def _check_examples(file: str, bundle: dict[str, Any], examples: list[Any]) -> N
             raise ToolRegistryError(f"{file}: example {index} of the tool's result fails the output schema")
 
 
-def _finish(file: str, header: dict[str, Any], body: dict[str, Any], bundler: _Bundler) -> dict[str, Any]:
+def _finish(
+    file: str, header: dict[str, Any], body: dict[str, Any], bundler: _Bundler, tools_base: str
+) -> dict[str, Any]:
     """The bundle written as ``file``: its own ``$id``, ``header``, ``body`` and the inlined ``$defs``. It must
     hold no ``$ref`` that leaves the document, and must be a valid schema."""
     bundle: dict[str, Any] = {
         "$schema": SCHEMA_DIALECT,
-        "$id": f"{TOOLS_BASE_URI}{file}",
+        "$id": f"{tools_base}{file}",
         **copy.deepcopy(header),
     }
     bundle |= {key: value for key, value in body.items() if key not in bundle}

@@ -57,6 +57,7 @@ import pygit2
 from benchhand_contracts.models.store.manifest_schema import LineEdge, VersionManifest
 from benchhand_contracts.models.store.tag_message_schema import VersionTagMessage
 from benchhand_contracts.models.store.tombstone_schema import TombstoneRecord
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import JsonValue
 
@@ -93,9 +94,9 @@ __all__ = [
 ]
 
 TAGS = "refs/tags/"
-_MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/manifest.schema.json"
-_TAG_MESSAGE_SCHEMA = "https://benchhand.dev/contracts/store/tag-message.schema.json"
-_TOMBSTONE_SCHEMA = "https://benchhand.dev/contracts/store/tombstone.schema.json"
+_MANIFEST_SCHEMA = contract_id("store/manifest.schema.json")
+_TAG_MESSAGE_SCHEMA = contract_id("store/tag-message.schema.json")
+_TOMBSTONE_SCHEMA = contract_id("store/tombstone.schema.json")
 TOMBSTONE_CAP = 64 * 1024
 """Bytes of a tombstone read: it holds a few short fields."""
 MANIFEST_CAP = 16 * 1024 * 1024

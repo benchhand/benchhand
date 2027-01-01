@@ -28,7 +28,7 @@ from .go_types import write_go_scope_slots, write_go_types
 from .history import HistoryEntry
 from .indexes import index_drift, write_indexes
 from .normalise import LiftedTool
-from .python_models import write_python
+from .python_models import write_id_prefix, write_python
 from .sources import (
     CEL_OUT,
     CONTRACTS_DIR,
@@ -43,6 +43,7 @@ from .sources import (
     TOOLS_OUT,
     TYPESCRIPT_OUT,
     VALIDATORS_OUT,
+    id_prefix_of,
     load_contracts,
     write_class_named,
 )
@@ -119,6 +120,7 @@ def generate_from_schemas(
         names = root_names or {}
         write_class_named(contracts, names, named_dir)
         write_python(contracts, named_dir, out_root / MODELS_OUT, names)
+        write_id_prefix(id_prefix_of(contracts), out_root / MODELS_OUT)
         write_tool_registry(
             tools,
             contracts,

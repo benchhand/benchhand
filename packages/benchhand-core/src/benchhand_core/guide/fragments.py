@@ -33,6 +33,7 @@ from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import ReportedInput
@@ -62,7 +63,7 @@ TOOL_NOTES = "tools.md"
 """The tool notes, one heading per tool name, in the guide folder (FR-032)."""
 
 _GUIDES = "guides"
-_FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
+_FLOW_SCHEMA = contract_id("flow/flow.schema.json")
 _FRAGMENT_DEF = f"{_FLOW_SCHEMA}#/$defs/FlowGuideFragment"
 _FRAGMENT_SUBJECT = "guide fragment"
 _NOTES_SUBJECT = "tool notes"

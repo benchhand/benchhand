@@ -21,12 +21,13 @@ from importlib.resources import files
 from typing import Any
 
 import yaml
+from benchhand_contracts.schema_ids import ID_PREFIX
 from benchhand_contracts.validation import violations
 from benchhand_core.record.contracts import schema as record_schema
 from benchhand_core.record.formats import FormatError, parse_csv, parse_csv_by_header
 from hypothesis import strategies as st
 
-CONTRACTS = "https://benchhand.dev/contracts/"
+CONTRACTS = ID_PREFIX
 HUGE_LIST = 2000
 """The length of a huge list."""
 DEEP_NESTING = (64, 256)

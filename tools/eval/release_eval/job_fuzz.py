@@ -37,6 +37,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.schema_ids import contract_id
+
 from release_eval.oracles import (
     STATE_FOLDER,
     CallLimit,
@@ -506,7 +508,7 @@ def _handles_contract(handles: Iterable[dict[str, Any]]) -> OracleResult:
     return OracleResult(OracleId.O3, Outcome.passed)
 
 
-JOB_HANDLE_ID = "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle"
+JOB_HANDLE_ID = contract_id("jobs/job.schema.json#/$defs/JobHandle")
 
 
 def cycle_state(result: CycleResult, expected: str) -> OracleResult:

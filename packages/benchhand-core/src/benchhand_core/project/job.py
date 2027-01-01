@@ -58,6 +58,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.job_owner_schema import JobOwnerRecord
 from benchhand_contracts.models.store.manifest_schema import PartRevision, VersionManifest
 from benchhand_contracts.models.store.receipt_schema import BuildReceipt
+from benchhand_contracts.schema_ids import contract_id
 from pygit2.enums import FileMode
 
 from benchhand_core.jobs.identity import process_identity
@@ -124,8 +125,8 @@ MAX_BYTES = 4 << 30
 """The most bytes one job materialises: 4 GiB."""
 MAX_INPUT_BYTES = 1 << 30
 """The most bytes of one staged input read back: 1 GiB, the kernel's bound of an input file."""
-_RELATIVE_PATH = "https://benchhand.dev/contracts/config/benchhand.schema.json#/$defs/ProjectRelativePath"
-_RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
+_RELATIVE_PATH = contract_id("config/benchhand.schema.json#/$defs/ProjectRelativePath")
+_RECEIPT = contract_id("store/receipt.schema.json")
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)

@@ -44,6 +44,7 @@ from urllib.parse import unquote, urljoin
 
 from benchhand_contracts.models.cel.profile_schema import PrimitiveType
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration, ScopeVariable
+from benchhand_contracts.schema_ids import ID_PREFIX
 from benchhand_contracts.validation import schema_at
 from google.protobuf.descriptor import Descriptor
 
@@ -51,7 +52,7 @@ from benchhand_core.cel.findings import ACTIVATION_INVALID, eval_finding
 from benchhand_core.cel.profile import EnvironmentProfile
 from benchhand_core.record.finding import Finding
 
-CONTRACTS_BASE = "https://benchhand.dev/contracts/"
+CONTRACTS_BASE = ID_PREFIX
 SCHEMA_SUFFIX = ".schema.json"
 PROTO_ROOT = "benchhand.contracts"
 

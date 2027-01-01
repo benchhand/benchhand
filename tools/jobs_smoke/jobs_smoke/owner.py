@@ -26,6 +26,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
+from benchhand_contracts.schema_ids import ID_PREFIX
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.jobs import Answered, JobService, JobSpec, JobStart, Started, job_status, start_job
 from benchhand_core.middleware import BoundTool, CallContext, CallState, Chain, Envelope, Surface, ToolSchemas
@@ -40,7 +41,7 @@ SHORT_ARGV = [
 LONG_ARGV = [sys.executable, "-c", "import time; time.sleep(600)"]
 WAIT_SECONDS = 60.0
 """How long the owner waits for a job to reach the status the smoke needs, before it gives up."""
-CONTRACTS = "https://benchhand.dev/contracts/"
+CONTRACTS = ID_PREFIX
 INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 _CALLS = itertools.count(1)

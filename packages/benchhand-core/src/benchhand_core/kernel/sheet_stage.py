@@ -94,6 +94,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.record.drawing_schema import DimensionRequest
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_core.checks import fits
@@ -142,7 +143,7 @@ REQUEST_INVALID = "build.request_invalid"
 OUTPUT_CHANGED = "build.output_changed"
 PATH_REFUSED = "build.path_refused"
 _OPERATION = "draw_sheet"
-_INSPECT_OUTPUT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInspectOutput"
+_INSPECT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
 _MESSAGE_MAX = 4000
 _FINDINGS_MAX = 100
 _SCHEMA_FINDINGS_MAX = 10

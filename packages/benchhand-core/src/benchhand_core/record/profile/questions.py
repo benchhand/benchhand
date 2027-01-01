@@ -31,8 +31,9 @@ from typing import Any
 from urllib.parse import urljoin
 
 from benchhand_contracts import schema_at
+from benchhand_contracts.schema_ids import contract_id
 
-PRODUCT_SCHEMA_ID = "https://benchhand.dev/contracts/record/product.schema.json"
+PRODUCT_SCHEMA_ID = contract_id("record/product.schema.json")
 FDM = "fdm"
 
 

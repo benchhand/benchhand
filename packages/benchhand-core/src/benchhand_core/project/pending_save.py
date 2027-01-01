@@ -59,6 +59,7 @@ from benchhand_contracts.models.store.pending_save_schema import (
 )
 from benchhand_contracts.models.store.result_schema import RecoveredSlot
 from benchhand_contracts.models.store.save_result_schema import SaveReply, SaveResultRecord
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
@@ -126,7 +127,7 @@ MOVED = "project.moved"
 TAGS = "refs/tags/"
 _PENDING = "benchhand.pending-save/1"
 _RESULT = "benchhand.save-result/1"
-_SCHEMA = "https://benchhand.dev/contracts/store/{}.schema.json"
+_SCHEMA = contract_id("store/{}.schema.json")
 RECORD_CAP = 16 * 1024 * 1024
 """Bytes of a pending-save record read, and written: its worktree plan lists every generated file."""
 CHECKED_OUT_CAP = 4096

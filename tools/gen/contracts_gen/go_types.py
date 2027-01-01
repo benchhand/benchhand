@@ -33,7 +33,7 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
-from .sources import SCHEMA_SUFFIX, TYPESPEC_SUFFIX, Contract
+from .sources import SCHEMA_SUFFIX, TYPESPEC_SUFFIX, Contract, id_prefix_of
 
 GO_VERSION = "1.27.5"
 GO_COMMAND = "go"
@@ -111,7 +111,7 @@ def render_go_types(contracts: Sequence[Contract], roots: Mapping[str, str] = GO
     below schemas/ of each contract to type to its root's Go name."""
     by_file = _Generator(contracts, roots).run()
     schemas = {contract.rel_path: contract.schema for contract in contracts}
-    files = {"doc.go": _doc_file(roots), "schemas.go": _schemas_file()}
+    files = {"doc.go": _doc_file(roots), "schemas.go": _schemas_file(id_prefix_of(contracts))}
     for rel_path in sorted(by_file):
         files[go_file_name(rel_path)] = _contract_file(rel_path, by_file[rel_path])
     for rel_path in sorted(_schema_closure(schemas, set(by_file))):
@@ -546,9 +546,12 @@ def _doc_file(roots: Mapping[str, str]) -> str:
     return f"{GO_NOTICE}\n\n{_comment(text, None, '')}package {GO_PACKAGE}\n"
 
 
-def _schemas_file() -> str:
+def _schemas_file(id_prefix: str) -> str:
     return (
         f'{GO_NOTICE}\n\npackage {GO_PACKAGE}\n\nimport "embed"\n\n'
+        "// SchemaBase is the $id prefix of every published schema: the $id of the schema at a path below\n"
+        "// schemas/ is SchemaBase and the path.\n"
+        f"const SchemaBase = {_go_string(id_prefix)}\n\n"
         "// Schemas holds the published schema of each contract above, by its path below schemas/, for a\n"
         "// validator that resolves $ref between them.\n//\n//go:embed schemas\nvar Schemas embed.FS\n"
     )

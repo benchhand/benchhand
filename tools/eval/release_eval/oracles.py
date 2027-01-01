@@ -26,12 +26,13 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from jsonschema import Draft202012Validator
 
 from release_eval.runner import Breach, ContainedRun
 
-ENVELOPE_ID = "https://benchhand.dev/contracts/envelope/envelope.schema.json"
+ENVELOPE_ID = contract_id("envelope/envelope.schema.json")
 UNDECLARED_LIMIT_SECONDS = 60.0
 """The cap of a call with no declared limit (FR-035)."""
 STATE_FOLDER = ".benchhand"

@@ -53,6 +53,7 @@ from pathlib import Path
 import platformdirs
 from benchhand_contracts import violations
 from benchhand_contracts.models.env.freecad_install_schema import FreecadInstall
+from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
 from benchhand_solver_calculix import catalogue
@@ -84,7 +85,7 @@ MISSING_CODE = "fea.solver_missing"
 UNVERIFIED_CODE = "fea.solver_unverified"
 MAX_RECORD_BYTES = 1 << 16
 """The most of an ``install.json`` that is read: a record of a few lines."""
-INSTALL_SCHEMA_ID = "https://benchhand.dev/contracts/env/freecad-install.schema.json"
+INSTALL_SCHEMA_ID = contract_id("env/freecad-install.schema.json")
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
 """How a record is opened: a FIFO put in its place opens at once, with no writer, instead of waiting for one."""
 MAX_EXECUTABLE_BYTES = 1 << 30

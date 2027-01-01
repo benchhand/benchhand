@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .history import HistoryEntry, check_history
+from .id_prefix import read_id_prefix
 from .normalise import LiftedTool, Source, lift_tools, normalise
 
 TSP = Path("node_modules") / ".bin" / "tsp"
@@ -52,7 +53,8 @@ def compile_bundle(contracts_dir: Path, output_dir: Path) -> dict[str, Any]:
 
 
 def read_source(contracts_dir: Path) -> Source:
-    """The declarations of ``contracts_dir``, as the TypeSpec compiler reads them."""
+    """The declarations of ``contracts_dir``, as the TypeSpec compiler reads them, and the ``$id`` prefix its
+    ``id-prefix.tsp`` holds."""
     node = shutil.which("node")
     if node is None:
         raise TypeSpecError("node not found: the TypeSpec compiler needs Node.js")
@@ -60,7 +62,7 @@ def read_source(contracts_dir: Path) -> Source:
     result = subprocess.run(command, cwd=contracts_dir, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise TypeSpecError(f"{DECLARATIONS} failed:\n{result.stdout}{result.stderr}")
-    return Source.from_json(json.loads(result.stdout))
+    return Source.from_json(json.loads(result.stdout), read_id_prefix(contracts_dir))
 
 
 def write_published_schemas(contracts_dir: Path, out_dir: Path) -> Emitted:

@@ -83,6 +83,7 @@ from benchhand_contracts.models.release.view_schema import PayloadEntry, Release
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_contracts.models.store.release_tag_schema import ReleaseTagMessage
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import ValidationError
 from pygit2.enums import FileMode
@@ -137,7 +138,7 @@ OKH_MISMATCH = "zip.okh_mismatch"
 RECOMPOSE_DIFFERS = "zip.recompose_differs"
 
 MANIFEST_FILE = "manifest.json"
-_RELEASE_MANIFEST_SCHEMA = "https://benchhand.dev/contracts/store/release-manifest.schema.json"
+_RELEASE_MANIFEST_SCHEMA = contract_id("store/release-manifest.schema.json")
 _RECEIPT = "receipt.json"
 _RELEASES = "refs/tags/release/"
 _MANIFEST_CAP = 64 * 1024 * 1024

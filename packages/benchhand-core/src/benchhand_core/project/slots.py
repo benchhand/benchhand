@@ -60,6 +60,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.slot_check_schema import PutBack, SlotCheck
 from benchhand_contracts.models.store.slot_schema import Direction, SlotPlanKind, SlotRecord
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
@@ -122,8 +123,8 @@ RECOVERED_DIR = ".benchhand/recovered"
 TMP_DIR = ".benchhand/tmp"
 SLOT_FORMAT = "benchhand.slot/1"
 CHECK_FORMAT = "benchhand.slot-check/1"
-SLOT_SCHEMA = "https://benchhand.dev/contracts/store/slot.schema.json"
-CHECK_SCHEMA = "https://benchhand.dev/contracts/store/slot-check.schema.json"
+SLOT_SCHEMA = contract_id("store/slot.schema.json")
+CHECK_SCHEMA = contract_id("store/slot-check.schema.json")
 NO_COMMIT = "none"
 _RECORD_SUFFIX = ".json"
 _CHECK_SUFFIX = ".check.json"
