@@ -789,8 +789,8 @@ reason = "Python and Ajv validators agree; M1.3 models rely on it"
 
 [[module]]
 path = "tests/test_validation_tool_contracts.py"
-disposition = "retire"
-reason = "spec 007's validation and evidence tools; dropped"
+disposition = "keep"
+reason = "the registered record.validate tool's contracts stay live (bhn-p1tp1); only the historical spec 007 evidence tools it also checks are dropped, and the test asserts their dropped status"
 
 [[module]]
 path = "tests/test_verification_row_contract.py"
