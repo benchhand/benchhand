@@ -1,0 +1,28 @@
+# IF-001, IF-003 and IF-005 are the reference's heat-set interfaces of the same ids; IF-006 is new and is the one end
+# of LMP-0003, the existing part, that design-v8.6 §2 (INV-4) requires. Each heat-set fit states the hole's limits
+# from the reference's `heat_set` entry (`hole_d`, `hole_tol`, `source`; interfaces.yaml:12,42,63), which the part
+# sheets draw after the size (design-v8.7 §10, M4.15). IF-005's source is unknown, as the reference's note says. See
+# MAPPING.md.
+[IF-001]
+kind = "fit"
+a = { occ = "base", feature = "seat" }
+b = { occ = "base-bushing", feature = "knurl" }
+fit = { hole = "a", limits = { a = { size_mm = 7.77, lower_mm = -0.04, upper_mm = 0.04, source = "SPIROL CMPL CL8000/CL8100 specification flyer, recommended hole 7.73/7.81 for the M4 insert: https://www.spirol.com/assets/files/cmpl-cl8000-cl8100-specification-flyer-us.pdf" } } }
+
+[IF-003]
+kind = "fit"
+a = { occ = "head", feature = "seat" }
+b = { occ = "head-bushing", feature = "knurl" }
+fit = { hole = "a", limits = { a = { size_mm = 7.77, lower_mm = -0.04, upper_mm = 0.04, source = "SPIROL CMPL CL8000/CL8100 specification flyer, recommended hole 7.73/7.81 for the M4 insert: https://www.spirol.com/assets/files/cmpl-cl8000-cl8100-specification-flyer-us.pdf" } } }
+
+[IF-005]
+kind = "fit"
+a = { occ = "head", feature = "insert_hole" }
+b = { occ = "head-insert", feature = "knurl" }
+fit = { hole = "a", limits = { a = { size_mm = 11.95, lower_mm = -0.05, upper_mm = 0.05, source = { status = "unknown", reason = "derived from In-saiL QT-M10x12.7-OD12.6 (M10x1.5), which LMP-0010 no longer cites; not confirmed for the decided M10x1 insert, which no maker searched lists (reference interfaces.yaml IF-005 heat_set note)" } } } }
+
+[IF-006]
+kind = "fit"
+a = { occ = "upper-link", feature = "head_clevis" }
+b = { occ = "head", feature = "knuckle_seating_face" }
+clearance_mm = 0.2

@@ -29,7 +29,7 @@ from benchhand_core.project.settings import load_project_settings
 HERE = Path(__file__).resolve().parent
 FIXTURES = HERE / "fixtures"
 REFERENCE = HERE.parent / "reference" / "examples" / "lamp-arm" / "hw"
-LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea", "lamp-fdm-sheets"]
+LAMPS = ["lamp-fdm", "lamp-cnc-link", "lamp-fdm-fea", "lamp-fdm-sheets", "lamp-fdm-full"]
 PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
 NOTES = {"README.md", "MAPPING.md", "spec.md"}
 # The one value a fixture sets away from the reference's default (bhn-11xo2): the reference engraves "LMP", and the "M"
@@ -550,3 +550,21 @@ def test_each_heat_set_fit_states_the_reference_s_hole_limits_and_if_005_s_sourc
         else:
             assert heat_set["source"] in side["source"]
     assert "fit" not in interfaces["IF-006"]
+
+
+def test_lamp_fdm_full_is_lamp_fdm_sheets_with_lamp_fdm_steps_assembly_and_save_checks() -> None:
+    """M5.6's integrated lamp (bead bhn-dvcjf.6): the sheets fixture with the steps fixture's `assembly.toml`, and a
+    flow whose save lists the steps fixture's checks and whose build and release lists are the sheets fixture's."""
+    sheets, steps, full = files_of(SHEETS_LAMP), files_of("lamp-fdm-steps"), files_of("lamp-fdm-full")
+
+    assert sorted(full) == sorted(sheets)
+    assert sorted(name for name in full if full[name] != sheets[name]) == ["assembly.toml", "flow.toml"]
+    assert full["assembly.toml"] == steps["assembly.toml"]
+    flows = {
+        lamp: document(load.load_flow(FIXTURES / lamp))
+        for lamp in (SHEETS_LAMP, "lamp-fdm-steps", "lamp-fdm-full")
+    }
+    assert flows["lamp-fdm-full"] == {**flows[SHEETS_LAMP], "save": flows["lamp-fdm-steps"]["save"]}
+    assert (FIXTURES / "lamp-fdm-full" / "MAPPING.md").read_bytes() == (
+        FIXTURES / SHEETS_LAMP / "MAPPING.md"
+    ).read_bytes()

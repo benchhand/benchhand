@@ -35,6 +35,8 @@ passed: the version, lookup, import and
 template checks, the export and read-back through the host's hand-off, the same export through a stamped
 candidate's installed host, whose FreeCAD build takes benchhand's own pins from the downloaded wheel folder, each
 sentence of the document builder's acceptance (M4.18) through that installed host's ``model.build`` on the lamp, the
+three cases of M5.6's journey on lamp-fdm-full that read its one release (the guide, both sheets and the recipient's
+opening of the zip and its viewer; the FCStd; the restored backup), so a leg that proves the FCStd alone is no pass, the
 bundle's gmsh and ccx, ``solver/mesh`` on the fea-beam with the bundle's gmsh, ``solver/solve`` with its ccx against
 the analytic cases, the build job's static analysis with both, and the topology run on the cantilever with that gmsh. A
 green run of other tests is no evidence. Exit 0 for a pass and 1 otherwise, after the record is written and, on a
@@ -45,6 +47,9 @@ Usage: ``python tools/ci/freecad_evidence.py --version 1.1.4 --platform linux-x8
 freecad-lamp-fea-tests.xml --step
 install=success --step tests=success --step mesh=success --step topopt=success``. It writes
 ``freecad-evidence-1.1.4-linux-x86_64.json``, the name ``evidence_name`` gives; ``--out`` names another file.
+
+Before a cut, ``python tools/ci/freecad_evidence.py credit --head <sha> freecad-evidence-*.json`` checks the legs'
+records of a dispatch on the cut's head (``credit_problems``): each Linux leg needs a passing record of that commit.
 """
 
 from __future__ import annotations
@@ -99,6 +104,13 @@ SUITE_PATHS = (
     "tests/test_acceptance_document.py",
     "tests/_rc_mcp.py",
     "tests/fixtures/lamp-fdm",
+    "tests/test_acceptance_journey.py",
+    "tests/fixtures/lamp-fdm-full",
+    "tests/_rc_candidate.py",
+    "tests/_rc_release.py",
+    "tests/_rc_pdf.py",
+    "tests/_rc_m4.py",
+    "ui/viewer/scripts/probe.mjs",
     "providers/solver-calculix/tests/test_mesh_gmsh.py",
     "providers/solver-calculix/tests/test_solve_ccx.py",
     "providers/solver-calculix/tests/conftest.py",
@@ -126,7 +138,8 @@ SUITE_PATHS = (
     WORKFLOW,
 )
 """The suite the workflow runs: the base cases, the document export and read-back case, that export from an installed
-candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, the gmsh and
+candidate, the document builder's acceptance from installed wheels on the lamp (M4.18) with its MCP client, M5.6's
+journey on lamp-fdm-full with the helpers, the recipient's checks and the viewer probe it runs, the gmsh and
 CalculiX of the bundle, ``solver/mesh`` with that gmsh and ``solver/solve`` with that ccx on the fea-beam, the build job's
 static analysis of the fea-beam, the fea-ear, the fea-beam-span and the fea-beam-neck on them, the lamp's static analysis
 through an installed candidate with them and the judge of its results, the Kirsch plate's mesh and static analysis
@@ -138,6 +151,7 @@ BASE_CASES = "test_base_cases_freecad"
 EXPORT_CASES = "test_document_export_freecad"
 CANDIDATE_CASES = "test_release_freecad"
 ACCEPTANCE_CASES = "test_acceptance_document"
+JOURNEY_CASES = "test_acceptance_journey"
 SOLVER_CASES = "test_solver_tools_freecad"
 SOLVER_HOST_CASES = "test_solver_calculix_host"
 SOLVER_TOOLS = ("ccx", "gmsh")
@@ -169,6 +183,14 @@ REQUIRED_CASES = (
             "test_each_subassembly_is_an_assembly_labelled_with_its_title_in_its_parents",
             "test_the_meta_stamps_the_version_and_draft_and_no_field_holds_an_approval_word",
             "test_the_hooks_tree_is_the_expected_one_and_a_second_export_gives_the_same_tree",
+        )
+    ),
+    *(
+        (JOURNEY_CASES, case)
+        for case in (
+            "test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it",
+            "test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made",
+            "test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify",
         )
     ),
     *(
@@ -464,7 +486,52 @@ def summary(evidence: dict[str, object]) -> str:
     return "\n".join(lines) + "\n"
 
 
+CUT_PLATFORMS = ("linux-x86_64", "linux-aarch64")
+"""The legs whose records a cut needs, at its head: the Linux ones. macOS stays report-only (owner decision D22)."""
+
+
+def credit_problems(records: list[dict[str, object]], head: str) -> list[str]:
+    """Why ``records`` don't qualify the commit ``head`` for a cut; none when they do. Each platform of
+    ``CUT_PLATFORMS`` needs a record of ``head`` that passed: a missing, failed or skipped leg is no evidence, and nor
+    is a record of another commit, which proves another suite."""
+    found = []
+    for platform in CUT_PLATFORMS:
+        own = [each for each in records if each.get("platform") == platform]
+        if not own:
+            found.append(f"no evidence record of {platform}")
+            continue
+        at_head = [each for each in own if each.get("commit") == head]
+        if not at_head:
+            commits = ", ".join(sorted(str(each.get("commit")) for each in own))
+            found.append(f"the {platform} record is of {commits}, not of the head {head}")
+        elif not any(each.get("result") == "pass" and each.get("reasons") == [] for each in at_head):
+            found.append(f"the {platform} record of {head} is no pass: {at_head[0].get('reasons')}")
+    return found
+
+
+def credit(argv: list[str]) -> int:
+    """``credit --head <sha> <record>...``: exit 0 when the records qualify ``head`` for a cut, else 1 with each
+    problem on stderr; 2 for bad arguments."""
+    parser = argparse.ArgumentParser(description="Check the qualification records a cut needs, at its head.")
+    parser.add_argument("--head", required=True, help="the commit the cut is of")
+    parser.add_argument("records", type=Path, nargs="*", help="the legs' evidence records")
+    args = parser.parse_args(argv)
+    records = []
+    for path in args.records:
+        try:
+            records.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as error:
+            print(f"{path}: unreadable record: {error}", file=sys.stderr)
+            return 1
+    problems = credit_problems(records, args.head)
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
+
+
 def main(argv: list[str]) -> int:
+    if argv[:1] == ["credit"]:
+        return credit(argv[1:])
     args = parse(argv)
     evidence = record(args)
     args.out.write_text(json.dumps(evidence, indent=2) + "\n", encoding="utf-8")

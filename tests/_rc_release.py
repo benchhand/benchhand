@@ -10,6 +10,7 @@ M5.6's journey (tests/test_acceptance_journey.py) and the M4 gate's flow (tests/
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -114,6 +115,25 @@ ALL_PASS = {
 def verdicts(payload: dict[str, Any]) -> dict[str, str]:
     """Each check of a ``version.verify`` or ``benchhand verify`` payload, with its verdict."""
     return {row["check"]: row["verdict"] for row in payload["checks"]}
+
+
+def verified_zip(folder: Path, payload: dict[str, Any]) -> Path | str:
+    """The zip under ``folder``'s ``exports/`` that the ``version.verify`` or ``benchhand verify`` ``payload`` names,
+    present and with the sha256 it names; else why there is none. Only that zip is opened, never one chosen by its
+    name: a project's zip name holds its own tag prefix, and ``exports/`` may hold other zips."""
+    held = payload.get("zip")
+    if not isinstance(held, dict) or not isinstance(held.get("name"), str):
+        return "the verify payload names no zip"
+    name = held["name"]
+    if held.get("present") is not True:
+        return f"the verified zip {name} is not present"
+    path = folder / "exports" / name
+    if Path(name).name != name or not path.is_file():
+        return f"the verified zip {name} is no file of exports/"
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != held.get("sha256"):
+        return f"exports/{name} has sha256 {actual}, not the {held.get('sha256')} verify names"
+    return path
 
 
 def benchhand_verify(candidate: Candidate, folder: Path, env: dict[str, str]) -> tuple[int, dict[str, Any]]:

@@ -125,6 +125,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
+          node: "true"
           mise-tools: go
       - run: uv sync --all-packages --locked
       # The kernel providers' locks name CPython 3.12, which the host finds with `uv python find` (ci.yml's wheels job).
@@ -133,11 +134,20 @@ jobs:
         run: uv python install 3.12
       - name: rc.9 acceptance from installed wheels
         run: uv run pytest --timeout=0 -m rc9 -p no:cacheprovider -rA
-      # M5.6's journey (docs/phases/m5-6-journey.md, bead bhn-dvcjf.6) must pass on macOS and Linux. It has no
-      # OS-specific code; ci.yml's wheels job runs it on Linux, and this nightly runs it on macOS. Once the setup
-      # steps above have passed it runs even after a failed rc.9 acceptance, so one failure doesn't hide the other.
-      - name: M5.6 journey from installed wheels
+      # M5.6's journey (docs/phases/m5-6-journey.md, bead bhn-dvcjf.6). It has no OS-specific code; ci.yml's wheels job
+      # runs it on Linux, the lamp-fdm-full cases in the heavy tier. Here it is report-only: owner decision D22 keeps
+      # macOS out of the RC gate, so a failure here is read, never a gate. Once the setup steps above have passed it
+      # runs even after a failed rc.9 acceptance, so one failure doesn't hide the other.
+      # The journey's recipient opens lamp-fdm-full's viewer through ui/viewer/scripts/probe.mjs in the runner's Google
+      # Chrome.
+      - name: ui/'s packages and the Chrome for the journey's recipient
+        id: viewer_ready
         if: ${{ !cancelled() && steps.journey_ready.outcome == 'success' }}
+        run: |
+          pnpm install --frozen-lockfile --dir ui
+          echo "PUPPETEER_EXECUTABLE_PATH=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
+      - name: M5.6 journey from installed wheels
+        if: ${{ !cancelled() && steps.viewer_ready.outcome == 'success' }}
         run: uv run pytest --timeout=0 -m wheel tests/test_acceptance_journey.py -p no:cacheprovider -rA
 
   # ci.yml's `celcheck-wheel` job, on macOS: the compile tool's platform wheel builds, installs with benchhand and
