@@ -224,6 +224,7 @@ def test_the_options_come_from_the_tools_input_schema(
     synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     synthetic([INSPECT])
+    # `--help` has no `--json` form: the help is the only place the generated options show.
     code, out, _ = _run(["inspect", "--help"], capsys)
     assert code == 0
     assert "--pn" in out
@@ -237,6 +238,7 @@ def test_the_main_help_lists_the_commands_of_the_tools_that_are_built(
     synthetic: Callable[..., Calls], capsys: pytest.CaptureFixture[str]
 ) -> None:
     synthetic([INSPECT])
+    # `--help` has no `--json` form: the help is the only place the built commands are listed.
     code, out, _ = _run(["--help"], capsys)
     assert code == 0
     assert "inspect" in out

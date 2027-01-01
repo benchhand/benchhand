@@ -301,6 +301,7 @@ dev = [
     { name = "pyyaml" },
     { name = "regress" },
     { name = "ruff" },
+    { name = "syrupy" },
     { name = "tzdata" },
     { name = "vulture" },
 ]
@@ -331,6 +332,7 @@ dev = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "regress", specifier = ">=2026.9" },
     { name = "ruff", specifier = ">=0.15" },
+    { name = "syrupy", specifier = "==8.0.2" },
     { name = "tzdata", specifier = "==2025.2" },
     { name = "vulture", specifier = "==2.16" },
 ]
@@ -2458,6 +2460,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
+name = "syrupy"
+version = "8.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9d/e7/2c934d55d96de39383f67fcec9770ffdf94281aa80c93534cca68ef2a0db/syrupy-8.0.2.tar.gz", hash = "sha256:2dee10fc71fd9976a8c2ec25809482341700f713076180e600986a15832e3d16", size = 151387, upload-time = "2026-12-29T01:21:49.638Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/12/833f64d970cd3048b3f068cbc342355c48054f40a4dd8785ffca61672ee0/syrupy-8.0.2-py3-none-any.whl", hash = "sha256:8f302b3bec94b0a4c7197b02ad7aefc4c416b94df827d9564ef4dd47dfcd3d86", size = 80090, upload-time = "2026-12-29T01:21:48.423Z" },
 ]
 
 [[package]]

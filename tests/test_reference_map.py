@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-import textwrap
 from pathlib import Path
 
 import pytest
@@ -17,6 +16,7 @@ from reference_map.cli import MAP_FILE, OUTPUT_FILE, REFERENCE_ENV, REPO_ROOT, r
 from reference_map.coverage import STAMP_FILE, check_copy_commit, check_coverage, check_homes, required_files
 from reference_map.entries import MapError, load_map, pattern_regex
 from reference_map.render import render_function_map
+from syrupy.assertion import SnapshotAssertion
 
 MAP = """\
 reference_commit: abc1234
@@ -228,48 +228,11 @@ def test_an_entry_without_a_phase_has_an_open_arrow(tmp_path: Path) -> None:
     assert "Phase open:\n\n- `skills/cad-x/assets/`: Waits on an open question." in text
 
 
-EXPECTED_FLOWCHART = textwrap.dedent(
-    """\
-    flowchart LR
-        subgraph prototype["prototype: skills/cad-x"]
-            p0["SKILL.md"]
-            p1["scripts/build.py"]
-            p2["scripts/legacy.py"]
-            p3["schemas/"]
-        end
-        subgraph next["benchhand"]
-            h0["flow/guides/"]
-            h1["benchhand-core/jobs/process.py"]
-            h2["providers/kernel-cadquery/"]
-            h3["dropped: replaced by the kernel hook"]
-            h4["contracts/record/"]
-        end
-        p0 -->|"P2"| h0
-        p1 -->|"P4"| h1
-        p1 -->|"P4"| h2
-        p2 -. dropped .-> h3
-        p3 -->|"P1"| h4
-        class p0 planned
-        class p1 ported
-        class p2 dropped
-        class p3 inprogress
-        class h0 home
-        class h1 home
-        class h2 home
-        class h3 dropped
-        class h4 home
-        classDef ported fill:#d8f3dc,stroke:#2d6a4f
-        classDef partial fill:#f1faf3,stroke:#2d6a4f,stroke-width:2px,stroke-dasharray: 6 3
-        classDef inprogress fill:#fff3bf,stroke:#b08900
-        classDef planned fill:#e7f0fa,stroke:#3a6ea5
-        classDef dropped fill:#eeeeee,stroke:#888888,stroke-dasharray: 4 3,color:#666666
-        classDef home fill:#ffffff,stroke:#3a6ea5"""
-)
-
-
-def test_each_area_is_a_flowchart_with_phases_on_the_edges_and_dropped_items_apart(tmp_path: Path) -> None:
+def test_each_area_is_a_flowchart_with_phases_on_the_edges_and_dropped_items_apart(
+    tmp_path: Path, snapshot: SnapshotAssertion
+) -> None:
     text = render_function_map(load_map(_write_map(tmp_path, MAP)))
-    assert text.split("```mermaid\n")[1].split("\n```")[0] == EXPECTED_FLOWCHART
+    assert text.split("```mermaid\n")[1].split("\n```")[0] == snapshot
     assert "| **all** | **4** | 1 | 1 | 0 | 1 | 1 |" in text
 
 

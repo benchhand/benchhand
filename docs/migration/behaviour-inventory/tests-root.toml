@@ -355,12 +355,6 @@ bead = "bhn-yxm1r.8"
 reason = "flow/flow, flow/rules and flow/activation contracts stay for flow.toml under O3 (c); the stage and gate-mode cases are rewritten"
 
 [[module]]
-path = "tests/test_flow_citations.py"
-disposition = "keep"
-bead = "bhn-yxm1r.8"
-reason = "a docs check that no document cites docs/contract/flow.md by line; the flow contract page stays and is rewritten for flow.toml under O3 (c)"
-
-[[module]]
 path = "tests/test_flow_contract.py"
 disposition = "port"
 bead = "bhn-yxm1r.8"

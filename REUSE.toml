@@ -20,6 +20,7 @@ path = [
   "ui/*.yaml",
   "**/*.toml",
   "**/*.csv",
+  "**/__snapshots__/*.ambr",
   "**/*.txt",
   "**/*.md",
   "**/*.mdx",

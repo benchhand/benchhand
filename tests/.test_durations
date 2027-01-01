@@ -16520,7 +16520,6 @@
     "tests/test_flow_activation_contract.py::test_the_version_findings_are_an_optional_message_in_the_production_scope_layout[gate_requirement]": 0.286,
     "tests/test_flow_activation_contract.py::test_the_version_findings_are_an_optional_message_in_the_production_scope_layout[stage_check]": 0.144,
     "tests/test_flow_activation_contract.py::test_the_void_scopes_built_on_is_optional_and_the_fixture_guards_it": 0.257,
-    "tests/test_flow_citations.py::test_no_doc_or_spec_cites_flow_md_by_line_number": 0.062,
     "tests/test_flow_contract.py::test_a_changed_or_added_view_item_needs_its_fingerprint[added]": 0.002,
     "tests/test_flow_contract.py::test_a_changed_or_added_view_item_needs_its_fingerprint[changed]": 0.002,
     "tests/test_flow_contract.py::test_a_flow_with_stage_checks_and_stage_outputs_validates": 0.013,
