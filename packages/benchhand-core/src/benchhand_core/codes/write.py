@@ -19,6 +19,7 @@ CODES: Mapping[str, str] = {
     "restore.aborted": "the restore under the op_id was gone back on by an abort, so the project's files are as they were before it and no version was restored",
     "restore.link_unsupported": "a path the restore would change holds a symbolic link now or in the version, and a restore writes only regular files, so nothing was changed",
     "restore.path_unsupported": "a path the restore would change has a name a write plan can't record, such as one with a control character, so nothing was changed",
+    "restore.paths_kept": "the restored version was saved before benchhand captured these paths, or under a benchhand.toml that didn't make them source, so the restore kept their files in the folder; version.restore with remove_newly_managed removes them when the user asks",
     "restore.version_unknown": "no saved version of this project has the name the restore asks for, so nothing was changed",
     "write.checkout_changed": "git's HEAD names another ref or commit than when the plan started, so benchhand replay --resume moves nothing; benchhand replay --abort still runs",
     "write.conflict": "a path a write replaces holds bytes that are neither its start nor its goal, so they stay in place and nothing moves there",

@@ -48,7 +48,7 @@ Only ``record.approve_decision`` sets ``accepted`` or ``rejected``."""
 from __future__ import annotations
 
 import datetime
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import partial
@@ -181,12 +181,15 @@ class NewDecision:
     body: str = ""
     supersedes: Sequence[str] = ()
     affects: Sequence[str] = ()
+    findings: Sequence[str] = ()
+    dispositions: Sequence[Mapping[str, str]] = ()
+    """Each disposition's table as the front matter holds it: ``finding``, ``disposition`` and maybe ``decision``."""
 
 
 @dataclass(frozen=True)
 class DecisionChange:
     """An update of ``decision_id`` from the bytes whose sha256 is ``sha256``; a field left None stays, and an
-    empty ``supersedes`` or ``affects`` removes the list."""
+    empty ``supersedes``, ``affects``, ``findings`` or ``dispositions`` removes the list."""
 
     op_id: str
     decision_id: str
@@ -195,6 +198,8 @@ class DecisionChange:
     body: str | None = None
     supersedes: Sequence[str] | None = None
     affects: Sequence[str] | None = None
+    findings: Sequence[str] | None = None
+    dispositions: Sequence[Mapping[str, str]] | None = None
     slug: str | None = None
 
 
@@ -392,7 +397,7 @@ def _create(call: DecisionSite, new: NewDecision) -> Written:
     identifier = decision_id(number)
     path = decision_file(identifier, slug)
     document: dict[str, Any] = {"id": identifier, "title": new.title, "status": PROPOSED}
-    document |= {"date": new.today.isoformat()} | _lists(new.supersedes, new.affects)
+    document |= {"date": new.today.isoformat()} | _lists(new)
     data = render(document, new.body)
     if (large := bounded(path, data)) is not None:
         return Written(None, (large,))
@@ -409,8 +414,13 @@ def _create(call: DecisionSite, new: NewDecision) -> Written:
     return _installed(call, write, Current(path, slug, data, document, new.body), created=True)
 
 
-def _lists(supersedes: Sequence[str], affects: Sequence[str]) -> dict[str, list[str]]:
-    lists = {"supersedes": list(supersedes), "affects": list(affects)}
+def _lists(new: NewDecision) -> dict[str, list[Any]]:
+    lists: dict[str, list[Any]] = {
+        "supersedes": list(new.supersedes),
+        "affects": list(new.affects),
+        "findings": list(new.findings),
+        "dispositions": [dict(each) for each in new.dispositions],
+    }
     return {key: value for key, value in lists.items() if value}
 
 
@@ -452,7 +462,16 @@ def updated_document(current: Current, change: DecisionChange) -> dict[str, Any]
     document["status"] = PROPOSED
     if change.title is not None:
         document["title"] = change.title
-    for key, value in (("supersedes", change.supersedes), ("affects", change.affects)):
+    lists: tuple[tuple[str, Sequence[Any] | None], ...] = (
+        ("supersedes", change.supersedes),
+        ("affects", change.affects),
+        ("findings", change.findings),
+        (
+            "dispositions",
+            None if change.dispositions is None else [dict(each) for each in change.dispositions],
+        ),
+    )
+    for key, value in lists:
         if value is not None:
             document.pop(key, None)
             if value:
