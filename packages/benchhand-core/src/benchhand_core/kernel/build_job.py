@@ -422,6 +422,7 @@ from benchhand_core.project.read import Refused as ReadRefused
 from benchhand_core.project.read import decode, read_bytes
 from benchhand_core.project.settings import CONFIG_FILE, read_project_settings
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.write_limits import record_overruns
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -1278,6 +1279,18 @@ def _analysis_inputs(pn: str, files: Mapping[str, VerifiedArtifact], built: _Row
 def _store_of(opened: Opened) -> Store | None:
     found = find_store(opened.folder)
     return found if isinstance(found, Store) else None
+
+
+def _over_limit(pinned: LoadedProject) -> Finding | None:
+    """The refusal of a record that holds an id, title or material or machine id past what the build's outputs hold,
+    before any part is asked: the export tree, the FreeCAD document and the print plates would each refuse it later,
+    after the parts were built. The finding names the first, and the count of the rest. The record was read with it,
+    so the project opens; a part's own request fields are refused part by part (``part_stages``)."""
+    found = [each for each, _ in record_overruns(pinned, requests=False)]
+    if not found:
+        return None
+    rest = f", so nothing is built (and {len(found) - 1} more)" if len(found) > 1 else ", so nothing is built"
+    return found[0].as_refusal(rest=rest)
 
 
 def _nothing_to_build(version: str) -> Finding:
@@ -3566,7 +3579,8 @@ def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] 
     :func:`_saved_assembly`), and the assembly's bytes, or the refusal of their read. The parts are those of the
     version's manifest as well as those the staged folders hold, so a part folder removed or renamed away is
     missed, not dropped. ``build.source_changed`` when a staged file isn't those bytes, before any part is asked
-    (bead bhn-zr467)."""
+    (bead bhn-zr467). A record that holds a value past what a build output holds is the refusal of
+    :func:`_over_limit`, before any part is asked."""
     pinned = load_project(job.source)
     files = _saved_files(job)
     if isinstance(files, Finding):
@@ -3592,7 +3606,7 @@ def _bound_record(job: Job) -> tuple[LoadedProject, dict[str, bytes] | Finding] 
         assembly=assembly,
         interfaces=interfaces,
     )
-    return bound, sources
+    return _over_limit(bound) or (bound, sources)
 
 
 def _part_numbers(job: Job, staged: Iterable[str]) -> list[str]:

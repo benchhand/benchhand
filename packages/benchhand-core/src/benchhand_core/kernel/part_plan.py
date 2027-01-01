@@ -51,6 +51,7 @@ import json
 import os
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -71,6 +72,7 @@ from benchhand_core.kernel.limits import ENTRIES
 from benchhand_core.kernel.source_budget import SourceBudget, SourceSizes, frame_refusal
 from benchhand_core.project.load import Loaded, load_part, part_file
 from benchhand_core.project.settings import load_project_settings
+from benchhand_core.project.write_limits import MOST_PER_FILE, request_overruns
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -290,6 +292,8 @@ def _ask(
             if each.severity == Severity.error
         ]
     part = loaded.model
+    if over := [each.as_refusal(pn) for each in islice(request_overruns(pn, loaded.document), MOST_PER_FILE)]:
+        return over  # the record reads it; the kernel's request can't hold it, so the part isn't sent
     model = _geometry(source, pn, part, sources)
     if model is None:
         return None

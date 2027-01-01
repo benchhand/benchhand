@@ -303,6 +303,8 @@ def test_a_part_past_the_protocol_s_bound_of_parameters_is_refused_alone(tmp_pat
     stages = part_stages(source, _inputs(source), tmp_path / "out")
 
     assert [(each.code, each.subject) for each in stages.findings] == [("build.request_invalid", "LMP-0008")]
+    assert "the count of parameters has 1007 entries, and at most 1000" in stages.findings[0].message
+    assert stages.findings[0].pointer == "/parameters"
     assert "LMP-0001" in [part.pn for stage in stages.stages.values() for part in stage.parts]
 
 
