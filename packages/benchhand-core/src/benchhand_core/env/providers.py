@@ -223,16 +223,20 @@ def provider_checks(
     return (
         ProviderLocationsCheck(host, places),
         *(ProviderManifestCheck(name, segments[name], host, reserved, places) for name in names),
-        *(ProviderEnvironmentCheck(name, segments[name], host) for name in names),
+        *(ProviderEnvironmentCheck(name, segments[name], host, places) for name in names),
     )
 
 
-def _changed_fields(failure: ProviderFailure) -> dict[str, object]:
-    """The fields of a check the input check refused: fixed text and the refusal's code, never its message."""
+def _changed_fields(failure: ProviderFailure, places: Places) -> dict[str, object]:
+    """The fields of a check the input check refused: fixed text, the refusal's code and its message, which names
+    the file and the error the fix points at, with each absolute path in it made safe (FR-065)."""
     return {
         "reason": _CHANGED_REASON,
         "fix": _CHANGED_FIX,
-        "facts": [DoctorFact(name="code", value=failure.code)],
+        "facts": [
+            DoctorFact(name="code", value=failure.code),
+            DoctorFact(name="message", value=places.text(failure.message)),
+        ],
     }
 
 
@@ -287,10 +291,11 @@ class _Provider:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
+    def __init__(self, name: str, segment: str, host: ProviderView, places: Places | None = None) -> None:
         self._name = name
         self._host = host
         self._segment = segment
+        self._places = places or Places()
 
     def _entries(self) -> list[ProviderInspection]:
         return [each for each in self._host.inspect().providers if each.name == self._name]
@@ -298,7 +303,11 @@ class _Provider:
     def _changed(self) -> DoctorCheck | None:
         """The failed check when the host's input check refuses the session's discovery, else None."""
         failure = self._host.check_inputs()
-        return None if failure is None else self._check(CheckStatus.fail, **_changed_fields(failure))
+        return (
+            None
+            if failure is None
+            else self._check(CheckStatus.fail, **_changed_fields(failure, self._places))
+        )
 
     def _check(self, status: CheckStatus, **fields: object) -> DoctorCheck:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
@@ -323,9 +332,8 @@ class ProviderManifestCheck(_Provider):
         reserved: Collection[str],
         places: Places | None = None,
     ) -> None:
-        super().__init__(name, segment, host)
+        super().__init__(name, segment, host, places)
         self._reserved = frozenset(reserved)
-        self._places = places or Places()
         self.id = f"provider.manifest.{segment}"
         self.title = f"{name} manifest"
 
@@ -399,7 +407,7 @@ class ProviderLocationsCheck:
         if (failure := self._host.check_inputs()) is not None:
             return [
                 DoctorCheck.model_validate(
-                    {**identity, "status": CheckStatus.fail, **_changed_fields(failure)}
+                    {**identity, "status": CheckStatus.fail, **_changed_fields(failure, self._places)}
                 )
             ]
         inspection = self._host.inspect()
@@ -453,8 +461,8 @@ class ProviderEnvironmentCheck(_Provider):
     names the provider's environment, the fix benchhand gave its build's failure, and ``benchhand doctor --warm``,
     which rebuilds it, a different action from uv's (FR-036)."""
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
-        super().__init__(name, segment, host)
+    def __init__(self, name: str, segment: str, host: ProviderView, places: Places | None = None) -> None:
+        super().__init__(name, segment, host, places)
         self.id = f"provider.environment.{segment}"
         self.title = f"{name} environment"
 

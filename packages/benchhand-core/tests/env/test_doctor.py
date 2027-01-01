@@ -1731,8 +1731,12 @@ def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_
     checks = by_id(report)
     for name in PROVIDER_CHECKS:
         check = checks[name]
-        assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
+        facts = facts_of(check)
+        assert (check.status, check.fix, facts["code"]) == (F, CHANGED_FIX, CHANGED), name
         assert check.reason and "and the host couldn't take it" in check.reason
+        # the fix says to fix the file the finding names: the message names it, with no host path (FR-065)
+        assert "since the host validated it" in facts["message"], facts
+        assert str(tmp_path) not in facts["message"], facts
     assert report.status is DoctorStatus.fail
     assert fake_uv.commands() == built
 
@@ -1781,7 +1785,10 @@ def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_m
     assert "leads to another file than the one the host validated" in failure.message
     checks = by_id(report)
     for name in PROVIDER_CHECKS:
-        assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
+        facts = facts_of(checks[name])
+        assert (checks[name].status, facts["code"]) == (F, CHANGED), name
+        assert "leads to another file than the one the host validated" in facts["message"], facts
+        assert str(tmp_path) not in facts["message"], facts
     assert report.status is DoctorStatus.fail
 
 

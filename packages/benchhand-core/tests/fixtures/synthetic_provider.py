@@ -30,6 +30,7 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `hook_error`: an error object that answers each hook instead of a result, once the `setup` operations ran;
 - `hook_output`: keys added to the `output` of each hook result;
 - `child`: a file; a child that sleeps is started and its pid written there whole, before anything is read;
+- `environ`: a file; the provider writes the names and values of its environment there as JSON when it starts.
 - `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
   it, and until then other requests are read and answered;
   A held request's `input` may also say what `$/cancelRequest` does: `on_cancel` is `"cancelled"` (answers
@@ -395,6 +396,8 @@ def on_shutdown(message: dict[str, Any]) -> None:
 
 
 def main() -> None:
+    if "environ" in CONFIG:
+        write_whole(Path(CONFIG["environ"]), json.dumps(dict(os.environ)))
     before_reading()
     stdin = sys.stdin.buffer
     while True:

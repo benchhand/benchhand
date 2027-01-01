@@ -266,7 +266,7 @@ class ManagedProvider:
     starter watches while it prepares a start, such as a download of the environment's files: `begin_close()` sets
     it, so that preparation ends and the start spawns nothing."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the manifest, the start, then the deadlines, close, policy and launch, named
         self,
         manifest: ProviderManifest,
         start: Starter,
@@ -274,7 +274,11 @@ class ManagedProvider:
         deadlines: Deadlines | None = None,
         closing: threading.Event | None = None,
         policy: DeadlinePolicy | None = None,
+        launch: str = "",
     ) -> None:
+        self.launch = launch
+        """The launch digest of the host's snapshot every process of this provider is started from
+        (``snapshot.launch_digest``): the host gives it only to a lease of that same launch."""
         self._manifest = manifest
         self._start = start
         self._closing = closing or threading.Event()

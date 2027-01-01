@@ -31,7 +31,7 @@ from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.providers.inspection import ProviderInspection
 from benchhand_core.providers.residency import ProviderUse
-from benchhand_core.providers.startup_warm import runnable_environments
+from benchhand_core.providers.startup_warm import opened_runnable, runnable_environments
 
 __all__ = ["env_warm_body"]
 
@@ -40,9 +40,8 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
     """The body of ``env.warm`` over the run's provider host."""
 
     def body(call: CallState) -> Envelope:
-        runnable = runnable_environments(host)
         try:
-            opened = host.open_inputs(call.report, [each.name for each in runnable])
+            runnable, opened = opened_runnable(host, call.report)
             start = host.warm(opened)
         except ProviderFailure as failure:
             finding = failure_finding(failure, HOST_SUBJECT)

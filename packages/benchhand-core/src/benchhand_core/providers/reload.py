@@ -12,8 +12,8 @@ or its path leads to another file, the host loads the settings again and runs di
 - ``invalid_settings`` and ``invalid_discovery``: the refusal of a load or a discovery that no longer validates,
   naming the file and the error. The host keeps what it had, and the next call tries again, so the server is usable
   again once the file is fixed.
-- ``restart_names``: the running providers whose start-time settings changed, which the host stops once their
-  running calls end and starts again at their next lease. Every other setting applies live.
+- ``restart_names``: the running providers whose launch digest changed (``snapshot.launch_digest``), which the
+  host stops once their running calls end and starts again at their next lease. Every other setting applies live.
 
 Which setting is which (``restart_names``):
 
@@ -22,12 +22,20 @@ Which setting is which (``restart_names``):
   and negotiates), its manifest moving to another file or source, and ``[providers] env_passthrough``, the
   environment it is started with, which restarts every provider. A provider that is no longer runnable, unlisted or
   unselected, is stopped. A manifest edit that parses the same, such as a comment, is live.
-- Live, with no restart: ``[providers] timeouts`` and every ``providers.*`` limit the host enforces. Hook deadlines
-  apply from the next call; the initialize and shutdown timers, the request queue length and the stderr sizes from
-  the provider's next start; the builder's and the warm pool's bounds and ``freecad.addon_fetch_timeout_s`` from
-  the next build. ``[providers] manifests`` and ``select`` are live for the providers they leave as they were.
-  Every other table, such as ``[project]``, ``[git]``, ``[flow]`` and ``[checks]``, and every limit outside
-  ``providers.*``, isn't a provider input: the host adopts the new bytes and its providers run on.
+- Live, with no restart: ``[providers] timeouts`` and every ``providers.*`` limit the host enforces, taken in the
+  same step as the new snapshot, so a call admitted after it reads the new bounds. Hook deadlines apply from the
+  next call; the initialize and shutdown timers, the request queue length and the stderr sizes from the provider's
+  next start; the builder's and the warm pool's bounds and ``freecad.addon_fetch_timeout_s`` from the next build
+  or admission, and a smaller pool's extra workers end once their job does. ``[providers] manifests`` and
+  ``select`` are live for the providers they leave as they were.
+- Not the host's: every other table, such as ``[project]``, ``[git]``, ``[flow]`` and ``[checks]``, is read by its
+  tool from the file at the call. The ``chain.*`` and ``server.*`` limits are the binding snapshot's (spec 014,
+  FR-040, FR-056): the chain and the transport take them at the start or the bind, and an edit of them applies
+  from the next start or bind, never live.
+
+A restart waits for the running leases of each provider it stops, all within one ``RELOAD_WAIT_SECONDS``. When the
+wait runs out for one of them, the reload is refused and the host keeps its snapshot, but a provider of the same
+reload whose wait had already ended stays stopped: its next lease starts it again, under the snapshot the host kept.
 """
 
 from __future__ import annotations
@@ -39,14 +47,14 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.config.limits import resolve_limits
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure
-from benchhand_core.providers.inputs import MANIFEST_CHANGED
+from benchhand_core.providers.inputs import MANIFEST_CHANGED, RELOAD_ACTION
 
 if TYPE_CHECKING:
     from benchhand_contracts import Finding
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
     from benchhand_core.config.load import LoadedConfig
-    from benchhand_core.providers.discovery import DiscoveredProvider, Discovery
+    from benchhand_core.providers.discovery import Discovery
 
 RELOAD_WAIT_SECONDS = 60.0
 """How long a reload waits for the running calls of a provider it restarts to end, and how long a lease of that
@@ -70,13 +78,22 @@ def invalid_discovery(held: Discovery, found: Discovery) -> ProviderFailure | No
     return None if new is None else _invalid(new, "a provider manifest")
 
 
-def restart_names(held: Discovery, found: Discovery) -> frozenset[str]:
-    """The runnable providers of ``held`` that must be stopped, so that their next lease starts them under
-    ``found``: each whose start-time settings changed, and each that is no longer runnable (see the module)."""
-    if held.settings.env_passthrough != found.settings.env_passthrough:
-        return frozenset(each.name for each in held.providers)
-    now = {each.name: _start_inputs(each) for each in found.providers}
-    return frozenset(each.name for each in held.providers if now.get(each.name) != _start_inputs(each))
+def restart_names(held: Mapping[str, str], found: Mapping[str, str]) -> frozenset[str]:
+    """The runnable providers of ``held``, launch digests by name (``HostSnapshot.launches``), that must be stopped
+    so that their next lease starts them under ``found``: each whose launch digest changed, and each that is no
+    longer runnable (see the module)."""
+    return frozenset(name for name, digest in held.items() if found.get(name) != digest)
+
+
+def launch_changed(name: str) -> ProviderFailure:
+    """The refusal of a lease whose call opened the inputs of another launch of ``name`` than the host holds now: a
+    reload took a change to how ``name`` starts while the call opened its files, so the call's bytes aren't the ones
+    the host validated."""
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"the settings changed how {name} starts while the call opened its files, so the call is refused",
+        detail={"fix": RELOAD_ACTION},
+    )
 
 
 def restart_unfinished(name: str, seconds: float) -> ProviderFailure:
@@ -89,14 +106,24 @@ def restart_unfinished(name: str, seconds: float) -> ProviderFailure:
     )
 
 
-def restarted_since_start(name: str) -> ProviderFailure:
-    """The refusal of a stage's reuse when ``name`` was restarted under changed settings since its build began: the
-    key preflight gave at the start no longer names the provider the stage would run on."""
+def relaunched(name: str) -> ProviderFailure:
+    """The refusal of a reuse or a publication when the host took a change to how ``name`` starts since its build
+    began: the key the build gave at its start no longer names the provider that would run now."""
     return host_failure(
         MANIFEST_CHANGED,
-        f"the settings changed how {name} starts while the build ran, so its stored parts aren't reused under the "
-        "key the build began with",
+        f"the host took a change to how {name} starts since the build began, so no key the build gave at its start "
+        f"names {name} as it runs now",
         detail={"fix": "Build again: the next build keys its parts to the provider as it runs now."},
+    )
+
+
+def snapshot_moved() -> ProviderFailure:
+    """The refusal of a check that began on one of the host's snapshots and would judge another: the host took a
+    changed settings or manifest file while the caller ran, so its result names no one snapshot."""
+    return host_failure(
+        MANIFEST_CHANGED,
+        "the host took a changed settings or manifest file while the check ran, so it judges none of them",
+        detail={"fix": "Run the check again: it judges the settings and manifests the host holds then."},
     )
 
 
@@ -108,11 +135,6 @@ def reload_unfinished(seconds: float) -> ProviderFailure:
         "refused",
         detail={"fix": "Call again once the running calls end."},
     )
-
-
-def _start_inputs(provider: DiscoveredProvider) -> tuple[object, ...]:
-    """What a provider's process is started from: its parsed manifest, where it was read and how it was found."""
-    return provider.manifest, provider.path, provider.source
 
 
 def _error(finding: Finding) -> bool:

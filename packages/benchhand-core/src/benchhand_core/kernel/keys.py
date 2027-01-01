@@ -94,15 +94,15 @@ class InputCheck(Protocol):
 
 
 @runtime_checkable
-class ProviderGenerations(Protocol):
-    """How often the host took changed settings that restarted a provider, as ``ProviderHost.provider_generation``
-    serves it. The host takes a valid settings or manifest change live (bead bhn-krsec), so ``check_inputs`` passes
-    after it: a build asks the generation of each provider before its preflight and again before each stage's reuse,
-    so a provider restarted under changed start-time settings while the build runs keeps a later stage from reusing
-    under the key preflight gave at its start."""
+class ProviderLaunches(Protocol):
+    """The launch digest of each runnable provider of the host's snapshot now, as ``ProviderHost.launch_digests``
+    serves it (``providers/snapshot.py``). The host takes a valid settings or manifest change live (bead
+    bhn-krsec), so ``check_inputs`` passes after it: a build reads the digests once at its start, before any
+    preflight, and again before each lookup, publication and store of a part, so a provider whose launch changed
+    while the build ran credits nothing under the key the build gave at its start."""
 
-    def provider_generation(self, name: str) -> int:
-        """A number that grows each time ``name`` is restarted, or stops being runnable, under changed settings."""
+    def launch_digests(self) -> Mapping[str, str]:
+        """The launch digest of each runnable provider, by name."""
         ...
 
 

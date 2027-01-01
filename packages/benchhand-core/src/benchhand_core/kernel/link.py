@@ -161,6 +161,8 @@ class HostLink:
         return None
 
     def send(self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> KernelReply:
+        if (refused := self._host.check_inputs()) is not None:  # take a change before the kernel is chosen
+            return KernelReply(failed(refused), "")
         name = self._chosen()
         if name is None:
             return KernelReply(missing_hook(KERNEL, hook_id), "")

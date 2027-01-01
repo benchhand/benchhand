@@ -18,7 +18,7 @@ from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.providers import ProviderHost
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder
-from benchhand_core.providers.environments.warmer import EnvironmentWarmer
+from benchhand_core.providers.environments.warmer import EnvironmentWarmer, PrepareOf
 
 UV = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]'
 SYSTEM = 'kind = "system"'
@@ -85,13 +85,17 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
     raw: dict[str, str] | None = None,
     project_listing: tuple[str, ...] = (),
     linked: bool = False,
+    reload: bool = False,
+    prepare: PrepareOf | None = None,
 ) -> Session:
     """A session whose user lists one manifest for each of ``providers`` (name to environment text) and each of
     ``raw`` (folder name to the manifest's own text, which may be broken). ``select`` is ``providers.select``.
     ``project_listing`` are locations only the project's file names. The warmer's request for a provider is its
     ``uv`` lock over the offline wheel, or none for a provider that builds no environment; either way the session
     records that the warmer asked (``Session.requested``). With ``linked``, the user's file and each manifest of
-    ``providers`` are links to a file beside them (``as_link``) when the session loads them."""
+    ``providers`` are links to a file beside them (``as_link``) when the session loads them. With ``reload`` the host
+    loads the settings again as it first did, so it takes a valid edit (bead bhn-krsec); ``prepare`` is the warmer's
+    preparation of each job, on its worker."""
     user, project = tmp_path / "user", tmp_path / "project"
     project.mkdir(exist_ok=True)
     locations = [write_provider(user / name, name, environment) for name, environment in providers.items()]
@@ -125,7 +129,7 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
         return BuildRequest(provider.name, environment.requires_python, ("synthpkg",), lock)
 
     builder = EnvironmentBuilder(str(fake_uv.path), cache)
-    warmer = EnvironmentWarmer(builder, request_of)
+    warmer = EnvironmentWarmer(builder, request_of, prepare)
     builtin = tmp_path / "builtin"
     builtin.mkdir(exist_ok=True)
     host = ProviderHost(
@@ -134,6 +138,7 @@ def session(  # noqa: PLR0913 - the session's folders, then what its manifests a
         warmer=warmer,
         builtin_root=builtin,
         roots=[tmp_path / "site"],
+        reload=(lambda: load_config(paths)) if reload else None,
     )
     return Session(host, warmer, cache, user, project, requested)
 

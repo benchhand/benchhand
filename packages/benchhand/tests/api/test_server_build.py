@@ -36,6 +36,7 @@ from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_core.freecad.locator import FreeCADLocator
+from benchhand_core.project import stage_moves
 from benchhand_core.providers import host as provider_host
 from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
@@ -569,6 +570,23 @@ def test_a_build_after_flow_advance_in_the_same_session_is_not_refused_as_a_chan
     assert (rebuilt["status"], rebuilt["result"]["status"]) == ("succeeded", "ok"), rebuilt
 
 
+def _kernel_processes(lamp: Path) -> set[int]:
+    """The pids of the fixture kernel's processes that run as ``PROVIDER`` in ``lamp``, the project folder a provider
+    runs in, read from ``/proc``."""
+    found: set[int] = set()
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            words = (entry / "cmdline").read_bytes().split(b"\0")
+            folder = (entry / "cwd").resolve()
+        except OSError:
+            continue
+        if words[1:3] == [str(FAKE_KERNEL).encode(), PROVIDER.encode()] and folder == lamp.resolve():
+            found.add(int(entry.name))
+    return found
+
+
 def _record_edit(server: Served, lamp: Path, text: str) -> dict[str, Any]:
     """``record.edit`` of the lamp's ``benchhand.toml`` to ``text``, from the bytes it holds now."""
     start = hashlib.sha256((lamp / "benchhand.toml").read_bytes()).hexdigest()
@@ -603,29 +621,40 @@ def test_a_record_edit_of_the_git_tag_prefix_is_taken_and_the_build_succeeds_wit
     assert edited is not None
     assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built
     assert "infra.provider.manifest_changed" not in _codes(built)
+    tags = [name for name in pygit2.Repository(str(world.lamp)).references if name.startswith("refs/tags/")]
+    assert tags == [f"refs/tags/lamp-{version}"], tags  # the save took the edited prefix
 
 
 def test_a_provider_manifest_changed_in_the_session_restarts_the_provider_and_the_build_runs_on_the_new_one(
     world: World, served: list[Served]
 ) -> None:
     """Bead bhn-krsec: a provider's manifest is a setting fixed when its process starts, so an edit of it restarts
-    the provider, with no restart of the server: the build after the edit succeeds, on the manifest's new version.
+    the provider, with no restart of the server: the kernel is resident, so its process outlives the first build,
+    and the build after the edit runs on a new process, on the manifest's new version, once the old one ended.
 
-    Over 1 s: a build job. PR-justified: it is the one run of a restart-class reload through ``benchhand mcp``'s
+    Over 1 s: two build jobs. PR-justified: it is the one run of a restart-class reload through ``benchhand mcp``'s
     wiring, and the nightly run is too late for a break that builds on the old manifest or refuses the new one."""
     _initialised(world, served)
+    manifest = world.tmp_path / "user-config" / MANIFESTS[0]
+    resident = _manifest().replace("resident = false", "resident = true")
+    manifest.write_text(resident, encoding="utf-8")
     server = _bound_server(world, served, "at_start")
     version = _save(server)
-    manifest = world.tmp_path / "user-config" / MANIFESTS[0]
-    manifest.write_text(_manifest().replace('version = "1.0.0"', 'version = "1.0.1"'), encoding="utf-8")
+    first = _built(server, version)
+    before = _kernel_processes(world.lamp)
+    manifest.write_text(resident.replace('version = "1.0.0"', 'version = "1.0.1"'), encoding="utf-8")
 
     built = _built(server, version)
+    after = _kernel_processes(world.lamp)
 
+    assert first["status"] == "succeeded", first["result"].get("findings")
+    assert len(before) == 1, before  # the resident kernel runs on past its build
     assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built["result"].get(
         "findings"
     )
     used = {each["name"]: each["version"] for each in built["result"]["provenance"]["providers"]}
     assert used[PROVIDER] == "1.0.1", used
+    assert len(after) == 1 and not after & before, (before, after)  # a new process, and the old one ended
 
 
 def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_is_fixed(
@@ -635,9 +664,10 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     build succeeds. An edit that sets it out of range is refused, naming ``benchhand.toml``, and a provider manifest
     broken in the session fails the build's job with ``infra.provider.manifest_changed``, which names the manifest
     and the error, and the job's log says so: neither fix says to restart. Once each file is fixed, the next build
-    succeeds in the same session.
+    succeeds in the same session. A deadline of 1 s then ends the build of a kernel that never answers with
+    ``infra.provider.timeout``: the edited deadline is the one in force.
 
-    Over 1 s: three build jobs. PR-justified: it is the one run of an invalid edit and its repair through
+    Over 1 s: four build jobs. PR-justified: it is the one run of an invalid edit and its repair through
     ``benchhand mcp``'s wiring, which a user otherwise only recovers from with a restart."""
     _initialised(world, served)
     server = _bound_server(world, served, "by_project_open")
@@ -654,6 +684,15 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     broken = _built(server, version)
     manifest.write_text(_manifest(), encoding="utf-8")
     fixed = _built(server, version)
+    settings.write_text(original + "\n[providers]\nhook_timeout_s = 1\n", encoding="utf-8")
+    deaf = json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER, "deaf"])
+    manifest.write_text(
+        _manifest().replace(
+            f"command = {json.dumps([sys.executable, str(FAKE_KERNEL), PROVIDER])}", f"command = {deaf}"
+        ),
+        encoding="utf-8",
+    )
+    timed = _built(server, version)
 
     assert (live["status"], live["result"]["status"]) == ("succeeded", "ok"), live
     assert out_of_range["status"] != "pending", out_of_range
@@ -670,6 +709,8 @@ def test_a_deadline_edit_is_taken_live_and_an_invalid_edit_is_refused_until_it_i
     row = next(each for each in _builds(world.lamp) if each["jobId"] == broken["jobId"])
     assert "infra.provider.manifest_changed" in Path(row["logPath"]).read_text(encoding="utf-8")
     assert (fixed["status"], fixed["result"]["status"]) == ("succeeded", "ok"), fixed
+    assert timed["status"] == "failed", timed
+    assert "infra.provider.timeout" in _codes(timed), _codes(timed)
 
 
 FAKE_SOLVER = FAKE_KERNEL.with_name("fake_solver_provider.py")
@@ -792,3 +833,42 @@ def test_env_doctor_of_a_server_that_project_open_bound_checks_the_projects_prov
         "provider.manifest.kernel_cadquery",
         "provider.manifest.kernel_build123d",
     } <= ids
+
+
+@pytest.mark.parametrize("bound", ["at_start", "by_project_open"])
+def test_an_editor_save_between_the_moves_write_and_the_hosts_take_is_validated_by_the_next_call(
+    world: World, served: list[Served], bound: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Beads bhn-l33a3, bhn-krsec: an editor saves ``benchhand.toml`` right after ``flow.advance`` wrote it and
+    before the host is told. The host doesn't take the move's write as its own, since the file no longer holds the
+    bytes the move installed; the next call loads the editor's bytes again, validates them and takes them, so the
+    build succeeds and its provenance names the editor's bytes, never the move's.
+
+    Over 1 s: a build job. PR-justified: it pins the edit-between-write-and-take window, which only the move's
+    own hook can open, and the nightly run is too late for a break that builds on settings nobody validated."""
+    real_write = stage_moves.write_one_path
+
+    def write_then_edit(folder: Path, write: Any) -> Any:
+        written = real_write(folder, write)
+        with (folder / "benchhand.toml").open("a", encoding="utf-8") as settings:
+            settings.write("\n# a note an editor saved between the write and the take\n")
+        return written
+
+    _initialised(world, served)
+    server = _bound_server(world, served, bound)
+    monkeypatch.setattr(stage_moves, "write_one_path", write_then_edit)
+    _ok(server.call("flow.advance", {"op_id": "01JH0000000000000000000010", "to": "intent"}))
+    monkeypatch.setattr(stage_moves, "write_one_path", real_write)
+    version = _save(server)
+    editor = hashlib.sha256((world.lamp / "benchhand.toml").read_bytes()).hexdigest()
+
+    built = _built(server, version)
+
+    assert (built["status"], built["result"]["status"]) == ("succeeded", "ok"), built["result"].get(
+        "findings"
+    )
+    inputs = built["result"]["provenance"]["inputs"]
+    stamped = [
+        each for each in inputs if each["path"] == "benchhand.toml" and "root" not in each
+    ]  # the project's
+    assert [each["sha256"] for each in stamped] == [editor], (editor, stamped)

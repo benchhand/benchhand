@@ -56,6 +56,7 @@ from benchhand_core.middleware.build import RunInputs
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
 from benchhand_core.providers.inspection import Inspection
+from benchhand_core.providers.reload import snapshot_moved
 
 from .checks import CheckSource, ConfigCheck, phase3_sources
 from .doctor import DoctorService
@@ -71,6 +72,12 @@ class DoctorProviders(ProviderView, Protocol):
 
     def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
         """Each settings and manifest file the host read, with its root, path and the digest it validated."""
+        ...
+
+    @property
+    def generation(self) -> int:
+        """The generation of the snapshot the host holds now (``ProviderHost.generation``): the same number before
+        the checks and after the stamp's files were read means they all read one snapshot."""
         ...
 
 
@@ -110,7 +117,10 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
 
 
 def _report_manifests(
-    call: CallState, host: DoctorProviders | None, watched: _Watched | None, config: Sequence[ConfigRead]
+    call: CallState,
+    host: DoctorProviders | None,
+    watched: _Watched | None,
+    config: Sequence[ConfigRead],
 ) -> None:
     """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
     settings files are the run's own report (``report_config``), the files ``config`` names. A refused one is kept
@@ -119,7 +129,8 @@ def _report_manifests(
     input check run here found it: nothing is registered then, since discovery's digest is no longer that of the
     bytes the checks judged. So does a settings file the host holds with other bytes than the run's report names,
     as once the host took the server's own write of ``benchhand.toml`` (bead bhn-9v7xw): the provider checks judged
-    the host's bytes, and the stamp would name the run's."""
+    the host's bytes, and the stamp would name the run's. So does a host that took another snapshot since the
+    checks began (``generation``, bead bhn-krsec): the checks then judged a snapshot the stamp's files aren't of."""
     if host is None:
         return
     if (watched is not None and watched.changed) or host.check_inputs() is not None:
@@ -127,10 +138,14 @@ def _report_manifests(
             "a provider manifest or settings file changed since the host discovered the providers"
         )
         return
-    if not _same_settings(host, config):
+    files = host.input_files()
+    if watched is None or host.generation != watched.generation:
+        call.report.unstampable = "the provider host took changed settings or manifests while the doctor ran"
+        return
+    if not _same_settings(files, config):
         call.report.unstampable = "the provider host holds other settings files than the ones this run loaded"
         return
-    for file in host.input_files():
+    for file in files:
         if file.kind != "manifest":
             continue
         try:
@@ -141,25 +156,35 @@ def _report_manifests(
             call.report.unstampable = "a provider manifest the doctor read was removed after it was read"
 
 
-def _same_settings(host: DoctorProviders, config: Sequence[ConfigRead]) -> bool:
-    """Whether each settings file ``host`` read is one of ``config``, at the same resolved path with the same
-    digest."""
+def _same_settings(files: Sequence[InputFile], config: Sequence[ConfigRead]) -> bool:
+    """Whether each settings file of the host's ``files`` is one of ``config``, at the same resolved path with the
+    same digest."""
     loaded = {(read.resolved, read.sha256) for read in config}
-    return all((file.real, file.sha256) in loaded for file in host.input_files() if file.kind == "settings")
+    return all((file.real, file.sha256) in loaded for file in files if file.kind == "settings")
 
 
 class _Watched:
-    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them."""
+    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them. Once
+    ``pin`` names the generation the checks began on, a check that finds the host holding another snapshot is
+    refused (``reload.snapshot_moved``) and counts as a change, so no check judges a snapshot the others don't."""
 
-    def __init__(self, host: ProviderView) -> None:
+    def __init__(self, host: DoctorProviders) -> None:
         self._host = host
         self.changed = False
+        self.generation: int | None = None
+
+    def pin(self) -> None:
+        """Take any change first, then hold the generation the checks begin on."""
+        self.check_inputs()
+        self.generation = self._host.generation
 
     def inspect(self) -> Inspection:
         return self._host.inspect()
 
     def check_inputs(self) -> ProviderFailure | None:
         failure = self._host.check_inputs()
+        if failure is None and self.generation is not None and self._host.generation != self.generation:
+            failure = snapshot_moved()
         self.changed = self.changed or failure is not None
         return failure
 
@@ -209,6 +234,8 @@ def env_doctor_body(
         places = Places(call.context.project_root, inputs.home)
         host = _host_of(call, providers, hosts)
         watched = None if host is None else _Watched(host)
+        if watched is not None:  # take a change first, so the checks enumerate the snapshot they judge
+            watched.pin()
         provider_sources, names = _providers(watched, reserved, places)
         # a project bound after start: its binding's own load, the findings and the files its limits came from
         config = ConfigCheck(

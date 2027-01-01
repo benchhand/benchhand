@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from benchhand_core.config.load import ConfigRead
     from benchhand_core.middleware.step import InputHandle, ToolReport
     from benchhand_core.providers.discovery import DiscoveredProvider, ManifestRead
+    from benchhand_core.providers.snapshot import HostSnapshot
 
 MANIFEST_CHANGED = "manifest-changed"
 """The refusal of a call over a settings or manifest file that differs from the one the host validated:
@@ -181,6 +182,9 @@ class OpenedInputs:
     report: ToolReport | None = field(default=None, compare=False, repr=False)
     """The report of the call that opened them. A lease takes them only with that same report: bytes of an earlier
     call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
+    snapshot: HostSnapshot | None = field(default=None, compare=False, repr=False)
+    """The host's snapshot the bytes were checked against (``ProviderHost.open_inputs``): a lease and a warm-up
+    take the provider from it, and only while the host still holds the same launch of it."""
 
     def get(self, file: InputFile) -> bytes | None:
         return self.data.get(file.real)

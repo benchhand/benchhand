@@ -97,7 +97,7 @@ from benchhand_core.kernel.keys import (
     EnvironmentKeys,
     InputCheck,
     LockCheck,
-    ProviderGenerations,
+    ProviderLaunches,
     Runtime,
     eligible,
     lock_unkeyed,
@@ -135,7 +135,7 @@ from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
 from benchhand_core.providers.findings import failure_finding
 from benchhand_core.providers.host import Preflight
-from benchhand_core.providers.reload import restarted_since_start
+from benchhand_core.providers.reload import relaunched
 from benchhand_core.record.finding import error, info, warning
 from benchhand_core.storage.lock import StorageBusyError
 
@@ -230,29 +230,54 @@ class PartReuse:
     locks: LockCheck | None = None
     """The host's lock check, asked before a keyed part is looked up (:meth:`stale_lock`); None for an accessor that
     serves none."""
-    generations: ProviderGenerations | None = None
-    """The host's provider generations, asked before each stage's reuse (:meth:`inputs_changed`); None for an
-    accessor that serves none."""
-    started: Mapping[KernelName, int] = field(default_factory=dict)
-    """The generation of each kernel's provider before its preflight, at the build's start."""
+    launches: ProviderLaunches | None = None
+    """The host's launch digests, asked again before each lookup, publication and store (:meth:`relaunched`); None
+    for an accessor that serves none."""
+    started: Mapping[str, str] = field(default_factory=dict)
+    """The launch digest of each runnable provider at the build's start, before any preflight
+    (:func:`launches_at_start`): every key the build gives is of these launches."""
 
     def inputs_changed(self, kernel: KernelName) -> Finding | None:
         """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
-        read changed since the build began, as a sent stage of ``kernel`` gets it from the host, else None. Preflight
-        checks the inputs once, at the build's start, so without this an edit made while an earlier stage ran would
-        let a later one reuse under the key given before it (bead bhn-fy5lh)."""
+        read changed since the build began and the host can't take it, or the host took a change to how ``kernel``'s
+        provider starts, as a sent stage of ``kernel`` gets it from the host, else None. Preflight checks the inputs
+        once, at the build's start, so without this an edit made while an earlier stage ran would let a later one
+        reuse under the key given before it (bead bhn-fy5lh)."""
+        return self.relaunched((provider_of(kernel),))
+
+    def relaunched(self, providers: Collection[str]) -> Finding | None:
+        """The error ``infra.provider.manifest_changed`` when the host's input check refuses now, or when the
+        launch of one of ``providers`` (the ones a part's key names: its kernel's, its exporter's and its solver's)
+        is no longer the one the build began with, read now; else None. The host takes a valid change at the check
+        (bead bhn-krsec), so a key the build gave at its start stands only while every provider it names runs as it
+        did then: a reuse is looked up and published, and a result stored, only while this is None."""
+        names = sorted(providers)
+        if not names:
+            return None
         changed = None if self.inputs is None else self.inputs.check_inputs()
-        name = provider_of(kernel)
-        if changed is None and self.generations is not None:
-            if self.generations.provider_generation(name) != self.started.get(kernel):
-                changed = restarted_since_start(name)
-        return None if changed is None else failure_finding(changed, name, "kernel", "build")
+        if changed is not None:
+            return failure_finding(changed, names[0], "kernel", "build")
+        moved = self._moved(names)
+        return None if moved is None else failure_finding(relaunched(moved), moved, "kernel", "build")
+
+    def _moved(self, names: Sequence[str]) -> str | None:
+        """The first of ``names`` whose launch digest differs from the build's start, read once the host took any
+        change (its input check, whose refusal keeps the launches it holds), or None."""
+        if self.launches is None:
+            return None
+        if self.inputs is not None:
+            self.inputs.check_inputs()
+        now = self.launches.launch_digests()
+        return next((name for name in names if now.get(name) != self.started.get(name)), None)
 
     def stale_lock(self, provider: str) -> Finding | None:
         """The ``kernel.reuse_unkeyed`` of ``provider`` when its lock no longer holds the bytes the key the build
         holds for it was resolved from, read now (``LockCheck``), else None. Preflight keys from the lock bytes a
         warm-up opened, and a hit is credited before any stage is sent, so without this a part would be reused under
-        the key of a lock its build would now refuse (bead bhn-qmn20)."""
+        the key of a lock its build would now refuse (bead bhn-qmn20). A provider whose launch changed since the
+        build began is unkeyed the same way (:meth:`relaunched`, bead bhn-krsec)."""
+        if self._moved((provider,)) is not None:
+            return lock_unkeyed(provider, relaunched(provider))
         refused = None if self.locks is None else self.locks.check_locks((provider,))
         return None if refused is None else lock_unkeyed(provider, refused)
 
@@ -326,27 +351,24 @@ def _inputs(
     )
 
 
-def part_reuse(
+def part_reuse(  # noqa: PLR0913 - the store, job and accessor, the kernels, the solver key and the start
     store: Store | None,
     job: Job,
     keys: EnvironmentKeys | None,
     kernels: Collection[KernelName],
     solver: str | None = None,
+    started: Mapping[str, str] | None = None,
 ) -> tuple[PartReuse | None, list[Finding]]:
     """The build's reuse over the kernels it sends stages to, and ``kernel.reuse_unkeyed`` for each provider whose
     runtime has no key; None when the build reuses nothing at all: no repository store, no accessor or no core
-    version. The accessor is asked once per provider."""
+    version. The accessor is asked once per provider. ``started`` are the launch digests the build read at its
+    start (:func:`launches_at_start`), read now when not given."""
     runtimes: dict[KernelName, Runtime] = {}
     environments: dict[KernelName, Preflight] = {}
     findings: list[Finding] = []
-    generations = keys if isinstance(keys, ProviderGenerations) else None
-    if generations is not None and isinstance(keys, InputCheck):
-        keys.check_inputs()  # a change made before the build began is taken now, not counted as one since
-    started: dict[KernelName, int] = {}
+    began = launches_at_start(keys) if started is None else started
     for kernel in sorted(kernels, key=lambda each: each.value):
         name = provider_of(kernel)
-        if generations is not None:  # before the preflight: a restart during it reads as one since the start
-            started[kernel] = generations.provider_generation(name)
         answer = _preflight(keys, name)
         if answer is not None:
             environments[kernel] = answer
@@ -372,10 +394,19 @@ def part_reuse(
         solver,
         inputs=inputs,
         locks=locks,
-        generations=generations,
-        started=started,
+        launches=keys if isinstance(keys, ProviderLaunches) else None,
+        started=began,
     )
     return reuse, findings
+
+
+def launches_at_start(keys: EnvironmentKeys | None) -> Mapping[str, str]:
+    """The launch digest of each runnable provider as a build begins, before any preflight: the host takes a change
+    made before the build first (its input check), so that change isn't counted as one made while the build runs.
+    None of them for an accessor that serves no digests."""
+    if isinstance(keys, InputCheck):
+        keys.check_inputs()
+    return dict(keys.launch_digests()) if isinstance(keys, ProviderLaunches) else {}
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:

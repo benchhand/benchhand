@@ -855,7 +855,9 @@ def build_edge(
         providers=providers,
         reserved_names=_core_commands(),
         policy_folders=lambda call, target: (
-            _policy_folders(loaded, search, call, target) if call.context.call_id in authorized else ()
+            _policy_folders(loaded, search, call, target, providers)
+            if call.context.call_id in authorized
+            else ()
         ),
         **_runtime_inputs(runtime, providers, server=server),
         settings_written=_settings_written(paths, (project, providers), runtime, bound_limits)
@@ -1117,7 +1119,11 @@ def _search(loaded: LoadedConfig[BenchhandConfig], host: Host, providers: Provid
 
 
 def _policy_folders(
-    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState, target: Path | None
+    loaded: LoadedConfig[BenchhandConfig],
+    search: _Search,
+    call: CallState,
+    target: Path | None,
+    host: ProviderHost | None = None,
 ) -> tuple[Path, ...] | Finding:
     """The folders of the policy providers that the user's settings list or an entry point registers, found by the
     run's discovery of ``loaded`` (``search.found``), the one whose provider package folders are the call's
@@ -1137,9 +1143,19 @@ def _policy_folders(
     that starts like a drive, refuses the call with ``rules.compile.provider_unstampable``, and no folder is
     authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
     ``chain.provenance.field_invalid``. The folders it gives are exactly those of the providers it judged, as
-    ``_snapshot`` resolved them once, so the body authorizes a write by the folders whose authority was checked."""
+    ``_snapshot`` resolved them once, so the body authorizes a write by the folders whose authority was checked.
+
+    In a project, the settings and the discovery are the provider host's snapshot, read once after its input check
+    took any change (bead bhn-krsec), so a valid edit since the start is judged as the host now holds it, and one
+    the host can't take refuses the call with its finding; outside a project, the start's ``loaded``."""
     context = call.context
-    found = search.found()
+    if host is not None:
+        if (refused := host.check_inputs()) is not None:
+            return failure_finding(refused, None)
+        held = host.snapshot()
+        loaded, found = held.loaded, held.discovery
+    else:
+        found = search.found()
     roots = InputRoots(
         project=context.project_root,
         user_config=context.user_config_root,

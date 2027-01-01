@@ -340,6 +340,7 @@ from benchhand_core.kernel.reuse import (
     header_refusal,
     image_roles,
     launch_mismatch,
+    launches_at_start,
     part_reuse,
     placement,
     plugin_roles,
@@ -777,9 +778,12 @@ def build_version(
     )
     built.checks = registry.check_registry(materials)
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
-    keyed_solver = _keyed_solver(solver, keys, built, record)
+    # the launches first, before any preflight: every key the build gives is of these launches
+    started, keyed_solver = launches_at_start(keys), _keyed_solver(solver, keys, built, record)
     _plan_images(built, solver)  # a picture of each load case is asked for when a solver is present
-    built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
+    built.reuse, unkeyed = part_reuse(
+        _store_of(opened), job, keys, planned.stages.keys(), keyed_solver, started=started
+    )
     _image_keys(built)
     unkeyed.extend(_keyed_plugins(built, registry.served(record.parts), plan, keys))
     built.findings.extend(unkeyed)
@@ -1034,6 +1038,11 @@ def _store_printed(built: _Rows) -> None:
             built.pending[pn] = (document, printed)
             continue
         del built.pending[pn]
+        if _store_refused(document, built):  # a provider it names changed its launch while the build ran
+            row = built.parts.get(pn, {})
+            row.pop("key", None)
+            row.pop("key_document", None)
+            continue
         process = StoredWith(process=built.process.measured.get(pn))
         failed = stored(built.reuse.cache, document, printed, made_by, process)
         if failed is not None:
@@ -1177,6 +1186,7 @@ def _store_solved(
             not whole
             or len(drawn) != len(image_roles(document))
             or solver_key(built.solver_runtime, again) != document.solver
+            or _store_refused(document, built)
         ):
             continue
         _bind(built.parts[pn], document)
@@ -1424,19 +1434,58 @@ def _stale_lock(name: KernelName, document: PartKeyDocument, built: _Rows) -> bo
     built with no key, neither reused nor stored under it, and the build reports that provider's
     ``kernel.reuse_unkeyed`` once (bead bhn-qmn20)."""
     assert built.reuse is not None  # the caller checks locks only with a reuse
-    providers = {provider_of(name)}
-    if document.exporter is not None:
-        providers.add(document.exporter.provider)
-    if document.solver is not None:
-        providers.add(SOLVER)
     stale = False
-    for provider in sorted(providers):
+    for provider in sorted(_key_providers(name, document)):
         finding = built.reuse.stale_lock(provider)
         if finding is not None:
             stale = True
             if finding not in built.findings:
                 built.findings.append(finding)
     return stale
+
+
+def _key_providers(name: KernelName, document: PartKeyDocument) -> set[str]:
+    """The providers the key ``document`` of a part of ``name``'s stage names: its kernel's, its print exporter's and
+    its solver's."""
+    providers = {provider_of(name)}
+    if document.exporter is not None:
+        providers.add(document.exporter.provider)
+    if document.solver is not None:
+        providers.add(SOLVER)
+    return providers
+
+
+def _relaunched(name: KernelName, document: PartKeyDocument, built: _Rows) -> Finding | None:
+    """The ``infra.provider.manifest_changed`` of a provider the key ``document`` of a part of ``name``'s stage names whose launch the host no
+    longer holds as the build began (:meth:`~benchhand_core.kernel.reuse.PartReuse.relaunched`), read now, kept
+    once among the build's findings; else None. Nothing is published or stored under that key then (bead
+    bhn-krsec)."""
+    assert built.reuse is not None  # the caller checks launches only with a reuse
+    found = built.reuse.relaunched(_key_providers(name, document))
+    if found is not None and found not in built.findings:
+        built.findings.append(found)
+    return found
+
+
+def _store_refused(document: PartKeyDocument, built: _Rows) -> bool:
+    """True when a provider a built part's key ``document`` names, a kernel of the build, its print exporter or its
+    solver, no longer runs as it did when the build began, or its lock changed (``PartReuse.stale_lock``), read now:
+    the part is then stored and bound under no key, and the build reports that provider's ``kernel.reuse_unkeyed``
+    once (bead bhn-krsec). Each kernel of the build is asked, as the entry doesn't name its own."""
+    assert built.reuse is not None  # the caller stores only with a reuse
+    providers = {provider_of(each) for each in built.reuse.runtimes}
+    if document.exporter is not None:
+        providers.add(document.exporter.provider)
+    if document.solver is not None:
+        providers.add(SOLVER)
+    refused = False
+    for provider in sorted(providers):
+        finding = built.reuse.stale_lock(provider)
+        if finding is not None:
+            refused = True
+            if finding not in built.findings:
+                built.findings.append(finding)
+    return refused
 
 
 def _staged_document(request: KernelPartRequest, built: _Rows) -> tuple[PartKeyDocument, bool] | None:
@@ -1498,6 +1547,10 @@ def _publish_hit(stage: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> Non
     """Publish the files of ``hit`` and record its part reused, or fail it with the finding of a write the job's
     folder refused."""
     name, out_dir = stage
+    moved = _relaunched(name, hit.document, built)
+    if moved is not None:  # a provider its key names no longer runs as it did when the entry was looked up
+        built.fail(hit.pn, moved.code, moved.message, moved.action)
+        return
     published = publish(built.job, out_dir, hit.placed)
     if isinstance(published, Finding):
         built.fail(hit.pn, published.code, published.message)
@@ -1607,7 +1660,7 @@ def _record_built(pn: str, outcome: StageOutcome, staged: _Staged | None, built:
             built.findings.append(changed)
             built.fail(pn, SOURCE_CHANGED, f"{changed.message}, and it isn't the version's build")
             return
-        if staged.keyed and not _launched_elsewhere(pn, staged, built):
+        if staged.keyed and not _launched_elsewhere(pn, staged, built) and not _store_refused(keyed, built):
             _keep_keyed(pn, (keyed, files), row, built)
     built.parts[pn] = row
 

@@ -148,7 +148,10 @@ def refused_outside_root(host: ProviderHost, tmp_path: Path) -> ProviderFailure:
     """The failure of a solve after the provider's location changed to leave its root: refused at the launch check."""
     (provider,) = host.discover().providers
     moved = dataclasses.replace(provider, location="kindly/../../outside/benchhand-provider.toml")
-    host._discovery = dataclasses.replace(host.discover(), providers=(moved,))  # the location changed since
+    held = host.snapshot()  # the location changed since
+    host._snapshot = dataclasses.replace(
+        held, discovery=dataclasses.replace(held.discovery, providers=(moved,))
+    )
     outcome = solved_by(host, tmp_path)
     assert outcome.failure is not None
     assert codes(outcome.failure) == ("outside-root", "infra.provider.outside_root")
