@@ -7,12 +7,12 @@ from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from enum import Enum
+from ..project import drawing_schema
 from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
 from ..envelope import envelope_schema
 from ..kernel import settings_schema as settings_schema_1
-from ..project import drawing_schema
 
 
 class SourceSettings(ContractModel):
@@ -207,6 +207,27 @@ class GitBranchMode(Enum):
     never = "never"
 
 
+class UserSettings(ContractModel):
+    """
+    The user table of the user's benchhand.toml
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str | None,
+        Field(
+            max_length=200,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ] = None
+    """
+    The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used
+    """
+
+
 class ProjectSettings(ContractModel):
     """
     The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)
@@ -344,4 +365,8 @@ class BenchhandConfig(ContractModel):
     drawing: drawing_schema.ProjectProductDrawing | None = None
     """
     The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets)
+    """
+    user: UserSettings | None = None
+    """
+    The user table, who the user is: the name an approval takes when its call gives no by. Only the user's own file sets it; a project's is ignored with a warning
     """

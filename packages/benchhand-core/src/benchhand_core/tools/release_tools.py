@@ -6,7 +6,9 @@
 §5 Release, steps 1 to 4, and Delete; M4.5, M4.6 and M5.3).
 
 ``release.prepare`` returns the gate view and its digest (:func:`~benchhand_core.release.view.prepare`) and writes
-nothing. ``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
+nothing; beside the view it names the approver ``release.approve`` records for a call that omits ``by``
+(:mod:`~benchhand_core.project.approver`), so the agent confirms the name with the user instead of asking; a ``release.approve`` call that omits ``by`` echoes it as ``approver`` and is refused, writing nothing, when the name in force has changed since.
+``release.approve`` stores the user's approval with the exact ``manifest.json`` bytes
 (:func:`~benchhand_core.release.approve.approve`); on the MCP surface only a digest whose view this session was served
 whole may be approved, else ``release.view_unserved``. ``release.compose`` writes the zip and the release tag
 (:func:`~benchhand_core.release.compose.compose`); a failed signing is ``error`` with ``release.compose`` as the next
@@ -24,6 +26,7 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource
 from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
 from benchhand_contracts.models.release.compose_schema import ReleaseComposeArguments
 from benchhand_contracts.models.release.prepare_schema import ReleasePrepareArguments
@@ -33,7 +36,8 @@ from benchhand_core.envelope.bounded import process_store
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.middleware.step import Surface
-from benchhand_core.project.open import Opened, inspect_project
+from benchhand_core.project.approver import Approver, resolve_approver
+from benchhand_core.project.open import Opened, handle_site, inspect_project
 from benchhand_core.project.write_stop import SYNC_FAILED, WRITE_FAILED, WriteStopped
 from benchhand_core.record.finding import error
 from benchhand_core.release.approve import Approval, Approved, Serving, approve
@@ -102,15 +106,27 @@ def _ok(payload: dict[str, Any], findings: Sequence[Finding] = ()) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, findings=list(findings)))
 
 
-def _prepared(prepared: Prepared) -> dict[str, Any]:
-    return {
+def _approver(opened: Opened, configured_by: str | None) -> dict[str, str] | None:
+    """The approver ``release.approve`` records for a call that omits ``by``, or None when neither the configured
+    name nor git's ``user.name`` is set, or the project's repository can't be reached (the approval then refuses)."""
+    site = handle_site(opened)
+    found = None if isinstance(site, Finding) else resolve_approver(configured_by, site.store.repo)
+    return None if found is None else {"name": found.name, "source": found.source.value}
+
+
+def _prepared(prepared: Prepared, approver: dict[str, str] | None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
         "view_sha256": prepared.view_sha256,
         "view": prepared.view.model_dump(mode="json", by_alias=True, exclude_none=True),
     }
+    if approver is not None:
+        payload["approver"] = approver
+    return payload
 
 
-def release_prepare_body() -> ToolBody:
-    """The body of ``release.prepare``."""
+def release_prepare_body(configured_by: str | None = None) -> ToolBody:
+    """The body of ``release.prepare``; ``configured_by`` is the user's configured name (``[user] name``), which
+    the payload's ``approver`` names before git's ``user.name``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -122,7 +138,7 @@ def release_prepare_body() -> ToolBody:
         prepared = prepare(opened, arguments.version)
         if isinstance(prepared, Finding):
             return _failed([prepared], "release.prepare")
-        return _ok(_prepared(prepared))
+        return _ok(_prepared(prepared, _approver(opened, configured_by)))
 
     return body
 
@@ -156,9 +172,18 @@ def _served_whole(call: CallState) -> Callable[[str], Serving] | None:
     return served
 
 
-def release_approve_body(session: ProjectSession | None = None) -> ToolBody:
+def _echoed(arguments: ReleaseApproveArguments) -> Approver | None:
+    """The approver the call says the user confirmed, or None when it names none."""
+    confirmed = arguments.approver
+    if confirmed is None:
+        return None
+    return Approver(confirmed.name, ProjectApprovalBySource(confirmed.source.value))
+
+
+def release_approve_body(session: ProjectSession | None = None, configured_by: str | None = None) -> ToolBody:
     """The body of ``release.approve``; a session's folder that holds another project or worktree than ``session``
-    bound is ``project.stale_open``."""
+    bound is ``project.stale_open``. A call that omits ``by`` takes ``configured_by``, the user's configured name,
+    else git's ``user.name``."""
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -171,11 +196,12 @@ def release_approve_body(session: ProjectSession | None = None) -> ToolBody:
             version=arguments.version,
             view_sha256=arguments.view_sha256,
             by=arguments.by,
+            confirmed=_echoed(arguments),
             channel=arguments.channel.value,
             quote=arguments.quote,
             waivers=tuple(arguments.waivers or ()),
         )
-        approved = approve(opened, approval, served=_served_whole(call))
+        approved = approve(opened, approval, served=_served_whole(call), configured_by=configured_by)
         if isinstance(approved, Finding):
             return _failed([approved], "release.approve")
         return _ok(_approved(approved))

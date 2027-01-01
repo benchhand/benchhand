@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/release.prepare.output.schema.json",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/release/prepare.schema.json#/$defs/ReleasePreparePayload",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1141,6 +1141,12 @@
         "not_applicable"
       ]
     },
+    "project.decision.ProjectApprovalBy": {
+      "description": "Who gave an approval: nonblank text of at most 200 characters",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
     "project.interfaces.ProjectInterfaceId": {
       "description": "An interface id, IF- and three digits",
       "type": "string",
@@ -1243,8 +1249,34 @@
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
     },
+    "release.prepare.ReleaseApprover": {
+      "description": "The name a release approval takes when its call omits by, and where it came from",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "description": "The name, at most 200 characters",
+          "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+        },
+        "source": {
+          "description": "config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository",
+          "$ref": "#/$defs/release.prepare.ReleaseApproverSource"
+        }
+      }
+    },
+    "release.prepare.ReleaseApproverSource": {
+      "description": "Where the approver's name came from: the user's configuration or git",
+      "enum": [
+        "config",
+        "git"
+      ]
+    },
     "release.prepare.ReleasePreparePayload": {
-      "description": "What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes",
+      "description": "What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1257,6 +1289,10 @@
         },
         "view": {
           "$ref": "#/$defs/release.view"
+        },
+        "approver": {
+          "description": "Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set",
+          "$ref": "#/$defs/release.prepare.ReleaseApprover"
         }
       }
     },

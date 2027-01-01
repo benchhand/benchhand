@@ -18,7 +18,7 @@ import pytest
 from benchhand_core.project.checks.run import check_project
 from benchhand_core.project.entities import Entities, derive_entities
 from benchhand_core.project.ulid import new_ulid
-from git_support import plain_git
+from git_support import git, plain_git
 
 from .decision_support import Inputs, Project, codes, open_project, server, unchanged
 
@@ -39,6 +39,27 @@ def project(run: tuple[Inputs, Any], tmp_path: Path) -> Project:
     project = open_project(inputs, chain, tmp_path)
     project.create("Shoulder pins", body="Pins with a shoulder hold the arm.\n")
     return project
+
+
+@pytest.fixture(scope="module")
+def configured_run() -> tuple[Inputs, Any]:
+    """The server of a user whose benchhand.toml says ``[user] name = "Ada Lovelace"``."""
+    return server("Ada Lovelace")
+
+
+@pytest.fixture
+def configured(configured_run: tuple[Inputs, Any], tmp_path: Path) -> Project:
+    inputs, chain = configured_run
+    project = open_project(inputs, chain, tmp_path)
+    project.create("Shoulder pins", body="Pins with a shoulder hold the arm.\n")
+    return project
+
+
+def _approval_of(project: Project, digest: str, **arguments: Any) -> dict[str, Any]:
+    """Approve DR-001 with no ``by`` unless given, and give the approval the decision's front matter holds."""
+    approved = project.approve("DR-001", digest, **{"by": None, **arguments})
+    assert approved["status"] == "ok", approved
+    return project.front(PATH)["approval"]
 
 
 def _approved(project: Project, status: str = "accepted") -> dict[str, Any]:
@@ -84,6 +105,7 @@ def test_an_approval_with_the_digest_record_read_returned_writes_the_status_and_
     assert front["status"] == "accepted"
     assert front["approval"] | {"at": FROZEN} == {
         "by": "Sjors",
+        "by_source": "call",
         "channel": "chat",
         "quote": "Yes, shoulder pins",
         "at": FROZEN,
@@ -113,6 +135,70 @@ def test_an_approval_that_names_no_person_is_refused_and_writes_nothing(
     assert (refused["status"], codes(refused)) == ("error", ["chain.validation.argument_invalid"])
     assert refused["findings"][0]["argument"]["pointer"] == pointer
     assert unchanged(project.folder) == before
+
+
+def test_a_call_with_no_by_takes_the_configured_name_over_gits_and_records_it_as_config(
+    configured: Project,
+) -> None:
+    git(configured.folder, "config", "user.name", "Grace Hopper")
+    digest = configured.read(PATH)["decision_sha256"]
+
+    approval = _approval_of(configured, digest)
+
+    assert (approval["by"], approval["by_source"]) == ("Ada Lovelace", "config")
+    assert _derived_status(configured) == "accepted"
+
+
+def test_a_call_with_no_by_and_no_configured_name_takes_gits_user_name_and_records_it_as_git(
+    project: Project,
+) -> None:
+    git(project.folder, "config", "user.name", "Grace Hopper")
+
+    approval = _approval_of(project, project.read(PATH)["decision_sha256"])
+
+    assert (approval["by"], approval["by_source"]) == ("Grace Hopper", "git")
+    assert _derived_status(project) == "accepted"
+
+
+def test_a_call_with_no_by_and_no_name_anywhere_is_refused_naming_both_places_and_writes_nothing(
+    project: Project,
+) -> None:
+    before = unchanged(project.folder)
+
+    refused = project.approve("DR-001", project.read(PATH)["decision_sha256"], by=None)
+
+    assert (refused["status"], codes(refused)) == ("refused", ["decision.approval_missing"])
+    message = refused["findings"][0]["message"]
+    assert "[user]" in message and "git config user.name" in message
+    assert unchanged(project.folder) == before
+
+
+def test_a_blank_git_user_name_is_no_name(project: Project) -> None:
+    git(project.folder, "config", "user.name", " ")
+
+    refused = project.approve("DR-001", project.read(PATH)["decision_sha256"], by=None)
+
+    assert codes(refused) == ["decision.approval_missing"]
+
+
+def test_an_explicit_by_overrides_the_configured_name_and_gits(configured: Project) -> None:
+    git(configured.folder, "config", "user.name", "Grace Hopper")
+
+    approval = _approval_of(configured, configured.read(PATH)["decision_sha256"], by="Sjors")
+
+    assert (approval["by"], approval["by_source"]) == ("Sjors", "call")
+
+
+def test_a_retry_of_a_stored_approval_returns_its_reply_though_no_name_is_set_now(project: Project) -> None:
+    digest = project.read(PATH)["decision_sha256"]
+    op_id = new_ulid()
+    git(project.folder, "config", "user.name", "Grace Hopper")
+    first = project.approve("DR-001", digest, op_id, by=None)
+    git(project.folder, "config", "--unset", "user.name")
+
+    again = project.approve("DR-001", digest, op_id, by=None)
+
+    assert again["status"] == "ok" and again["payload"] == first["payload"]
 
 
 def test_a_digest_taken_before_an_edit_is_decision_stale_and_writes_nothing(project: Project) -> None:

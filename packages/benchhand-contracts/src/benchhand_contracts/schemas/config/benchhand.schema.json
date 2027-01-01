@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.27.1",
+  "x-version": "0.28.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -81,6 +81,10 @@
     "drawing": {
       "description": "The drawing table: the product's part-sheet defaults, its projection, standards, default sheet sizes and tolerance policies (design-v8.7 §10 Part sheets)",
       "$ref": "../project/drawing.schema.json#/$defs/ProjectProductDrawing"
+    },
+    "user": {
+      "description": "The user table, who the user is: the name an approval takes when its call gives no by. Only the user's own file sets it; a project's is ignored with a warning",
+      "$ref": "#/$defs/UserSettings"
     }
   },
   "examples": [
@@ -120,6 +124,17 @@
     }
   ],
   "$defs": {
+    "UserSettings": {
+      "description": "The user table of the user's benchhand.toml",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used",
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
+        }
+      }
+    },
     "MachineId": {
       "description": "A machine id of the machine library or the project's machines.toml",
       "type": "string",

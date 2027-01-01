@@ -54,6 +54,10 @@ export type ProjectRequirementLimit = {
     | "um_m_K"
     | "per_K";
 };
+/**
+ * Where the approver's name came from: the user's configuration or git
+ */
+export type ReleaseApproverSource = "config" | "git";
 
 /**
  * Provisional: the arguments of release.prepare (design-v8.7 §5 Release, step 1). version names a saved version of the open project, without its tag prefix or with it. The payload is ReleasePreparePayload
@@ -65,7 +69,7 @@ export interface ReleasePrepareArguments {
   version: string;
 }
 /**
- * What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes
+ * What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by
  */
 export interface ReleasePreparePayload {
   /**
@@ -73,6 +77,7 @@ export interface ReleasePreparePayload {
    */
   view_sha256: string;
   view: ReleaseView;
+  approver?: ReleaseApprover;
 }
 /**
  * Provisional: the gate view of one version and its kept build (design-v8.7 §5 Release). checks holds one result per release check and subject; waivable each pair a waiver must name; failed each pair that fails, which no waiver covers; payload every zip entry but manifest.json. Each list is marked x-bounded, so spec 008's cut may shorten it; a caller assembles the whole view before it asks the user to approve. A release can be approved only when failed is empty and a waiver names every waivable pair. The object is closed
@@ -298,4 +303,30 @@ export interface MatesWith {
    * How the ends meet: fit, fastened or contact
    */
   kind: "fit" | "fastened" | "contact";
+}
+/**
+ * Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set
+ */
+export interface ReleaseApprover {
+  /**
+   * The name, at most 200 characters
+   */
+  name: string;
+  /**
+   * config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository
+   */
+  source: "config" | "git";
+}
+/**
+ * The name a release approval takes when its call omits by, and where it came from
+ */
+export interface ReleaseApprover1 {
+  /**
+   * The name, at most 200 characters
+   */
+  name: string;
+  /**
+   * config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository
+   */
+  source: "config" | "git";
 }

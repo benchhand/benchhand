@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `project/decision.schema.json` 0.3.0 adds the optional `by_source` to `approval`: where `by` came from, `call` (the approval call named it), `config` (the user's `[user] name` in `benchhand.toml`) or `git` (git's `user.name` for the repository), as `record.approve_decision` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so an `approval` written before this version still validates, and a reader of this version accepts an earlier record. The object is closed, so a reader of an earlier version doesn't ignore it: a decision whose `[approval]` has `by_source` fails its contract there, reads as `proposed` with `decision.approval_missing`, and can't be built on as accepted or rejected until the decision is approved again with that reader. Migration note: none for an upgrade; after a downgrade, approve again each decision approved by this version. `docs/release/upgrade-notes.md` has the three consequences together.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `project/decision.schema.json` 0.2.0 adds the required `status` to `approval`: the status the user chose, `accepted` or `rejected`, which must equal the file's for the approval to count, so a rejected decision edited to `accepted` reads as `proposed` (design-v8.7 §5 Decisions; bead `bhn-gp6tx.13`) [C-13]. It also bounds what a hand edit can make a file hold: `title` is at most 500 characters, `supersedes` and `affects` at most 100 items, each `affects` item at most 200 characters, and `approval`'s `by` and `quote` at most 200 and 4000 characters (`ProjectApprovalBy`, `ProjectApprovalQuote`). Migration note: a file past one of these bounds breaks its contract and earns no approval credit; shorten it. Also: an `[approval]` table written before 0.2.0 has no `status`; add the status the user approved, or approve the decision again with `record.approve_decision`.
@@ -36,7 +42,7 @@ namespace Project.Decision;
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
 @id("${ID_PREFIX}project/decision.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model DecisionFile {
   id: ProjectDecisionId;
@@ -82,6 +88,10 @@ scalar ProjectDecisionId extends string;
 /** The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13] */
 model ProjectDecisionApproval {
   by: ProjectApprovalBy;
+
+  /** Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed */
+  by_source?: ProjectApprovalBySource;
+
   channel: ProjectApprovalChannel;
   quote: ProjectApprovalQuote;
 
@@ -100,6 +110,13 @@ model ProjectDecisionApproval {
 /** Who gave an approval: nonblank text of at most 200 characters */
 @maxLength(200)
 scalar ProjectApprovalBy extends ProjectNonblankText;
+
+/** Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository) */
+union ProjectApprovalBySource {
+  "call",
+  "config",
+  "git",
+}
 
 /** The user's own words of an approval: nonblank text of at most 4000 characters */
 @maxLength(4000)

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/release.approve.output.schema.json",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/release/approve.schema.json#/$defs/ReleaseApprovePayload",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1099,6 +1099,14 @@
       "maxLength": 200,
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
     },
+    "project.decision.ProjectApprovalBySource": {
+      "description": "Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository)",
+      "enum": [
+        "call",
+        "config",
+        "git"
+      ]
+    },
     "project.decision.ProjectApprovalChannel": {
       "description": "Where the user gave an approval: chat or app; never auto",
       "enum": [
@@ -1262,7 +1270,7 @@
       "title": "ReleaseApproval",
       "description": "Provisional: a stored release approval, approval.json (design-v8.7 §5 Release, step 2). view_sha256 binds it to the gate view the user read; payload is that view's; waivers are the person's reasons for each waived (check, subject). The object is closed",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1365,6 +1373,10 @@
       "properties": {
         "by": {
           "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+        },
+        "by_source": {
+          "description": "Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed",
+          "$ref": "#/$defs/project.decision.ProjectApprovalBySource"
         },
         "channel": {
           "$ref": "#/$defs/project.decision.ProjectApprovalChannel"

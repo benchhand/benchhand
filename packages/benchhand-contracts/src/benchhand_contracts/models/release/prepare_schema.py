@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Annotated
 from pydantic import ConfigDict, Field
 from benchhand_contracts.base import ContractModel
+from enum import Enum
 from . import view_schema
 
 
@@ -25,9 +26,43 @@ class ReleasePrepareArguments(ContractModel):
     """
 
 
+class ReleaseApproverSource(Enum):
+    """
+    Where the approver's name came from: the user's configuration or git
+    """
+
+    config = "config"
+    git = "git"
+
+
+class ReleaseApprover(ContractModel):
+    """
+    The name a release approval takes when its call omits by, and where it came from
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[
+        str,
+        Field(
+            max_length=200,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    The name, at most 200 characters
+    """
+    source: ReleaseApproverSource
+    """
+    config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository
+    """
+
+
 class ReleasePreparePayload(ContractModel):
     """
-    What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes
+    What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by
     """
 
     model_config = ConfigDict(
@@ -39,3 +74,7 @@ class ReleasePreparePayload(ContractModel):
     A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
     """
     view: view_schema.ReleaseView
+    approver: ReleaseApprover | None = None
+    """
+    Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set
+    """

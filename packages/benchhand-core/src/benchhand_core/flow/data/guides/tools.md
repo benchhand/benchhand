@@ -94,11 +94,11 @@ Use it to read the kept result of a job that has ended, with the job id of its h
 
 ## release.prepare
 
-Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. It is also how you read the checks of a build, as a summary, not each result. Its `save_checks` and `build_checks` results list in `covers` only the pairs that aren't `pass` or `not_applicable`, each with its status and its `reasons`; a pair that passed or doesn't apply is left out. A pair the build expected and didn't run is covered as `missing`. Each `must` requirement gets its own `requirements_met` result on its id, whose status and `credit` say whether measurement credits it. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`.
+Use it to show the user what a release of a version holds before you ask for their approval: pass the `version`. It reads the version and its kept build and writes nothing. It is also how you read the checks of a build, as a summary, not each result. Its `save_checks` and `build_checks` results list in `covers` only the pairs that aren't `pass` or `not_applicable`, each with its status and its `reasons`; a pair that passed or doesn't apply is left out. A pair the build expected and didn't run is covered as `missing`. Each `must` requirement gets its own `requirements_met` result on its id, whose status and `credit` say whether measurement credits it. Show the whole view, every part of it that `result.retrieve` gives, and keep its `view_sha256` for `release.approve`. Confirm its `approver` with the user.
 
 ## release.approve
 
-Use it only to record the user's own approval of the release gate view that they read. Pass their name as `by`, the `channel`, their words as the `quote`, and one waiver for each waivable pair with the user's reason. Pass the `view_sha256` of that view. Never approve a release for the user.
+Use it only to record the user's own approval of the release gate view that they read. Pass their name as `by`, or, once they confirm the `approver` of `release.prepare`, no `by` and that `approver` echoed as `approver`, the `channel`, their words as the `quote`, and one waiver for each waivable pair with the user's reason. Pass the `view_sha256` of that view. Never approve a release for the user.
 
 ## release.compose
 

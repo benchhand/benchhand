@@ -4,7 +4,7 @@
   "title": "ReleaseApproval",
   "description": "Provisional: a stored release approval, approval.json (design-v8.7 §5 Release, step 2). view_sha256 binds it to the gate view the user read; payload is that view's; waivers are the person's reasons for each waived (check, subject). The object is closed",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -99,6 +99,10 @@
       "properties": {
         "by": {
           "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
+        },
+        "by_source": {
+          "description": "Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed",
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBySource"
         },
         "channel": {
           "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalChannel"

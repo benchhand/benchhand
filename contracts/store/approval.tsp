@@ -21,6 +21,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/approval.schema.json` 0.2.0 adds the optional `by_source` to `approval`: where `by` came from, `call`, `config` or `git` (`project/decision`'s `ProjectApprovalBySource`), as `release.approve` fills `by` when a call omits it (bead `bhn-41rth`). It is optional, so a stored approval written before this version still validates, and a reader of this version accepts an earlier record. The objects are closed, so a reader of an earlier version doesn't ignore it, in `approval.json` or in the `manifest.json` and release tag message that repeat the approval: a pending release approved by this version can't be composed there (`release.compose` gives `release.record_unreadable`), and a release tag this version wrote is reported damaged (`release.tag_damaged`) by `version.verify`. Migration note: none for an upgrade; after a downgrade, withdraw and approve again each pending release, and expect the damaged-tag report for each release composed by this version. `docs/release/upgrade-notes.md` has the three consequences together.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/approval.schema.json` (version `0.1.0`) is provisional and new. Its root, `ReleaseApproval`, is `approval.json`, which the commit `<P>/release-pending/<semver>` holds beside the exact `manifest.json` bytes (design-v8.7 §§3, 5 Release, step 2; VC-RC8; bead `bhn-hdcaj.5`, M4.5): `format` (`benchhand.approval/1`, the format dispatch key [C-40]), `version`, `version_commit`, `build_commit`, `view_sha256`, the digest of the gate view the user approved, `payload`, every zip entry but `manifest.json` with its sha256 and size, `approval` (`by`, `channel`, `quote` and `at`, in UTC to the second), `waivers`, each with its (check, subject) and reason, and `drift_accepted`, how the release reads `drift_accepted`: `pass`, `not_applicable` or `waived`. Migration note: none, because the contract is new.
@@ -33,7 +39,7 @@ namespace Store.Approval;
 /** Provisional: a stored release approval, approval.json (design-v8.7 §5 Release, step 2). view_sha256 binds it to the gate view the user read; payload is that view's; waivers are the person's reasons for each waived (check, subject). The object is closed */
 @summary("ReleaseApproval")
 @id("${ID_PREFIX}store/approval.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ReleaseApproval {
   format: "benchhand.approval/1";
@@ -56,6 +62,10 @@ model ReleaseApproval {
 /** Who approved the release, where, their words, and when, in UTC to the second */
 model ReleaseApprovalGiven {
   by: Project.Decision.ProjectApprovalBy;
+
+  /** Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed */
+  by_source?: Project.Decision.ProjectApprovalBySource;
+
   channel: Project.Decision.ProjectApprovalChannel;
   quote: Project.Decision.ProjectApprovalQuote;
   at: Store.Result.ResultTimestamp;

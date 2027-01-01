@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts import Finding
-from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig, UserSettings
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
@@ -71,7 +71,7 @@ class SessionSlot:
 
 @dataclass
 class Inputs:
-    """A server run's inputs with no configuration file."""
+    """A server run's inputs with no configuration file, or with ``name`` as the user's ``[user] name``."""
 
     session: SessionSlot = field(default_factory=SessionSlot)
     home: Path | None = None
@@ -80,21 +80,23 @@ class Inputs:
     jobs: JobServicePort = field(default_factory=NoJobService)
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)
+    name: str | None = None
 
     @property
     def limits(self) -> ResolvedLimits:
         return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
-        return BenchhandConfig()
+        return BenchhandConfig(user=None if self.name is None else UserSettings(name=self.name))
 
     def report_config(self, call: CallState) -> None:
         return None
 
 
-def server() -> tuple[Inputs, Chain]:
-    """The registry and chain of ``benchhand mcp``: only the tools of the v8 layout."""
-    inputs = Inputs()
+def server(name: str | None = None) -> tuple[Inputs, Chain]:
+    """The registry and chain of ``benchhand mcp``: only the tools of the v8 layout. ``name`` is the user's
+    configured ``[user] name``, if any."""
+    inputs = Inputs(name=name)
     _registry, chain = build_chain(inputs, defined_flags=FLAGS, enabled_flags=FLAGS)
     return inputs, chain
 
@@ -139,6 +141,7 @@ class Project:
     ) -> dict[str, Any]:
         approval = {"by": "Sjors", "channel": "chat", "quote": "Yes, go with it", "status": "accepted"}
         approval |= arguments
+        approval = {key: value for key, value in approval.items() if value is not None}  # by=None omits it
         return self.call(
             APPROVE, {"op_id": op_id or new_ulid(), "id": decision, "decision_sha256": digest, **approval}
         )

@@ -40,6 +40,10 @@ class ReleaseApprovalGiven(ContractModel):
     """
     Who gave an approval: nonblank text of at most 200 characters
     """
+    by_source: decision_schema.ProjectApprovalBySource | None = None
+    """
+    Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed
+    """
     channel: decision_schema.ProjectApprovalChannel
     quote: Annotated[
         str,

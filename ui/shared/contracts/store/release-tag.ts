@@ -73,6 +73,10 @@ export interface ReleaseApprovalGiven {
    */
   by: string;
   /**
+   * Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval stored before the field existed
+   */
+  by_source?: "call" | "config" | "git";
+  /**
    * Where the user gave an approval: chat or app; never auto
    */
   channel: "chat" | "app";

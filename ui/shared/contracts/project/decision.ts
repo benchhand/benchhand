@@ -26,6 +26,10 @@ export type ProjectApprovalQuote = string;
  */
 export type ProjectNonblankText = string;
 /**
+ * Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository)
+ */
+export type ProjectApprovalBySource = "call" | "config" | "git";
+/**
  * A decision's status: proposed, accepted or rejected
  */
 export type ProjectDecisionStatus = "proposed" | "accepted" | "rejected";
@@ -70,6 +74,10 @@ export interface DecisionFile {
  */
 export interface ProjectDecisionApproval {
   by: ProjectApprovalBy;
+  /**
+   * Where by came from: the call, the user's configured name, or git's user.name. Absent in an approval written before the field existed
+   */
+  by_source?: "call" | "config" | "git";
   channel: ProjectApprovalChannel;
   quote: ProjectApprovalQuote;
   /**

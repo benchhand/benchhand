@@ -1,20 +1,19 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/release.approve.input.schema.json",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/release/approve.schema.json",
-    "version": "0.1.1"
+    "version": "0.2.0"
   },
   "title": "benchhand release.approve arguments, provisional",
-  "description": "Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused. waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload",
+  "description": "Provisional: the arguments of release.approve (design-v8.7 §5 Release, step 2). version names the saved version, view_sha256 the digest of the gate view the user approved, as release.prepare returned it. by, channel and quote are the user's approval: a blank by or quote, or a channel other than chat or app, is refused; by may be omitted (see by). waivers name each waivable (check, subject) with the person's reason. The payload is ReleaseApprovePayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "version",
     "view_sha256",
-    "by",
     "channel",
     "quote"
   ],
@@ -30,8 +29,12 @@
       "$ref": "#/$defs/provider.protocol.Sha256"
     },
     "by": {
-      "description": "Who approved it, at most 200 characters",
+      "description": "Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one.",
       "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+    },
+    "approver": {
+      "description": "The approver release.prepare returned and the user confirmed: its name and source. Required when the call omits by, and then it must equal the name and source release.approve would record now, else the call is refused with release.approver_unconfirmed and nothing is written. Ignored when by is given",
+      "$ref": "#/$defs/release.prepare.ReleaseApprover"
     },
     "channel": {
       "description": "Where they approved it: chat or app",
@@ -94,6 +97,32 @@
       "not": {
         "pattern": "[\\u0000-\\u001f\\u007f]"
       }
+    },
+    "release.prepare.ReleaseApprover": {
+      "description": "The name a release approval takes when its call omits by, and where it came from",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "description": "The name, at most 200 characters",
+          "$ref": "#/$defs/project.decision.ProjectApprovalBy"
+        },
+        "source": {
+          "description": "config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository",
+          "$ref": "#/$defs/release.prepare.ReleaseApproverSource"
+        }
+      }
+    },
+    "release.prepare.ReleaseApproverSource": {
+      "description": "Where the approver's name came from: the user's configuration or git",
+      "enum": [
+        "config",
+        "git"
+      ]
     },
     "release.view.ReleaseWaiver": {
       "description": "A waiver: the (check, subject) it names and the person's reason",

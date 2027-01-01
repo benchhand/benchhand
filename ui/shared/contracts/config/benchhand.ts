@@ -48,6 +48,7 @@ export interface BenchhandConfig {
   build?: BuildSettings;
   git?: GitSettings;
   drawing?: ProjectProductDrawing;
+  user?: UserSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -519,6 +520,24 @@ export interface Sheet {
   orientation?: "landscape" | "portrait";
   scale?: "auto" | string;
   multi_sheet?: boolean;
+}
+/**
+ * The user table, who the user is: the name an approval takes when its call gives no by. Only the user's own file sets it; a project's is ignored with a warning
+ */
+export interface UserSettings {
+  /**
+   * The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used
+   */
+  name?: string;
+}
+/**
+ * The user table of the user's benchhand.toml
+ */
+export interface UserSettings1 {
+  /**
+   * The name release.approve and record.approve_decision record as the approver when a call omits by: nonblank, at most 200 characters. Without it, git's user.name for the project's repository is used
+   */
+  name?: string;
 }
 /**
  * The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)

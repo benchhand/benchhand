@@ -4,7 +4,7 @@
   "title": "benchhand release.prepare arguments, provisional",
   "description": "Provisional: the arguments of release.prepare (design-v8.7 §5 Release, step 1). version names a saved version of the open project, without its tag prefix or with it. The payload is ReleasePreparePayload",
   "x-status": "provisional",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -25,7 +25,7 @@
   ],
   "$defs": {
     "ReleasePreparePayload": {
-      "description": "What release.prepare returns: the gate view, and view_sha256, the sha256 of its RFC 8785 bytes",
+      "description": "What release.prepare returns: the gate view, view_sha256, the sha256 of its RFC 8785 bytes, and the approver release.approve would record for a call that omits by",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -38,8 +38,38 @@
         },
         "view": {
           "$ref": "view.schema.json"
+        },
+        "approver": {
+          "description": "Who release.approve records as the approver when its call gives no by. Outside view, so view_sha256 doesn't cover it. Absent when neither the user's configured name nor git's user.name is set",
+          "$ref": "#/$defs/ReleaseApprover"
         }
       }
+    },
+    "ReleaseApprover": {
+      "description": "The name a release approval takes when its call omits by, and where it came from",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "description": "The name, at most 200 characters",
+          "$ref": "../project/decision.schema.json#/$defs/ProjectApprovalBy"
+        },
+        "source": {
+          "description": "config: the [user] table's name in the user's benchhand.toml. git: git's user.name for the project's repository",
+          "$ref": "#/$defs/ReleaseApproverSource"
+        }
+      }
+    },
+    "ReleaseApproverSource": {
+      "description": "Where the approver's name came from: the user's configuration or git",
+      "enum": [
+        "config",
+        "git"
+      ]
     }
   }
 }

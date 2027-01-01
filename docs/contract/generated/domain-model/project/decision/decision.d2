@@ -21,6 +21,7 @@ direction: right
     label: "ProjectDecisionApproval  «type»"
     shape: sql_table
     "by": "ProjectApprovalBy" { constraint: "req" }
+    "by_source": "ProjectApprovalBySource = call|config|git"
     "channel": "ProjectApprovalChannel = chat|app" { constraint: "req" }
     "quote": "ProjectApprovalQuote" { constraint: "req" }
     "at": "string" { constraint: "req" }

@@ -2,7 +2,7 @@
 // Source: contracts/record/approve-decision.tsp
 
 /**
- * Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it: a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload
+ * Provisional: the arguments of record.approve_decision (design-v8.7 §5 Decisions, step 6; O18; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. id names the decision, decision_sha256 the digest of the content the user approved, as record.read returned it, and status the status they chose. by, channel and quote are the user's approval, as release.approve takes it (by may be omitted, see by): a blank by or quote, or a channel other than chat or app, is refused. The payload is RecordApproveDecisionPayload
  */
 export interface RecordApproveDecisionArguments {
   /**
@@ -22,9 +22,9 @@ export interface RecordApproveDecisionArguments {
    */
   status: "accepted" | "rejected";
   /**
-   * Who approved it, at most 200 characters
+   * Who approved it, at most 200 characters. Optional: An explicit by always wins. When a call omits it, the tool fills it from the `name` of the `[user]` table of the user's benchhand.toml, else from git's user.name for the project's repository, and records which in the approval's by_source (config or git). With neither set the call is refused, naming both places to set one.
    */
-  by: string;
+  by?: string;
   /**
    * Where they approved it: chat or app
    */
