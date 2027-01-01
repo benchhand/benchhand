@@ -28,7 +28,6 @@ LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 # version; the package's own tests find it through pytest's rootdir, so this folder adds it by hand.
 sys.path.insert(0, str(REPOSITORY / "packages" / "benchhand-core" / "tests"))
 
-from bench_support import grow_parts  # noqa: E402
 from record_support import convert  # noqa: E402  # pyright: ignore[reportMissingImports]  (path added above)
 
 SIMULATION_TIMEOUT_SECONDS = 1200
@@ -90,10 +89,3 @@ def lamp_arm(tmp_path: Path, lamp_arm_template: Path) -> Path:
     root = tmp_path / "lamp-arm"
     shutil.copytree(lamp_arm_template, root / lamp_arm_template.name)
     return root
-
-
-@pytest.fixture
-def lamp_arm_50_parts(lamp_arm: Path) -> Path:
-    """The lamp-arm project grown to 50 parts, the size the plan's budgets name."""
-    grow_parts(lamp_arm, 50)
-    return lamp_arm

@@ -27,6 +27,7 @@ from benchhand_provider.conformance import (
     EXIT_FAILED,
     EXIT_INCOMPLETE,
     EXIT_PASSED,
+    Report,
     Timers,
     load_inputs,
     run_conformance,
@@ -35,6 +36,7 @@ from benchhand_provider.conformance import expect as kit_expect
 from benchhand_provider.conformance import messages as kit_messages
 from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
+from benchhand_provider.conformance.runner import CaseResult
 from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -61,15 +63,35 @@ WAIT = 10.0
 SCHEMA_URL = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 
 
+Results = dict[str, dict[str, str]]
+"""The kit's ``--format json`` report by case name: each entry holds ``status``, ``summary`` and ``detail``."""
+
+
+def _results(printed: str) -> Results:
+    """The report by case name. A case reported twice is an error: indexing would keep only the last row."""
+    rows = json.loads(printed)
+    names = [entry["name"] for entry in rows]
+    assert len(names) == len(set(names)), f"a case is reported more than once: {names}"
+    return {entry["name"]: entry for entry in rows}
+
+
 def _kit(
     capsys: pytest.CaptureFixture[str], script: Path, mode: str | None, *options: str, only: str | None = None
-) -> tuple[int, str]:
-    """The kit's command line against ``script``; its exit status and what it printed."""
+) -> tuple[int, Results]:
+    """The kit's command line against ``script``; its exit status and its JSON report by case name."""
     selected = ["--only", only] if only else []
     provider = [sys.executable, str(script), *([mode] if mode else [])]
-    status = command.main(["conformance", *options, *FAST, *selected, "--", *provider])
-    captured = capsys.readouterr()
-    return status, captured.out + captured.err
+    status = command.main(["conformance", "--format", "json", *options, *FAST, *selected, "--", *provider])
+    return status, _results(capsys.readouterr().out)
+
+
+def _said(results: Results, case: str) -> str:
+    """What the report says about ``case``: its summary and its detail."""
+    return f"{results[case]['summary']}\n{results[case]['detail']}"
+
+
+def _statuses(results: Results) -> dict[str, str]:
+    return {name: entry["status"] for name, entry in results.items() if name != "write-scope"}
 
 
 def _published_invalid() -> set[tuple[str, int]]:
@@ -87,11 +109,12 @@ def _published_invalid() -> set[tuple[str, int]]:
 
 
 def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
-    full_run: tuple[int, str, Wire],
+    full_run: tuple[int, Results, Wire],
 ) -> None:
-    status, out, _ = full_run
-    assert status == EXIT_PASSED == 0, out
-    assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
+    status, results, _ = full_run
+    assert status == EXIT_PASSED == 0, results
+    assert _statuses(results) == {case.name: "pass" for case in CASES}
+    assert results["write-scope"]["status"] == "unknown"  # the one row that is not a case, reported once
 
 
 def test_the_cases_run_in_the_order_their_groups_join() -> None:
@@ -143,11 +166,42 @@ def test_the_raw_provider_imports_no_benchhand_code() -> None:
 def test_a_run_without_a_manifest_or_inputs_is_incomplete_and_exits_2(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    status, out = _kit(capsys, RAW, None, only="initialize,cancel")
-    assert status == EXIT_INCOMPLETE == 2, out
-    assert "0 passed, 0 failed, 2 incomplete, 0 not applicable" in out
-    assert "no --manifest given" in out
-    assert "no `slow` input given for cli/run" in out
+    status, results = _kit(capsys, RAW, None, only="initialize,cancel")
+    assert status == EXIT_INCOMPLETE == 2, results
+    assert _statuses(results) == {"initialize": "incomplete", "cancel": "incomplete"}
+    assert "no --manifest given" in _said(results, "initialize")
+    assert "no `slow` input given for cli/run" in _said(results, "cancel")
+
+
+def test_the_default_report_is_text_with_the_counts_and_the_write_scope_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--format`` defaults to text, and JSON is a separate serializer: a fixed mixed report, no provider run."""
+    report = Report(
+        results=[
+            CaseResult("initialize", "negotiated 1", "pass"),
+            CaseResult("call", "cli/run failed", "fail", "provider-timeout: no answer\nwithin the grace"),
+            CaseResult("cancel", "no `slow` input given", "incomplete"),
+            CaseResult("coverage", "no manifest", "incomplete"),
+            CaseResult("crash", "not a provider on stdio", "not-applicable"),
+        ]
+    )
+    monkeypatch.setattr(command, "run_conformance", lambda *_args, **_kwargs: report)
+    status = command.main(["conformance", "--", "provider"])
+    assert status == EXIT_FAILED
+    assert capsys.readouterr().out.splitlines() == [
+        "PASS           initialize: negotiated 1",
+        "FAIL           call: cli/run failed",
+        "               provider-timeout: no answer",
+        "               within the grace",
+        "INCOMPLETE     cancel: no `slow` input given",
+        "INCOMPLETE     coverage: no manifest",
+        "NOT-APPLICABLE crash: not a provider on stdio",
+        "UNKNOWN        write-scope: a hook writes only in its own outDir (protocol section 4)",
+        "               watched only in the project root and the TMPDIR each session gets; writes to the "
+        "provider's package directory, HOME or any other path are unchecked",
+        "1 passed, 1 failed, 2 incomplete, 1 not applicable",
+    ]
 
 
 def test_a_command_that_does_not_start_leaves_the_run_incomplete_and_exits_2(
@@ -159,7 +213,7 @@ def test_a_command_that_does_not_start_leaves_the_run_incomplete_and_exits_2(
 
 
 def test_a_failed_case_beats_an_incomplete_one_and_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
-    status, out = _kit(
+    status, results = _kit(
         capsys,
         FAULTY,
         "needs-network",
@@ -167,9 +221,8 @@ def test_a_failed_case_beats_an_incomplete_one_and_exits_1(capsys: pytest.Captur
         str(FIXTURES / "faulty-provider.toml"),
         only="initialize,cancel",
     )
-    assert status == EXIT_FAILED == 1, out
-    assert "FAIL           initialize" in out
-    assert "INCOMPLETE     cancel" in out
+    assert status == EXIT_FAILED == 1, results
+    assert _statuses(results) == {"initialize": "fail", "cancel": "incomplete"}
 
 
 # Each fault fails the case that guards it -------------------------------------------------------------
@@ -242,20 +295,20 @@ UNSTATED_RANGE_FAULTS = [
 def test_a_fault_of_a_provider_on_the_runtime_fails_its_case_and_the_kit_exits_1(
     capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
 ) -> None:
-    status, out = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
-    assert status == EXIT_FAILED, out
-    assert f"FAIL           {case}:" in out
-    assert expected in out
+    status, results = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
+    assert status == EXIT_FAILED, results
+    assert results[case]["status"] == "fail"
+    assert expected in _said(results, case)
 
 
 @pytest.mark.parametrize(("mode", "case", "expected"), RAW_FAULTS)
 def test_a_fault_of_a_provider_on_stdio_fails_its_case_and_the_kit_exits_1(
     capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
 ) -> None:
-    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
-    assert status == EXIT_FAILED, out
-    assert f"FAIL           {case}:" in out
-    assert expected in out
+    status, results = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    assert status == EXIT_FAILED, results
+    assert results[case]["status"] == "fail"
+    assert expected in _said(results, case)
 
 
 @pytest.mark.parametrize(("mode", "case", "expected"), UNSTATED_RANGE_FAULTS)
@@ -263,21 +316,22 @@ def test_a_version_outside_the_offered_range_fails_without_a_manifest(
     capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
 ) -> None:
     inputs = ["--inputs", str(FIXTURES / "raw-inputs.json")]
-    status, out = _kit(capsys, RAW, mode, *inputs, only=case)
-    assert status == 1, out
-    assert f"FAIL           {case}:" in out
-    assert expected in out
+    status, results = _kit(capsys, RAW, mode, *inputs, only=case)
+    assert status == 1, results
+    assert results[case]["status"] == "fail"
+    assert expected in _said(results, case)
 
 
 def test_a_provider_that_floods_its_log_and_ignores_the_cancel_fails_and_exits_1(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """``floods`` queues about 8 MB of $/log, then hangs: the kit reads all of it and times the call out."""
-    status, out = _kit(capsys, FAULTY, "floods", *FAULTY_OPTIONS, "--hook-timeout", "2", only="call")
-    assert status == 1, out
-    assert "FAIL           call:" in out
-    assert "provider-timeout: cli/run past its deadline got no answer within the 1 s cancel grace" in out
-    assert "flooding" in out  # the provider got past its last write: the kit kept reading
+    status, results = _kit(capsys, FAULTY, "floods", *FAULTY_OPTIONS, "--hook-timeout", "2", only="call")
+    assert status == 1, results
+    assert results["call"]["status"] == "fail"
+    said = _said(results, "call")
+    assert "provider-timeout: cli/run past its deadline got no answer within the 1 s cancel grace" in said
+    assert "flooding" in said  # the provider got past its last write: the kit kept reading
 
 
 @pytest.mark.parametrize(
@@ -293,9 +347,10 @@ def test_a_provider_that_floods_its_log_and_ignores_the_cancel_fails_and_exits_1
 def test_conformant_behaviour_that_looks_like_a_fault_passes(
     capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
 ) -> None:
-    status, out = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
-    assert status == EXIT_PASSED, out
-    assert note in out
+    status, results = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
+    assert status == EXIT_PASSED, results
+    assert results[case]["status"] == "pass"
+    assert note in _said(results, case)
 
 
 @pytest.mark.parametrize(
@@ -312,9 +367,10 @@ def test_conformant_behaviour_of_a_provider_on_stdio_passes(
 ) -> None:
     # inputs without a manifest: the cases that need a declared hook must still run, not need the manifest
     wire = _wire(monkeypatch)
-    status, out = _kit(capsys, RAW, mode, *RAW_INPUTS_ONLY, only=case)
-    assert status == EXIT_PASSED, out
-    assert note in out
+    status, results = _kit(capsys, RAW, mode, *RAW_INPUTS_ONLY, only=case)
+    assert status == EXIT_PASSED, results
+    assert results[case]["status"] == "pass"
+    assert note in _said(results, case)
     # "1 valid" is printed whatever the mutations did, so read what reached the wire: each invalid example
     # the case is for, among them the 6 of the declared `cli/run` hook.
     reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
@@ -327,10 +383,10 @@ def test_a_slow_call_that_may_have_finished_on_its_own_leaves_cancel_examples_in
 ) -> None:
     """``finishes-soon`` answers each slow call with a result 0.75 s in: after a malformed cancel, timing
     can't tell a call that kept running from one the cancel stopped."""
-    status, out = _kit(capsys, RAW, "finishes-soon", *RAW_OPTIONS, only="cancel-examples")
-    assert status == EXIT_INCOMPLETE, out
-    assert "INCOMPLETE     cancel-examples:" in out
-    assert "timing can't tell whether it kept running" in out
+    status, results = _kit(capsys, RAW, "finishes-soon", *RAW_OPTIONS, only="cancel-examples")
+    assert status == EXIT_INCOMPLETE, results
+    assert results["cancel-examples"]["status"] == "incomplete"
+    assert "timing can't tell whether it kept running" in _said(results, "cancel-examples")
 
 
 def test_a_provider_that_claims_stdout_before_printing_passes_with_unbuffered_output() -> None:
@@ -430,11 +486,15 @@ def test_every_invalid_example_is_refused_with_its_schema_path() -> None:
 
 
 def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.CaptureFixture[str]) -> None:
-    status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
-    out = capsys.readouterr().out
+    status = command.main(
+        ["conformance", "--format", "json", "--only", "schema-refusals", "--", "/nonexistent/provider"]
+    )
+    results = _results(capsys.readouterr().out)
     assert status == EXIT_PASSED
+    assert results["schema-refusals"]["status"] == "pass"
     assert (
-        f"{len(_published_invalid())} invalid examples refused, 27 of them also sent to the provider" in out
+        f"{len(_published_invalid())} invalid examples refused, 27 of them also sent to the provider"
+        in _said(results, "schema-refusals")
     )
 
 
@@ -614,16 +674,16 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
 
 
 @pytest.fixture(scope="module")
-def full_run() -> tuple[int, str, Wire]:
+def full_run() -> tuple[int, Results, Wire]:
     """One full run of the kit against the raw provider, with every message and frame recorded, shared by the
     cases that judge its exit status and its wire: a run takes seconds (it waits out cancel graces)."""
-    buffer = io.StringIO()
+    printed = io.StringIO()
     with pytest.MonkeyPatch.context() as patch:
         wire = _wire(patch)
         provider = [sys.executable, str(RAW)]
-        with redirect_stdout(buffer), redirect_stderr(buffer):
-            status = command.main(["conformance", *RAW_OPTIONS, *FAST, "--", *provider])
-    return status, buffer.getvalue(), wire
+        with redirect_stdout(printed), redirect_stderr(io.StringIO()):
+            status = command.main(["conformance", "--format", "json", *RAW_OPTIONS, *FAST, "--", *provider])
+    return status, _results(printed.getvalue()), wire
 
 
 def _published(definitions: tuple[str, ...]) -> set[tuple[str, int]]:
@@ -655,7 +715,7 @@ def _published_invalid_sent_by(case: str) -> set[tuple[str, int]]:
 
 
 def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
-    full_run: tuple[int, str, Wire],
+    full_run: tuple[int, Results, Wire],
 ) -> None:
     """Read back off the wire, not from the kit's own list of what it sends: every invalid example of a
     host message, of the root schema's requests, and of the declared ``cli/run`` hook's own params and
@@ -685,9 +745,11 @@ def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_pa
         session.initialized()
 
 
-def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(full_run: tuple[int, str, Wire]) -> None:
-    status, out, wire = full_run
-    assert status == EXIT_PASSED, out
+def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(
+    full_run: tuple[int, Results, Wire],
+) -> None:
+    status, results, wire = full_run
+    assert status == EXIT_PASSED, results
     assert wire.origin_errors == []
     assert len(wire.frames) > 150
     raw_probes = [
@@ -1108,10 +1170,11 @@ def test_an_expect_entry_needs_one_call_and_names_only_what_the_kit_checks(tmp_p
 def test_the_write_guarantee_outside_the_watched_directories_is_reported_unknown(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS, only="call")
-    assert status == 0, out
-    assert "UNKNOWN        write-scope: a hook writes only in its own outDir (protocol section 4)" in out
-    assert "package directory, HOME or any other path are unchecked" in out
+    status, results = _kit(capsys, RAW, None, *RAW_OPTIONS, only="call")
+    assert status == 0, results
+    assert results["write-scope"]["status"] == "unknown"
+    assert "a hook writes only in its own outDir" in results["write-scope"]["summary"]
+    assert "package directory, HOME or any other path are unchecked" in results["write-scope"]["detail"]
     status = command.main(["conformance", "--format", "json", "--only", "schema-refusals", "--", "x"])
     entries = json.loads(capsys.readouterr().out)
     assert status == 0

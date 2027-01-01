@@ -837,6 +837,7 @@ def test_mount_a_read_entry_is_in_help_with_its_summary_and_runs_through_chain_c
 ) -> None:
     where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
     at(where)
+    # `--help` has no `--json` form: the help is the only place a mounted command and its summary show.
     code, out, _ = cli(["--help"], capsys)
     assert code == 0
     assert "probe-prov" in out
@@ -893,9 +894,9 @@ def test_mount_a_provider_named_like_a_core_command_does_not_shadow_it(
     at(where)
     code, _, _ = cli(["config", "probe"], capsys)
     assert code == 2
-    code, out, _ = cli(["config", "list"], capsys)
+    code, out, _ = cli(["config", "list", "--json"], capsys)
     assert code == 0
-    assert "chain.max_arguments_bytes" in out
+    assert "chain.max_arguments_bytes" in {limit["name"] for limit in json.loads(out)["payload"]["limits"]}
     assert chain_calls == [("config.list", Surface.cli)]
 
 
@@ -1037,6 +1038,7 @@ def test_mount_a_failures_stderr_tail_reaches_the_terminal_as_written_cut_at_the
     assert first["code"].startswith("infra.provider.")
     assert first["message"].endswith(f"\n{STDERR_LABEL}:\n{tail}")
     assert written.encode()[-4097:].decode() not in first["message"]
+    # The human text on purpose: FR-073 says the CLI prints that finding's tail as written, so the text is the behaviour.
     code, out, _ = cli(["probe-prov", "probe"], capsys)
     assert code == 2
     assert f"\n{STDERR_LABEL}:\n{tail}" in out

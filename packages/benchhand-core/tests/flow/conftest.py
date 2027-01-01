@@ -16,13 +16,9 @@ from pathlib import Path
 import pytest
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
-from record_support import convert
 from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
-PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9"
-HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
-LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 
 # The packaged scope of each slot the gate machinery's tests check on the real host (spec 002; deleted with it in M5.7e).
 SCOPES = {
@@ -62,47 +58,6 @@ def shipped_rule_lists() -> dict[RuleListKind, VerifiedRuleList]:
         bundle = RulesBundle.model_validate_json((folder / f"{stem}.celbundle.json").read_bytes())
         verified[kind] = VerifiedRuleList(kind, source, bundle)
     return verified
-
-
-@pytest.fixture
-def flow_folder(tmp_path: Path) -> Path:
-    """A copy of the prototype flow and its rule lists, for a test to seed."""
-    folder = tmp_path / "flow"
-    shutil.copytree(PROTOTYPE_FLOW, folder)
-    return folder
-
-
-@pytest.fixture
-def hybrid_folder(tmp_path: Path) -> Path:
-    """The loadable hybrid profile as flow.yaml, beside a copy of the prototype's rule lists, which it names."""
-    folder = tmp_path / "hybrid"
-    shutil.copytree(PROTOTYPE_FLOW, folder)
-    shutil.copyfile(HYBRID_FLOW, folder / "flow.yaml")
-    return folder
-
-
-_TEMPLATE: dict[str, Path] = {}
-
-
-def copy_lamp_arm(destination: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A project root under `destination` whose design/ is the reference lamp-arm record, converted to the current
-    record version.
-
-    The conversion runs once per test process into a session folder, and each call takes a copy (tests/record/
-    conftest.py does the same): the conversion costs about 0.45 s, the copy about 0.01 s. The template lives in a
-    module cache, not a session fixture, so the modules that import `lamp_arm` from here need nothing else."""
-    if "template" not in _TEMPLATE:
-        _TEMPLATE["template"] = convert(LAMP_ARM_HW, tmp_path_factory.mktemp("lamp-arm-template"))
-    template = _TEMPLATE["template"]
-    root = destination / "lamp-arm"
-    shutil.copytree(template, root / template.name)
-    return root
-
-
-@pytest.fixture
-def lamp_arm(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A project root whose design/ is the reference lamp-arm record, converted to the current record version."""
-    return copy_lamp_arm(tmp_path, tmp_path_factory)
 
 
 @pytest.fixture(scope="session")

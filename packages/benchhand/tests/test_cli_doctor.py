@@ -136,22 +136,51 @@ def test_a_host_with_uv_and_no_project_passes_and_exits_0(
     assert err == "doctor: pass\n"
 
 
-def test_the_text_prints_each_check_with_its_reason_facts_and_fix(
+def _text_block(check: dict[str, Any]) -> str:
+    """The block the text layout gives a check of the envelope: its heading, then each labelled field on a line."""
+    kind = "required" if check["required"] else "optional"
+    lines = [f"{check['status']} {check['id']} ({kind}): {check['title']}"]
+    if check.get("reason"):
+        lines.append(f"  reason: {check['reason']}")
+    lines.extend(f"  {fact['name']}: {fact['value']}" for fact in check.get("facts", []))
+    if check.get("fix"):
+        lines.append(f"  fix: {check['fix']}")
+    return "\n".join(lines)
+
+
+def test_the_text_shows_the_same_checks_statuses_and_fixes_as_the_json(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """FR-026: ``doctor`` and ``doctor --json`` give one report. Every check of the envelope is a block of the text,
+    whole and in order, with its status, reason, labelled facts and labelled fix. The text layout itself is no
+    contract beyond those labels; the checks named below are pinned apart from the envelope, so a check that
+    vanishes from both outputs, or a fact or a label renamed in both, still fails."""
     _install_uv(machine)
-    code, out, err = _run(["doctor"], capsys)
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+    checks = json.loads(out)["payload"]["checks"]
+    code, text, err = _run(["doctor"], capsys)
     assert code == 0
-    assert "pass uv (required): uv\n  version: 0.9.7\n" in out
-    assert "pass viewer.threejs (optional): Viewer three.js bundle\n" in out
-    assert "freecad (optional): FreeCAD\n  reason: No supported FreeCAD was found" in out
-    assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in out
+    assert err == "doctor: pass\n"
+
+    blocks = [
+        match.group(0)
+        for match in re.finditer(
+            r"^(?:pass|fail|warn|skip) \S+ \((?:required|optional)\): .*(?:\n {2}.*)*", text, re.M
+        )
+    ]
+    assert blocks == [_text_block(check) for check in checks]
+
+    assert "pass uv (required): uv\n  version: 0.9.7\n" in text
     assert (
         "skip fea.solver (required): FEA solver\n  reason: No project is open, so no profile enables FEA.\n"
-        in out
+        in text
     )
-    assert "Upgrade benchhand" not in out
-    assert err == "doctor: pass\n"
+    assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in text
+    by_id = _checks({"checks": checks})
+    assert (by_id["uv"]["status"], by_id["uv"]["facts"]) == ("pass", [{"name": "version", "value": "0.9.7"}])
+    assert (by_id["fea.solver"]["status"], by_id["fea.solver"]["required"]) == ("skip", True)
+    assert by_id["freecad"]["fix"] == "Run benchhand setup to download a supported FreeCAD."
+    assert "Upgrade benchhand" not in text
 
 
 def _how_they_ended(checks: Sequence[dict[str, Any]]) -> str:
@@ -163,7 +192,10 @@ def test_the_summary_line_counts_the_required_and_the_optional_checks_of_the_rep
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Bead bhn-prt1e: the last line gave the status with "the required checks only", as if no optional check had
-    run. It now counts how every check of the report ended, required and optional apart, so it is the report's own."""
+    run. It now counts how every check of the report ended, required and optional apart, so it is the report's own.
+
+    A text line on purpose: FR-022 says the report must state that its status covers the required checks, and the
+    envelope holds no such sentence, so the wording of this one line is the behaviour."""
     _install_uv(machine)
     _code, out, _err = _run(["doctor", "--json"], capsys)
     checks = json.loads(out)["payload"]["checks"]
@@ -187,7 +219,8 @@ def test_a_check_that_is_not_pass_or_skip_is_printed_once_in_the_text_and_is_a_f
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Bead bhn-prt1e: the FreeCAD warning printed twice, as a finding line and as the check's block. The text keeps
-    the block; the envelope keeps the one finding, so ``--json`` and the exit code are as before."""
+    the block; the envelope keeps the one finding, so ``--json`` and the exit code are as before. The text half is a
+    count of what the text prints (FR-009, one line per finding), so it reads the text."""
     _install_uv(machine)
     _code, out, _err = _run(["doctor", "--json"], capsys)
     envelope = json.loads(out)
