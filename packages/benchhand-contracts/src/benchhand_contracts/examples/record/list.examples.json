@@ -67,7 +67,8 @@
             }
           ],
           "total": 3,
-          "complete": true
+          "complete": true,
+          "inventory_complete": true
         },
         {
           "files": [
@@ -78,7 +79,8 @@
           ],
           "total": 3,
           "next_cursor": "benchhand.toml",
-          "complete": true
+          "complete": false,
+          "inventory_complete": true
         },
         {
           "files": [
@@ -88,7 +90,8 @@
             }
           ],
           "total": 1,
-          "complete": false
+          "complete": false,
+          "inventory_complete": false
         }
       ],
       "invalid": [
@@ -98,7 +101,8 @@
           "pointer": "/files",
           "instance": {
             "total": 3,
-            "complete": true
+            "complete": true,
+            "inventory_complete": true
           }
         },
         {
@@ -122,6 +126,7 @@
             ],
             "total": 3,
             "complete": true,
+            "inventory_complete": true,
             "x-conformance-unknown": true
           }
         },
@@ -134,7 +139,8 @@
               "not": "an-array"
             },
             "total": 3,
-            "complete": true
+            "complete": true,
+            "inventory_complete": true
           }
         },
         {
@@ -144,7 +150,8 @@
           "instance": {
             "total": 3,
             "next_cursor": "benchhand.toml",
-            "complete": true
+            "complete": false,
+            "inventory_complete": true
           }
         },
         {
@@ -160,7 +167,8 @@
             ],
             "total": 3,
             "next_cursor": "benchhand.toml",
-            "complete": true,
+            "complete": false,
+            "inventory_complete": true,
             "x-conformance-unknown": true
           }
         },
@@ -174,7 +182,8 @@
             },
             "total": 3,
             "next_cursor": "benchhand.toml",
-            "complete": true
+            "complete": false,
+            "inventory_complete": true
           }
         },
         {
@@ -183,7 +192,8 @@
           "pointer": "/files",
           "instance": {
             "total": 1,
-            "complete": false
+            "complete": false,
+            "inventory_complete": false
           }
         },
         {
@@ -199,6 +209,7 @@
             ],
             "total": 1,
             "complete": false,
+            "inventory_complete": false,
             "x-conformance-unknown": true
           }
         },
@@ -211,7 +222,8 @@
               "not": "an-array"
             },
             "total": 1,
-            "complete": false
+            "complete": false,
+            "inventory_complete": false
           }
         }
       ]

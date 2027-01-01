@@ -41,6 +41,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.step import ToolReport
 from benchhand_core.project import onepath
 from benchhand_core.project.faults import fault_hook
 from benchhand_core.project.open import Opened, open_project
@@ -225,6 +226,7 @@ def test_record_list_names_every_file_of_the_record_in_path_order_with_its_sha25
         "files": on_disk(root, FILES),
         "total": len(FILES),
         "complete": True,
+        "inventory_complete": True,
     }
 
 
@@ -720,6 +722,36 @@ def grown(root: Path, count: int) -> list[str]:
     return sorted([*FILES, *(f"decisions/DR-{'n' * 60}-{number:04d}.md" for number in range(count))])
 
 
+def uneven(root: Path, count: int) -> list[str]:
+    """``count`` more source files whose names differ in length from 10 to 210 characters, so a page's cursor costs
+    more or less than the next one's, and the record's paths as a listing gives them."""
+    (root / "decisions").mkdir(exist_ok=True)
+    names = [f"decisions/DR-{number:04d}-{'n' * (10 + number * 37 % 200)}.md" for number in range(count)]
+    for number, name in enumerate(names):
+        (root / name).write_bytes(f"note {number}\n".encode())
+    return sorted([*FILES, *names])
+
+
+@pytest.fixture
+def maximal(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool] | None]:
+    """The ends the search chose, each checked against every larger end up to the one asked for: none fits, the
+    largest page that fits is the one chosen, whatever the search does to find it."""
+    found: list[tuple[int, bool] | None] = []
+    search = record_list._Fitting.end
+
+    def checked(self: record_list._Fitting, wanted: int) -> tuple[int, bool] | None:
+        chosen = search(self, wanted)
+        larger = range(self.first + 1 if chosen is None else chosen[0] + 1, wanted)
+        assert not [end for end in larger if self.fits(end, paged=True)], "a larger page fits"
+        if chosen is not None and chosen[1]:
+            assert self.fits(chosen[0], paged=True), "the chosen page does not fit"
+        found.append(chosen)
+        return chosen
+
+    monkeypatch.setattr(record_list._Fitting, "end", checked)
+    return found
+
+
 def test_a_limit_pages_the_listing_and_the_pages_join_to_exactly_the_record(root: Path) -> None:
     replies = pages(root, {"limit": 2})
 
@@ -732,7 +764,9 @@ def test_a_limit_pages_the_listing_and_the_pages_join_to_exactly_the_record(root
     assert {payload["total"] for payload in payloads} == {len(FILES)}
     assert [payload.get("next_cursor") for payload in payloads] == [FILES[1], FILES[3], None]
     assert all(reply.findings == [] and reply.next_actions == [] for reply in replies)
-    assert all(payload["complete"] is True for payload in payloads)
+    # no page is the whole listing, so none says its files cover the record; the inventory's health is its own
+    assert [payload["complete"] for payload in payloads] == [False, False, False]
+    assert all(payload["inventory_complete"] is True for payload in payloads)
     assert [entry for payload in payloads for entry in payload["files"]] == on_disk(root, FILES)
 
 
@@ -750,10 +784,15 @@ def test_a_cursor_starts_the_page_after_its_path_though_no_such_file_is_listed(r
     assert (listed(past), shown(past)["payload"]["total"]) == ([], len(FILES) - 1)
 
 
-def test_a_listing_past_the_result_bound_pages_to_the_largest_page_that_fits(root: Path) -> None:
-    every = grown(root, 400)
+def test_a_listing_past_the_result_bound_pages_to_the_largest_page_that_fits(
+    root: Path, maximal: list[tuple[int, bool] | None]
+) -> None:
+    every = uneven(root, 400)
 
     replies = pages(root)
+
+    assert len(maximal) == len(replies)
+    assert [chosen[1] for chosen in maximal if chosen is not None] == [True] * (len(replies) - 1) + [False]
 
     first = replies[0]
     assert len(replies) > 1
@@ -813,3 +852,108 @@ def test_a_page_that_fits_names_no_next_call_and_the_cli_surface_is_never_cut(ro
         [],
         False,
     )
+
+
+def test_the_search_takes_the_largest_end_that_fits_though_a_smaller_end_than_it_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A page's size need not grow with its end: its cursor is its last path. What the search may rely on is the page
+    with a one-character cursor, which never costs more than the page itself."""
+    fitting = {3, 20, 41, 59}  # 57, 58 and 60 don't, though 59 does, and the stand-in cursor fits to 60
+
+    def fits(_self: object, end: int, *, paged: bool, boundary: str | None = None) -> bool:
+        return end <= 60 if boundary is not None else paged and end in fitting
+
+    monkeypatch.setattr(record_list._Fitting, "fits", fits)
+    search = record_list._Fitting(None, None, None, 0)  # type: ignore[arg-type]
+
+    assert search.end(100) == (59, True)
+    monkeypatch.setattr(record_list._Fitting, "fits", lambda *_a, **_k: False)
+    assert search.end(100) is None
+
+
+def test_a_page_that_cannot_fit_one_file_is_an_error_with_no_page_and_no_cursor(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grown(root, 400)
+    monkeypatch.setattr(record_list._Fitting, "fits", lambda *_a, **_k: False)
+
+    result = call(root, {})
+
+    assert result.status == EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["record.list_unfit"]
+    assert (result.next_actions, "payload" in shown(result)) == ([], False)
+
+
+def refused_at_the_stamp(monkeypatch: pytest.MonkeyPatch, refused: set[str]) -> None:
+    """The stamp refuses each path of ``refused`` as if its file were removed after the walk."""
+    report = ToolReport.pre_read_input
+
+    def refusing(self: ToolReport, root: object, path: str, **kwargs: Any) -> None:
+        if path in refused:
+            raise FileNotFoundError(path)
+        report(self, root, path, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(ToolReport, "pre_read_input", refusing)
+
+
+def test_a_file_the_stamp_leaves_out_is_named_counted_in_the_total_and_the_page_is_not_complete(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused_at_the_stamp(monkeypatch, {FILES[2]})
+
+    whole = shown(call(root, {}))
+    page = shown(call(root, {"limit": 3}))
+
+    assert [entry["path"] for entry in whole["payload"]["files"]] == [f for f in FILES if f != FILES[2]]
+    assert (whole["payload"]["total"], whole["payload"]["complete"]) == (len(FILES), False)
+    assert whole["payload"]["inventory_complete"] is True
+    assert [finding["code"] for finding in whole["findings"]] == ["record.path_refused"]
+    # the cursor is the scan boundary: the last path the page scanned, though the page left it out
+    assert [entry["path"] for entry in page["payload"]["files"]] == FILES[:2]
+    assert page["payload"]["next_cursor"] == FILES[2]
+
+
+def test_a_page_is_sized_with_the_warnings_of_the_files_the_stamp_leaves_out(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    every = grown(root, 400)
+    left = {path for number, path in enumerate(every) if number % 3 == 0}
+    refused_at_the_stamp(monkeypatch, left)
+
+    replies = pages(root)
+
+    assert len(replies) > 1
+    assert sorted(path for reply in replies for path in listed(reply)) == sorted(set(every) - left)
+    for reply in replies:
+        wire = json.dumps(shown(reply), ensure_ascii=False, separators=(",", ":")).encode()
+        assert len(wire) <= RESULT_BOUND_BYTES
+        assert "truncated" not in shown(reply)
+        assert shown(reply)["payload"]["complete"] is False
+
+
+def test_the_warnings_of_a_reply_are_bounded_and_every_page_still_holds_files_and_a_cursor(
+    root: Path,
+) -> None:
+    every = grown(root, 400)
+    (root / "lib").mkdir()
+    for number in range(
+        record_list.MOST_WARNINGS * 3
+    ):  # a name with a backslash is left out, named by a warning
+        (root / f"lib/a\\b{number:03d}.py").write_bytes(b"x = 1\n")
+
+    replies = pages(root)
+
+    assert len(replies) > 1
+    assert [
+        path for reply in replies for path in listed(reply)
+    ] == every  # the files with a backslash aren't listed
+    for reply in replies:
+        payload = shown(reply)["payload"]
+        assert len(reply.findings) <= record_list.MOST_WARNINGS + 2  # and the cap's own, and the page's
+        assert "record.list_capped" in [finding.code for finding in reply.findings]
+        assert (payload["complete"], payload["inventory_complete"]) == (False, False)
+        wire = json.dumps(shown(reply), ensure_ascii=False, separators=(",", ":")).encode()
+        assert len(wire) <= RESULT_BOUND_BYTES
+        assert "truncated" not in shown(reply)
+    assert replies[0].next_actions and listed(replies[0])

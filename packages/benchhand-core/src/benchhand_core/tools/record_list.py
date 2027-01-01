@@ -24,20 +24,26 @@ backslash) by its ``subject``. The call lists at most :data:`MOST_FILES` files, 
 path order, looks at no more than :data:`MOST_ENTRIES` folder entries and :data:`MOST_PLANS` entries of
 ``.benchhand/tmp/`` (it asks for one entry past the bound and no more, both times it checks for a write a kill left,
 before the walk and after it) and reads no more than :data:`MOST_BYTES`
-bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
-folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
-(``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
-a source file aside. The list reads those records only, and settles none. Each file of the page is
-reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051).
+bytes; ``record.list_capped`` names each bound it reached. The payload's ``inventory_complete`` is true only when no
+file or folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or
+after it (``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs,
+can hold a source file aside. Its ``complete`` keeps its meaning, that ``files`` holds every file of the record, so
+it is true only for a page that is the whole listing (no ``cursor``, no ``next_cursor``, no file left out of it) of a
+complete inventory. The list reads those records only, and settles none. Each file of the page is reported through
+the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051).
 
 A long listing comes in pages (bead bhn-1xgs0). Every call takes the whole walk, whose files are in path order, so the
 order is the same on every page; ``cursor`` is the path of the last file of the page before, and a page starts at the
 first file whose path is after it, so a file added or removed between pages never moves another into a gap or a
-repeat. ``limit`` counts the files of a page; ``total`` is the files of the whole listing and ``next_cursor`` the
-path of the page's last file, absent at the end. On the MCP surface a page whose envelope wouldn't fit the reply's
-room (``CallState.reply``) is cut to its most files that do, with the warning ``record.list_paged`` and a
-``record.list`` next action at ``next_cursor``, so no list reaches the chain's cut as a stand-in. The stamp holds one
-input for each file it names, and is part of that room, so only the files a page holds are reported."""
+repeat. ``limit`` counts the files of a page; ``total`` is the files of the inventory, which holds at most
+:data:`MOST_FILES`, and ``next_cursor`` the exclusive scan boundary, the path of the last entry the page scanned,
+absent at the end: a file the page left out at the stamp (``record.path_refused``) is counted by ``total`` and may be
+that boundary. On the MCP surface a page whose envelope wouldn't fit the reply's room (``CallState.reply``) is cut to
+its most files that do, with the warning ``record.list_paged`` and a ``record.list`` next action at ``next_cursor``,
+so no list reaches the chain's cut as a stand-in. The stamp holds one input for each file it names, and is part of
+that room, so only the files a page holds are reported. The page is sized as it is sent: with its warnings, which
+are bounded (:data:`MOST_WARNINGS` and a share of the room), and with the files the stamp leaves out. A page that
+can't fit even one file is an error with no page and no cursor, never a continuation for a reply nobody can read."""
 
 from __future__ import annotations
 
@@ -82,6 +88,7 @@ __all__ = [
     "MOST_ENTRIES",
     "MOST_FILES",
     "MOST_PLANS",
+    "MOST_WARNINGS",
     "TOOL",
     "record_list_body",
 ]
@@ -96,7 +103,13 @@ MOST_ENTRIES: Final = 100_000
 """The most folder entries the walk looks at, so a folder of a million files is never walked to its end."""
 MOST_PLANS: Final = 10_000
 """The most entries the call looks at in ``.benchhand/tmp/`` for a write a kill left."""
+MOST_WARNINGS: Final = 50
+"""The most warnings of one reply, those of the inventory and of the files the stamp left out together; the rest are
+counted by one ``record.list_capped``."""
+_WARNING_SHARE: Final = 4
+"""The reply's room divided by this is the most bytes its warnings take on the MCP surface."""
 _PAGED = "record.list_paged"
+_UNFIT = "record.list_unfit"
 _NOT_LISTED = "record.path_refused"
 _UNREADABLE = "record.unreadable"
 _NO_PROJECT = "the call names no project, so there is no record to list"
@@ -109,6 +122,10 @@ _PENDING_SAVE = (
 _PAGED_MESSAGE = (
     "is past the result bound, so this page holds files {first} to {last} of {total}; call record.list with "
     "cursor {cursor} to read on, and join the files"
+)
+_UNFIT_MESSAGE = (
+    "the warnings and the cursor of the page leave no room in the result bound for even one file, so no page is "
+    "returned and there is no cursor; settle what the warnings name, then call again"
 )
 _PAGED_ACTION = "Call record.list with cursor set to next_cursor until it is absent, and join the files."
 _NEXT_REASON = "the next page of the listing"
@@ -169,10 +186,10 @@ def _listed(path: str, digest: str) -> RecordListedFile | Finding:
     return entry
 
 
-def _reported(call: CallState, entry: RecordListedFile) -> Finding | None:
-    """Report the read of ``entry`` to the call's stamp; the warning that leaves it out when it can't be."""
+def _reported(report: ToolReport, entry: RecordListedFile) -> Finding | None:
+    """Report the read of ``entry`` to the stamp's ``report``; the warning that leaves it out when it can't be."""
     try:
-        call.report.pre_read_input(None, entry.path, sha256=entry.sha256)
+        report.pre_read_input(None, entry.path, sha256=entry.sha256)
     except FileNotFoundError:
         return _left_out(entry.path, "was removed after it was read")
     except InputOutsideRoots:
@@ -270,32 +287,62 @@ def _distinct(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
+def _bounded(findings: list[Finding], budget: int | None) -> list[Finding]:
+    """The first of ``findings`` that are at most :data:`MOST_WARNINGS` and, when ``budget`` is set, take at most that
+    many bytes, and one ``record.list_capped`` that counts the rest. Each finding of the inventory or of a file the
+    stamp left out marks the listing as not whole, so what the reply leaves out loses no such signal."""
+    kept: list[Finding] = []
+    used = 0
+    for finding in findings:
+        used += len(finding.model_dump_json())
+        if len(kept) == MOST_WARNINGS or (budget is not None and used > budget):
+            break
+        kept.append(finding)
+    if len(kept) < len(findings):
+        kept.append(
+            _capped(f"{len(findings) - len(kept):,} more warnings of this listing are left out of the reply")
+        )
+    return kept
+
+
 @dataclass(frozen=True)
 class _Listing:
-    """The whole listing of one call: every entry in path order, the warnings of the call and whether the listing
+    """The whole listing of one call: every entry in path order, the warnings of the call and whether its inventory
     holds every file a save would capture."""
 
     entries: list[RecordListedFile]
     findings: list[Finding]
-    complete: bool
+    inventory_complete: bool
+    budget: int | None = None
+    """The most bytes of the reply's warnings; None when the reply is not bound."""
 
     def envelope(
         self,
+        report: ToolReport,
         first: int,
         end: int,
         *,
-        files: list[RecordListedFile] | None = None,
-        left_out: list[Finding] | None = None,
         paged: bool = False,
+        boundary: str | None = None,
     ) -> Envelope:
-        """The envelope of the entries from ``first`` to ``end``, a page whose ``files`` are those entries less any
-        that couldn't be reported (``left_out`` names them); ``paged`` adds the warning and next action of a page the
-        bound cut."""
+        """The envelope of the entries from ``first`` to ``end``: each is reported to ``report``, and one it can't
+        hold is named by a warning and left out of ``files``, though ``total`` counts it and ``next_cursor`` may be
+        its path. ``paged`` adds the warning and next action of a page the bound cut; ``boundary`` stands in for the
+        path of the cursor, so the page's least size can be measured."""
         total = len(self.entries)
+        files: list[RecordListedFile] = []
+        left_out: list[Finding] = []
+        for entry in self.entries[first:end]:
+            refused = _reported(report, entry)
+            if refused is None:
+                files.append(entry)
+            else:
+                left_out.append(refused)
         last = self.entries[end - 1].path if end > first else None
         cursor = last if end < total else None
-        page = self.entries[first:end] if files is None else files
-        findings = [*self.findings, *(left_out or [])]
+        if cursor is not None and boundary is not None:
+            cursor = boundary
+        findings = _bounded([*self.findings, *left_out], self.budget)
         actions: list[EnvelopeNextAction] = []
         if paged and cursor is not None:
             message = _PAGED_MESSAGE.format(first=first + 1, last=end, total=total, cursor=cursor)
@@ -306,10 +353,11 @@ class _Listing:
                 )
             )
         payload = RecordListPayload(
-            files=page,
+            files=files,
             total=total,
             next_cursor=cursor,
-            complete=self.complete and not left_out,
+            complete=self.inventory_complete and first == 0 and end == total and not left_out,
+            inventory_complete=self.inventory_complete,
         )
         return build(
             ResultParts(
@@ -322,20 +370,14 @@ class _Listing:
 
 
 @contextmanager
-def _trial(call: CallState, entries: list[RecordListedFile]) -> Iterator[None]:
-    """Run with a copy of the call's report that also names ``entries``, as the stamp of a page that holds them
-    would, so the room the reply leaves is measured with them; an entry that can't be reported is left out here, as
-    the page will leave it out."""
+def _trial(call: CallState) -> Iterator[ToolReport]:
+    """Run with a copy of the call's report, which the body may report to, so the room the reply leaves is measured
+    with the inputs the page would add."""
     real = call.report
     trial: ToolReport = copy.deepcopy(real)
-    for entry in entries:
-        try:
-            trial.pre_read_input(None, entry.path, sha256=entry.sha256)
-        except (FileNotFoundError, InputOutsideRoots):
-            continue
     call.report = trial
     try:
-        yield
+        yield trial
     finally:
         call.report = real
 
@@ -349,25 +391,36 @@ class _Fitting:
     reply: ReplyBound
     first: int
 
-    def fits(self, end: int, *, paged: bool) -> bool:
+    def fits(self, end: int, *, paged: bool, boundary: str | None = None) -> bool:
         """Whether the page from ``first`` to ``end``, stamped, fits the reply's room."""
-        with _trial(self.call, self.listing.entries[self.first : end]):
-            page = self.listing.envelope(self.first, end, paged=paged)
+        with _trial(self.call) as report:
+            page = self.listing.envelope(report, self.first, end, paged=paged, boundary=boundary)
             return len(serialise_whole(page)) <= self.reply.room()
 
-    def end(self, wanted: int) -> tuple[int, bool]:
-        """The end of the page of at most ``wanted``: ``wanted`` when its envelope fits, else the most entries that
-        do, and whether the bound cut it. A page of one file that doesn't fit is left to the chain's cut."""
+    def end(self, wanted: int) -> tuple[int, bool] | None:
+        """The end of the page of at most ``wanted``: ``wanted`` when its envelope fits, else the largest end whose
+        page does, and whether the bound cut it; None when not even one file fits.
+
+        The size of a page isn't assumed to grow with its end, because a page's cursor is the path of its last file,
+        and a longer path can make a smaller page cost more. What does grow with it is the page with a cursor of one
+        character: it holds each file before and each warning, and none of the cursor's own bytes. So no end past the
+        last that fits with that stand-in can fit with its own cursor, and the search for the largest end that does
+        starts there and goes down, one end at a time."""
         if self.fits(wanted, paged=False):
             return wanted, False
-        low, high, best = self.first + 1, wanted - 1, self.first + 1
-        while low <= high:  # the most files that fit: a page grows with its end
+        low, high, ceiling = self.first + 1, wanted - 1, None
+        while low <= high:
             middle = (low + high) // 2
-            if self.fits(middle, paged=True):
-                best, low = middle, middle + 1
+            if self.fits(middle, paged=True, boundary="a"):
+                ceiling, low = middle, middle + 1
             else:
                 high = middle - 1
-        return best, True
+        if ceiling is None:
+            return None
+        for end in range(ceiling, self.first, -1):
+            if self.fits(end, paged=True):
+                return end, True
+        return None
 
 
 def _page(call: CallState, listing: _Listing, cursor: str | None, limit: int | None) -> Envelope:
@@ -378,16 +431,11 @@ def _page(call: CallState, listing: _Listing, cursor: str | None, limit: int | N
     paged = False
     reply = call.reply
     if reply is not None and call.context.surface is Surface.mcp and end > first:
-        end, paged = _Fitting(call, listing, reply, first).end(end)
-    files: list[RecordListedFile] = []
-    left_out: list[Finding] = []
-    for entry in listing.entries[first:end]:
-        refused = _reported(call, entry)
-        if refused is None:
-            files.append(entry)
-        else:
-            left_out.append(refused)
-    return listing.envelope(first, end, files=files, left_out=left_out, paged=paged)
+        fitted = _Fitting(call, listing, reply, first).end(end)
+        if fitted is None:
+            return _error(error(_UNFIT, ".", _UNFIT_MESSAGE))
+        end, paged = fitted
+    return listing.envelope(call.report, first, end, paged=paged)
 
 
 def _list(call: CallState, site: PlanSite, arguments: RecordListInput) -> Envelope:
@@ -401,7 +449,10 @@ def _list(call: CallState, site: PlanSite, arguments: RecordListInput) -> Envelo
     unsettled = _distinct([*unsettled, *_unfinished(site)])  # and a write that began during the walk
     findings = [*(_named(left) for left in found.left_out), *unnamed, *_bounds(found), *unsettled]
     complete = found.complete and not unnamed and not unsettled
-    return _page(call, _Listing(entries, findings, complete), arguments.cursor, arguments.limit)
+    reply = call.reply
+    bound = reply is not None and call.context.surface is Surface.mcp
+    budget = reply.budget // _WARNING_SHARE if bound and reply is not None else None
+    return _page(call, _Listing(entries, findings, complete, budget), arguments.cursor, arguments.limit)
 
 
 def record_list_body() -> ToolBody:

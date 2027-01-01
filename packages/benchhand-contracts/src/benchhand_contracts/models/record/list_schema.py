@@ -71,7 +71,7 @@ class RecordListPayload(ContractModel):
     files: Annotated[list[RecordListedFile], Field(max_length=2000)]
     total: Annotated[int, Field(ge=0, le=2000)]
     """
-    How many files the whole listing holds, on every page: the page's files are some of them
+    How many files the inventory holds, on every page: the page's files are some of them. It counts a file the page left out at the stamp, and holds at most 2,000, so a file past that bound can't be reached by paging
     """
     next_cursor: Annotated[
         str | None,
@@ -81,9 +81,13 @@ class RecordListPayload(ContractModel):
         ),
     ] = None
     """
-    The path of the page's last file, the cursor of the next page; absent when the page ends the listing
+    The exclusive scan boundary, the path of the last entry the page scanned and the cursor of the next page; absent when the page ends the listing. It may be a file the page left out, which a warning names
     """
     complete: bool
     """
-    True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan
+    True only when files holds every file a version.save would capture now: the reply is the whole listing, no page of a longer one, with no cursor, no next_cursor and no file left out, and inventory_complete is true
+    """
+    inventory_complete: bool
+    """
+    True only when the inventory, whole, holds every file a version.save would capture now, on every page: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan
     """

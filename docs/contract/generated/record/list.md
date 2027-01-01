@@ -44,9 +44,10 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `files` | array of [`RecordListedFile`](#recordlistedfile) | yes | `maxItems: 2000` |
-| `total` | integer | yes | How many files the whole listing holds, on every page: the page's files are some of them `minimum: 0`, `maximum: 2000` |
-| `next_cursor` | string | no | The path of the page's last file, the cursor of the next page; absent when the page ends the listing `maxLength: 4096`, `pattern: "^([^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.\\.[^/\\\\\\u0000]+))*$"` |
-| `complete` | boolean | yes | True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan |
+| `total` | integer | yes | How many files the inventory holds, on every page: the page's files are some of them. It counts a file the page left out at the stamp, and holds at most 2,000, so a file past that bound can't be reached by paging `minimum: 0`, `maximum: 2000` |
+| `next_cursor` | string | no | The exclusive scan boundary, the path of the last entry the page scanned and the cursor of the next page; absent when the page ends the listing. It may be a file the page left out, which a warning names `maxLength: 4096`, `pattern: "^([^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*\|\\.\\.[^/\\\\\\u0000]+))*$"` |
+| `complete` | boolean | yes | True only when files holds every file a version.save would capture now: the reply is the whole listing, no page of a longer one, with no cursor, no next_cursor and no file left out, and inventory_complete is true |
+| `inventory_complete` | boolean | yes | True only when the inventory, whole, holds every file a version.save would capture now, on every page: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan |
 
 No other properties are allowed.
 
@@ -69,7 +70,8 @@ Example:
     }
   ],
   "total": 3,
-  "complete": true
+  "complete": true,
+  "inventory_complete": true
 }
 ```
 
@@ -85,7 +87,8 @@ Example:
   ],
   "total": 3,
   "next_cursor": "benchhand.toml",
-  "complete": true
+  "complete": false,
+  "inventory_complete": true
 }
 ```
 
@@ -100,7 +103,8 @@ Example:
     }
   ],
   "total": 1,
-  "complete": false
+  "complete": false,
+  "inventory_complete": false
 }
 ```
 

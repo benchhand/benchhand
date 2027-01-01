@@ -1707,4 +1707,6 @@ def test_the_ground_guide_offers_record_list_to_a_host_with_no_tool_to_list_the_
         in notes["record.list"]
     )
     assert "`complete` is then false" in notes["record.list"]
+    assert "`complete` is true only for a reply that is the whole list" in notes["record.list"]
+    assert "read `inventory_complete` for the list's own health" in notes["record.list"]
     assert "or with `record.list`" in notes["record.read"]
