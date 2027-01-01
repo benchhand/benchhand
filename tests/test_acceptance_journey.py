@@ -94,11 +94,15 @@ BRACKET_BRIEF = (
     "bends of 2 mm inner radius that raise 20 mm flanges, a 6 mm hole in the base, and a relief at each end of each\n"
     "bend. Ship the flat pattern and the bend table to the shop.\n"
 )
+LAMP_PARTS = (
+    "a printed base, one aluminium arm link that the customer supplies and the project only names, a printed\n"
+    "head with the shade built in, the two bushings and the heat-set insert"
+)
 LAMP_BRIEF = (
-    "# Desk lamp\n\nAn FDM desk lamp: a weighted base, two arm links and a shade, with its assembly steps, a part\n"
+    f"# Desk lamp\n\nAn FDM desk lamp: {LAMP_PARTS}, with its assembly steps, a part\n"
     "sheet for each printed part and a FreeCAD document of the assembly.\n"
 )
-LAMP_FDM_BRIEF = "# Desk lamp\n\nAn FDM desk lamp: a weighted base, two arm links and a shade, printed on the shop's H2D.\n"
+LAMP_FDM_BRIEF = f"# Desk lamp\n\nAn FDM desk lamp: {LAMP_PARTS}, printed on the shop's H2D.\n"
 SPEC = "spec.md"
 WORKSHOP = "workshop"
 """The user's git repository, new and empty, which holds the project in a folder of its own."""

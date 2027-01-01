@@ -6,7 +6,7 @@ SPDX-License-Identifier: MPL-2.0
 
 # Phase 5: prove it is safe, then cut over, release candidate 11
 
-Status: **waiting for the owner.** M5's own checks pass together from installed wheels, and the cut-over leaves a real v8 record working. The M5 gate, `gate-m5`, is owed: it fails as "not run" until the owner runs the journey (see [The owed owner scenario](#the-owed-owner-scenario)). `gate-m4` still fails at `release.prepare` on the owner's record, from `main`'s wheels ([The real-record check](#the-real-record-check)). Nothing here is recorded as passing that didn't pass.
+Status: **approved by the owner 2027-01-01.** M5's own checks pass together from installed wheels, the cut-over leaves a real v8 record working, and `gate-m5` passed on a backup of the owner's run (see [The owner's run](#the-owners-run)). `gate-m4` still fails at `release.prepare` on the owner's record, from `main`'s wheels ([The real-record check](#the-real-record-check)). Nothing here is recorded as passing that didn't pass.
 
 Written 2027-01-01 against `main` at `46b5cadfa` (#1750), plus the branch of bead `bhn-dvcjf.8` (M5.R). The two gate runs and the first acceptance runs were on `3c761700b` (#1747). After the re-cut onto `46b5cadfa`, which adds #1748, #1749 and #1750, the acceptance, the cut-over probes, `task contracts-check` and the gate's tests ran again. After the first review, the acceptance ran again with its fixes, and `gate-m4` ran on `main` at `df8946dc0`; see [How it was verified](#how-it-was-verified).
 
@@ -21,7 +21,7 @@ Each item names its bead and pull request. Each bead's own summary, where it has
 - **M5.3** (#1504, `bhn-dvcjf.3`): `version.delete` with tombstones that open settles ref by ref, and `release.withdraw`.
 - **M5.4** (#1088, `bhn-dvcjf.4`): two worktrees and two projects in one repository.
 - **M5.5** (#1513, `bhn-dvcjf.5`): fault injection for release, delete and GC, with a typed `published`.
-- **M5.6** (`bhn-dvcjf.6`): the installed-wheel journey on `sheet-bracket` and `lamp-fdm-full`, the backup tests, the backup and large-file guide, and the owed `gate-m5`. Three pull requests built it: #1519, part one, which landed under its own bead `bhn-eshpr` as the re-cut of #1515; #1523, the macOS nightly leg; and #1747, the lamp and `gate-m5`, the re-cut of #1742.
+- **M5.6** (`bhn-dvcjf.6`): the installed-wheel journey on `sheet-bracket` and `lamp-fdm-full`, the backup tests, the backup and large-file guide, and `gate-m5`. Three pull requests built it: #1519, part one, which landed under its own bead `bhn-eshpr` as the re-cut of #1515; #1523, the macOS nightly leg; and #1747, the lamp and `gate-m5`, the re-cut of #1742.
 - **M5.7** (`bhn-dvcjf.7`): the deletions, one slice per old path.
   - (b) the old tools and (c) `recheck/`: #1558.
   - (d) `record/migrate/`: #1583.
@@ -95,7 +95,7 @@ A fourth gap was this bead's own. The journey's cases ran only under `task test-
 
   Each command's 5 skips are SDK modules skipped at collection. They hold none of the item's own tests, so `--refuse-skips` leaves them out.
 - **Retired:** `acceptance-rc2` and `rc4`, as before.
-- **Fail, `gate-m5`:** "not run", because the owner's run is owed. This is the expected result until the owner runs it.
+- **Fail, `gate-m5`:** "not run", because the owner's run hadn't been named yet. It has since passed; see [The owner's run](#the-owners-run).
 - **Fail, `gate-m4`:** at `release.prepare`, on the failed pairs of `bhn-3hgx2` and `bhn-7m48k`, as at rc.10. rc.10 was cut under the owner's exception with this scenario failing (`docs/phases/phase-4.md`). Both beads have closed since, and `gate-m4` ran again on `main`'s wheels; see [The real-record check](#the-real-record-check).
 - **Fail, the rc.11 beads:** 26 open. Among them are this bead and its epic, `bhn-dvcjf`; the rest are other lanes' beads and molecule steps. The item counts beads that carry both `rc.11` and `release:0.3.0`, so `bhn-giggm`, `bhn-4u4ii` and `bhn-sixao`, which carry only `rc.11`, aren't in it.
 - **Fail, the rc.10 sign-off:** the lead's `tools/release/release-evidence.toml` holds no record for rc.10 yet.
@@ -125,23 +125,45 @@ The closed beads' fixes don't clear the record's release. The failing pairs need
 
 This is a lead-run check. It earns `gate-m5` no credit: only the owner can run that.
 
-## The owed owner scenario
+## The owner's run
 
 `gate-m5` is the owner's own run of M5.6's journey [C-29, K-7]:
 
 1. From installed wheels, through an agent host, the owner starts from an empty folder and a brief, and ends in the `lamp-fdm-full` and `sheet-bracket` releases.
-2. With no benchhand process running, the owner copies that repository by §1's backup rule to a second machine.
-3. The lead runs the gate there, naming the copy:
+2. With no benchhand process running, the owner copies that repository by §1's backup rule.
+3. The lead runs the gate on the copy, naming it:
 
 ```sh
 env BENCHHAND_M5_OWNER_RUN=<backup of the journey repository> uv run --locked pytest -m m5_gate -p no:cacheprovider
 ```
 
-The full gate runs the same as part of `task release-gate -- rc/v0.3.0-rc.11`. On the copy, copied again so that the owner's folder is never written, each project's installed `benchhand verify --json` must pass every check with its zip present. Then §10's recipient test opens the zip that verify names, and no other. The test prints each verified zip's name and sha256, for the lead to record with the owner's approval. Until then it fails as "not run", and never skips.
+The full gate runs the same as part of `task release-gate -- rc/v0.3.0-rc.11`. On the copy, copied again so that the owner's folder is never written, each project's installed `benchhand verify --json` must pass every check with its zip present. Then §10's recipient test opens the zip that verify names, and no other. The test prints each verified zip's name and sha256. Without the variable it fails as "not run", and never skips.
+
+### Result
+
+The owner approved M5 on 2027-01-01. `gate-m5` passed on a backup of the owner's run, made after the agent host had quit. The run was on Linux arm64: 1 passed, 5 skipped. It ran at `main` `9e4be8215`, against a candidate built from `6b1ca11d9`. The five skips are SDK modules skipped at collection, as in the other commands.
+
+The owner's journey started from an empty folder and a brief. The agent built the lamp and the sheet bracket through the installed server and released both. The two zips the recipient test opened, with the digests the owner approved:
+
+| Release zip | sha256 |
+|---|---|
+| `sheet-bracket-v0.1.0-30155658.zip` | `3015565833ea4a638bebb94b70399d47a56d02b26dc335aca111d9691867ce94` |
+| `lamp-fdm-full-lv0.1.0-9b18b56c.zip` | `9b18b56c761c5fc07209117c7124a56948ad63d83dc6e5782ef0be6f55bf08ea` |
+
+The run left two things behind, recorded and not hidden: an orphaned `lamp-v0.1.0` tag, and a lamp project identity that the agent had re-minted (both under Known gaps). The log of the run is kept privately.
 
 ## Known gaps
 
-- **`gate-m5` is owed**, as above. Nothing ties the folder `BENCHHAND_M5_OWNER_RUN` names to the owner's run or to a second machine (`docs/phases/m5-6-journey.md`, Known gaps).
+- **Nothing ties the folder** `BENCHHAND_M5_OWNER_RUN` names to the owner's run or to a second machine (`docs/phases/m5-6-journey.md`, Known gaps).
+- **What the owner's run found.** Each has its own bead, and none blocked the approval:
+  - The lamp's tag prefix put the full tag name in each drawing's revision cell, where it overflowed, and every drawing was refused (`bhn-fej7q`).
+  - The agent then re-minted the lamp's project identity in a folder that already had versions. That left the `lamp-v0.1.0` tag orphaned (`bhn-9us1z`); the tag prefix is also checked only at the first save.
+  - A settings edit made through `record.edit` made the next build fail with `infra.provider.manifest_changed` until the server restarted (`bhn-krsec`).
+  - `assembly_order` credited an order that can't be assembled: a bushing is pressed in from a side that the clevis cheek covers after the head is seated (`bhn-i1lhf`).
+  - `fdm.print_readback` reported "library missing" on an installed-wheel build (`bhn-g0han`).
+  - `model.inspect` broke its output contract on a sheet part (`bhn-dsmwi`).
+  - An approval with no `by` recorded no approver name; it should fill it from the configured name (`bhn-41rth`).
+- **The lamp's brief** described a lamp the fixture doesn't hold: a weighted base, two arm links and a shade. It now describes the fixture (`bhn-yh2z5`).
 - **macOS is report-only** under owner decision D22: it blocks neither a candidate nor the merge queue. Its FreeCAD qualification leg failed at the lamp's prepare with `release.not_built` (`bhn-4x22w`). The fix, PR #1748, bounds the sheet renderer by resident size on macOS and landed during this branch; no macOS leg has run on it here. Under lead decision D25 a dispatched macOS qualification leg that fails doesn't block landing, when the pull request's checks and the Linux legs are green. #1747 was the first to land that way.
 - **Contracts removed before 0.3.0 final** under lead decision D23: while every reachable release tag is a prerelease, a released contract may be removed with an archived history page. Slice (h) removed 12 that way. Once a stable tag exists, the old refusal applies.
 - **M5.7 slice (a) is deferred** (`bhn-giggm`): the provenance stamp, `middleware/cache.py` and `providers/uses.py` still ship, because six kept consumers use them.
