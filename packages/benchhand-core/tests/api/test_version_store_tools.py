@@ -17,7 +17,6 @@ import errno
 import json
 import os
 import shutil
-import time
 import tomllib
 from collections.abc import Mapping
 from contextlib import AbstractContextManager
@@ -59,6 +58,7 @@ from project.plan_support import Child, head, intent_exists, site_at
 from project.restore_support import restoring
 from project.save_support import drop_from_version
 from repo_support import CHECKOUT
+from wait_support import poll
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
 
@@ -604,11 +604,7 @@ def test_a_restore_that_starts_and_finishes_during_the_capture_never_reads_as_a_
         restore = Child(world.root, restoring("0.1.0", new_ulid()), [point])
         child.append(restore)
         ready = signal_file(restore.pauses, point, "ready")
-        deadline = time.monotonic() + _RACE_SECONDS
-        while (
-            not ready.exists() and time.monotonic() < deadline
-        ):  # a restore the lock holds back never gets there
-            time.sleep(0.005)
+        poll(ready.exists, _RACE_SECONDS)  # a restore the lock holds back never gets there
         read = real(*arguments)
         if ready.exists():
             restore.release(point)

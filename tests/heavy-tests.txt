@@ -86,7 +86,6 @@ packages/benchhand-core/tests/api/test_provider_host.py::test_fake_provider_each
 packages/benchhand-core/tests/api/provider_host/test_fake_provider.py::test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_reply_accepted_during_the_grace_has_its_artifacts_verified  # 1.8 s slowest of 2 cases
 packages/benchhand-core/tests/api/provider_host/test_outcomes.py::test_outcome_a_timeout_and_the_kill_after_its_grace_resolve_to_unknown_outcomes_and_raise_nothing  # 1.7 s slowest of 1 case
-packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later  # 7.2 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_blocked_write_fails_at_once  # 2.2 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_every_queued_request_that_holds_a_slot_and_wasnt_sent_before_it_returns  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/api/provider_host/test_requests.py::test_requests_close_fails_the_waiting_requests_at_once_and_sends_nothing_for_them  # 2.2 s slowest of 1 case
@@ -216,7 +215,6 @@ packages/benchhand-core/tests/test_job_interrupted.py::test_an_interrupted_job_i
 packages/benchhand-core/tests/test_job_process.py::test_a_kill_during_the_start_read_never_lets_the_start_read_a_reused_descriptor  # 2.0 s slowest of 1 case
 packages/benchhand-core/tests/test_job_process.py::test_pipes_mode_lets_go_of_the_owner_pipes_before_it_reports_started  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/test_job_process.py::test_the_group_still_dies_when_the_supervisor_is_killed_after_it_sent_terminate  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/test_supervisor_modes.py::test_a_helper_that_ignores_term_is_killed_after_the_whole_grace_when_the_provider_ends_alone  # 1.9 s slowest of 1 case
 packages/benchhand-provider/tests/test_conformance.py::test_a_fault_of_a_provider_on_stdio_fails_its_case_and_the_kit_exits_1  # 2.0 s slowest of 25 cases
 packages/benchhand-provider/tests/test_conformance.py::test_a_fault_of_a_provider_on_the_runtime_fails_its_case_and_the_kit_exits_1  # 1.9 s slowest of 21 cases
 packages/benchhand-provider/tests/test_conformance.py::test_a_provider_that_claims_stdout_before_printing_passes_with_unbuffered_output  # 1.4 s slowest of 1 case

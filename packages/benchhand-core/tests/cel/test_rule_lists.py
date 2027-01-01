@@ -66,6 +66,7 @@ from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 from job_support import wait_until
 from repo_support import CHECKOUT
+from wait_support import poll
 
 REPO_ROOT = CHECKOUT
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
@@ -1778,9 +1779,7 @@ class TestCompileBounds:
         assert not project.bundle.exists()  # no bundle, so the next load compiles it again
         assert program_spy == []
         grandchild = int(pidfile.read_text(encoding="utf-8"))
-        deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and _alive(grandchild):
-            time.sleep(0.05)
+        poll(lambda: not _alive(grandchild), 5)
         assert not _alive(grandchild)  # the child's process group is killed with it
         monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", bound_seconds)
         monkeypatch.setattr(celcompile, "_wait", wait)  # the real tool's compile has the whole bound again
@@ -1841,7 +1840,8 @@ class TestCompileBounds:
 
         def late(process: subprocess.Popen[bytes], deadline: float) -> object:
             if "compile" in cast("list[str]", process.args):
-                time.sleep(1.5)  # the tool has finished and the deadline has passed when the host looks
+                # a deliberate delay: the tool has finished and the deadline has passed when the host looks
+                time.sleep(1.5)
             return wait(process, deadline)
 
         monkeypatch.setattr(celcompile, "_wait", late)
@@ -1894,8 +1894,7 @@ def _timed_from_the_marker(wait: Callable[..., object], marker: Path) -> Callabl
 
     def started(process: subprocess.Popen[bytes], deadline: float) -> object:
         if "compile" in cast("list[str]", process.args):
-            while not marker.exists() and process.poll() is None:
-                time.sleep(0.01)
+            poll(lambda: marker.exists() or process.poll() is not None, WAIT_SECONDS)
             deadline = time.monotonic() + celcompile.COMPILE_TIMEOUT_SECONDS
         return wait(process, deadline)
 

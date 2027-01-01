@@ -272,6 +272,7 @@ def assert_hold_in_effect(heartbeat: Path) -> None:
             last, since = count, time.monotonic()
         elif last and time.monotonic() - since >= STALL_SECONDS:
             return
+        # the heartbeat counter is sampled; a stall is a counter that stays still, which only time shows
         time.sleep(0.05)
     raise AssertionError("the provider's heartbeat never stopped: its GIL hold did not begin")
 
@@ -290,13 +291,12 @@ def kill_outright(server: subprocess.Popen[bytes]) -> float:
     return killed
 
 
-def assert_group_gone(group: int, killed: float) -> float:
-    """Wait for process group `group` to have no live process; fail at the watchdog bound, counted from `killed`,
-    the time of the SIGKILL. How long it took."""
-    assert wait_until(lambda: not group_members(group), GROUP_GONE_SECONDS - (time.monotonic() - killed)), (
+def assert_group_gone(group: int, since: float) -> None:
+    """Wait for process group `group` to have no live process; fail at the watchdog bound, counted from `since`: the
+    time of the SIGKILL, or of the call that was to end the group, so no wait before this one restarts it."""
+    assert wait_until(lambda: not group_members(group), GROUP_GONE_SECONDS - (time.monotonic() - since)), (
         "the provider's group survived"
     )
-    return time.monotonic() - killed
 
 
 def returns_within_the_watchdog(call: Callable[[], Any]) -> Any:
@@ -339,18 +339,21 @@ def test_a_provider_that_exits_takes_its_group_with_it(tmp_path: Path, pids: Pid
         assert wait_until(lambda: not running(child), KILL_SECONDS), "the supervisor left the group's child"
 
 
-def test_kill_stops_a_hung_provider_within_two_seconds_with_the_real_grace(
+def test_the_default_grace_of_a_provider_process_is_two_seconds() -> None:
+    assert provider_process.DEFAULT_GRACE_SECONDS == 2.0
+
+
+def test_kill_stops_a_hung_provider_with_no_term_grace(
     tmp_path: Path, pids: Pids, providers: list[ProviderProcess]
 ) -> None:
-    """A protocol deadline ran out: the supervisor kills the group now, with no TERM grace. The grace is the default."""
-    assert provider_process.DEFAULT_GRACE_SECONDS == 2.0
-    provider, family = hung(tmp_path, pids, providers)
+    """A protocol deadline ran out: the supervisor kills the group now, with no TERM grace. The grace is an hour, so a
+    kill that waited it out would not return within the watchdog."""
+    provider, family = hung(tmp_path, pids, providers, grace_seconds=3600.0)
     with provider:
         started = time.monotonic()
-        code = provider.kill()
-        assert time.monotonic() - started < 2.0
+        code = returns_within_the_watchdog(provider.kill)
         assert code == -signal.SIGKILL
-        assert assert_group_gone(family.group, started) < 2.0 + KILL_SECONDS
+        assert_group_gone(family.group, started)
         assert provider.kill() == code  # idempotent
 
 
@@ -389,7 +392,9 @@ def test_the_provider_family_is_gone_soon_after_terminate_or_close_returns(
         SUPERVISOR_STATES[state](family)
 
         def ended_and_gone() -> None:
-            started = time.monotonic()
+            started = (
+                time.monotonic()
+            )  # the one watchdog: the group is gone within it, whatever was waited for first
             getattr(provider, ending)()
             assert not running(family.supervisor), "the supervisor was not reaped"
             assert_group_gone(family.group, started)
@@ -543,7 +548,7 @@ def test_no_group_process_is_left_after_the_server_is_killed_outright(
     server, family = start_hung_server(servers, tmp_path, pids, "sleep", "sleep")
     assert sorted(group_members(family.group)) == sorted([family.group, family.provider, family.child])
     killed = kill_outright(server)
-    assert assert_group_gone(family.group, killed) < GROUP_GONE_SECONDS
+    assert_group_gone(family.group, killed)
 
 
 def test_a_provider_holding_the_gil_dies_with_its_killed_server(

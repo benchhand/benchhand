@@ -117,7 +117,6 @@ def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_t
         except ProviderFailure as failure:
             raised.append(failure)
 
-    started = time.monotonic()
     starter = threading.Thread(target=start, daemon=True)
     starter.start()
     starter.join(KILLED_SECONDS)
@@ -127,7 +126,6 @@ def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_t
         pytest.fail("start() blocked on its `initialized` write past the initialize timer")
     assert stuck.exists()  # the reply came: it was the write that blocked
     assert [failure.code for failure in raised] == ["infra.provider.timeout"]
-    assert time.monotonic() - started < KILLED_SECONDS
     assert_group_killed(each)
 
 
@@ -217,7 +215,7 @@ def test_connection_initialize_is_the_first_frame_even_when_the_provider_writes_
     build = negotiation.initialize_params
 
     def slow(*args: Any) -> dict[str, Any]:
-        time.sleep(0.5)
+        time.sleep(0.5)  # a deliberately slow build: the provider's request arrives while initialize is built
         return build(*args)
 
     monkeypatch.setattr(negotiation, "initialize_params", slow)

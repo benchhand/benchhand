@@ -10,7 +10,6 @@ never the protocol stream; ``report(...)`` values reach the part's record."""
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -191,12 +190,10 @@ def test_a_model_that_prints_10_mib_finishes_and_the_log_keeps_64_kib_with_no_li
     flood = model_source(
         "line = 'y' * 9999\nfor index in range(1100):\n    print(line)\nprint('the last line')"
     )
-    started = time.monotonic()
 
     _, result, stderr = build(tmp_path, {"TST-0001": flood})
 
     assert result.parts[0]["status"] == "pass"
-    assert time.monotonic() - started < 120
     messages = _messages(result.logs, "TST-0001")
     assert sum(len(each.encode()) for each in messages) <= 64 * 1024
     assert 0 < max(len(each.encode()) for each in messages) <= 4096

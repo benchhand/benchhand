@@ -38,6 +38,7 @@ from benchhand_core.preview import host as preview_host
 from benchhand_core.preview.host import LOOPBACK, MOST_HANDLERS, PreviewHost, start
 from kernel.test_attach import _build
 from project.save_support import World, saved, world
+from wait_support import WAIT, wait_until
 
 pytestmark = pytest.mark.enable_socket
 
@@ -96,8 +97,19 @@ class Listener:
             self.thread.join(JOIN_S)
 
 
-def _listen(port: int, headers: dict[str, str] | None = None) -> Listener:
-    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=30)
+class Budget:
+    """What is left of the time one wait may take, for the socket operations inside it: a poll can't end an
+    operation that is blocked, so each is given no more than what is left."""
+
+    def __init__(self, seconds: float = WAIT) -> None:
+        self.end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return max(0.1, self.end - time.monotonic())
+
+
+def _listen(port: int, headers: dict[str, str] | None = None, timeout: float = 30) -> Listener:
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
     connection.request("GET", "/api/events", headers=headers or {})
     sock = connection.sock
     assert sock is not None
@@ -170,9 +182,21 @@ def test_a_client_past_the_8_is_refused_with_503_and_one_more_is_taken_once_one_
         refused = _listen(host.port)
         body = json.loads(refused.response.read())
         open_[0].close()
-        while (again := _listen(host.port)).response.status != 200:  # noqa: PLR2004 - its place frees within 0.25 s
+        taken: list[Listener] = []
+        budget = Budget()
+
+        def place_freed() -> bool:
+            again = _listen(host.port, timeout=budget.left())
+            if again.response.status == 200:  # noqa: PLR2004
+                taken.append(again)
+                return True
             again.close()
-            time.sleep(0.05)
+            return False
+
+        wait_until(
+            place_freed, budget.left(), what="the closed client's place to free"
+        )  # it frees within 0.25 s
+        (again,) = taken
         for each in (*open_[1:], again):
             each.close()
 
@@ -411,20 +435,15 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
         refused = _read_all(past)
         past.close()
         holders.pop().close()
-        while True:
-            connection = http.client.HTTPConnection(LOOPBACK, host.port, timeout=60)
-            try:
-                connection.request("GET", "/")
-                answer = connection.getresponse()
-                status = answer.status
-                answer.read()
-            except (OSError, http.client.HTTPException):
-                status = None
-            finally:
-                connection.close()
-            if status != 503:  # noqa: PLR2004 - the closed holder's thread frees its place once its read ends
-                break
-            time.sleep(0.05)
+        statuses: list[int | None] = []
+        budget = Budget()
+
+        def answered() -> bool:
+            statuses.append(_probe(host.port, budget.left()))
+            return statuses[-1] != 503  # noqa: PLR2004 - the closed holder's thread frees its place once its read ends
+
+        wait_until(answered, budget.left(), what="the closed holder's place to free")
+        status = statuses[-1]
         for each in holders:
             each.close()
 
@@ -434,9 +453,9 @@ def test_a_connection_past_the_most_handlers_gets_a_bare_503_and_one_more_is_ans
     assert status == 200  # noqa: PLR2004
 
 
-def _probe(port: int) -> int | None:
-    """The status of a ``GET /``, None when the connection failed."""
-    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=60)
+def _probe(port: int, timeout: float = 60) -> int | None:
+    """The status of a ``GET /``, None when the connection failed or took past ``timeout`` seconds."""
+    connection = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
     try:
         connection.request("GET", "/")
         answer = connection.getresponse()
@@ -463,15 +482,18 @@ def test_clients_that_send_their_headers_a_byte_at_a_time_are_closed_at_the_head
         ]
         for each in tricklers:
             each.sendall(b"GET / HTTP/1.1\r\nX-Slow: ")
-        status = None
-        for _ in range(100_000):
+        statuses: list[int | None] = []
+        budget = Budget()
+
+        def a_place_freed() -> bool:
             for each in tricklers:
                 with contextlib.suppress(OSError):  # a closed one is the deadline's
                     each.sendall(b"a")
-            status = _probe(host.port)
-            if status == 200:  # noqa: PLR2004
-                break
-            time.sleep(0.02)
+            statuses.append(_probe(host.port, budget.left()))
+            return statuses[-1] == 200  # noqa: PLR2004
+
+        wait_until(a_place_freed, budget.left(), what="the header deadline to free a place")
+        status = statuses[-1]
         closed = []
         for each in tricklers:
             each.settimeout(60)

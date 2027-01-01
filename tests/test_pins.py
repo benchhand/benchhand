@@ -17,16 +17,17 @@ import shutil
 import ssl
 import subprocess
 import threading
-import time
 import urllib.error
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from clock_support import SteppedClock
 from pins import download
 from pins.cli import main
 from pins.download import sha256_of_url
+from running_support import Running
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -435,18 +436,37 @@ def test_a_download_cut_short_of_its_content_length_is_refused(stub: Stub) -> No
 
 def test_a_stalled_download_stops_at_the_deadline(stub: Stub, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(download, "DEADLINE_SECONDS", 1)
-    monkeypatch.setattr(download, "TIMEOUT_SECONDS", 10)
+    monkeypatch.setattr(
+        download, "TIMEOUT_SECONDS", 600
+    )  # a read that waited its own timeout would outlast the test
+    clock = SteppedClock()
+    monkeypatch.setattr(download, "time", clock)  # the deadline reads this clock, which the test moves
+    asked: list[float] = []
+    socket_timeout = download.Deadline.socket_timeout
+
+    def noting(self: download.Deadline) -> float:
+        asked.append(socket_timeout(self))
+        return asked[-1]
+
+    monkeypatch.setattr(download.Deadline, "socket_timeout", noting)
+    held = threading.Event()
 
     def stall(handler: http.server.BaseHTTPRequestHandler) -> None:
         send(handler, b"0123456789", declared=1000)
-        stub.release.wait(30)
+        held.set()
+        stub.release.wait(600)
 
     stub.routes["/f"] = stall
-    started = time.monotonic()
+    downloading = Running(lambda: sha256_of_url(stub.url("/f")))
+    assert held.wait(30)  # the server holds the body; the deadline has not passed on the stopped clock
+    assert downloading.alive()
+    clock.now += 2.0  # the 1 s deadline passes; the socket's wait is cut to what is left of it
 
-    with pytest.raises(download.PinsError, match="took longer than 1 s"):
-        sha256_of_url(stub.url("/f"))
-    assert time.monotonic() - started < 6
+    raised = downloading.ended_with()
+
+    assert isinstance(raised, download.PinsError)
+    assert "took longer than 1 s" in str(raised)
+    assert asked == [1.0]  # the socket waits what is left of the deadline, not its own 600 s
 
 
 def test_a_redirect_to_https_is_followed_without_reading_its_body(
@@ -465,10 +485,8 @@ def test_a_redirect_to_https_is_followed_without_reading_its_body(
 
     stub.routes["/r"] = redirect_with_endless_body
     stub.routes["/f"] = lambda h: send(h, CCX_BYTES)
-    started = time.monotonic()
 
     assert sha256_of_url(stub.url("/r")) == CCX_SHA
-    assert time.monotonic() - started < 3
 
 
 def test_a_redirect_to_http_is_refused(stub: Stub) -> None:

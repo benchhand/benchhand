@@ -35,7 +35,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -48,6 +47,7 @@ from benchhand.flags import file_provider
 from benchhand.server.serve import SHUTTING_DOWN
 from test_server_build import H2D, _kernel_tools_on
 from test_server_stdio import LAMP_FDM, Client
+from wait_support import poll, wait_until
 
 LAUNCHER = Path(__file__).with_name("lifecycle_launcher.py")
 PROVIDER = Path(__file__).with_name("lifecycle_provider.py")
@@ -169,10 +169,8 @@ def _kill_dispatched(pid: int) -> bool:
 
 def _eventually_gone(baseline: set[int]) -> list[Live]:
     """The processes of the session still running once none is, or once the watchdog ran out."""
-    deadline = time.monotonic() + WATCHDOG_S
-    while (left := _remaining(baseline)) and time.monotonic() < deadline:
-        time.sleep(POLL_S)
-    return left
+    poll(lambda: not _remaining(baseline), WATCHDOG_S)
+    return _remaining(baseline)
 
 
 @dataclass
@@ -347,9 +345,7 @@ def reaper() -> Iterator[set[int]]:
         for each in _remaining(baseline):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(each.pid, signal.SIGKILL)
-        deadline = time.monotonic() + WATCHDOG_S
-        while _remaining(baseline) and time.monotonic() < deadline:
-            time.sleep(POLL_S)
+        poll(lambda: not _remaining(baseline), WATCHDOG_S)
         for pid in _descendants()[1]:
             with contextlib.suppress(ChildProcessError):
                 os.waitpid(pid, os.WNOHANG)
@@ -358,14 +354,18 @@ def reaper() -> Iterator[set[int]]:
 
 def _provider(world: World, known: frozenset[int] = frozenset()) -> Provider:
     """The fixture provider inside its ``kernel/build`` request, once it said so, other than those in ``known``."""
-    deadline = time.monotonic() + WATCHDOG_S
-    while True:
+    entered: list[Provider] = []
+
+    def in_its_request() -> bool:
         for found in sorted(world.signals.glob("*.json")):
             named = json.loads(found.read_text())
             if named["provider"] not in known:
-                return Provider(named["provider"], named["helper"])
-        assert time.monotonic() < deadline, "the build job's provider never entered its kernel request"
-        time.sleep(POLL_S)
+                entered.append(Provider(named["provider"], named["helper"]))
+                return True
+        return False
+
+    wait_until(in_its_request, WATCHDOG_S, what="the build job's provider to enter its kernel request")
+    return entered[0]
 
 
 def _building(world: World, options: Options | None = None) -> tuple[Server, Provider]:
@@ -379,10 +379,7 @@ def _building(world: World, options: Options | None = None) -> tuple[Server, Pro
 def _block(server: Server, tool: str) -> None:
     """Call ``tool``, whose fixture body blocks, and wait until it runs."""
     server.ask("tools/call", {"name": tool, "arguments": {}})
-    deadline = time.monotonic() + WATCHDOG_S
-    while not server.mark.exists():
-        assert time.monotonic() < deadline, f"{tool} never ran"
-        time.sleep(POLL_S)
+    wait_until(server.mark.exists, WATCHDOG_S, what=f"{tool} to run")
 
 
 def _end(server: Server, how: str) -> None:
@@ -396,13 +393,15 @@ def _end(server: Server, how: str) -> None:
 def _shutting_down(server: Server) -> None:
     """Wait until the server's shutdown has begun: a ``tools/call`` is refused, as one after intake stopped is. A
     probe the server took before that may wait behind a blocked call; it is abandoned, and the next probe goes."""
-    deadline = time.monotonic() + WATCHDOG_S
-    while time.monotonic() < deadline:
+
+    def refused() -> bool:
         reply = server.reply(server.ask("tools/call", {"name": "project.open", "arguments": {}}), POLL_S * 4)
         if reply is not None and "error" in reply:
             assert reply["error"]["message"] == SHUTTING_DOWN, reply
-            return
-    raise AssertionError("the server's shutdown never began")
+            return True
+        return False
+
+    wait_until(refused, WATCHDOG_S, what="the server's shutdown to begin")
 
 
 @pytest.mark.parametrize("how", ["eof", "SIGTERM", "SIGINT", "SIGHUP"])

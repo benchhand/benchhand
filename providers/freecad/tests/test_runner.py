@@ -26,7 +26,6 @@ import sys
 import tempfile
 import textwrap
 import threading
-import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -46,8 +45,8 @@ from benchhand_cad_app_freecad.runner import (
 )
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, HookResultBase
 from benchhand_provider import Context, ExternalMissing, Provider, RequestCancelled, framing
-from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 from benchhand_provider.context import Request
+from clock_support import SteppedClock
 from freecad_stand_in import make_environment
 from wait_support import wait_until
 
@@ -329,7 +328,7 @@ def environment(tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize("starting", [False, True], ids=["idle", "a start in progress"])
-def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_reaped(
+def test_end_jobs_signals_four_jobs_before_the_first_reap_though_no_watchdog_is_reaped(
     scratch_in: Path,
     environment: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -342,11 +341,18 @@ def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_rea
     or named on stderr: under load the removals may not fit what is left of the deadline, which the test below proves
     with a controlled clock."""
     events: list[tuple[str, int]] = []
+    deadlines: list[float] = []
     kill, reap = runner._kill_group, runner._Job.reap
     monkeypatch.setattr(runner, "_kill_group", lambda pid: events.append(("signal", pid)))
+    clock, real_time = (
+        SteppedClock(),
+        runner.time,
+    )  # a reap that waits moves the clock: one never satisfied ends at its deadline
+    monkeypatch.setattr(runner, "time", clock)
 
     def reaps(job: runner._Job, deadline: float) -> None:
         events.append(("reap", job._process.pid))
+        deadlines.append(deadline)
         reap(job, deadline)
 
     monkeypatch.setattr(runner._Job, "reap", reaps)
@@ -357,20 +363,23 @@ def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_rea
         held = threading.Event()
         threading.Thread(target=_hold, args=(jobs, held, release), daemon=True).start()
         held.wait()
+    began = clock.now
     try:
-        began = time.monotonic()
         jobs.end_all()
-        took = time.monotonic() - began
+        ended = list(events)  # what the exit did, before the cleanup below signals what is left
     finally:
+        monkeypatch.setattr(runner, "time", real_time)
         release.set()
         for job in started:
             kill(job._process.pid)
             job.stop()
 
-    assert took < KIT_EXIT_SECONDS
-    kinds = [kind for kind, _ in events]
+    assert (
+        deadlines == [began + runner.EXIT_SECONDS - runner.REMOVE_SECONDS] * 4
+    )  # one deadline for all four reaps
+    kinds = [kind for kind, _ in ended]
     assert "reap" in kinds and "signal" not in kinds[kinds.index("reap") :]
-    signalled = sorted(pid for kind, pid in events if kind == "signal")
+    signalled = sorted(pid for kind, pid in ended if kind == "signal")
     assert signalled == sorted(job._process.pid for job in started)
     named = capsys.readouterr().err
     assert all(not job.folder.exists() or str(job.folder) in named for job in started)
@@ -702,15 +711,28 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
     """A start whose template copy is slow has its folder registered before the copy and checks the exit again
     before the launch: the exit doesn't wait for the copy, the start raises ``RequestCancelled`` without launching,
     and its folder goes. When the copy outlasts the exit's deadline, the exit names the folder."""
-    copying, release = threading.Event(), threading.Event()
+    copying, release, copied = threading.Event(), threading.Event(), threading.Event()
     folders = runner.job_folders
 
     def slow_copy(scratch: Path, selected: Path) -> dict[str, Path]:
         copying.set()
         release.wait(30)
+        copied.set()
         return folders(scratch, selected)
 
     monkeypatch.setattr(runner, "job_folders", slow_copy)
+    clock = SteppedClock()  # stopped: the exit's deadline is the same whatever the host's load
+    monkeypatch.setattr(runner, "time", clock)
+    waits: list[float] = []
+    left = runner._left
+
+    def noting(deadline: float) -> float:
+        remaining = left(deadline)
+        if threading.current_thread().name == "freecad-job-cleanup":
+            waits.append(remaining)
+        return remaining
+
+    monkeypatch.setattr(runner, "_left", noting)
     launched = _launches(monkeypatch)
     jobs = runner._Jobs()
     outcome = _Outcome(jobs, params_in(scratch_in), environment)
@@ -718,19 +740,20 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
     (folder,) = scratch_in.iterdir()
     if released == "during the exit":
         threading.Thread(target=lambda: _release_once_ended(jobs, release), daemon=True).start()
-    began = time.monotonic()
     jobs.end_all()
-    took = time.monotonic() - began
+    if released == "after the exit":
+        assert not copied.is_set()  # the exit didn't wait for the copy
     release.set()
     outcome.join()
 
-    assert took < KIT_EXIT_SECONDS
     assert isinstance(outcome.raised, runner.RequestCancelled)
     assert launched == []
     assert list(scratch_in.iterdir()) == []
     named = capsys.readouterr().err
     if released == "during the exit":
         assert named == ""
+        # the exit waited for the start's own removal for what the one deadline left it, less the probe's share
+        assert waits[0] == pytest.approx(runner.EXIT_SECONDS - runner.PROBE_SECONDS)
     else:
         assert named == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
@@ -922,11 +945,12 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
 ) -> None:
     """A removal that runs past the exit's deadline doesn't hold ``end_jobs`` past it: the folder it is removing,
     and the folders after it, are named as left."""
-    removing, release = threading.Event(), threading.Event()
+    removing, release, stall_over = threading.Event(), threading.Event(), threading.Event()
 
     def stalls(folder: Path) -> bool:
         removing.set()
-        release.wait(3)
+        release.wait(30)
+        stall_over.set()
         return True
 
     monkeypatch.setattr(runner, "remove_scratch", stalls)
@@ -934,15 +958,13 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
     jobs._running.extend(cast(runner._Job, _Killed(tmp_path / name)) for name in ("a", "b"))
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
-    began = time.monotonic()
     try:
         jobs.end_all()
-        took = time.monotonic() - began
+        assert not stall_over.is_set()  # the exit didn't wait for the stalled removal
     finally:
         release.set()
 
     assert removing.is_set()
-    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == (
         f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'a'}, {tmp_path / 'b'}\n"
     )
@@ -953,12 +975,13 @@ def test_end_jobs_names_a_folder_its_calls_finish_is_still_removing(
 ) -> None:
     """A call's finish removes its folder without the lock, with the folder pending: the exit, which no longer holds
     the job as running, waits for that removal while its deadline lasts and names the folder still there then."""
-    removing, release = threading.Event(), threading.Event()
+    removing, release, stall_over = threading.Event(), threading.Event(), threading.Event()
     remove = runner.remove_scratch
 
     def stalls(folder: Path) -> bool:
         removing.set()
         release.wait(30)
+        stall_over.set()
         return remove(folder)
 
     jobs = runner._Jobs()
@@ -967,13 +990,11 @@ def test_end_jobs_names_a_folder_its_calls_finish_is_still_removing(
     finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
     finishing.start()
     assert removing.wait(30)
-    began = time.monotonic()
     jobs.end_all()
-    took = time.monotonic() - began
+    assert not stall_over.is_set()  # the exit didn't wait for the stalled removal
     release.set()
     finishing.join(30)
 
-    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {job.folder}\n"
     assert list(scratch_in.iterdir()) == []
 
@@ -984,7 +1005,7 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     """The check that a folder is still there is bounded by the exit's deadline too: a lookup that stalls on the
     filesystem, as the removal checks that its folder is gone, doesn't hold ``end_jobs`` past it, and the folder it couldn't confirm
     gone is named as left."""
-    probing, release = threading.Event(), threading.Event()
+    probing, release, stall_over = threading.Event(), threading.Event(), threading.Event()
     is_gone = runner._is_gone
     folder = tmp_path / "a"
     folder.mkdir()
@@ -992,21 +1013,20 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     def stalls(path: Path) -> bool:
         if path == folder:
             probing.set()
-            release.wait(3)
+            release.wait(30)
+            stall_over.set()
         return is_gone(path)
 
     monkeypatch.setattr(runner, "_is_gone", stalls)
     jobs = runner._Jobs()
     jobs._running.append(cast(runner._Job, _Killed(folder)))
-    began = time.monotonic()
     try:
         jobs.end_all()
-        took = time.monotonic() - began
+        assert not stall_over.is_set()  # the exit didn't wait for the stalled probe
     finally:
         release.set()
 
     assert probing.is_set()
-    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
 
@@ -1040,13 +1060,14 @@ def test_end_jobs_omits_a_folder_its_calls_finish_removed_but_has_not_yet_settle
 ) -> None:
     """A call's finish whose removal is done, but which hasn't yet said so, is parked: the exit waits for it until
     its deadline, sees the folder gone and names nothing."""
-    removed, release = threading.Event(), threading.Event()
+    removed, release, parked_over = threading.Event(), threading.Event(), threading.Event()
     remove = runner.remove_scratch
 
     def parks_after(folder: Path) -> bool:
         gone = remove(folder)
         removed.set()
         release.wait(30)
+        parked_over.set()
         return gone
 
     jobs = runner._Jobs()
@@ -1055,13 +1076,11 @@ def test_end_jobs_omits_a_folder_its_calls_finish_removed_but_has_not_yet_settle
     finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
     finishing.start()
     assert removed.wait(30)
-    began = time.monotonic()
     jobs.end_all()
-    took = time.monotonic() - began
+    assert not parked_over.is_set()  # the exit saw the folder gone without waiting for the finish to settle
     release.set()
     finishing.join(30)
 
-    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == ""
     assert list(scratch_in.iterdir()) == []
 

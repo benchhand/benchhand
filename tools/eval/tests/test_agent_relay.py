@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -366,6 +367,23 @@ def _relay_main_argv(tmp_path: Path, server: Path) -> tuple[RunPaths, list[str]]
     return paths, [*argv, "--server-env", str(env_file), "--", sys.executable, str(server)]
 
 
+@contextlib.contextmanager
+def _watchdog(seconds: int) -> Iterator[None]:
+    """Fail the test, in the main thread, that is still inside the block after ``seconds``: a call that installs signal
+    handlers can't run on a thread of its own."""
+
+    def fail(_number: int, _frame: object) -> None:
+        pytest.fail(f"the call was still running {seconds} seconds on")
+
+    previous = signal.signal(signal.SIGALRM, fail)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -382,9 +400,10 @@ def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=io.BytesIO()))
     try:
-        started = time.monotonic()
-        code = main(argv)
-        elapsed = time.monotonic() - started
+        # The child holds the server's stderr for 60 s: a relay that waited for its end would not return within half
+        # of that, and the result's timeout fails it there.
+        with _watchdog(30):
+            code = main(argv)
     finally:  # best effort: a failure of `main` stays the reported failure
         written = poll(lambda: held.exists() and held.read_text(), 5.0)
         if written:
@@ -392,7 +411,6 @@ def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
 
     assert written, "the held process never wrote its pid"
     assert code == 0
-    assert elapsed < 10
     assert [entry["kind"] for entry in read_log(paths.log)] == ["relay_start"]
 
 

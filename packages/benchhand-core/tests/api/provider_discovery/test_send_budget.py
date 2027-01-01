@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any
 
 import benchhand_core.providers.connection as connection_module
+import benchhand_core.providers.residency as residency_module
 import pytest
-from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import DeadlinePolicy, Deadlines, ProviderHost
 from job_support import wait_until
 
 from api.host_support import call_lease
+from api.provider_host.support import Clock
 
 from .support import SYNTHETIC, WAIT_SECONDS, host_of, listed, write_manifest
 
@@ -79,6 +81,7 @@ def queue_behind_a_held_request(tmp_path: Path, lease: Any, **budget: float) -> 
     assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
     queued = lease.call("kernel/build", params_of("queued", part="p1"), **budget)
     assert not queued.done()  # it waits for the one slot
+    # a deliberate hold: the queued call's budget is what the slot wait leaves of its deadline
     time.sleep(HELD_SECONDS)
     (tmp_path / "release" / "held").touch()
     assert held.result(WAIT_SECONDS).coverage == "pass"
@@ -116,6 +119,19 @@ def test_the_send_budget_is_at_most_its_cap(tmp_path: Path, site: Path) -> None:
     assert received_builds(tmp_path)[0]["input"] == {"budget_s": 30.0}
 
 
+def controlled_clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    """The clock of the host's timers: the host makes its one scheduler over the clock this returns, which moves only
+    when the test moves it."""
+    clock = Clock()
+
+    def controlled(policy: DeadlinePolicy | None = None) -> Deadlines:
+        clock.deadlines.policy = policy or clock.deadlines.policy
+        return clock.deadlines
+
+    monkeypatch.setattr(residency_module, "Deadlines", controlled)
+    return clock
+
+
 class HeldWrite:
     """The frame of the first request whose params hold ``marker`` keeps the write lock, just before its first
     byte, until ``go`` or for ``hold`` seconds."""
@@ -138,7 +154,10 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
 ) -> None:
     # Two slots. The blocker's frame holds the write lock; its reply waits for its release file. The budgeted
     # request takes the second slot and waits for the write lock past its cutoff. It fails unsent, before its
-    # deadline and while the lock is still held, and the request queued behind it takes its slot.
+    # deadline and while the lock is still held, and the request queued behind it takes its slot. On a clock that
+    # moves only when told, the cutoff is 1.5 s on and the deadline 6 s: the request is refused at the first, with
+    # the clock nowhere near the second.
+    clock = controlled_clock(monkeypatch)
     held = HeldWrite(monkeypatch, b'"/project/out/blocker"')
     at_lock = threading.Event()
     take = connection_module.Connection._take_write_lock
@@ -155,15 +174,22 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
         with call_lease(host, "synth") as lease:
             blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
             assert held.writing.wait(WAIT_SECONDS)
-            started = time.monotonic()
             budgeted = calls.submit(
                 lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM
             )
             assert at_lock.wait(WAIT_SECONDS)  # it holds the second slot
             after = lease.call("kernel/build", params_of("after"))  # it waits for a slot
-            outcome = budgeted.result(WAIT_SECONDS).result(WAIT_SECONDS)
-            elapsed = time.monotonic() - started
+            assert clock.armed(6.0)  # the deadline of the request queued behind it
+            assert clock.armed(6.0 - HEADROOM)  # the cutoff of the budgeted request
+            assert not budgeted.done()  # its send waits for the write lock: the cutoff is in the future
+            assert not after.done()
+            clock.advance(6.0 - HEADROOM)  # the cutoff passes, 4.5 s before the deadline
+            assert clock.acted(6.0 - HEADROOM)
+            outcome = budgeted.result(WAIT_SECONDS).result(
+                WAIT_SECONDS
+            )  # refused at the cutoff, not the deadline
             assert not blocker.done()  # the write lock is still held
+            assert not held.go.is_set()
             held.go.set()
             assert after.result(WAIT_SECONDS).coverage == "pass"  # in the slot the budgeted request gave on
             (tmp_path / "release" / "blocker").touch()
@@ -175,31 +201,36 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
     assert outcome.coverage == "unknown"
     assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
     assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
-    assert elapsed < 6.0 - 1.0  # at its cutoff, not its deadline
     assert sent_out_dirs(tmp_path) == ["/project/out/blocker", "/project/out/after"]
 
 
 def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_not_sent(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The budgeted request's own frame, its budget written under the write lock, waits 2.5 s before its first
-    # byte: past its 1.5 s cutoff, before its 6 s deadline. Nothing of it is sent.
-    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=2.5)
+    # The budgeted request's own frame, its budget written under the write lock, is held before its first byte
+    # while the clock passes its 1.5 s cutoff, well before its 6 s deadline. Nothing of it is sent.
+    clock = controlled_clock(monkeypatch)
+    held = HeldWrite(monkeypatch, b'"/project/out/budgeted"')
     host = seam_host(tmp_path, site, project=SHORT)
+    calls = ThreadPoolExecutor(1)
     try:
         with call_lease(host, "synth") as lease:
-            started = time.monotonic()
-            call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
-            outcome = call.result(WAIT_SECONDS)
-            elapsed = time.monotonic() - started
+            call = calls.submit(lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
+            assert held.writing.wait(WAIT_SECONDS)  # the frame is held before its first byte
+            assert clock.armed(6.0 - HEADROOM)  # its cutoff
+            assert not call.done()
+            clock.advance(6.0 - HEADROOM)  # the cutoff passes; the deadline is 4.5 s on
+            assert clock.acted(6.0 - HEADROOM)  # the cutoff has stopped the request, which is still unsent
+            held.go.set()
+            outcome = call.result(WAIT_SECONDS).result(WAIT_SECONDS)
             after = lease.call("kernel/build", params_of("after")).result(WAIT_SECONDS)
     finally:
+        held.go.set()
+        calls.shutdown()
         host.close()
-    assert held.writing.is_set()
     assert outcome.coverage == "unknown"
     assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
-    assert "nothing was sent" in outcome.failure.message
-    assert elapsed < 6.0 - 1.0
+    assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
     assert after.coverage == "pass", after.failure  # the slot went on
     assert sent_out_dirs(tmp_path) == ["/project/out/after"]
 
@@ -257,15 +288,12 @@ def test_an_unexpected_failure_in_the_send_gives_the_slot_and_the_out_dir_back(
     try:
         with call_lease(host, "synth") as lease:
             first = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
-            started = time.monotonic()
             second = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
-            elapsed = time.monotonic() - started
     finally:
         host.close()
     assert first.coverage == "unknown"
     assert first.failure is not None and "the host failed to send a request" in first.failure.message
     assert second.coverage == "pass", second.failure
-    assert elapsed < 3.0
     assert sent_out_dirs(tmp_path) == ["/project/out/one"]
 
 

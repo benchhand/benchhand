@@ -274,6 +274,7 @@ extend_exclude = [
 # above, pytest's pythonpath).
 known_first_party = [
   "agent_fakes",
+  "clock_support",
   "decoded",
   "file_symbols",
   "graph_cycles",
@@ -283,6 +284,7 @@ known_first_party = [
   "reference_map",
   "release_eval",
   "release_gate",
+  "running_support",
   "task_support",
   "wait_support",
 ]

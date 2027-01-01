@@ -20,7 +20,6 @@ has no solver, so the job ends failed at once, which is its kept result."""
 from __future__ import annotations
 
 import shutil
-import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +30,7 @@ from benchhand.cli.edge import build_edge
 from benchhand_core.project.ulid import new_ulid
 from replay_support import PART, killed_at, planned_at
 from test_server_stdio import LAMP_FDM, Client, host, v8_view
+from wait_support import wait_until
 
 # The child of a fork (write.replay) runs only code the test process has already imported.
 pytestmark = [
@@ -99,10 +99,11 @@ class Session:
         started = self.client.call("analysis.topopt", arguments)
         assert started["status"] == "pending", started
         job_id = str(started["job"]["jobId"])
-        deadline = time.monotonic() + WAIT_S
-        while self.ok("jobs.status", {"job_id": job_id})["status"] in RUNNING:
-            assert time.monotonic() < deadline, "the job never ended"
-            time.sleep(0.05)
+        wait_until(
+            lambda: self.ok("jobs.status", {"job_id": job_id})["status"] not in RUNNING,
+            WAIT_S,
+            what="the job to end",
+        )
         return job_id
 
 

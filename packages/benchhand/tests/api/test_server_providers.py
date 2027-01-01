@@ -24,7 +24,6 @@ from __future__ import annotations
 import shutil
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +35,7 @@ from benchhand.flags import file_provider
 from benchhand_core.providers import ProviderHost
 from test_project_session import ROOTS, RootsClient, Script
 from test_server_stdio import LAMP_FDM, WAIT_S
+from wait_support import wait_until
 
 LOGGING_UV = """#!{python}
 import os, sys, time
@@ -120,10 +120,7 @@ class World:
 
     def wait_built(self) -> None:
         """Wait until a build started its ``uv``, so a warm-up is running."""
-        deadline = time.monotonic() + WAIT_S
-        while not self.built():
-            assert time.monotonic() < deadline, "no warm-up started its build"
-            time.sleep(0.01)
+        wait_until(self.built, WAIT_S, what="a warm-up to start its build")
 
 
 def _manifest(folder: Path, name: str) -> None:

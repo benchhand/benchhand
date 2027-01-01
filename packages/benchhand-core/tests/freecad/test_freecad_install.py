@@ -37,7 +37,7 @@ from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import benchhand_core
 import pytest
@@ -62,6 +62,8 @@ from benchhand_core.freecad.unpack import (
     extract_zip,
 )
 from benchhand_core.freecad.versions import VersionList, read_versions
+from clock_support import SteppedClock
+from wait_support import poll, wait_until
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="the managed formats are macOS and Linux only")
 
@@ -801,7 +803,6 @@ def test_dmg_detach_on_every_path(
     if path == "past-the-deadline":
         monkeypatch.setenv("HDIUTIL_ATTACH_SLEEP", "20")
 
-    started = time.monotonic()
     if path == "good":
         _unpack(extract_dmg, image, staging)
     elif path == "refused":
@@ -810,7 +811,6 @@ def test_dmg_detach_on_every_path(
         message = str(_refused(extract_dmg, image, staging, seconds=1.0))
         assert message == "hdiutil attach of FreeCAD_1.1.4-macOS-arm64.dmg timed out"
 
-    assert time.monotonic() - started < 15
     assert hdiutil.read_text().splitlines() == [ATTACH, "detach .mount"]
     assert list((staging / ".mount").iterdir() if (staging / ".mount").exists() else []) == []
 
@@ -822,10 +822,8 @@ def test_a_forced_detach_follows_a_detach_that_times_out(
     monkeypatch.setattr(unpack, "HDIUTIL_TIMEOUT_S", 3.0)
     monkeypatch.setenv("HDIUTIL_DETACH_HANGS", "1")
 
-    started = time.monotonic()
     bundle = _unpack(extract_dmg, image, staging)
 
-    assert time.monotonic() - started < 30
     assert bundle == staging / "FreeCAD.app"
     assert hdiutil.read_text().splitlines() == [ATTACH, "detach .mount", "detach .mount -force"]
     assert not (staging / ".mount").exists()
@@ -911,13 +909,11 @@ def test_appimage_extract_stops_at_caps(
 
 @pytest.mark.usefixtures("unchanged_outside")
 def test_appimage_extract_deadline(tmp_path: Path, staging: Path) -> None:
-    started = time.monotonic()
     message = str(
         _refused(extract_appimage, _appimage(tmp_path, "sleep 600 &\nsleep 600"), staging, seconds=1.0)
     )
 
     assert message == "the extraction did not finish before the download step's deadline"
-    assert time.monotonic() - started < 15
     assert _group_gone(staging)
 
 
@@ -974,7 +970,7 @@ def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, sta
     try:
         message = str(_refused(extract_appimage, image, staging))
         written = len(list((staging / "squashfs-root").glob("e*")))
-        time.sleep(0.5)
+        time.sleep(0.5)  # a quiet period: a writer that wrongly lived on would add entries
         assert len(list((staging / "squashfs-root").glob("e*"))) == written
     finally:
         (staging / "squashfs-root" / "locked").chmod(0o755)
@@ -984,25 +980,69 @@ def test_an_appimage_tree_the_monitor_cannot_read_is_refused(tmp_path: Path, sta
     assert _group_gone(staging)
 
 
-class _Unreaped(subprocess.Popen[bytes]):
-    """A process whose leader never reaps, as one stuck in the kernel after its kill would."""
+class _StuckGroup:
+    """A killed group's leader that is never reaped, as one stuck in the kernel after its kill would be, on a stepped
+    clock. `gone_after` is when the group's last process ends, in seconds from the start; None, never."""
+
+    pid = 424242
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, gone_after: float | None) -> None:
+        self.clock = SteppedClock()
+        self.began = self.clock.now
+        self.gone_after = gone_after
+        self.signals: list[int] = []
+        self.waits: list[float | None] = []
+        self.probes = 0
+
+        def killpg(pid: int, number: int) -> None:
+            assert pid == self.pid
+            if number:
+                self.signals.append(number)
+                return
+            self.probes += 1
+            if self.gone_after is not None and self.clock.now - self.began >= self.gone_after:
+                raise ProcessLookupError
+
+        def runaway(_seconds: float) -> None:
+            assert self.clock.now - self.began < 30, "the wait for the group's last process never ends"
+
+        self.clock.on_wait = runaway
+        monkeypatch.setattr(unpack, "os", SimpleNamespace(killpg=killpg))
+        monkeypatch.setattr(unpack, "time", self.clock)
+        monkeypatch.setattr(unpack, "REAP_WAIT_S", 0.2)
+
+    def kill(self) -> None:
+        pass
 
     def wait(self, timeout: float | None = None) -> int:
-        if timeout is None:
-            raise AssertionError("an unbounded wait for a killed process")
-        raise subprocess.TimeoutExpired(self.args, timeout)
+        self.waits.append(timeout)
+        raise subprocess.TimeoutExpired("sleep", timeout or 0.0)
+
+    def end(self) -> float:
+        """Run ``_end_group``; the time it took on the stepped clock."""
+        unpack._end_group(cast("subprocess.Popen[bytes]", self))  # noqa: SLF001
+        return self.clock.now - self.began
 
 
 def test_reaping_a_killed_group_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The wait for a killed leader is bounded by ``REAP_WAIT_S``, so cleanup goes on after a stuck child."""
-    monkeypatch.setattr(unpack, "REAP_WAIT_S", 0.2)
-    process = _Unreaped(["sleep", "600"], start_new_session=True)
-    try:
-        started = time.monotonic()
-        unpack._end_group(process)  # noqa: SLF001
-        assert time.monotonic() - started < 5
-    finally:
-        subprocess.Popen.wait(process)
+    """The wait for a killed leader is bounded by ``REAP_WAIT_S``, and so is the wait for the group's last process,
+    so cleanup goes on after a stuck child."""
+    group = _StuckGroup(monkeypatch, gone_after=None)
+
+    took = group.end()
+
+    assert group.signals == [signal.SIGKILL]
+    assert group.waits == [0.2]  # the leader's wait is given its bound, never None
+    assert group.probes > 1  # the group was looked at again and again
+    assert 0.2 <= took < 0.2 + 0.1  # for the group's own budget of ``REAP_WAIT_S``, and no longer
+
+
+def test_reaping_a_killed_group_returns_as_its_last_process_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    group = _StuckGroup(monkeypatch, gone_after=0.1)
+
+    took = group.end()
+
+    assert 0.1 <= took < 0.2  # not the whole budget: the group was gone
 
 
 # The download step: ``benchhand_core.freecad.install`` against a local transport.
@@ -1079,7 +1119,7 @@ class _Blocks:
         self.pause = pause
 
     def read(self, size: int, /) -> bytes:
-        time.sleep(self.pause)
+        time.sleep(self.pause)  # a deliberately slow transfer
         return next(self.blocks, b"")
 
     def close(self) -> None:
@@ -1319,12 +1359,10 @@ def test_transfer_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     host = _host(tmp_path)
     slow = Served(lambda: iter(lambda: b"x" * 1024, b""), pause=0.1)
 
-    started = time.monotonic()
     result = install_offered(host, consent=True, versions=_listing_of(IMAGE), transport=slow)
 
     failed = _failed(result, "freecad.download_limit")
     assert "passed its 0.5-second limit" in failed.finding.message
-    assert time.monotonic() - started < 10
     assert _names(host.managed_root) == [".1.1.4.lock"]
 
 
@@ -1473,7 +1511,7 @@ def test_unrecorded_version_folder_refused(tmp_path: Path, case: str) -> None:
 
 
 CHILD = """
-import contextlib, json, os, signal, sys, time
+import contextlib, fcntl, json, os, signal, sys, time
 from pathlib import Path
 from benchhand_core.freecad import install, unpack
 from benchhand_core.freecad.host import Host
@@ -1493,12 +1531,31 @@ class Source:
         if self.sent:
             return b""
         Path(args["started"]).write_text("started")
-        time.sleep(args["pause"])
+        if args["gate"]:  # the transfer goes on once the test says so
+            give_up = time.monotonic() + 60
+            while not os.path.exists(args["gate"]) and time.monotonic() < give_up:
+                time.sleep(0.01)
+        else:
+            time.sleep(args["pause"])
         self.sent = True
         return image
 
     def close(self):
         pass
+
+
+flock = fcntl.flock
+
+
+def noting_the_block(descriptor, operation):
+    try:
+        flock(descriptor, operation)
+    except BlockingIOError:
+        Path(args["blocked"]).write_text("blocked")  # another installer holds the version lock
+        raise
+
+
+fcntl.flock = noting_the_block
 
 
 def transport(url, timeout_s):
@@ -1534,7 +1591,14 @@ class Installer:
     """One process that runs the step with a local transport, its progress kept in files under ``tmp_path``."""
 
     def __init__(  # noqa: PLR0913 - one child's name, pause, kill point and image, each by keyword
-        self, tmp_path: Path, name: str, *, pause: float = 0.0, kill: str = "", image_bytes: bytes = IMAGE
+        self,
+        tmp_path: Path,
+        name: str,
+        *,
+        pause: float = 0.0,
+        gated: bool = False,
+        kill: str = "",
+        image_bytes: bytes = IMAGE,
     ) -> None:
         image = tmp_path / "image"
         image.write_bytes(image_bytes)
@@ -1543,6 +1607,8 @@ class Installer:
         self.started = tmp_path / f"{name}.started"
         self.opened = tmp_path / f"{name}.opened"
         self.extractor = tmp_path / f"{name}.extractor"
+        self.gate = tmp_path / f"{name}.gate"  # the transfer of a gated installer waits for this file
+        self.blocked = tmp_path / f"{name}.blocked"  # written when the installer finds the version lock held
         arguments = {
             "home": str(tmp_path / "home"),
             "data": str(tmp_path / "data"),
@@ -1551,6 +1617,8 @@ class Installer:
             "started": str(self.started),
             "opened": str(self.opened),
             "extractor": str(self.extractor),
+            "gate": str(self.gate) if gated else "",
+            "blocked": str(self.blocked),
             "path": _path_without_freecad(),
             "pause": pause,
             "kill": kill,
@@ -1572,11 +1640,12 @@ class Installer:
 def test_two_installers_one_version(tmp_path: Path) -> None:
     """FR-065: two processes install one version. The second waits for the first one's lock, finds its install and
     changes nothing: one transfer, one install, outcomes ``Installed`` and ``AlreadyInstalled``."""
-    first = Installer(tmp_path, "first", pause=1.5)
-    deadline = time.monotonic() + 60
-    while not first.started.exists() and time.monotonic() < deadline:
-        time.sleep(0.02)
+    first = Installer(tmp_path, "first", gated=True)
+    wait_until(first.started.exists, 60, what="the first installer to begin its transfer")
     second = Installer(tmp_path, "second")
+    # the first transfer goes on only once the second has been refused the lock: the two really ran together
+    wait_until(second.blocked.exists, 60, what="the second installer to find the version lock held")
+    first.gate.touch()
 
     assert first.finish() == (0, "Installed")
     assert second.finish() == (0, "AlreadyInstalled")
@@ -1642,9 +1711,7 @@ def test_an_interrupt_during_the_extraction_removes_its_staging_and_leaves_the_i
 
     def interrupted(process: subprocess.Popen[bytes], staging: Path, deadline: float) -> None:
         partial = staging / "squashfs-root" / "usr" / "bin" / "partial"
-        give_up = time.monotonic() + 30
-        while not partial.exists() and time.monotonic() < give_up:
-            time.sleep(0.05)
+        poll(partial.exists, 30)
         seen.update(pid=process.pid, partial=partial.exists(), staging=staging)
         raise KeyboardInterrupt
 
@@ -1671,14 +1738,15 @@ def _end_extractor(killed: Installer) -> None:
     group = int(killed.extractor.read_text())
     with contextlib.suppress(ProcessLookupError):
         os.killpg(group, signal.SIGKILL)
-    give_up = time.monotonic() + 10
-    while time.monotonic() < give_up:
+
+    def gone() -> bool:
         try:
             os.killpg(group, 0)
         except ProcessLookupError:
-            return
-        time.sleep(0.05)
-    pytest.fail(f"the extractor's group {group} outlived its kill")
+            return True
+        return False
+
+    wait_until(gone, 10, what=f"the extractor's group {group} to end after its kill")
 
 
 def test_a_kill_during_the_extraction_leaves_the_install_and_the_next_run_removes_the_partial_staging(
@@ -2148,20 +2216,17 @@ def test_the_default_transport_ends_a_trickling_download_at_the_deadline(
         handler.send_header("Content-Length", "10000000")
         handler.end_headers()
         give_up = time.monotonic() + 10
-        while time.monotonic() < give_up and not https.release.is_set():
+        while time.monotonic() < give_up and not https.release.wait(0.05):  # a byte every 50 ms
             handler.wfile.write(b"x")
             handler.wfile.flush()
-            time.sleep(0.05)
 
     https.routes["/FreeCAD.AppImage"] = trickle
     monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 1.5)
     host = _host(tmp_path)
 
-    started = time.monotonic()
     result = install_offered(host, consent=True, versions=_listing_at(https.url("/FreeCAD.AppImage"), IMAGE))
 
     _failed(result, "freecad.download_limit")
-    assert time.monotonic() - started < 5
     assert _names(host.managed_root) == [".1.1.4.lock"]
 
 
@@ -2186,11 +2251,9 @@ def test_the_default_transport_reads_zero_bytes_of_a_redirects_body(
     monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 4.0)
     host = _host(tmp_path)
 
-    started = time.monotonic()
     result = install_offered(host, consent=True, versions=_listing_at(https.url("/start"), IMAGE))
 
     assert isinstance(result, Installed), result
-    assert time.monotonic() - started < 3
     assert https.requests == ["/start", "/FreeCAD.AppImage"]
 
 

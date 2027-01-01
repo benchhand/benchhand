@@ -268,7 +268,7 @@ class _SlowCompiles:
         if first and self._hold_first is not None:
             assert self._hold_first.wait(timeout=10)
         else:
-            time.sleep(0.005)
+            time.sleep(0.005)  # a deliberately slow copy: it widens the window the threads race in
         return self._real(registry)
 
 
@@ -337,7 +337,7 @@ class _SlowToInsert(dict[int, Any]):
     its insert, so that a thread without the lock passes the bound."""
 
     def __setitem__(self, key: int, value: Any) -> None:
-        time.sleep(0.01)
+        time.sleep(0.01)  # a deliberately slow insert: it holds the gap open
         super().__setitem__(key, value)
 
 

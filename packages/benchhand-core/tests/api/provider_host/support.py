@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
 from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
@@ -247,6 +249,107 @@ def short_close_timers(monkeypatch: pytest.MonkeyPatch, shutdown: float, exit_wa
     return shutdown + exit_wait
 
 
+GATE_LIVENESS_SECONDS = 20.0
+
+
+class Gate:
+    """One wait of the close handshake, held open by the test. The wait records the timeout it was given and sets
+    `entered`; it ends when what it waits for happens, or when the test calls `expire()`, which stands for the
+    wait's timer running out. No second of the timer is spent."""
+
+    def __init__(self) -> None:
+        self.timeouts: list[float | None] = []
+        self.entered = threading.Event()
+        self.expired = threading.Event()
+
+    def begin(self, timeout: float | None) -> None:
+        """The wait began. A test that fails while the wait is held must not leave its teardown, which closes the
+        connection, hanging on it: a liveness bound expires the gate in the end."""
+        self.timeouts.append(timeout)
+        if not self.entered.is_set():
+            watchdog = threading.Timer(GATE_LIVENESS_SECONDS, self.expire)
+            watchdog.daemon = True
+            watchdog.start()
+        self.entered.set()
+
+    def expire(self) -> None:
+        self.expired.set()
+
+
+class _GatedCondition(threading.Condition):
+    """The slot condition of a connection, whose `wait_for` is held by a gate instead of a timer."""
+
+    def __init__(self, lock: Any, gate: Gate) -> None:
+        super().__init__(lock)
+        self.gate = gate
+
+    def wait_for(self, predicate: Callable[[], Any], timeout: float | None = None) -> Any:
+        self.gate.begin(timeout)
+        while not predicate():
+            if self.gate.expired.is_set():
+                return predicate()
+            self.wait(0.005)
+        return predicate()
+
+
+class CloseGates:
+    """The three timed waits of `Connection.close`, each held by a `Gate` for the closing thread, which the test
+    names `CLOSER`: the wait for a free slot (`slot`), the wait for the reply to `shutdown` (`reply`) and the wait
+    for the provider to end after `exit` (`ended`). Waits of other threads are untouched. The connection must be
+    started before the gates are set up, and its provider must be a `Session`'s."""
+
+    CLOSER = "closer-under-test"
+
+    def __init__(self, each: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.slot, self.reply, self.ended = Gate(), Gate(), Gate()
+        connection: Any = each.connection
+        connection._slot_freed = _GatedCondition(connection._lock, self.slot)
+        reply_gate = self.reply
+        future_type = connection_module.Future
+
+        class GatedReply(future_type):  # type: ignore[valid-type, misc]
+            def result(self, timeout: float | None = None) -> Any:
+                if threading.current_thread().name != CloseGates.CLOSER:
+                    return super().result(timeout)
+                reply_gate.begin(timeout)
+                while not self.done():
+                    if reply_gate.expired.is_set():
+                        raise FutureTimeout
+                    reply_gate.expired.wait(0.005)
+                return super().result(0)
+
+        monkeypatch.setattr(connection_module, "Future", GatedReply)
+        process = each.process
+        process_wait = process.wait
+        ended_gate = self.ended
+
+        def wait(timeout: float) -> int:
+            if threading.current_thread().name != CloseGates.CLOSER:
+                return process_wait(timeout)
+            ended_gate.begin(timeout)
+            while True:
+                try:
+                    return process_wait(0.005)
+                except subprocess.TimeoutExpired:
+                    if ended_gate.expired.is_set():
+                        raise
+
+        monkeypatch.setattr(process, "wait", wait)
+        self.each = each
+        self.closing: threading.Thread | None = None
+
+    def close(self) -> None:
+        """Start the close on the named thread."""
+        self.closing = threading.Thread(target=self.each.connection.close, name=self.CLOSER, daemon=True)
+        self.closing.start()
+
+    def finish(self) -> None:
+        """Wait for the close to return; fails when it is held by a gate still."""
+        assert self.closing is not None
+        self.closing.join(WAIT_SECONDS)
+        assert not self.closing.is_alive(), "close() is still held by one of its waits"
+
+
 # ---- FR-019 to FR-021, FR-023, FR-064: deadlines, cancel, grace and kill (critique C2; security review S6)
 
 TWO_HOOKS = [{"kind": "kernel", "id": "build"}, {"kind": "kernel", "id": "export"}]
@@ -295,13 +398,25 @@ class ArmedDeadlines(Deadlines):
     def __init__(self, policy: DeadlinePolicy | None = None, *, clock: Callable[[], float]) -> None:
         super().__init__(policy, clock=clock)
         self.armed: list[tuple[float, deadlines_module.Timer]] = []
+        self.ran: dict[
+            deadlines_module.Timer, threading.Event
+        ] = {}  # set once the timer's action has returned
 
     @property
     def armed_for(self) -> list[float]:
         return [seconds for seconds, _ in self.armed]
 
     def schedule(self, seconds: float, action: Callable[[], None]) -> deadlines_module.Timer:
-        timer = super().schedule(seconds, action)
+        ran = threading.Event()
+
+        def noting() -> None:
+            try:
+                action()
+            finally:
+                ran.set()
+
+        timer = super().schedule(seconds, noting)
+        self.ran[timer] = ran
         self.armed.append((seconds, timer))
         return timer
 
@@ -324,6 +439,12 @@ class Clock:
             return False
         timer = [timer for armed, timer in self.deadlines.armed if armed == seconds][-1]
         return timer.due == self.now + seconds
+
+    def acted(self, seconds: float) -> bool:
+        """Whether the action of the timer last armed for `seconds` has run, waiting a bounded time for it to: the
+        clock was moved past the timer, and its action runs on a thread of its own."""
+        timer = [timer for armed, timer in self.deadlines.armed if armed == seconds][-1]
+        return self.deadlines.ran[timer].wait(KILLED_SECONDS)
 
 
 OUTPUT_INVALID = "infra.provider.output_invalid"

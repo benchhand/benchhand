@@ -20,7 +20,6 @@ import os
 import shutil
 import signal
 import threading
-import time
 import tomllib
 from collections.abc import Callable, Collection
 from pathlib import Path
@@ -36,6 +35,7 @@ from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import hold_store_lock
 from git_support import snapshot
 from pause_support import wait_until_ready
+from wait_support import poll
 
 SPEC = "spec.md"
 START = b"# Lamp\n\nA desk lamp.\n"
@@ -135,11 +135,8 @@ def _child(
     def hook(name: str) -> None:
         if name in pause:
             (signals / f"{name}.ready").touch()
-            deadline = time.monotonic() + _WAIT_SECONDS
-            while not (signals / f"{name}.go").exists():
-                if time.monotonic() > deadline:
-                    os._exit(3)
-                time.sleep(0.001)
+            if not poll((signals / f"{name}.go").exists, _WAIT_SECONDS):
+                os._exit(3)
         if name == kill:
             os.kill(os.getpid(), signal.SIGKILL)
 
@@ -197,9 +194,14 @@ def _make_folder(path: Path) -> None:
     (path / "notes.txt").write_bytes(EDITOR)
 
 
-def _open_waiting(folder: Path, signals: Path) -> tuple[threading.Thread, list[Opened | Refused]]:
+def _open_waiting(
+    folder: Path, signals: Path, writer: int, paused_at: str
+) -> tuple[threading.Thread, list[Opened | Refused]]:
     """``open_project`` in a thread, which writes ``open.locking.ready`` in ``signals`` when it is about to wait for a
-    store lock. A fork of the test process comes before the thread starts."""
+    store lock that the child ``writer``, paused at ``paused_at``, holds. Returns once the open waits for it: an open
+    that never gets there fails the test, as it proves nothing about an open under contention. The writer is
+    released and reaped then, so no child is left paused. A fork of the test process comes before the thread
+    starts."""
     result: list[Opened | Refused] = []
 
     def run() -> None:
@@ -212,10 +214,15 @@ def _open_waiting(folder: Path, signals: Path) -> tuple[threading.Thread, list[O
 
     thread = threading.Thread(target=run)
     thread.start()
-    while (
-        not (signals / "open.locking.ready").exists() and thread.is_alive()
-    ):  # an open that left needs no lock wait
-        time.sleep(0.001)
+    ready = signals / "open.locking.ready"
+    poll(
+        lambda: ready.exists() or not thread.is_alive(), _WAIT_SECONDS
+    )  # an open that left waits for no lock
+    if not ready.exists():
+        _release(signals, paused_at)
+        thread.join()
+        _exited(writer)
+        pytest.fail("the open never came to wait for the store lock the paused write holds")
     return thread, result
 
 
@@ -1198,7 +1205,7 @@ def test_an_open_while_a_write_of_the_project_is_paused_waits_for_its_lock_and_l
     _ready(signals, "plan.synced", pid)
     _without_id(folder)
 
-    thread, result = _open_waiting(folder, signals)
+    thread, result = _open_waiting(folder, signals, pid, "plan.synced")
     _release(signals, "plan.synced")
     thread.join()
 
@@ -1226,7 +1233,7 @@ def test_an_open_reads_benchhand_toml_again_under_the_store_lock(tmp_path: Path,
     pid = _child(write, signals, pause=("plan.synced",))
     _ready(signals, "plan.synced", pid)
 
-    thread, result = _open_waiting(folder, signals)
+    thread, result = _open_waiting(folder, signals, pid, "plan.synced")
     _release(signals, "plan.synced")
     thread.join()
 

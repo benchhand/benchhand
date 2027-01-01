@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import dataclasses
 import json
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -55,6 +54,7 @@ from release_eval.paths import (
     plant_links,
 )
 from release_eval.runner import ContainedRun
+from wait_support import poll
 
 REFUSAL = "rules.compile.root_invalid"
 PARAMETER = PathParameter("rules.compile", "root")
@@ -788,7 +788,7 @@ def test_the_replay_starts_the_target_s_cap_afresh_when_its_replay_begins(
     copies: ProjectCopies, tmp_path: Path
 ) -> None:
     cap = TargetCap(0.05)
-    time.sleep(0.1)
+    poll(lambda: cap.passed, 10)
     assert cap.passed
     tool = FixtureTool(refuses_everything)
     corpus = tmp_path / "corpus"

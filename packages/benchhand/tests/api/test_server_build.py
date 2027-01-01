@@ -23,7 +23,6 @@ import shutil
 import sqlite3
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -41,6 +40,7 @@ from benchhand_core.providers.environments.freecad import FreeCADNotFound
 from benchhand_core.providers.environments.key import EnvironmentKey, LaunchedEnvironment
 from benchhand_core.tools import model_build
 from test_server_stdio import LAMP_FDM, REPOSITORY, Client, host
+from wait_support import poll, wait_until
 
 FAKE_KERNEL = REPOSITORY / "packages" / "benchhand-core" / "tests" / "fixtures" / "fake_kernel_provider.py"
 PROVIDER = "kernel-cadquery"
@@ -245,14 +245,17 @@ def _save(server: Served) -> str:
 
 
 def _finished(server: Served, job_id: str) -> dict[str, Any]:
-    """The job's handle once it left queued and running, through jobs.status. It polls to a terminal state and has
-    no time limit of its own: a job that never ends fails the test at pytest-timeout, where a limit here would
-    return a ``running`` handle that a slow machine reads as a failed build."""
-    while True:
-        handle = _ok(server.call("jobs.status", {"job_id": job_id}))
-        if handle["status"] not in RUNNING:
-            return handle
-        time.sleep(0.1)
+    """The job's handle once it left queued and running, through jobs.status. It polls to a terminal state, and a job
+    that never ends fails the test at the WAIT_S watchdog, where returning a ``running`` handle would read as a
+    failed build."""
+    handles: list[dict[str, Any]] = []
+
+    def ended() -> bool:
+        handles[:] = [_ok(server.call("jobs.status", {"job_id": job_id}))]
+        return handles[0]["status"] not in RUNNING
+
+    wait_until(ended, WAIT_S, what=f"job {job_id} to end")
+    return handles[0]
 
 
 def _builds(lamp: Path) -> list[dict[str, Any]]:
@@ -393,9 +396,7 @@ def test_an_automatic_build_stopped_between_its_receipt_and_its_attach_never_suc
         done = build(*args, **kwargs)
         receipted.set()
         call = args[2]
-        deadline = time.monotonic() + WAIT_S
-        while not call.cancelled() and time.monotonic() < deadline:  # until the close stops the job
-            time.sleep(0.01)
+        poll(call.cancelled, WAIT_S)  # until the close stops the job
         return done
 
     with monkeypatch.context() as paused:

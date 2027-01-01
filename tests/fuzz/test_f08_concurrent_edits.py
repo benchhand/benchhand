@@ -32,6 +32,7 @@ import threading
 import time
 import tomllib
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -813,7 +814,7 @@ def test_a_session_that_never_returns_fails_the_two_session_example_within_its_b
         def call_envelope(
             self, project: Path, tool: str, arguments: str, deadline_seconds: float
         ) -> tuple[ContainedRun, dict[str, Any] | None]:
-            release.wait(30.0)
+            release.wait(600.0)  # only the test's end releases a session, far past the wait below
             return ContainedRun(None, 0.0, 0, b"", b"", 0, returncode=0), None
 
     monkeypatch.setattr(concurrent_edits, "JOIN_MARGIN_SECONDS", 0.2)
@@ -824,13 +825,13 @@ def test_a_session_that_never_returns_fails_the_two_session_example_within_its_b
         v8_copies,
         CallLimit("call", 0.2, None),
     )
-    started = time.monotonic()
     try:
-        judged = cell.check({"delay": 0.0}, 1)
+        with ThreadPoolExecutor(1) as pool:
+            judged = pool.submit(cell.check, {"delay": 0.0}, 1).result(30.0)  # the sessions are still held
+            assert not release.is_set()
     finally:
         release.set()
 
-    assert time.monotonic() - started < 5.0
     assert judged.detail == "a session didn't return within its call's bound"
     assert judged.failure is not None
     assert judged.failure.oracle == "O2"

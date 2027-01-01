@@ -24,6 +24,7 @@ import os
 import time
 from collections import defaultdict
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,7 @@ from release_eval.oracles import (
 )
 from release_eval.round_plugin import assert_finished
 from release_eval.runner import ContainedRun
+from wait_support import poll
 
 pytestmark = pytest.mark.fuzz
 
@@ -578,12 +580,13 @@ def test_a_second_load_held_open_ends_at_its_limit_and_the_next_cell_runs(plante
     held = dataclasses.replace(planter.cell(misbehaving(fakes.holds_the_second_load)), limit=limit)
     following = planter.cell(BY_NAME["requirements"])
     following.check(document_of(BY_NAME["requirements"]), 1)  # the worker runs: its start isn't timed below
-    started = time.monotonic()
 
-    stalled = held.check(document_of(BY_NAME["part"]), 0)
+    # The load holds for HOLD_SECONDS; the cell's limit is 5 s. A cell that waited the hold out would not return within
+    # half of it, and the result's timeout fails it there, not on the reading of a clock.
+    with ThreadPoolExecutor(1) as pool:
+        stalled = pool.submit(held.check, document_of(BY_NAME["part"]), 0).result(fakes.HOLD_SECONDS / 2)
     after = following.check(document_of(BY_NAME["requirements"]), 0)
 
-    assert time.monotonic() - started < fakes.HOLD_SECONDS / 2
     assert stalled.failure is not None
     assert stalled.failure.oracle == "O2"
     assert after.failure is None
@@ -746,9 +749,8 @@ def test_a_reply_that_comes_while_a_watchdog_sample_holds_past_the_cap_gets_no_b
     def held_past_the_cap(*args: Any, **kwargs: Any) -> list[runner.Process]:
         if not held[0]:
             held[0] = True
-            while not deadline.passed:
-                time.sleep(0.05)
-            time.sleep(0.5)  # the worker's reply is queued by now
+            assert poll(lambda: deadline.passed, 30), "the cap never passed"
+            time.sleep(0.5)  # a deliberate delay: the worker's reply is queued by now
         return real(*args, **kwargs)
 
     monkeypatch.setattr(runner, "process_table", held_past_the_cap)

@@ -519,7 +519,7 @@ class CutByCap(NothingHeld):
     def call_envelope(
         self, project: Path, tool: str, arguments: str, deadline_seconds: float
     ) -> tuple[ContainedRun, Any]:
-        time.sleep(self.deadline.left())
+        time.sleep(self.deadline.left())  # a deliberate stall: the call outlasts what is left of the cap
         return ContainedRun(
             Breach.deadline, deadline_seconds, 0, b"", b"", 0, deadline_seconds=deadline_seconds
         ), None
@@ -550,7 +550,7 @@ class CrashThenCutTwin(NothingHeld):
     ) -> tuple[ContainedRun, Any]:
         if project.name != "twin":
             return clean_run(CRASH), ERROR_ENVELOPE
-        time.sleep(self.deadline.left())
+        time.sleep(self.deadline.left())  # a deliberate stall: the call outlasts what is left of the cap
         return ContainedRun(
             Breach.deadline, deadline_seconds, 0, b"", b"", 0, deadline_seconds=deadline_seconds
         ), None
