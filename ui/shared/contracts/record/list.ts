@@ -2,17 +2,34 @@
 // Source: contracts/record/list.tsp
 
 /**
- * Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload
+ * Provisional: the arguments of record.list, the optional cursor and limit of a page (beads bhn-gwdn1, bhn-1xgs0). The root carries the recordListTool descriptor, and the payload is RecordListPayload
  */
-export interface RecordListInput {}
+export interface RecordListInput {
+  /**
+   * The path of the last file of the page before, a next_cursor it gave: the page starts at the first file after it in path order. The first page when left out
+   */
+  cursor?: string;
+  /**
+   * The most files the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound
+   */
+  limit?: number;
+}
 /**
- * What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them
+ * What record.list returns: a page of the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, the total of the listing, the next page's cursor and whether the listing holds every file
  */
 export interface RecordListPayload {
   /**
    * @maxItems 2000
    */
   files: RecordListedFile[];
+  /**
+   * How many files the whole listing holds, on every page: the page's files are some of them
+   */
+  total: number;
+  /**
+   * The path of the page's last file, the cursor of the next page; absent when the page ends the listing
+   */
+  next_cursor?: string;
   /**
    * True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan
    */

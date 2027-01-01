@@ -2,21 +2,40 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/record/list.schema.json",
   "title": "benchhand record.list arguments, provisional",
-  "description": "Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
+  "description": "Provisional: the arguments of record.list, the optional cursor and limit of a page (beads bhn-gwdn1, bhn-1xgs0). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "The path of the last file of the page before, a next_cursor it gave: the page starts at the first file after it in path order. The first page when left out",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+    },
+    "limit": {
+      "description": "The most files the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000
+    }
+  },
   "examples": [
-    {}
+    {},
+    {
+      "cursor": "parts/LMP-0001/part.toml",
+      "limit": 200
+    }
   ],
   "$defs": {
     "RecordListPayload": {
-      "description": "What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them",
+      "description": "What record.list returns: a page of the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, the total of the listing, the next page's cursor and whether the listing holds every file",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "files",
+        "total",
         "complete"
       ],
       "properties": {
@@ -26,6 +45,18 @@
           "items": {
             "$ref": "#/$defs/RecordListedFile"
           }
+        },
+        "total": {
+          "description": "How many files the whole listing holds, on every page: the page's files are some of them",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "next_cursor": {
+          "description": "The path of the page's last file, the cursor of the next page; absent when the page ends the listing",
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
         },
         "complete": {
           "description": "True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan",
@@ -48,6 +79,7 @@
               "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             }
           ],
+          "total": 3,
           "complete": true
         },
         {
@@ -57,6 +89,18 @@
               "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
             }
           ],
+          "total": 3,
+          "next_cursor": "benchhand.toml",
+          "complete": true
+        },
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            }
+          ],
+          "total": 1,
           "complete": false
         }
       ]

@@ -1,6 +1,13 @@
 ...@../../classes
 direction: right
 
+"record_list": {
+  class: document
+  label: "list  «document»"
+  shape: sql_table
+  "cursor": "string"
+  "limit": "integer"
+}
 "aggregate__record_list__RecordListPayload": {
   class: aggregate
   label: "RecordListPayload"
@@ -9,6 +16,8 @@ direction: right
     label: "RecordListPayload  «type»"
     shape: sql_table
     "files": "RecordListedFile[0..2000]" { constraint: "req" }
+    "total": "integer" { constraint: "req" }
+    "next_cursor": "string"
     "complete": "boolean" { constraint: "req" }
   }
   "record_list__RecordListedFile": {

@@ -27,23 +27,38 @@ before the walk and after it) and reads no more than :data:`MOST_BYTES`
 bytes; ``record.list_capped`` names each bound it reached. The payload's ``complete`` is true only when no file or
 folder was left out, no bound was reached and no write is unfinished in the worktree, before the walk or after it
 (``record.write_pending``, or ``write.interrupted`` for a write plan): a kill, or a write that still runs, can hold
-a source file aside. The list reads those records only, and settles none. Each listed file is
-reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051)."""
+a source file aside. The list reads those records only, and settles none. Each file of the page is
+reported through the call's ``ToolReport``, so the stamp names the bytes the digests describe (spec 011, FR-051).
+
+A long listing comes in pages (bead bhn-1xgs0). Every call takes the whole walk, whose files are in path order, so the
+order is the same on every page; ``cursor`` is the path of the last file of the page before, and a page starts at the
+first file whose path is after it, so a file added or removed between pages never moves another into a gap or a
+repeat. ``limit`` counts the files of a page; ``total`` is the files of the whole listing and ``next_cursor`` the
+path of the page's last file, absent at the end. On the MCP surface a page whose envelope wouldn't fit the reply's
+room (``CallState.reply``) is cut to its most files that do, with the warning ``record.list_paged`` and a
+``record.list`` next action at ``next_cursor``, so no list reaches the chain's cut as a stand-in. The stamp holds one
+input for each file it names, and is part of that room, so only the files a page holds are reported."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import copy
+from bisect import bisect_right
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 import pydantic
 from benchhand_contracts import ContractRefusal, Finding
-from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.list_schema import RecordListedFile, RecordListInput, RecordListPayload
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.envelope.store import serialise_whole
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody, stampable
+from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, Surface, ToolBody, stampable
+from benchhand_core.middleware.step import ReplyBound, ToolReport
 from benchhand_core.project.capture import (
     InventoryBounds,
     LeftOut,
@@ -81,6 +96,7 @@ MOST_ENTRIES: Final = 100_000
 """The most folder entries the walk looks at, so a folder of a million files is never walked to its end."""
 MOST_PLANS: Final = 10_000
 """The most entries the call looks at in ``.benchhand/tmp/`` for a write a kill left."""
+_PAGED = "record.list_paged"
 _NOT_LISTED = "record.path_refused"
 _UNREADABLE = "record.unreadable"
 _NO_PROJECT = "the call names no project, so there is no record to list"
@@ -90,6 +106,12 @@ _PENDING_SAVE = (
     "it may hold a source file such as .gitignore aside or have written only some of its files, so the files listed "
     "may not be the record's; the next open or mutator of the project finishes it"
 )
+_PAGED_MESSAGE = (
+    "is past the result bound, so this page holds files {first} to {last} of {total}; call record.list with "
+    "cursor {cursor} to read on, and join the files"
+)
+_PAGED_ACTION = "Call record.list with cursor set to next_cursor until it is absent, and join the files."
+_NEXT_REASON = "the next page of the listing"
 _EDITS_UNREAD = (
     "the one-path writes a kill may have left in .benchhand/tmp/ can't be read, so the files listed may not be the "
     "record's"
@@ -158,16 +180,15 @@ def _reported(call: CallState, entry: RecordListedFile) -> Finding | None:
     return None
 
 
-def _entries(call: CallState, digests: Mapping[str, str]) -> tuple[list[RecordListedFile], list[Finding]]:
-    """The entries of ``digests``, each reported to the call's stamp, and the warnings of those left out."""
+def _entries(digests: Mapping[str, str]) -> tuple[list[RecordListedFile], list[Finding]]:
+    """The entries of ``digests`` in path order, and the warnings of those the contract or the stamp can't name."""
     files: list[RecordListedFile] = []
     findings: list[Finding] = []
-    for path, digest in digests.items():
+    for path, digest in sorted(digests.items()):
         entry = _listed(path, digest)
-        left = entry if isinstance(entry, Finding) else _reported(call, entry)
-        if left is not None:
-            findings.append(left)
-        elif isinstance(entry, RecordListedFile):
+        if isinstance(entry, Finding):
+            findings.append(entry)
+        else:
             files.append(entry)
     return files, findings
 
@@ -249,32 +270,151 @@ def _distinct(findings: list[Finding]) -> list[Finding]:
     return kept
 
 
-def _list(call: CallState, site: PlanSite) -> Envelope:
+@dataclass(frozen=True)
+class _Listing:
+    """The whole listing of one call: every entry in path order, the warnings of the call and whether the listing
+    holds every file a save would capture."""
+
+    entries: list[RecordListedFile]
+    findings: list[Finding]
+    complete: bool
+
+    def envelope(
+        self,
+        first: int,
+        end: int,
+        *,
+        files: list[RecordListedFile] | None = None,
+        left_out: list[Finding] | None = None,
+        paged: bool = False,
+    ) -> Envelope:
+        """The envelope of the entries from ``first`` to ``end``, a page whose ``files`` are those entries less any
+        that couldn't be reported (``left_out`` names them); ``paged`` adds the warning and next action of a page the
+        bound cut."""
+        total = len(self.entries)
+        last = self.entries[end - 1].path if end > first else None
+        cursor = last if end < total else None
+        page = self.entries[first:end] if files is None else files
+        findings = [*self.findings, *(left_out or [])]
+        actions: list[EnvelopeNextAction] = []
+        if paged and cursor is not None:
+            message = _PAGED_MESSAGE.format(first=first + 1, last=end, total=total, cursor=cursor)
+            findings.append(warning(_PAGED, ".", message, action=_PAGED_ACTION))
+            actions.append(
+                EnvelopeNextAction(
+                    tool=TOOL, arguments={"cursor": cursor}, reason=_NEXT_REASON, needs_user=False
+                )
+            )
+        payload = RecordListPayload(
+            files=page,
+            total=total,
+            next_cursor=cursor,
+            complete=self.complete and not left_out,
+        )
+        return build(
+            ResultParts(
+                status=EnvelopeStatus.ok,
+                payload=payload.model_dump(mode="json", exclude_none=True),
+                findings=findings,
+                next_actions=actions,
+            )
+        )
+
+
+@contextmanager
+def _trial(call: CallState, entries: list[RecordListedFile]) -> Iterator[None]:
+    """Run with a copy of the call's report that also names ``entries``, as the stamp of a page that holds them
+    would, so the room the reply leaves is measured with them; an entry that can't be reported is left out here, as
+    the page will leave it out."""
+    real = call.report
+    trial: ToolReport = copy.deepcopy(real)
+    for entry in entries:
+        try:
+            trial.pre_read_input(None, entry.path, sha256=entry.sha256)
+        except (FileNotFoundError, InputOutsideRoots):
+            continue
+    call.report = trial
+    try:
+        yield
+    finally:
+        call.report = real
+
+
+@dataclass(frozen=True)
+class _Fitting:
+    """The cut of the pages of one listing that start at entry ``first``, to the room ``reply`` leaves."""
+
+    call: CallState
+    listing: _Listing
+    reply: ReplyBound
+    first: int
+
+    def fits(self, end: int, *, paged: bool) -> bool:
+        """Whether the page from ``first`` to ``end``, stamped, fits the reply's room."""
+        with _trial(self.call, self.listing.entries[self.first : end]):
+            page = self.listing.envelope(self.first, end, paged=paged)
+            return len(serialise_whole(page)) <= self.reply.room()
+
+    def end(self, wanted: int) -> tuple[int, bool]:
+        """The end of the page of at most ``wanted``: ``wanted`` when its envelope fits, else the most entries that
+        do, and whether the bound cut it. A page of one file that doesn't fit is left to the chain's cut."""
+        if self.fits(wanted, paged=False):
+            return wanted, False
+        low, high, best = self.first + 1, wanted - 1, self.first + 1
+        while low <= high:  # the most files that fit: a page grows with its end
+            middle = (low + high) // 2
+            if self.fits(middle, paged=True):
+                best, low = middle, middle + 1
+            else:
+                high = middle - 1
+        return best, True
+
+
+def _page(call: CallState, listing: _Listing, cursor: str | None, limit: int | None) -> Envelope:
+    """The page the cursor and limit name, cut to the reply's room on the MCP surface, its files reported."""
+    paths = [entry.path for entry in listing.entries]
+    first = 0 if cursor is None else bisect_right(paths, cursor)
+    end = min(len(paths), first + (MOST_FILES if limit is None else limit))
+    paged = False
+    reply = call.reply
+    if reply is not None and call.context.surface is Surface.mcp and end > first:
+        end, paged = _Fitting(call, listing, reply, first).end(end)
+    files: list[RecordListedFile] = []
+    left_out: list[Finding] = []
+    for entry in listing.entries[first:end]:
+        refused = _reported(call, entry)
+        if refused is None:
+            files.append(entry)
+        else:
+            left_out.append(refused)
+    return listing.envelope(first, end, files=files, left_out=left_out, paged=paged)
+
+
+def _list(call: CallState, site: PlanSite, arguments: RecordListInput) -> Envelope:
     unsettled = _unfinished(site)
     bounds = InventoryBounds(files=MOST_FILES, bytes=MOST_BYTES, entries=MOST_ENTRIES)
     widened = Widened((GITIGNORE,), save_history(site))
     found = source_inventory(site.store.repo, site.folder, site.project_path, widened, bounds)
     if isinstance(found, Finding):
         return _error(found)
-    files, unstamped = _entries(call, found.files)
+    entries, unnamed = _entries(found.files)
     unsettled = _distinct([*unsettled, *_unfinished(site)])  # and a write that began during the walk
-    findings = [*(_named(left) for left in found.left_out), *unstamped, *_bounds(found), *unsettled]
-    payload = RecordListPayload(files=files, complete=found.complete and not unstamped and not unsettled)
-    return build(
-        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json"), findings=findings)
-    )
+    findings = [*(_named(left) for left in found.left_out), *unnamed, *_bounds(found), *unsettled]
+    complete = found.complete and not unnamed and not unsettled
+    return _page(call, _Listing(entries, findings, complete), arguments.cursor, arguments.limit)
 
 
 def record_list_body() -> ToolBody:
     """The body of ``record.list``."""
 
     def body(call: CallState) -> Envelope:
-        if not isinstance(call.input, RecordListInput):
+        arguments = call.input
+        if not isinstance(arguments, RecordListInput):
             raise TypeError("record.list runs only on its validated arguments")
         root = call.context.project_root
         if root is None:
             return _error(error(NO_PROJECT, ".", _NO_PROJECT))
         site = _site(root)
-        return _error(site) if isinstance(site, Finding) else _list(call, site)
+        return _error(site) if isinstance(site, Finding) else _list(call, site, arguments)
 
     return body

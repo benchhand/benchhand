@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `record/list.schema.json` 0.3.0 lists in pages (bead `bhn-1xgs0`). `RecordListInput` takes the optional `cursor`, the path of the last file of the page before, and `limit`, the most files of the page, 1 to 2,000; with neither, the call lists from the first file to the last, as before. `RecordListPayload` gains the required `total`, the number of files the whole listing holds, and the optional `next_cursor`, the path of the page's last file, absent when the page ends the listing. `files` is the page, and `complete` still says whether the whole listing holds every file a save would capture. The next page starts at the first file whose path is after the cursor in path order, so a file added or removed between pages moves no other file into a gap or a repeat, and a cursor need not name a file that is still listed. That on the MCP surface a page past the result bound is cut to its first part that fits, with the warning `record.list_paged` and a `record.list` next action at `next_cursor`, is a tool rule. Before, a listing past the result bound, about 300 files, could only be cut to unreadable stand-ins. A 0.2.0 payload lacks the required `total`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new key and follows `next_cursor` until it is absent; a 0.2.0 call stays valid.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `record/list.schema.json` 0.2.0 adds the required `complete` to `RecordListPayload` (bead `bhn-gwdn1`, review r1 of PR #1575): true only when `files` holds every file a `version.save` of the project would capture now, and false when a source file or folder is left out, named by a warning (`record.path_refused`, `record.too_large` or `record.unreadable`), when a bound of the call is reached (`record.list_capped`), or when an interrupted write leaves the folder mid-plan. The files are those a save captures, by the save's own walk and rules: the source rules of the live `benchhand.toml`, of `<W>/head`'s and of the commit `HEAD` names, with the repository's ignore rules applied to glob matches, a named path kept whatever they say, each sketch a round names, and no nested repository. A 0.1.0 payload lacks the required `complete`, so at 0.x the minor version goes up. Migration note: a reader of the payload takes the new key, and treats `files` as partial while it is false; a call is unchanged.
@@ -41,10 +47,22 @@ namespace Records.List;
 @pattern("^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$")
 scalar list_path extends string;
 
+// A count of files of a page, at least one and at most 2,000, the most files a listing holds.
+@extension("x-inline", true)
+@minValue(1)
+@maxValue(2000)
+scalar list_limit extends integer;
+
+// A count of files of the whole listing, at most 2,000.
+@extension("x-inline", true)
+@minValue(0)
+@maxValue(2000)
+scalar list_count extends integer;
+
 const recordListTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.list",
   title: "List the record files",
-  description: "Lists every file of the open project's record, in path order, each with its path relative to the project folder and the sha256 of its bytes, which record.edit takes as start. The record is the project's source files, such as benchhand.toml, requirements.toml, assembly files, parts/LMP-0001/part.toml, decisions and explorations, the files a save keeps; it leaves out .git/, .benchhand/, exports/ and editor or system junk. A binary asset is listed with its digest, though record.read gives text only. The files are the ones version.save would capture now, by the save's own rules: those of the live benchhand.toml, of the last draft and of the commit HEAD names, with git's ignore rules applied to the files only a glob makes source. A link, a file that isn't a regular file, a file past its size limit (4 MiB for a project file, 100 MiB for other source), and a file or folder the system won't read is left out, with a warning that names it. A project with more than 2,000 such files lists the first 2,000 in path order, with the warning record.list_capped. complete is true only when no file was left out, no bound was reached and no write is unfinished in the worktree: a named save, a record.edit or a write plan that a kill left, or that still runs, may hold a file aside, and the warning record.write_pending or write.interrupted names it, which the next open finishes. While complete is false, files is partial. Call it first, then read each relevant file with record.read, benchhand.toml first. Changes nothing and takes no lock.",
+  description: "Lists every file of the open project's record, in path order, each with its path relative to the project folder and the sha256 of its bytes, which record.edit takes as start. The record is the project's source files, such as benchhand.toml, requirements.toml, assembly files, parts/LMP-0001/part.toml, decisions and explorations, the files a save keeps; it leaves out .git/, .benchhand/, exports/ and editor or system junk. A binary asset is listed with its digest, though record.read gives text only. The files are the ones version.save would capture now, by the save's own rules: those of the live benchhand.toml, of the last draft and of the commit HEAD names, with git's ignore rules applied to the files only a glob makes source. A link, a file that isn't a regular file, a file past its size limit (4 MiB for a project file, 100 MiB for other source), and a file or folder the system won't read is left out, with a warning that names it. A project with more than 2,000 such files lists the first 2,000 in path order, with the warning record.list_capped. complete is true only when no file was left out, no bound was reached and no write is unfinished in the worktree: a named save, a record.edit or a write plan that a kill left, or that still runs, may hold a file aside, and the warning record.write_pending or write.interrupted names it, which the next open finishes. While complete is false, files is partial. Reads a long listing in pages: limit counts files, and cursor is the path of the last file of the page before. Every reply gives total, the number of files of the whole listing, and next_cursor, the path of its last file, absent at the end. A listing past the result bound returns the most files that fit, with the warning record.list_paged: call record.list again with cursor set to next_cursor until it is absent, and join the files. The order is path order on every page. Call it first, then read each relevant file with record.read, benchhand.toml first. Changes nothing and takes no lock.",
   access: "read",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -53,19 +71,31 @@ const recordListTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: Tool.Descriptor.readOnlyAnnotations,
 };
 
-/** Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload */
+/** Provisional: the arguments of record.list, the optional cursor and limit of a page (beads bhn-gwdn1, bhn-1xgs0). The root carries the recordListTool descriptor, and the payload is RecordListPayload */
 @summary("benchhand record.list arguments, provisional")
 @id("${ID_PREFIX}record/list.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordListTool)
 @extension("x-tool-payload", RecordListPayload)
-model RecordListInput {}
+model RecordListInput {
+  /** The path of the last file of the page before, a next_cursor it gave: the page starts at the first file after it in path order. The first page when left out */
+  cursor?: list_path;
 
-/** What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them */
+  /** The most files the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound */
+  limit?: list_limit;
+}
+
+/** What record.list returns: a page of the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, the total of the listing, the next page's cursor and whether the listing holds every file */
 model RecordListPayload {
   @maxItems(2000)
   files: RecordListedFile[];
+
+  /** How many files the whole listing holds, on every page: the page's files are some of them */
+  total: list_count;
+
+  /** The path of the page's last file, the cursor of the next page; absent when the page ends the listing */
+  next_cursor?: list_path;
 
   /** True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan */
   complete: boolean;
@@ -81,6 +111,7 @@ model RecordListedFile {
 }
 
 @@example(RecordListInput, #{});
+@@example(RecordListInput, #{ cursor: "parts/LMP-0001/part.toml", limit: 200 });
 @@example(
   RecordListPayload,
   #{
@@ -98,6 +129,7 @@ model RecordListedFile {
         sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       }
     ],
+    total: 3,
     complete: true,
   }
 );
@@ -110,6 +142,21 @@ model RecordListedFile {
         sha256: "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
       }
     ],
+    total: 3,
+    next_cursor: "benchhand.toml",
+    complete: true,
+  }
+);
+@@example(
+  RecordListPayload,
+  #{
+    files: #[
+      #{
+        path: "benchhand.toml",
+        sha256: "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9",
+      }
+    ],
+    total: 1,
     complete: false,
   }
 );

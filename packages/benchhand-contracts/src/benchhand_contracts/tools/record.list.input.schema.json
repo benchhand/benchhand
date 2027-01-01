@@ -1,17 +1,35 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.list.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/list.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand record.list arguments, provisional",
-  "description": "Provisional: the arguments of record.list, only an empty object (bead bhn-gwdn1). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
+  "description": "Provisional: the arguments of record.list, the optional cursor and limit of a page (beads bhn-gwdn1, bhn-1xgs0). The root carries the recordListTool descriptor, and the payload is RecordListPayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
+  "properties": {
+    "cursor": {
+      "description": "The path of the last file of the page before, a next_cursor it gave: the page starts at the first file after it in path order. The first page when left out",
+      "type": "string",
+      "maxLength": 4096,
+      "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+    },
+    "limit": {
+      "description": "The most files the page holds; the rest of the listing when left out. On the MCP surface a page holds no more than fits the result bound",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000
+    }
+  },
   "examples": [
-    {}
+    {},
+    {
+      "cursor": "parts/LMP-0001/part.toml",
+      "limit": 200
+    }
   ]
 }

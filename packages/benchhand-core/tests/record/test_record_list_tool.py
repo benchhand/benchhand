@@ -27,6 +27,7 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -220,7 +221,11 @@ def test_record_list_names_every_file_of_the_record_in_path_order_with_its_sha25
     result = call(root, {})
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
-    assert shown(result)["payload"] == {"files": on_disk(root, FILES), "complete": True}
+    assert shown(result)["payload"] == {
+        "files": on_disk(root, FILES),
+        "total": len(FILES),
+        "complete": True,
+    }
 
 
 def test_every_listed_path_reads_with_record_read_to_the_listed_sha256(root: Path) -> None:
@@ -693,3 +698,118 @@ def test_an_argument_is_refused_because_the_tool_takes_none(root: Path) -> None:
 
     assert result.status == EnvelopeStatus.error
     assert [finding.code for finding in result.findings] == ["chain.validation.argument_invalid"]
+
+
+def pages(root: Path, arguments: dict[str, Any] | None = None) -> list[Envelope]:
+    """Every reply of listing the record from its start, following ``next_cursor`` until it is absent."""
+    replies = [call(root, dict(arguments or {}))]
+    while "next_cursor" in shown(replies[-1])["payload"]:
+        assert len(replies) < 200, "the pages never reached the end of the listing"
+        replies.append(
+            call(root, {**(arguments or {}), "cursor": shown(replies[-1])["payload"]["next_cursor"]})
+        )
+    return replies
+
+
+def grown(root: Path, count: int) -> list[str]:
+    """``count`` more source files in the record, under ``decisions/`` with long names, and the record's paths as a
+    listing gives them."""
+    for number in range(count):
+        (root / "decisions").mkdir(exist_ok=True)
+        (root / f"decisions/DR-{'n' * 60}-{number:04d}.md").write_bytes(f"note {number}\n".encode())
+    return sorted([*FILES, *(f"decisions/DR-{'n' * 60}-{number:04d}.md" for number in range(count))])
+
+
+def test_a_limit_pages_the_listing_and_the_pages_join_to_exactly_the_record(root: Path) -> None:
+    replies = pages(root, {"limit": 2})
+
+    payloads = [shown(reply)["payload"] for reply in replies]
+    assert [[entry["path"] for entry in payload["files"]] for payload in payloads] == [
+        FILES[0:2],
+        FILES[2:4],
+        FILES[4:6],
+    ]
+    assert {payload["total"] for payload in payloads} == {len(FILES)}
+    assert [payload.get("next_cursor") for payload in payloads] == [FILES[1], FILES[3], None]
+    assert all(reply.findings == [] and reply.next_actions == [] for reply in replies)
+    assert all(payload["complete"] is True for payload in payloads)
+    assert [entry for payload in payloads for entry in payload["files"]] == on_disk(root, FILES)
+
+
+def test_a_cursor_starts_the_page_after_its_path_though_no_such_file_is_listed(root: Path) -> None:
+    first = call(root, {"limit": 3})
+    cursor = shown(first)["payload"]["next_cursor"]
+    (root / FILES[2]).unlink()  # the file the cursor names goes, and the page still starts after it
+
+    second = call(root, {"cursor": cursor})
+
+    assert cursor == FILES[2]
+    assert listed(second) == FILES[3:]
+    assert "next_cursor" not in shown(second)["payload"]
+    past = call(root, {"cursor": "zzz"})
+    assert (listed(past), shown(past)["payload"]["total"]) == ([], len(FILES) - 1)
+
+
+def test_a_listing_past_the_result_bound_pages_to_the_largest_page_that_fits(root: Path) -> None:
+    every = grown(root, 400)
+
+    replies = pages(root)
+
+    first = replies[0]
+    assert len(replies) > 1
+    assert [finding.code for finding in first.findings] == ["record.list_paged"]
+    assert [(action.tool, action.arguments) for action in first.next_actions] == [
+        ("record.list", {"cursor": shown(first)["payload"]["next_cursor"]})
+    ]
+    assert shown(first)["payload"]["next_cursor"] == listed(first)[-1]
+    joined = [path for reply in replies for path in listed(reply)]
+    assert joined == every  # no gap, no repeat, in path order
+    assert {shown(reply)["payload"]["total"] for reply in replies} == {len(every)}
+    last = replies[-1]
+    assert (last.findings, last.next_actions, "next_cursor" in shown(last)["payload"]) == ([], [], False)
+    for reply in replies:  # every reply, stamped, fits the bound whole: no cut, no stand-in
+        wire = json.dumps(shown(reply), ensure_ascii=False, separators=(",", ":")).encode()
+        assert len(wire) <= RESULT_BOUND_BYTES
+        assert "truncated" not in shown(reply)
+
+
+def test_a_limit_past_the_bound_is_cut_at_the_same_file_and_one_under_it_is_no_warning(root: Path) -> None:
+    grown(root, 400)
+    first = call(root, {})
+    count = len(listed(first))
+
+    past = call(root, {"limit": 2000})
+    small = call(root, {"limit": 5})
+
+    assert count < 400
+    assert listed(past) == listed(first)
+    assert [finding.code for finding in past.findings] == ["record.list_paged"]
+    assert (len(listed(small)), small.findings, small.next_actions) == (
+        5,
+        [],
+        [],
+    )  # the limit cut it: no warning
+    assert shown(small)["payload"]["next_cursor"] == listed(small)[-1]
+
+
+def test_a_page_that_fits_names_no_next_call_and_the_cli_surface_is_never_cut(root: Path) -> None:
+    every = grown(root, 400)
+    _registry, chain = build_chain(
+        _RunInputs(root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
+    )
+    context = CallContext(
+        project_root=root,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        state_dir=None,
+    )
+
+    reply = chain.call("record.list", b"{}", context)
+
+    assert listed(reply) == every
+    assert ([finding.code for finding in reply.findings], "next_cursor" in shown(reply)["payload"]) == (
+        [],
+        False,
+    )
