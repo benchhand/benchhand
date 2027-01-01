@@ -116,10 +116,12 @@ def centre_id(dimension_id: str, label: str) -> str:
     return f"{dimension_id}_centre_{label.lower()}"
 
 
-def profile_frame_id(tolerance_id: str, feature: str) -> str:
+def profile_frame_id(tolerance_id: str, feature: str, part: int = 0) -> str:
     """The id of the frame a profile tolerance paints on one of the surfaces it controls (ruling D6: a frame on each
-    surface), and its owner in the painted list."""
-    return f"{tolerance_id}_on_{feature}"
+    surface), and its owner in the painted list: on the feature's first edge-connected surface ``<tolerance>_on_
+    <feature>``, on its later ones ``_2``, ``_3`` after it (``SurfaceFeature.parts``; PR #1776 review r1)."""
+    base = f"{tolerance_id}_on_{feature}"
+    return base if part == 0 else f"{base}_{part + 1}"
 
 
 def exact(value: float) -> str:
@@ -239,6 +241,10 @@ class NoteFlag:
         return f"note_flag_{self.note}"
 
     @property
+    def label(self) -> str:
+        return f"note {self.note}: flag"
+
+    @property
     def views(self) -> tuple[str, ...]:
         return tuple(view for view, _ in self.seen)
 
@@ -250,6 +256,37 @@ class NoteFlag:
 FLAG_REACH_MM = 16.0
 """The farthest a flag's centre stands from a point of its feature that the view sees, in sheet mm, so it reads as
 that feature's."""
+
+
+@dataclass(frozen=True)
+class EdgeFlag:
+    """The flag that binds a line of the general note of rounds and edge breaks to one surface it sizes
+    (``edgenote.EdgePart``; PR #1776 review r1): the line's painted number in a frame by that surface, as a note's
+    flag stands by its feature (``NoteFlag``), so the note states a size for the marked edges only, never for every
+    edge the sheet doesn't dimension. ``flag`` is its 1-based place among the line's flags; ``patches`` the witness
+    patches of its surface."""
+
+    number: str  # the line's, as the notes list paints it
+    flag: int
+    feature: str
+    patches: tuple[int, ...]
+    seen: tuple[tuple[str, tuple[Vector, ...]], ...] = ()
+
+    @property
+    def owner(self) -> str:
+        return f"edge_flag_{self.number}_{self.flag}"
+
+    @property
+    def label(self) -> str:
+        return f"feature {self.feature}: its general note's flag {self.number}"
+
+    @property
+    def views(self) -> tuple[str, ...]:
+        return tuple(view for view, _ in self.seen)
+
+    def anchors(self, view: str) -> tuple[Vector, ...]:
+        """The points of the surface the view sees, none for a view that doesn't."""
+        return next((points for v, points in self.seen if v == view), ())
 
 
 def flag_number(index: int) -> str:
@@ -268,6 +305,12 @@ class ProfileFrame:
     tolerance: str  # the record's tolerance id
     frame: ToleranceFrame
     seen: tuple[tuple[str, tuple[Vector, ...]], ...] = ()
+    part: int = 0
+    """Which edge-connected surface of ``frame.feature`` the frame's leader stands on (``SurfaceFeature.parts``): a
+    feature's surfaces may lie apart, and each gets a frame of its own."""
+    patches: tuple[int, ...] = ()
+    """The witness patches of that surface, by index into the feature's locator; none stands for all of them."""
+    surfaces: int = 1  # how many edge-connected surfaces ``frame.feature`` has
 
     @property
     def owner(self) -> str:
@@ -305,6 +348,13 @@ class Annotations:
     profiles: tuple[ProfileFrame, ...] = ()
     """The frames of each profile tolerance, one on each surface it controls (ruling D6), which ``compose`` adds
     (``profile``). The contract's annotation model lists each among its frames."""
+    edge_notes: tuple[Any, ...] = ()
+    """The general note's lines for the rounds and chamfers whose ``presentation`` is ``general_note``
+    (``edgenote.EdgeNote``), which ``compose`` adds from the part. Not part of the contract's annotation model: the
+    note is in the painted list, and the reconciliation holds the sheet to painting each line once."""
+    edge_flags: tuple[EdgeFlag, ...] = ()
+    """The flag of each line of ``edge_notes`` on each surface it sizes, which ``compose`` adds from the part. Not
+    part of the contract's annotation model: the flags are in the painted list."""
     cited: tuple[ToleranceFrame, ...] = ()
     """The sheet's frames and its profile frames (``every_frame``), on the annotations only the section views hold,
     which have none of their own (``section_layout``): a refusal to place a datum there names the frames that refer

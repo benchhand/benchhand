@@ -552,19 +552,38 @@ def test_each_heat_set_fit_states_the_reference_s_hole_limits_and_if_005_s_sourc
     assert "fit" not in interfaces["IF-006"]
 
 
+END_VIEW = {"id": "end", "kind": "orthographic", "normal_to": "neck_end"}
+"""The view lamp-fdm-full adds to LMP-0004's block, the one that sees `shade_profile`'s cones (its MAPPING.md)."""
+
+
 def test_lamp_fdm_full_is_lamp_fdm_sheets_with_lamp_fdm_steps_assembly_and_save_checks() -> None:
     """M5.6's integrated lamp (bead bhn-dvcjf.6): the sheets fixture with the steps fixture's `assembly.toml`, and a
-    flow whose save lists the steps fixture's checks and whose build and release lists are the sheets fixture's."""
+    flow whose save lists the steps fixture's checks and whose build and release lists are the sheets fixture's. Its
+    LMP-0004 block adds `END_VIEW`, and its MAPPING.md the paragraph that says why, and nothing else (PR #1776 review
+    r1)."""
     sheets, steps, full = files_of(SHEETS_LAMP), files_of("lamp-fdm-steps"), files_of("lamp-fdm-full")
 
     assert sorted(full) == sorted(sheets)
-    assert sorted(name for name in full if full[name] != sheets[name]) == ["assembly.toml", "flow.toml"]
+    assert sorted(name for name in full if full[name] != sheets[name]) == [
+        "assembly.toml",
+        "flow.toml",
+        "parts/LMP-0004/part.toml",
+    ]
     assert full["assembly.toml"] == steps["assembly.toml"]
+    head = fixture_part(SHEETS_LAMP, "LMP-0004")
+    head["drawing"]["views"].append(END_VIEW)
+    assert fixture_part("lamp-fdm-full", "LMP-0004") == head
+    mapping = {
+        lamp: (FIXTURES / lamp / "MAPPING.md").read_text(encoding="utf-8")
+        for lamp in (SHEETS_LAMP, "lamp-fdm-full")
+    }
+    (kept, added) = mapping["lamp-fdm-full"].split("\n\nThis fixture departs from `lamp-fdm-sheets`", 1)
+    assert "`end`" in added and "shade_profile" in added
+    assert mapping[SHEETS_LAMP].startswith(kept) and mapping["lamp-fdm-full"].endswith(
+        mapping[SHEETS_LAMP][len(kept) :]
+    )
     flows = {
         lamp: document(load.load_flow(FIXTURES / lamp))
         for lamp in (SHEETS_LAMP, "lamp-fdm-steps", "lamp-fdm-full")
     }
     assert flows["lamp-fdm-full"] == {**flows[SHEETS_LAMP], "save": flows["lamp-fdm-steps"]["save"]}
-    assert (FIXTURES / "lamp-fdm-full" / "MAPPING.md").read_bytes() == (
-        FIXTURES / SHEETS_LAMP / "MAPPING.md"
-    ).read_bytes()

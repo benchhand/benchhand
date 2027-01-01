@@ -676,17 +676,36 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
             [
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile_tolerance_mm: the sheet draws no feature profile_tolerance_mm yet",
+                    "feature base_top_face: profile controlled_model: dimension base_thickness names it too; the sheet "
+                    "draws a surface the model defines under its profile frame only",
                 ),
+            ],
+        ),
+        (
+            "features.base_top_face",
+            {"profile": "controlled_model"},
+            [
                 (
                     "drawing.unsupported",
-                    "feature base_top_face: profile controlled_model: no profile_surface frame controls it, and the "
-                    "sheet draws the profile only under one",
+                    "feature base_top_face: profile controlled_model: no profile tolerance controls it, so its shape "
+                    "is undefined (ISO 1101); give it a profile_tolerance_mm, or name it in a profile_surface "
+                    "tolerance",
                 ),
                 (
                     "drawing.unsupported",
                     "feature base_top_face: profile controlled_model: dimension base_thickness names it too; the sheet "
                     "draws a surface the model defines under its profile frame only",
+                ),
+            ],
+        ),
+        (
+            "features.base_top_face",
+            {"size": "general", "profile_tolerance_mm": 0.2},
+            [
+                (
+                    "drawing.unsupported",
+                    "feature base_top_face: profile_tolerance_mm: the sheet draws a profile tolerance of its own only "
+                    'on a surface whose true profile the 3D model defines; give it profile = "controlled_model"',
                 ),
             ],
         ),
@@ -701,7 +720,16 @@ def _with(table: dict[str, Any], path: str, value: Any) -> dict[str, Any]:
             ],
         ),
     ],
-    ids=["unknown-id", "thread", "interface", "feature-edges", "profile", "feature-texture"],
+    ids=[
+        "unknown-id",
+        "thread",
+        "interface",
+        "feature-edges",
+        "profile",
+        "uncontrolled-profile",
+        "own-profile-no-model",
+        "feature-texture",
+    ],
 )
 def test_draw_sheet_refuses_unfulfilled_feature_intent(
     brk_0001: Built, tmp_path: Path, path: str, value: Any, expected: list[tuple[str, str]]
@@ -1359,28 +1387,25 @@ def test_auto_takes_the_largest_iso_5455_scale_its_size_holds(brk_0001: Built, t
     assert _page(draw(tmp_path, "BRK-0001", brk_0001, _auto("A3"))) == ("A3", "2:1", "2:1")
 
 
-def test_on_a4_alone_auto_takes_each_smaller_scale_before_it_is_too_small(
-    brk_0001: Built, tmp_path: Path
-) -> None:
-    """At 1:1 every annotation is placed, the 2 mm base thickness with its value beyond its arrows, as its value is
-    wider than its span, but the sheet doesn't fit A4; at 1:5 the hole's location finds no room."""
+def test_on_a4_alone_auto_takes_the_largest_scale_that_fits_it(brk_0001: Built, tmp_path: Path) -> None:
+    """At 2:1 the views don't fit A4, nor do they at 1:1; at 1:2 every annotation is placed and the
+    record's notes, too long for the room beside the title block, go above it (bead bhn-rhf4e), so the sheet is
+    drawn on A4 rather than refused."""
     stated = _table("BRK-0001")
     stated["sheet"] = {"sizes": ["A4"], "scale": "2:1"}
     assert [code for code, _ in refusal(draw(tmp_path / "stated", "BRK-0001", brk_0001, stated))] == [
         "drawing.sheet_too_small"
     ]
-    assert refusal(draw(tmp_path / "auto", "BRK-0001", brk_0001, _auto("A4"))) == [
-        (
-            "drawing.sheet_too_small",
-            "no sheet of A4 holds the views and annotations at any scale from 5:1 to 1:10; at 1:5, dimension "
-            "hole_location_x: no placement on its views passes the overlap lint",
-        )
-    ]
+    sheet = compose_sheet("BRK-0001", brk_0001, _auto("A4"))
+    assert (sheet.size, sheet.scale) == ("A4", "1:2")
+    assert checks.check_sheet(sheet) == []
 
 
-def test_auto_tries_every_scale_on_the_first_listed_size_before_the_next(
+def test_auto_tries_each_scale_on_every_size_before_a_smaller_scale(
     brk_0001: Built, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Bead bhn-rhf4e: the largest scale at which the views fit, on the smallest sheet that holds them there, so the
+    views fill the sheet: 2:1 on A3 rather than 1:2 on A4."""
     tried: list[tuple[str, str]] = []
     original = compose_module._on_sheet  # noqa: SLF001 - the attempts are the behaviour under test
 
@@ -1391,9 +1416,9 @@ def test_auto_tries_every_scale_on_the_first_listed_size_before_the_next(
     monkeypatch.setattr(compose_module, "_on_sheet", on_sheet)
     sheet = compose_sheet("BRK-0001", brk_0001, _auto("A4", "A3"))
     assert (sheet.size, sheet.scale) == ("A3", "2:1")
-    sizes = [size for size, _ in tried]
-    assert sizes == sorted(sizes, key=["A4", "A3"].index) and tried[-1] == ("A3", "2:1")
-    assert ("A4", "2:1") in tried
+    assert tried[-1] == ("A3", "2:1") and ("A4", "2:1") in tried
+    assert tried.index(("A4", "2:1")) < tried.index(("A3", "2:1"))
+    assert not any(scale in {"1:1", "1:2"} for _, scale in tried)
 
 
 def test_auto_is_too_small_when_no_scale_it_tries_fits(

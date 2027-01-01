@@ -111,6 +111,10 @@ def _compose(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
     return compose(shapes[pn], _entry(pn), asked, title)
 
 
+END_VIEW: dict[str, Any] = {"id": "end", "kind": "orthographic", "normal_to": "neck_end"}
+"""The view ``lamp-fdm-full`` adds to LMP-0004's block (its MAPPING.md): the only one that sees ``shade_profile``'s
+cones, the second of its three edge-connected surfaces, so ``form_profile`` frames each (PR #1776 review r1)."""
+
 REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
     "LMP-0001": {
         "type": "detail",
@@ -215,6 +219,7 @@ REFERENCE_BLOCKS: dict[str, dict[str, Any]] = {
             {"id": "section_mid", "kind": "section", "through": "C"},
             {"id": "side", "kind": "orthographic", "along_axis": "B", "toward": "knuckle_seating_face"},
             {"id": "underside", "kind": "orthographic", "opposite": "plan"},
+            END_VIEW,
         ],
         "features": {
             "knuckle_seating_face": {"size": "general"},
@@ -827,7 +832,7 @@ BASE_PLATE: dict[str, Any] = {
     "dimensions": [{"id": "seat_diameter", "operation": "diameter", "features": ["seat"]}],
     "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
-    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # stated, so the test draws no other scale or size
 }
 """LMP-0001's block with its frame and views, its datums B and C named by their features, as the layer draws no axis
 or clocking datum yet, the one dimension of the seat's size it places on these views, and two of the block's general
@@ -918,7 +923,7 @@ HEAD: dict[str, Any] = {
     ],
     "edges": {"external": [-0.2, 0.0], "internal": [0.0, 0.2]},
     "surface_texture": {"open": "no as-printed PETG roughness is specified (DR-004)"},
-    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # where auto puts it, without the tries before it
+    "sheet": {"sizes": ["A2"], "scale": "1:1"},  # stated, so the test draws no other scale or size
 }
 """LMP-0004's block with its frame and views, datums B and C named by their features. The head's z, its plan and its
 section are taken along the cap, as the reference block takes them: a groove splits the cap's two faces, and they are
@@ -1007,9 +1012,11 @@ SEAT_FIT = Fit("seat", "IF-001", None, 7.77, -0.04, 0.04)  # lamp/interfaces.yam
 
 @pytest.fixture(scope="module")
 def section_plate(shapes: dict[str, Any]) -> Sheet:
-    """About 35 s: auto scale tries 1:1 before 1:2 draws. It runs in the kernel suites, never on a pull request."""
+    """About 35 s: auto scale on A3 tries 1:1 before 1:2 draws; on A2, auto takes 1:1 (bead bhn-rhf4e), so the table
+    lists A3 alone. It runs in the kernel suites, never on a pull request."""
     title = Title("LMP-0001", "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
-    asked = Asked(ProjectPartDrawing.model_validate(SECTION_PLATE), DEFAULTS, (SEAT_FIT,))
+    table = SECTION_PLATE | {"sheet": {"sizes": ["A3"], "scale": "auto"}}
+    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, (SEAT_FIT,))
     return compose(shapes["LMP-0001"], _entry("LMP-0001"), asked, title)
 
 
@@ -1159,10 +1166,28 @@ def test_the_reference_blocks_with_their_fits_are_refused_for_no_interface_size(
     """With their fits, the verbatim blocks are refused for no interface size that the sheet can carry: LMP-0001's
     seat, LMP-0004's insert hole and LMP-0004's two-face seat, proven one whole wall across its full-circle junction
     (batch B1), are whole bores whose diameters the sheet adds (bead bhn-hdcaj.36, batches A and B1). LMP-0001's
-    block draws and passes every check (batch C), and so does LMP-0004's, its profiles under ``form_profile``'s two
-    frames (batch G). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
+    block draws and passes every check (batch C), and so does LMP-0004's, as ``lamp-fdm-full`` states it, its profiles
+    under ``form_profile``'s frames on each of their surfaces (batch G, PR #1776 review r1). IF-006, a fit that states only its clearance, is the core's (bhn-hdcaj.36.3)."""
     for pn in ("LMP-0001", "LMP-0004"):
         assert check_sheet(fitted_lamps[pn].sheet) == [], pn
+
+
+def test_lmp_0004_s_verbatim_block_is_refused_for_the_shade_s_cones_that_no_view_sees(
+    shapes: dict[str, Any],
+) -> None:
+    """PR #1776 review r1: ``form_profile`` frames each edge-connected surface of ``shade_profile``, and none of the
+    verbatim block's views sees the second, its cones, so no leader can indicate it: the block is refused by name
+    before layout. ``REFERENCE_BLOCKS`` holds the block as ``lamp-fdm-full`` states it, with ``END_VIEW``."""
+    block = REFERENCE_BLOCKS["LMP-0004"]
+    verbatim = block | {"views": [view for view in block["views"] if view != END_VIEW]}
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", verbatim)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [
+        (
+            "drawing.unsupported",
+            "tolerance form_profile: no view sees a face of surface 2 of shade_profile, so no leader can end on it",
+        )
+    ]
 
 
 def _interface_sized(table: dict[str, Any], feature: str) -> dict[str, Any]:
@@ -1233,7 +1258,7 @@ D_HEAD: dict[str, Any] = HEAD | {
         d for d in copy.deepcopy(REFERENCE_BLOCKS["LMP-0004"]["dimensions"]) if d["id"] != "cable_entry_depth"
     ],
     "features": HEAD["features"] | {"insert_hole": {"size": "interface"}},
-    "sheet": {"sizes": ["A2"], "scale": "1:2"},  # where auto puts it
+    "sheet": {"sizes": ["A2"], "scale": "1:2"},  # stated, so the test draws no other scale or size
 }
 """``HEAD`` with datum A, the block's dimensions but the cable entry's depth, and the block's interface size of the
 insert hole (batch D)."""
@@ -2306,6 +2331,8 @@ LAMP_VIEWS = {
         "datum_C": "section_mid",
         "form_profile_on_neck_transition": "plan",
         "form_profile_on_shade_profile": "plan",
+        "form_profile_on_shade_profile_2": "end",
+        "form_profile_on_shade_profile_3": "underside",
     },
 }
 """The golden of (characteristic, view) on the verbatim blocks with their fits: each placed dimension and frame, each

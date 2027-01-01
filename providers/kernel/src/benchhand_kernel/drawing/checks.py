@@ -40,7 +40,7 @@ features are, and the painted list decides whether it is there and attached.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Any
 
 from benchhand_kernel.drawing import detail, detail_checks, lint, reference
@@ -50,6 +50,8 @@ from benchhand_kernel.drawing.annotations import (
     RUNOUT,
     Datum,
     Dimension,
+    EdgeFlag,
+    NoteFlag,
     ProfileFrame,
     ToleranceFrame,
     centre_id,
@@ -61,6 +63,7 @@ from benchhand_kernel.drawing.annotations import (
     stated_tolerance,
 )
 from benchhand_kernel.drawing.detail import DetailView, holds
+from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER, noted_faces
 from benchhand_kernel.drawing.extension import (
     EXTENSION_GAP_MM,
     EXTENSION_TOLERANCE_MM,
@@ -88,6 +91,7 @@ from benchhand_kernel.drawing.geometry import (
     runs,
     segment_hits_box,
 )
+from benchhand_kernel.drawing.intent import noted
 from benchhand_kernel.drawing.layout import (
     BASIC_PAD_MM,
     CENTRE_OVERSHOOT_MM,
@@ -119,7 +123,7 @@ from benchhand_kernel.drawing.primitives import (
     Rect,
     Text,
 )
-from benchhand_kernel.drawing.profile import PROFILE_NOTE, profile_tolerances, record_frame
+from benchhand_kernel.drawing.profile import PROFILE_NOTE, profile_tolerances, record_frame, surface_parts
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
 from benchhand_kernel.drawing.sectioncheck import check_sections
 from benchhand_kernel.drawing.sheet import Sheet, item
@@ -724,6 +728,7 @@ def _unrequested_frames(sheet: Sheet, frames: Sequence[ToleranceFrame]) -> list[
     flag (``NoteFlag.owner``)."""
     asked = {f.id for f in frames} | {f"datum_{d.label}" for d in requested_datums(sheet.record)}
     asked |= {f"note_flag_{note}" for note, _, _ in _expected_flags(sheet)}
+    asked |= {f"edge_flag_{number}_{flag}" for number, flag, _ in _expected_edge_flags(sheet)}
     painted = {p.owner for p in sheet.annotations if p.role in {"frame", "symbol"}}
     placed = {f.id for f in sheet.frames}
     return [
@@ -767,12 +772,13 @@ def _on_surface(sheet: Sheet, profile: ProfileFrame, tip: Point) -> bool:
     surface = sheet.surfaces.get(profile.frame.feature)
     if surface is None or surface.id != profile.frame.feature:
         return False
+    own = surface.part_witnesses(profile.part) if surface.parts else surface.witnesses
     return any(
         (sheet.views[view].to_sheet(point) - tip).length() <= ON_GEOMETRY_MM
         for view in profile.views
         if view in sheet.views
         for point in profile.anchors(view)
-        if point in surface.witnesses
+        if point in own
     )
 
 
@@ -792,13 +798,18 @@ def _profile_leader(sheet: Sheet, profile: ProfileFrame, box: Box) -> str | None
     return None
 
 
-def _profile_message(sheet: Sheet, tolerance: Any, name: str) -> str | None:
-    """Why the record's profile tolerance isn't painted on its surface ``name``, or None: the frame the record asks
-    for (``profile.record_frame``), its texts, symbol and strokes, and its own leader to that surface."""
-    expected = record_frame(tolerance, name)
-    where = f"tolerance {tolerance.id}: its frame on {name}"
+def _profile_message(sheet: Sheet, tolerance: Any, name: str, part: int) -> str | None:
+    """Why the record's profile tolerance isn't painted on edge-connected surface ``part`` of its feature ``name``,
+    or None: the frame the record asks for (``profile.record_frame``), its texts, symbol and strokes, and its own
+    leader to that surface."""
+    expected = record_frame(tolerance, name, part)
+    where = f"tolerance {tolerance.id}: its frame on {name}" + (f" (surface {part + 1})" if part else "")
     profile = next((p for p in sheet.model.profiles if p.owner == expected.id), None)
-    if profile is None or (profile.tolerance, profile.frame.feature) != (tolerance.id, name):
+    if profile is None or (profile.tolerance, profile.frame.feature, profile.part) != (
+        tolerance.id,
+        name,
+        part,
+    ):
         return f"{where}: the annotation model holds no frame of it on {name}"
     box = _painted_frame(sheet.annotations, expected.id)
     texts = [expected.zone, *expected.datums]
@@ -814,23 +825,29 @@ def _profile_message(sheet: Sheet, tolerance: Any, name: str) -> str | None:
 
 def _profile_note_holds(sheet: Sheet) -> bool:
     """Whether the sheet paints the profile note exactly once among its notes, whoever owns it, as a record note of
-    its text may stand for it, when the record has a profile tolerance; and no generated copy when it has none."""
+    its text may stand for it, when the record has a profile tolerance; and never, a record note's copy neither, when
+    it has none, as no frame then gives the note its meaning (PR #1776 review r1)."""
     visible = [
         p.text.partition(". ")[2] for p in sheet.annotations if isinstance(p, Text) and p.role == "note"
     ]
-    if not profile_tolerances(sheet.record):
-        return not _texts(sheet, "profile", "note")
-    return visible.count(PROFILE_NOTE) == 1
+    return visible.count(PROFILE_NOTE) == (1 if profile_tolerances(sheet.record) else 0)
+
+
+def _profile_frames_asked(sheet: Sheet) -> list[tuple[Any, str, int]]:
+    """Each frame the record's profile tolerances ask for: one on each edge-connected surface of each feature they
+    control, as the resolved surface holds them (``SurfaceFeature.parts``)."""
+    return [
+        (tolerance, name, part)
+        for tolerance in profile_tolerances(sheet.record)
+        for name in tolerance.features
+        for part in surface_parts(sheet.surfaces.get(name))
+    ]
 
 
 def _profile_findings(sheet: Sheet) -> list[Finding]:
     """Each record profile tolerance's frame on each surface it controls, and the note that the model is their true
     profile (ruling D6)."""
-    messages = [
-        _profile_message(sheet, tolerance, name)
-        for tolerance in profile_tolerances(sheet.record)
-        for name in tolerance.features
-    ]
+    messages = [_profile_message(sheet, *asked) for asked in _profile_frames_asked(sheet)]
     if not _profile_note_holds(sheet):
         messages.append(
             f"profiles: the sheet doesn't paint the note {PROFILE_NOTE!r} exactly once, and only then"
@@ -854,7 +871,7 @@ def _tolerance_findings(sheet: Sheet) -> list[Finding]:
         message = _frame_message(sheet, frame)
         if message is not None:
             findings.append(Finding(CHARACTERISTIC_MISSING, f"tolerance {frame.id}: {message}"))
-    profiles = [record_frame(t, name) for t in profile_tolerances(sheet.record) for name in t.features]
+    profiles = [record_frame(*asked) for asked in _profile_frames_asked(sheet)]
     return findings + _unrequested_frames(sheet, [*frames, *profiles])
 
 
@@ -1169,6 +1186,20 @@ def _flag_painted(sheet: Sheet, owner: str, number: str) -> str | None:
     return None
 
 
+def _stands_by(sheet: Sheet, flag: NoteFlag | EdgeFlag, witnesses: Collection[Any] | None) -> bool:
+    """Whether the flag's painted frame is centred within ``FLAG_REACH_MM`` of a point of its feature that a view the
+    sheet draws sees, and, with ``witnesses``, one of those."""
+    box = _owned(sheet.annotations, flag.owner, Rect, "frame")[0].box
+    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
+    return any(
+        (at - sheet.views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
+        for view in flag.views
+        if view in sheet.views
+        for point in flag.anchors(view)
+        if witnesses is None or point in witnesses
+    )
+
+
 def _flag_message(sheet: Sheet, note: int, number: str, feature: str) -> str | None:
     """Why the record note's flag isn't painted as ruling D4 asks: the number the notes list paints the note at, once,
     inside one square frame, whose centre stands within ``FLAG_REACH_MM`` of a point of the feature that a view the
@@ -1185,15 +1216,7 @@ def _flag_message(sheet: Sheet, note: int, number: str, feature: str) -> str | N
     why = _flag_painted(sheet, flag.owner, number)
     if why is not None:
         return f"{where}: {why}"
-    box = _owned(sheet.annotations, flag.owner, Rect, "frame")[0].box
-    at = Point((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2)
-    near = (
-        (at - sheet.views[view].to_sheet(point)).length() <= FLAG_REACH_MM + 1e-6
-        for view in flag.views
-        if view in sheet.views
-        for point in flag.anchors(view)
-    )
-    if not any(near):
+    if not _stands_by(sheet, flag, None):
         return (
             f"{where}: it stands farther than {FLAG_REACH_MM:g} mm from every point of {feature} a view sees"
         )
@@ -1203,6 +1226,82 @@ def _flag_message(sheet: Sheet, note: int, number: str, feature: str) -> str | N
 def _flag_findings(sheet: Sheet) -> list[Finding]:
     messages = (_flag_message(sheet, *expected) for expected in _expected_flags(sheet))
     return [Finding(CHARACTERISTIC_MISSING, m) for m in messages if m is not None]
+
+
+def _expected_edge_flags(sheet: Sheet) -> list[tuple[str, int, Any]]:
+    """The flag each painted line of the general note of rounds and edge breaks asks for on each surface it sizes
+    (``edgenote.EdgePart``): the line's painted number, the flag's place among the line's, and that surface."""
+    numbers = [text.partition(". ")[0] for text in _texts(sheet, EDGE_NOTE_OWNER, "note")]
+    return [
+        (number, flag, part)
+        for number, line in zip(numbers, sheet.model.edge_notes, strict=False)
+        for flag, part in enumerate(line.parts, start=1)
+    ]
+
+
+def _edge_flag_message(sheet: Sheet, number: str, flag: int, part: Any) -> str | None:
+    """Why the line's flag doesn't mark its surface, or None: the annotation model's flag of that number on that
+    surface, one frame holding the number, centred by a point of that surface a view sees (PR #1776 review r1)."""
+    where = f"feature {part.feature}: its general note's flag {number}"
+    owner = f"edge_flag_{number}_{flag}"
+    held = next((f for f in sheet.model.edge_flags if f.owner == owner), None)
+    if held is None or (held.number, held.feature, held.patches) != (number, part.feature, part.patches):
+        return (
+            f"{where}: the annotation model holds no flag {number} on its surface of patches {part.patches}"
+        )
+    why = _flag_painted(sheet, owner, number)
+    if why is not None:
+        return f"{where}: {why}"
+    if not _stands_by(sheet, held, part.witnesses):
+        return f"{where}: it stands farther than {FLAG_REACH_MM:g} mm from every point of that surface a view sees"
+    return None
+
+
+def _noted_face_messages(sheet: Sheet, wanted: set[str]) -> list[str]:
+    """A dimension the sheet paints that names a noted feature, or another feature on one of its faces: an edge the
+    note sizes gets no dimension of its own, whatever id names it (PR #1776 review r1)."""
+    held = noted_faces(sheet.model.edge_notes)
+    messages = []
+    for d in sheet.dimensions:
+        for name in d.features:
+            feature = sheet.features.get(name)
+            shared = sorted(set(held) & set(feature.faces)) if feature is not None else []
+            if name in wanted or shared:
+                noted_name = name if name in wanted else held[shared[0]]
+                messages.append(
+                    f"dimension {d.id}: it names {name}, on {noted_name}, whose presentation general_note puts its "
+                    "size in the general note"
+                )
+    return messages
+
+
+def _edge_note_findings(sheet: Sheet) -> list[Finding]:
+    """The general note of rounds and edge breaks (bead bhn-xpml3): each feature the record puts in it is on one of
+    the note's lines, each line is painted once as the annotation model words it, with its flag on each surface it
+    sizes, so it binds its size to the marked edges only, and no dimension the sheet paints names such a feature or
+    one of its faces, as an edge the note sizes gets none of its own."""
+    wanted = noted(sheet.record)
+    lines = sheet.model.edge_notes
+    covered = {name for line in lines for name in line.features}
+    messages = [
+        f"feature {name}: presentation general_note: no line of the general note covers it"
+        for name in sorted(wanted - covered)
+    ]
+    painted = [text.partition(". ")[2] for text in _texts(sheet, EDGE_NOTE_OWNER, "note")]
+    if painted != [line.text for line in lines] or covered - wanted:
+        texts = " and ".join(repr(line.text) for line in lines) or "no line"
+        messages.append(
+            f"edges: the sheet doesn't paint the general note {texts} as the record's features state it"
+        )
+    messages += [m for m in (_edge_flag_message(sheet, *each) for each in _expected_edge_flags(sheet)) if m]
+    messages += [
+        f"feature {name}: presentation general_note: the annotation model holds no surface of it for a flag to mark"
+        for line in lines
+        for name in line.features
+        if not any(part.feature == name for part in line.parts)
+    ]
+    messages += _noted_face_messages(sheet, wanted)
+    return [Finding(CHARACTERISTIC_MISSING, m) for m in messages]
 
 
 def reconcile(sheet: Sheet) -> list[Finding]:
@@ -1215,6 +1314,7 @@ def reconcile(sheet: Sheet) -> list[Finding]:
         + _datum_findings(sheet)
         + _centre_findings(sheet)
         + _note_findings(sheet)
+        + _edge_note_findings(sheet)
         + _flag_findings(sheet)
         + _field_findings(sheet)
     )

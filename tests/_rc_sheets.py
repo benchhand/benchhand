@@ -44,10 +44,15 @@ SHEETS = ("LMP-0001", "LMP-0004")
 MODEL_NOTE_PREFIX = "Undimensioned features"
 """How the general note starts that the layer draws for the sizes the model defines (lead's D1(a), batch H(a);
 `benchhand_kernel.drawing.general.MODEL_NOTE`)."""
-PROFILE_NOTE = "The 3D model is the true profile of each surface a profile tolerance controls."
+PROFILE_NOTE = "Shape per 3D model: it is the true profile of each surface a profile tolerance controls."
 """The general note the layer draws once on a sheet with a profile frame (ruling D6, batch G;
 `benchhand_kernel.drawing.profile.PROFILE_NOTE`)."""
 PROFILE = "profile_surface"
+EDGE_NOTES = ("Rounded edges where flagged: R", "Broken edges where flagged: ")
+"""How the general note's lines start that size the rounds and chamfers of `presentation = "general_note"` (bead
+bhn-xpml3; `benchhand_kernel.drawing.edgenote.ROUND_NOTE` and `CHAMFER_NOTE`)."""
+EDGE_FLAG_REACH_MM = 16.0
+"""The farthest an edge line's flag may stand from a witness of its feature (`annotations.FLAG_REACH_MM`)."""
 
 
 def frame_owners(tolerance: Mapping[str, Any]) -> list[str]:
@@ -79,9 +84,24 @@ class Known:
     requires: tuple[str, ...] = ()
 
 
-KNOWN_UNSUPPORTED: tuple[Known, ...] = ()
+_SHADE_UNSEEN = (
+    "bhn-hdcaj.36, PR #1776 review r1: shade_profile's cones, which no view of the verbatim block sees"
+)
+KNOWN_UNSUPPORTED: tuple[Known, ...] = (
+    Known("LMP-0004", "feature neck_transition", _SHADE_UNSEEN),
+    Known("LMP-0004", "feature shade_profile", _SHADE_UNSEEN),
+    Known(
+        "LMP-0004",
+        "tolerance form_profile",
+        _SHADE_UNSEEN,
+        ("feature neck_transition", "feature shade_profile"),
+    ),
+)
 """What each reference sheet can't draw on main, found by drawing its block and taking out the item the refusal named,
-until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. The core's plan refuses a fit
+until it drew (the strip ladder of the bhn-hdcaj.36 plan). The kernel refuses each one. LMP-0004's `form_profile`
+frames each edge-connected surface of its features apart (PR #1776 review r1), and `shade_profile`'s cones face none
+of the block's views, so the verbatim block is refused for it; taking it out leaves both profiles with no tolerance
+that controls them, so they are refused too. `lamp-fdm-full` adds a view that sees the cones (its MAPPING.md). The core's plan refuses a fit
 interface it can't send, which a refusal names as `interface IF-nnn <feature>`; LMP-0004's IF-006, a fit that states
 only its clearance, is drawn as a note with its flag (bhn-hdcaj.36.3, ruling D14)."""
 
@@ -396,28 +416,66 @@ def witnesses(sheet: Mapping[str, Any], features: Mapping[str, Any], name: str) 
     return out
 
 
+def own_profiles(table: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The `profile_surface` tolerance each feature's own `profile_tolerance_mm` states, as the layer adds it: id
+    `<feature>_profile`, that zone, no datum (bead bhn-3w8cg; `benchhand_kernel.drawing.profile.with_feature_profiles`)."""
+    return [
+        {
+            "id": f"{name}_profile",
+            "characteristic": PROFILE,
+            "features": [name],
+            "zone_mm": intent["profile_tolerance_mm"],
+        }
+        for name, intent in sorted(table.get("features", {}).items())
+        if intent.get("profile") == "controlled_model" and "profile_tolerance_mm" in intent
+    ]
+
+
+def _surface_owners(sheet: Mapping[str, Any], tolerance: Mapping[str, Any], name: str) -> list[str]:
+    """The owners of the frames a profile tolerance paints on feature `name`: `<id>_on_<name>` on its first
+    edge-connected surface and `_2`, `_3` after it on any others (`annotations.profile_frame_id`)."""
+    base = f"{tolerance['id']}_on_{name}"
+    later = re.compile(re.escape(base) + r"_[2-9][0-9]*")
+    owners = {str(each.get("owner")) for each in sheet.get("items", [])}
+    return [base, *sorted(owner for owner in owners if later.fullmatch(owner))]
+
+
 def profile_frame_painted(
     sheet: Mapping[str, Any], features: Mapping[str, Any], tolerance: Mapping[str, Any], name: str
 ) -> bool:
-    """Whether the sheet paints a profile tolerance's frame on its surface ``name`` (ruling D6): one outline, reading
+    """Whether the sheet paints a profile tolerance's frame on its feature `name`, on each of its surfaces the sheet
+    paints one on (`_surface_owners`): each as `surface_frame_painted` holds it, the first always, and no two of their
+    leaders end on one point. How many surfaces the feature has only the part's geometry says, so the kernel's
+    reconciliation holds a frame to each (PR #1776 review r1)."""
+    tips = [
+        surface_frame_painted(sheet, features, tolerance, name, owner)
+        for owner in _surface_owners(sheet, tolerance, name)
+    ]
+    ends = [tip for tip in tips if tip is not None]
+    distinct = all(not _near(a, b) for i, a in enumerate(ends) for b in ends[i + 1 :])
+    return len(ends) == len(tips) and distinct
+
+
+def surface_frame_painted(
+    sheet: Mapping[str, Any], features: Mapping[str, Any], tolerance: Mapping[str, Any], name: str, owner: str
+) -> Point | None:
+    """Whether the sheet paints the frame ``owner`` of a profile tolerance on its surface ``name`` (ruling D6): one outline, reading
     the record's zone and datums (``0.4 | A | B | C``) with the profile symbol in its first compartment, and its one
     leader from that outline to a witness point of ``name`` that an orthographic view projects (``witnesses``), where
-    it ends with one dot. What only the kernel knows, whether a view sees that point, its reconciliation holds."""
-    owner = f"{tolerance['id']}_on_{name}"
+    it ends with one dot; the tip it ends on, or None. What only the kernel knows, whether a view sees that point, its
+    reconciliation holds."""
     own = [each for each in sheet.get("items", []) if each.get("owner") == owner]
     outlines = [each for each in own if each.get("kind") == "rect" and each.get("role") == "frame"]
     if len(outlines) != 1:
-        return False
+        return None
     box = outlines[0]["box"]
     expected = [exact(float(tolerance["zone_mm"])), *tolerance.get("datum_frame", [])]
     if not _frame_reads(own, box, expected):
-        return False
+        return None
     tip = _leader_tip(own, box)
-    return (
-        tip is not None
-        and any(_near(tip, point) for point in witnesses(sheet, features, name))
-        and _dotted(own, tip)
-    )
+    if tip is None or not any(_near(tip, point) for point in witnesses(sheet, features, name)):
+        return None
+    return tip if _dotted(own, tip) else None
 
 
 def _tolerance_painted(
@@ -445,7 +503,7 @@ def _profile_painted(
     ``profile_frame_painted`` holds it, and the note `PROFILE_NOTE`, once (ruling D6)."""
     controlling = [
         each
-        for each in table.get("geometric_tolerances", [])
+        for each in [*table.get("geometric_tolerances", []), *own_profiles(table)]
         if each.get("characteristic") == PROFILE and name in each["features"]
     ]
     noted = [text for text in _texts(sheet, "note") if text.endswith(f". {PROFILE_NOTE}")]
@@ -465,12 +523,49 @@ def _feature_painted(
     intent = table["features"][name]
     if intent.get("profile") == "controlled_model" and "size" not in intent:
         return _profile_painted(table, sheet, features, name)
+    if intent.get("presentation") == "general_note":
+        return _edge_painted(sheet, features, name)
     if "size" not in intent:
         return False
     if _owned(sheet, f"{name}_diameter", ("value",)):
         return True
     model_defined = intent["size"] == "general" and name not in DIAMETERS.get(pn, frozenset())
     return model_defined and any(MODEL_NOTE_PREFIX in text for text in _texts(sheet, "note"))
+
+
+def _centre(box: Mapping[str, float]) -> Point:
+    return ((box["x0"] + box["x1"]) / 2, (box["y0"] + box["y1"]) / 2)
+
+
+def _edge_painted(sheet: Mapping[str, Any], features: Mapping[str, Any], name: str) -> bool:
+    """A round or chamfer of `presentation = "general_note"` is painted by a line of the general note that sizes
+    rounds or edge breaks (`EDGE_NOTES`), never by the model note, and a flag of that line's number by it: a frame
+    owned by `edge_flag_<n>_<k>` holding `<n>` alone, centred within `EDGE_FLAG_REACH_MM` of a witness of the feature a
+    view projects, so the line's size is bound to it (PR #1776 review r1)."""
+    numbers = {
+        text.partition(". ")[0]
+        for text in _texts(sheet, "note")
+        if text.partition(". ")[2].startswith(EDGE_NOTES)
+    }
+    points = witnesses(sheet, features, name)
+    owners = sorted({str(each.get("owner")) for each in sheet.get("items", [])})
+    return any(
+        _edge_flag_by(sheet, owner, number, points)
+        for number in numbers
+        for owner in owners
+        if re.fullmatch(rf"edge_flag_{re.escape(number)}_[1-9][0-9]*", owner)
+    )
+
+
+def _edge_flag_by(sheet: Mapping[str, Any], owner: str, number: str, points: list[Point]) -> bool:
+    """Whether `owner` paints one frame holding `number` alone, centred within `EDGE_FLAG_REACH_MM` of one of
+    `points`."""
+    own = [each for each in sheet["items"] if each.get("owner") == owner]
+    frames = [each for each in own if each.get("kind") == "rect" and each.get("role") == "frame"]
+    texts = [str(each.get("text")) for each in own if each.get("kind") == "text"]
+    if len(frames) != 1 or texts != [number]:
+        return False
+    return any(math.dist(_centre(frames[0]["box"]), point) <= EDGE_FLAG_REACH_MM for point in points)
 
 
 def _flagged(sheet: Mapping[str, Any], number: int, text: str) -> bool:

@@ -587,6 +587,7 @@ jobs:
             timeout: 50
             suite: build123d
             tests: >-
+              providers/kernel/tests/kernel/test_drawing_edgenote.py
               providers/kernel/tests/kernel/test_drawing_frame.py
               providers/kernel/tests/kernel/test_drawing_full_diameter.py
               providers/kernel/tests/kernel/test_drawing_general.py

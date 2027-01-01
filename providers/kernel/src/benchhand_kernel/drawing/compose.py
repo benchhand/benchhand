@@ -41,6 +41,7 @@ from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
 from benchhand_kernel.drawing import detail, detail_draw, detail_layout, lint, reference, section_layout
 from benchhand_kernel.drawing.annotations import (
     Annotations,
+    EdgeFlag,
     NoteFlag,
     ProfileFrame,
     annotations_from_record,
@@ -50,6 +51,7 @@ from benchhand_kernel.drawing.annotations import (
 )
 from benchhand_kernel.drawing.checks import check_sheet
 from benchhand_kernel.drawing.detail import DetailView
+from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER, edge_notes, refuse_noted_faces
 from benchhand_kernel.drawing.findings import (
     LAYOUT_UNPLACED,
     OVER_BUDGET,
@@ -70,7 +72,13 @@ from benchhand_kernel.drawing.general import (
     with_general_sizes,
 )
 from benchhand_kernel.drawing.geometry import Box, Point
-from benchhand_kernel.drawing.intent import full_diameter_lengths, refuse_unhonoured, sized_features
+from benchhand_kernel.drawing.intent import (
+    MAX_ID,
+    full_diameter_lengths,
+    noted,
+    refuse_unhonoured,
+    sized_features,
+)
 from benchhand_kernel.drawing.layout import (
     FRAME_LINE_MM,
     NARROW_MM,
@@ -98,6 +106,7 @@ from benchhand_kernel.drawing.profile import (
     profile_tolerances,
     profiled,
     refuse_shared_faces,
+    with_feature_profiles,
 )
 from benchhand_kernel.drawing.resolve import (
     refuse_floor_gaps,
@@ -186,8 +195,10 @@ def _scale(text: str) -> float:
 
 
 def _sheet_intent(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) -> tuple[str, list[str]]:
-    """The stated scale as text, or ``auto``, and the sheet sizes to try: the smallest first for a stated scale, and
-    in the order they are listed for ``auto``, which tries every scale on one size before the next."""
+    """The stated scale as text, or ``auto``, and the sheet sizes to try: the smallest first, but in the order the
+    record lists them for ``auto`` when the part's own ``[drawing.sheet]`` states them, as the record wins. ``auto``
+    tries each scale, the largest first, on every size before the next scale, so it picks the largest scale at which
+    the views fit and the smallest sheet that holds them at it (bead bhn-rhf4e)."""
     own, default = drawing.sheet, defaults.default_sheet
     scale = _text(own.scale) if own and own.scale else (_text(default.scale) if default.scale else "auto")
     orientation = (
@@ -195,14 +206,26 @@ def _sheet_intent(drawing: ProjectPartDrawing, defaults: ProjectProductDrawing) 
     )
     if orientation != "landscape":
         raise refused(UNSUPPORTED, f"orientation {orientation}: the sheet draws landscape sheets only")
-    sizes = [_text(s) for s in (own.sizes if own and own.sizes else default.sizes)]
+    sizes = _sizes(own.sizes if own and own.sizes else default.sizes)
+    if scale != AUTO:
+        _scale(scale)  # bounded before any view is drawn
+    return scale, _ordered(sizes, listed=scale == AUTO and bool(own and own.sizes))
+
+
+def _sizes(stated: Iterable[Any]) -> list[str]:
+    """The stated sheet sizes as text; ``drawing.unsupported`` for one that is no ISO A size."""
+    sizes = [_text(s) for s in stated]
     for size in sizes:
         if size not in SHEETS:
             raise refused(UNSUPPORTED, f"sheet size {size}: the sheet draws ISO A sizes only")
-    if scale == AUTO:
-        return scale, list(dict.fromkeys(sizes))
-    _scale(scale)  # bounded before any view is drawn
-    return scale, sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
+    return sizes
+
+
+def _ordered(sizes: list[str], listed: bool) -> list[str]:
+    """``sizes`` once each: in their order when ``listed``, the record's own for ``auto``, else the smallest first."""
+    if listed:
+        return list(dict.fromkeys(sizes))
+    return sorted(set(sizes), key=lambda size: SHEETS[size][0] * SHEETS[size][1])
 
 
 def _view_scales(drawing: ProjectPartDrawing, scale: float | None) -> None:
@@ -463,7 +486,8 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
     return block, cells, prims
 
 
-def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
+def _note_lines(annotations: Annotations) -> list[tuple[str, str]]:
+    """The notes list in its painted order, each line with its owner: its number is its place, from 1."""
     lines = [("notes", FIRST_NOTE), *(("notes", note) for note in annotations.notes)]
     if annotations.model_defined and not any(
         is_model_note(note) for note in annotations.notes
@@ -476,6 +500,12 @@ def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primiti
         lines.append(("texture", TEXTURE_OPEN_NOTE))
     if annotations.edges is not None:
         lines.append(("edges", annotations.edges.text))
+    lines.extend((EDGE_NOTE_OWNER, each.text) for each in annotations.edge_notes)
+    return lines
+
+
+def _notes(annotations: Annotations, left: float, bottom: float) -> list[Primitive]:
+    lines = _note_lines(annotations)
     top = bottom - len(lines) * (TEXT_MM + 2.0)
     return [
         text_at(
@@ -524,6 +554,36 @@ def note_flags(
     )
 
 
+def _seen(shape: bd.Shape, patches: Sequence[Any], plans: Sequence[ViewPlan]) -> tuple[tuple[str, Any], ...]:
+    """Each view that sees one of ``patches``, with the points of them it sees (``detail_draw.seen_points``)."""
+    seen = tuple((p.id, detail_draw.seen_points(shape, list(patches), p.direction)) for p in plans)
+    return tuple((view, points) for view, points in seen if points)
+
+
+def edge_flags(
+    shape: bd.Shape, features_entry: Mapping[str, Any], annotations: Annotations, plans: Sequence[ViewPlan]
+) -> tuple[EdgeFlag, ...]:
+    """A flag of each line of the general note of rounds and edge breaks by each surface it sizes
+    (``edgenote.EdgePart``), holding the line's painted number, by the points of that surface a view sees: so the note
+    binds its size to the marked edges only (PR #1776 review r1). ``drawing.unsupported`` names the feature when no
+    view sees one of its surfaces, so no flag can mark it."""
+    lines = _note_lines(annotations)
+    numbers = [str(index + 1) for index, (owner, _) in enumerate(lines) if owner == EDGE_NOTE_OWNER]
+    out = []
+    for number, each in zip(numbers, annotations.edge_notes, strict=True):
+        for flag, part in enumerate(each.parts, start=1):
+            patches = features_entry[part.feature]["locator"]["patches"]
+            seen = _seen(shape, [patches[index] for index in part.patches], plans)
+            if not seen:
+                raise refused(
+                    UNSUPPORTED,
+                    f"feature {part.feature}: presentation general_note: no view sees its surface of patches "
+                    f"{', '.join(str(i) for i in part.patches)}, so no flag can mark it for note {number}",
+                )
+            out.append(EdgeFlag(number, flag, part.feature, part.patches, seen))
+    return tuple(out)
+
+
 def seen_profiles(
     shape: bd.Shape,
     features_entry: Mapping[str, Any],
@@ -532,17 +592,19 @@ def seen_profiles(
 ) -> tuple[ProfileFrame, ...]:
     """Each profile frame with the points of its surface each orthographic view sees: its witness points (which
     ``resolve.resolve_surfaces`` holds on its own faces) that face the viewer with no material between.
-    ``drawing.unsupported`` names the tolerance when no view sees its surface, so no leader can end on it."""
+    Each frame's are those of its own surface (``ProfileFrame.patches``). ``drawing.unsupported`` names the tolerance
+    when no view sees that surface, so no leader can end on it."""
     out = []
     for profile in profiles:
         name = profile.frame.feature
         patches = features_entry[name]["locator"]["patches"]
-        seen = tuple((p.id, detail_draw.seen_points(shape, patches, p.direction)) for p in plans)
-        seen = tuple((view, points) for view, points in seen if points)
+        own = [patches[index] for index in profile.patches] if profile.patches else patches
+        seen = _seen(shape, own, plans)
         if not seen:
+            where = f"surface {profile.part + 1} of {name}" if profile.surfaces > 1 else name
             raise refused(
                 UNSUPPORTED,
-                f"tolerance {profile.tolerance}: no view sees a face of {name}, so no leader can end on it",
+                f"tolerance {profile.tolerance}: no view sees a face of {where}, so no leader can end on it",
             )
         out.append(replace(profile, seen=seen))
     return tuple(out)
@@ -556,7 +618,14 @@ def _furniture(size: str, fields: list[Field], projection: str, annotations: Ann
     extra: list[Primitive] = []
     if annotations.texture:
         extra += texture_symbol(annotations.texture, *texture_corner(frame, block))
-    extra += _notes(annotations, frame.x0 + AREA_MARGIN, frame.y1 - AREA_MARGIN)
+    notes = _notes(annotations, frame.x0 + AREA_MARGIN, frame.y1 - AREA_MARGIN)
+    if any(p.box.shrunk().overlaps(block) or p.box.x1 > frame.x1 - AREA_MARGIN for p in notes):
+        # a note too long for the room beside the title block goes above it, and the views' area ends over the notes,
+        # so a long note doesn't push the views on to a larger sheet (bead bhn-rhf4e)
+        notes = _notes(annotations, frame.x0 + AREA_MARGIN, block.y0 - AREA_MARGIN)
+        top = min(p.box.y0 for p in notes)
+        area = Box(area.x0, area.y0, area.x1, max(area.y0, top - AREA_MARGIN))
+    extra += notes
     return (width, height, frame, area, block, cells), furniture + title_prims, extra
 
 
@@ -791,14 +860,15 @@ def _may_fit(part: _Part, size: str, scale: float) -> bool:
 
 
 def _auto(part: _Part, sizes: list[str]) -> Sheet:
-    """The sheet at the largest of ISO 5455's scales from 5:1 to 1:10 that the first listed size holds, then the
-    next size's; ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
+    """The sheet at the largest of ISO 5455's scales from 5:1 to 1:10 at which one of ``sizes`` holds the views, on
+    the first of them that does, so the views fill the sheet (bead bhn-rhf4e): a larger sheet is taken only for a
+    larger scale. ``drawing.sheet_too_small`` when none does. A scale at which an annotation can't be placed
     (``drawing.layout_unplaced``) is one the layout doesn't fit at, and the refusal names the first such."""
     layouts: dict[str, _Layout | None] = {}
     relief: dict[str, _Layout | None] = {}
     unplaced: list[tuple[str, list[Finding]]] = []
-    for size in sizes:
-        sheet = _auto_on(part, size, (layouts, relief), unplaced)
+    for text in AUTO_SCALES:
+        sheet = _auto_at(part, sizes, text, (layouts, relief), unplaced)
         if sheet is not None:
             return sheet
     _refuse_unstood(part.annotations, layouts, unplaced)
@@ -829,24 +899,28 @@ def _refuse_unstood(
         raise DrawingRefused(found[0])
 
 
-def _auto_on(
+def _auto_at(
     part: _Part,
-    size: str,
+    sizes: list[str],
+    text: str,
     tried: tuple[dict[str, _Layout | None], dict[str, _Layout | None]],
     unplaced: list[tuple[str, list[Finding]]],
 ) -> Sheet | None:
-    """The sheet of ``size`` at the largest scale it holds, its views in their row or else its rear view relieved
-    (``_on_sheet_relieved``), or None; each layout drawn is kept in ``tried``, in a row and relieved, and each scale at
-    which an annotation can't be placed is added to ``unplaced``, with the placer's findings."""
+    """The sheet at scale ``text`` on the first of ``sizes`` that holds it, its views in their row or else its rear
+    view relieved (``_on_sheet_relieved``), or None; the layout drawn at the scale is kept in ``tried``, in a row and
+    relieved, drawn once for every size, and a scale at which an annotation can't be placed is added to
+    ``unplaced``, with the placer's findings."""
     layouts, relief = tried
-    for text in AUTO_SCALES:
+    for size in sizes:
         if not _may_fit(part, size, _scale(text)):
             continue
         if text not in layouts:
             layouts[text], why = _placed_layout(part, text)
             unplaced.extend([why] if why is not None else [])
         layout = layouts[text]
-        sheet = _on_sheet_relieved(part, layout, size, relief) if layout is not None else None
+        if layout is None:
+            return None
+        sheet = _on_sheet_relieved(part, layout, size, relief)
         if sheet is not None:
             return sheet
     return None
@@ -883,12 +957,16 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     _budget(drawing)
     tabled = {dimension.id for dimension in drawing.dimensions or ()}
     drawing = with_general_sizes(
-        shape, features_entry, drawing, {fit.feature for fit in fits}, asked.fit_diameters
+        shape,
+        features_entry,
+        with_feature_profiles(drawing),
+        {fit.feature for fit in fits},
+        asked.fit_diameters,
     )
     _budget(drawing)
     fitted = frozenset(fit.feature for fit in fits)
     model = model_defined(shape, features_entry, drawing, defaults, fitted)
-    sized = sized_features(drawing, axis_features(features_entry)) | model
+    sized = sized_features(drawing, axis_features(features_entry)) | model | noted(drawing)
     refuse_unhonoured(drawing, defaults, fitted, asked.fit_diameters, sized)
     refuse_repeated_model_note(drawing, model)
     refuse_unlocated(shape, features_entry, set(model))  # covered by the note only once its witnesses hold
@@ -896,7 +974,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     _view_scales(drawing, None if scale_text == AUTO else _scale(scale_text))
     framed, centred = frame_names(drawing)
     profiles = profiled(drawing)
-    named = (named_features(drawing, model) - profiles) | framed
+    named = (named_features(drawing, model) - profiles - noted(drawing)) | framed
     features = resolve_features(shape, features_entry, named, full_diameter_lengths(drawing))
     surfaces = resolve_surfaces(shape, features_entry, profiles)
     refuse_shared_faces(surfaces, features)
@@ -906,8 +984,10 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
         annotations_from_record(drawing, features, fits),
         model_defined=tuple(sorted(model)),
         added=tuple(d.id for d in drawing.dimensions or () if d.id not in tabled),
-        profiles=profile_frames(drawing, surfaces),
+        profiles=profile_frames(drawing, surfaces, MAX_ID),
+        edge_notes=edge_notes(shape, features_entry, noted(drawing)),
     )
+    refuse_noted_faces(annotations.edge_notes, {**features, **surfaces})
     prove_axis_datums(shape, features_entry, annotations.datums, features, annotations.every_frame)
     refuse_floor_gaps(shape, annotations.dimensions, features)
     projection = _text(defaults.projection)
@@ -917,6 +997,7 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
     annotations = replace(
         annotations,
         flags=note_flags(shape, features_entry, drawing, plans),
+        edge_flags=edge_flags(shape, features_entry, annotations, plans),
         profiles=seen_profiles(shape, features_entry, annotations.profiles, plans),
     )
     tolerance = general_tolerance(drawing, defaults)
