@@ -129,6 +129,7 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
     lock: str | None = None,
     locks: dict[str, str] | None = None,
     entry: bool = False,
+    reload: Callable[[], Any] | None = None,
 ) -> ProviderHost:
     """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
     placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships. ``mode`` is the fixture
@@ -136,7 +137,7 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
     such as with one that pins the wheelhouse's ``benchhand-kernel`` wheel by its sha256. ``locks`` gives each kernel
     its own lock instead, and ``entry`` launches each as ``python -m benchhand_kernel``, the pinned wheel's entry
     point, so the host keys it (bead bhn-3wzdq): the locks then pin a ``benchhand-kernel`` wheel with its own
-    ``__main__`` (``_entry_locks``) and ``mode`` is the wheel's."""
+    ``__main__`` (``_entry_locks``) and ``mode`` is the wheel's. ``reload`` is the host's load of changed settings."""
     wrapper = _wrapper(tmp_path)
     manifests: dict[str, Path] = {}
     for name in KERNELS:
@@ -176,6 +177,7 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
         input_roots=roots,
         builder=builder,
         warmer=warmer,
+        reload=reload,
     )
 
 
@@ -544,3 +546,76 @@ def test_a_manifest_edited_between_the_stages_of_a_part_only_build_refuses_the_l
     )
     refused = {each.subject for each in edited.errors if each.code == "infra.provider.manifest_changed"}
     assert refused == {"LMP-0001"}, edited.errors
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_manifest_saved_while_the_host_reloads_a_settings_edit_refuses_a_cached_part_only_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds an environment with ``uv`` and runs three builds through two real hosts. PR-justified: PR
+    #1784 review r1 (P1), spec 010 FR-066. A settings edit after the build's preflight makes the stage's input check
+    load the settings again; a manifest saved while that load runs must refuse the cached part, which sends no stage
+    that would catch it, else the part is credited as reused under inputs the host no longer holds. The reload checked
+    the manifests before it loaded the settings, so the save escaped the check."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    locks = _entry_locks(tmp_path / "wheels")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache")
+    manifest = tmp_path / "user" / "kernel-cadquery" / "benchhand-provider.toml"
+    saves: list[str] = []
+
+    def reload_while_the_manifest_is_saved() -> Any:
+        if not saves:
+            saves.append("manifest")
+            manifest.write_text(manifest.read_text() + "# saved during the reload\n", encoding="utf-8")
+        return load_config(_paths(tmp_path))
+
+    def started() -> tuple[ProviderHost, ToolReport]:
+        host = _host(
+            tmp_path,
+            project.folder,
+            builder,
+            monkeypatch,
+            None,
+            locks=locks,
+            entry=True,
+            reload=reload_while_the_manifest_is_saved,
+        )
+        report = _report(tmp_path, project.folder)
+        assert warm_runnable(host, report) is not None
+        assert host.wait_warm(120)
+        return host, report
+
+    host, report = started()
+    try:
+        seeded = _build(project, version, host, report, None)
+    finally:
+        host.close()
+        report.freeze()
+    assert not seeded.failed, seeded.errors
+
+    def edit_the_settings() -> bool:  # asked once the preflight checked the inputs
+        settings = tmp_path / "user" / "benchhand.toml"
+        if "# a live edit" not in settings.read_text(encoding="utf-8"):
+            settings.write_text(settings.read_text(encoding="utf-8") + "\n# a live edit\n", encoding="utf-8")
+        return False
+
+    host, report = started()
+    try:
+        hit = _build(project, version, host, report, ("LMP-0001",))  # the cached part, before any edit
+        edited = _build(project, version, host, report, ("LMP-0001",), edit_the_settings)
+    finally:
+        host.close()
+        report.freeze()
+
+    assert [each["source"] for each in _receipt_parts(hit)] == ["reused"], _receipt_parts(hit)
+    assert saves == ["manifest"]
+    assert edited.failed
+    assert [row["state"] for row in edited.rows] == ["failed"], edited.rows
+    receipt = edited.job.folder / "receipt.json"
+    assert not receipt.exists() or all(each["source"] != "reused" for each in _receipt_parts(edited))
+    codes = {each.code for each in (*edited.errors, *edited.findings)}
+    assert "infra.provider.manifest_changed" in codes, codes

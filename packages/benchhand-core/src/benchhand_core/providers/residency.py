@@ -500,6 +500,11 @@ class ManagedProvider:
             self._scheduler_owed = self._owns_deadlines
         return True
 
+    def adopt_policy(self, policy: DeadlinePolicy) -> None:
+        """Take ``policy`` as the deadline policy of the provider's scheduler: each call from now on reads its
+        deadline from it, and a process started from now on its initialize and shutdown timers (bead bhn-krsec)."""
+        self._deadlines.policy = policy
+
     def close(self) -> None:
         """The host closes: the provider is shut down whether resident or not (`begin_close`). Then it reaps the
         supervisor of a start under way, waits for that start to end and for every process being stopped, within
