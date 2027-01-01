@@ -1,0 +1,42 @@
+...@../../classes
+direction: right
+
+"store_gc": {
+  class: document
+  label: "gc  «document»"
+  shape: sql_table
+  "folder": "ProjectFolder" { constraint: "req" }
+}
+"aggregate__store_gc__GcCollectResult": {
+  class: aggregate
+  label: "GcCollectResult"
+  "store_gc__GcCollectResult": {
+    class: union
+    label: "GcCollectResult  «union»"
+    shape: sql_table
+  }
+  "store_gc__GcCollected": {
+    class: owned
+    label: "GcCollected  «type»"
+    shape: sql_table
+    "worktrees_cleared": "integer" { constraint: "req" }
+    "large_quarantined": "integer" { constraint: "req" }
+    "large_deleted": "integer" { constraint: "req" }
+    "large_restored": "integer" { constraint: "req" }
+    "pins_removed": "integer" { constraint: "req" }
+    "cache_evicted": "integer" { constraint: "req" }
+    "cache_swept": "integer" { constraint: "req" }
+    "cache_failed": "integer" { constraint: "req" }
+  }
+  "store_gc__GcStopped": {
+    class: owned
+    label: "GcStopped  «type»"
+    shape: sql_table
+    "publication": "const not_published" { constraint: "req" }
+    "done": "GcCollected" { constraint: "req" }
+  }
+}
+
+"aggregate__store_gc__GcCollectResult"."store_gc__GcCollected" -> "aggregate__store_gc__GcCollectResult"."store_gc__GcCollectResult": { class: inheritance }
+"aggregate__store_gc__GcCollectResult"."store_gc__GcStopped" -> "aggregate__store_gc__GcCollectResult"."store_gc__GcCollectResult": { class: inheritance }
+"aggregate__store_gc__GcCollectResult"."store_gc__GcStopped"."done" -> "aggregate__store_gc__GcCollectResult"."store_gc__GcCollected": "done [1]" { class: composition }

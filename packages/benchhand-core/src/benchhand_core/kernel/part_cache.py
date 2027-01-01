@@ -69,7 +69,7 @@ import os
 import shutil
 import stat
 from collections.abc import Collection, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
@@ -103,12 +103,14 @@ __all__ = [
     "PROCESS_FORMAT",
     "CachedOutput",
     "Evicted",
+    "Eviction",
     "Hit",
     "KernelResult",
     "Miss",
     "PartCache",
     "Stored",
     "evict",
+    "evict_held",
     "lookup",
     "store",
 ]
@@ -509,9 +511,11 @@ def store(cache: PartCache, result: KernelResult) -> Stored:
             _cross(f"cache.renamed({entry.pn})")
             return Stored(key, outcome)
         finally:
+            # under the folder's flock, so no eviction takes it for a crashed store's
+            _remove_at(root, temporary)
             os.close(folder)
     finally:
-        _remove_at(root, temporary)
+        _remove_at(root, temporary)  # a claim that failed after its mkdir holds no flock
         os.close(root)
 
 
@@ -704,21 +708,43 @@ def evict(cache: PartCache, pns: Collection[str] | None = None, keep: int = KEEP
     :data:`EVICT_PREFIX` folder an earlier one left, and over the whole cache each temporary folder of a store that
     no process holds, which a crash left. Nothing is removed when ``part-cache/`` doesn't exist.
     ``LinkedFolderError`` when a folder on the way to it is a link, ``StorageBusyError`` when the store lock isn't
-    free in time."""
+    free in time. A caller that holds the store lock already runs :func:`evict_held`."""
     root = cache.open(create=False)
     if root is None:
         return Evicted()
     try:
+        progress = Eviction()
         with hold_store_lock(cache.common_dir, cache.project_id):
-            found = _evict_in(root, pns, keep)
-        if found.entries or found.swept or found.failed:
-            sync_fd(root)
-        return found
+            evict_held(root, progress, pns, keep)
+        return progress.done()
     finally:
         os.close(root)
 
 
-def _evict_in(root: int, pns: Collection[str] | None, keep: int) -> Evicted:
+@dataclass
+class Eviction:
+    """What an eviction has done so far, as :class:`Evicted` names it; a caller of :func:`evict_held` keeps it when
+    a failure stops the eviction. Only what this eviction did is in it: a folder already gone when it came to remove
+    it, such as a store's temporary folder that its store removed, is in no list."""
+
+    entries: list[str] = field(default_factory=list)
+    swept: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+
+    def done(self) -> Evicted:
+        return Evicted(tuple(self.entries), tuple(self.swept), tuple(self.failed))
+
+
+def evict_held(root: int, progress: Eviction, pns: Collection[str] | None = None, keep: int = KEEP) -> None:
+    """Evict as :func:`evict` does, for a caller that holds the project's store lock, in ``root``, the open
+    ``part-cache/`` folder (:meth:`PartCache.open`), recording in ``progress`` what it did. An ``OSError`` that stops
+    it, such as a failed listing or sync, leaves ``progress`` holding what was done before."""
+    _evict_in(root, progress, pns, keep)
+    if progress.entries or progress.swept or progress.failed:
+        sync_fd(root)
+
+
+def _evict_in(root: int, progress: Eviction, pns: Collection[str] | None, keep: int) -> None:
     names = sorted(os.listdir(root))
     left = [
         name for name in names if name.startswith(EVICT_PREFIX) or (pns is None and _abandoned(root, name))
@@ -731,19 +757,20 @@ def _evict_in(root: int, pns: Collection[str] | None, keep: int) -> Evicted:
         else:
             ages.setdefault(surveyed.pn, []).append((surveyed.at, surveyed.name))
     past = [name for rows in ages.values() for _, name in sorted(rows, reverse=True)[keep:]]
-    moved, failed = _moved_out(root, sorted({*damaged, *past}))
-    swept: list[str] = []
+    _cross("cache.evict_selected")
+    moved = _moved_out(root, sorted({*damaged, *past}), progress)
     for name in left:
-        (swept if _remove_at(root, name) else failed).append(name)
-    failed.extend(hidden for _, hidden in moved if not _remove_at(root, hidden))
-    return Evicted(tuple(key for key, _ in moved), tuple(swept), tuple(failed))
+        removed = _remove_at(root, name)
+        if removed is not None:
+            (progress.swept if removed else progress.failed).append(name)
+    progress.failed.extend(hidden for hidden in moved if _remove_at(root, hidden) is False)
 
 
-def _moved_out(root: int, keys: Sequence[str]) -> tuple[list[tuple[str, str]], list[str]]:
+def _moved_out(root: int, keys: Sequence[str], progress: Eviction) -> list[str]:
     """Rename each entry folder of ``keys`` in the open ``root`` to a new :data:`EVICT_PREFIX` name, then sync
-    ``root``: each key with its new name, and each key that couldn't be renamed, which stays and isn't evicted."""
-    moved: list[tuple[str, str]] = []
-    failed: list[str] = []
+    ``root``: the new names. Each key renamed joins ``progress.entries``, and each that couldn't be renamed, which
+    stays and isn't evicted, ``progress.failed``."""
+    moved: list[str] = []
     for key in keys:
         hidden = f"{EVICT_PREFIX}{new_ulid()}"
         try:
@@ -751,12 +778,13 @@ def _moved_out(root: int, keys: Sequence[str]) -> tuple[list[tuple[str, str]], l
         except FileNotFoundError:
             continue
         except OSError:
-            failed.append(key)
+            progress.failed.append(key)
             continue
-        moved.append((key, hidden))
+        progress.entries.append(key)
+        moved.append(hidden)
     if moved:
         sync_fd(root)
-    return moved, failed
+    return moved
 
 
 def _surveys(root: int, names: Sequence[str], pns: Collection[str] | None) -> Iterator[_Surveyed]:
@@ -827,13 +855,14 @@ def _published(root: int, temporary: str, key: str) -> bool:
     return False
 
 
-def _remove_at(root: int, name: str) -> bool:
+def _remove_at(root: int, name: str) -> bool | None:
     """Remove ``name`` in the open ``root``: a folder and what it holds, never through a link, or anything else
-    by its own name. Whether it is gone: a name already gone is, and one whose removal failed in part isn't."""
+    by its own name. True when this call removed it, None when nothing was there to remove, and False when its
+    removal failed, in part or whole."""
     try:
         mode = os.stat(name, dir_fd=root, follow_symlinks=False).st_mode
     except FileNotFoundError:
-        return True
+        return None
     except OSError:
         return False
     failures: list[BaseException] = []

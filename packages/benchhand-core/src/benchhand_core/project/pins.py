@@ -22,6 +22,7 @@ name is a writer's temporary file and is skipped."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import socket
 import stat
@@ -34,7 +35,7 @@ from pydantic import ValidationError
 
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.staging import StagingState, judge_owner_record
-from benchhand_core.kernel.attach import LARGE_DIR
+from benchhand_core.kernel.attach import LARGE_DIR, open_large_file
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.store import Store, project_store_dir
 from benchhand_core.project.ulid import is_ulid
@@ -145,10 +146,20 @@ def _missing(store: Store, project_id: str, large: Collection[str]) -> tuple[str
 
 
 def _regular_at(folder: int, name: str) -> bool:
+    """Whether ``name`` is a regular file in ``folder``, ``<C>/large/``, or in the quarantine gc moved it to, where
+    a reader still finds it and the next gc puts it back once this pin names it."""
     try:
-        return stat.S_ISREG(os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode)
+        fd = open_large_file(folder, name)
     except FileNotFoundError:
         return False
+    except OSError as failure:
+        if failure.errno == errno.ELOOP:  # a link, which no reader follows
+            return False
+        raise
+    try:
+        return stat.S_ISREG(os.fstat(fd).st_mode)
+    finally:
+        os.close(fd)
 
 
 def unpin_large(store: Store, project_id: str, job_id: str) -> None:
@@ -212,17 +223,24 @@ def _pin(folder: int, name: str) -> LiveJobPin:
     return pin
 
 
-def remove_stale_pins(store: Store, project_id: str, names: Collection[str]) -> tuple[str, ...]:
+def remove_stale_pins(
+    store: Store, project_id: str, names: Collection[str], removed: list[str] | None = None
+) -> tuple[str, ...]:
     """Remove each pin of ``names`` that :func:`read_pins` found stale, under the store lock the caller holds: the
-    names removed, in order; the folder synced after."""
-    removed: list[str] = []
+    names this call removed, in order, each appended to ``removed`` too as it goes; the folder synced after. A pin
+    already gone is skipped; any other failure, of a removal or the sync, raises ``OSError`` with ``removed``
+    holding the pins removed before it."""
+    done = [] if removed is None else removed
+    start = len(done)
     with _pins_folder(store, project_id, create=False) as folder:
         if folder is None:
             return ()
         for name in sorted(names):
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 os.unlink(name, dir_fd=folder)
-                removed.append(name)
-        if removed:
+            except FileNotFoundError:
+                continue
+            done.append(name)
+        if len(done) > start:
             os.fsync(folder)
-    return tuple(removed)
+    return tuple(done[start:])

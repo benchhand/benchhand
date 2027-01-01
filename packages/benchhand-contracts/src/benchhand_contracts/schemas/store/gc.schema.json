@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/gc.schema.json",
+  "title": "benchhand gc arguments, provisional",
+  "description": "Provisional: the arguments of gc.collect, which benchhand gc runs: folder is the project folder, the working directory or --project DIR, resolved. The result is GcCollected on ok and GcStopped on the error of a write that stopped",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "folder"
+  ],
+  "properties": {
+    "folder": {
+      "$ref": "recovered.schema.json#/$defs/ProjectFolder"
+    }
+  },
+  "examples": [
+    {
+      "folder": "/home/ada/hw/lamp"
+    }
+  ],
+  "$defs": {
+    "GcCollectResult": {
+      "description": "What gc.collect returns: GcCollected on ok, and GcStopped on the error of a write that stopped",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GcCollected"
+        },
+        {
+          "$ref": "#/$defs/GcStopped"
+        }
+      ]
+    },
+    "GcCollected": {
+      "description": "What a sweep did, the payload of gc.collect on ok and the done of GcStopped. worktrees_cleared counts the gone worktrees whose refs it deleted, which the findings name. large_quarantined counts the files under <C>/large/ it moved to <C>/large/.gc-trash/, large_deleted the files it deleted, from there after a day or an attach's old temporary file, and large_restored the files it put back from there because a root names them again. pins_removed counts the pins of jobs that are gone. cache_evicted counts the part-cache entries it evicted, cache_swept the folders a crashed store or eviction left that it removed, and cache_failed the folders it couldn't remove whole. A file or folder that was already gone is in no count",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worktrees_cleared",
+        "large_quarantined",
+        "large_deleted",
+        "large_restored",
+        "pins_removed",
+        "cache_evicted",
+        "cache_swept",
+        "cache_failed"
+      ],
+      "properties": {
+        "worktrees_cleared": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_quarantined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_deleted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "large_restored": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pins_removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_evicted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_swept": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cache_failed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "examples": [
+        {
+          "worktrees_cleared": 1,
+          "large_quarantined": 3,
+          "large_deleted": 1,
+          "large_restored": 0,
+          "pins_removed": 0,
+          "cache_evicted": 2,
+          "cache_swept": 0,
+          "cache_failed": 0
+        },
+        {
+          "worktrees_cleared": 0,
+          "large_quarantined": 0,
+          "large_deleted": 0,
+          "large_restored": 0,
+          "pins_removed": 0,
+          "cache_evicted": 0,
+          "cache_swept": 0,
+          "cache_failed": 0
+        }
+      ]
+    },
+    "GcStopped": {
+      "description": "A sweep that a failed removal or sync stopped after it began to delete, or whose eviction left part-cache folders it couldn't remove, with the core's finding on the envelope",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "publication",
+        "done"
+      ],
+      "properties": {
+        "publication": {
+          "description": "A sweep publishes no commit point, so a stopped one is never published",
+          "const": "not_published"
+        },
+        "done": {
+          "description": "What the sweep had done when it stopped: the next gc goes on from there",
+          "$ref": "#/$defs/GcCollected"
+        }
+      },
+      "examples": [
+        {
+          "publication": "not_published",
+          "done": {
+            "worktrees_cleared": 1,
+            "large_quarantined": 1,
+            "large_deleted": 0,
+            "large_restored": 0,
+            "pins_removed": 0,
+            "cache_evicted": 0,
+            "cache_swept": 0,
+            "cache_failed": 0
+          }
+        }
+      ]
+    }
+  }
+}

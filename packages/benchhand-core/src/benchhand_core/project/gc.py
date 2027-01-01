@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """``benchhand gc``'s collection of a project's local store (design-v8.7 §9 Ownership, Roots; M5.2, bead
-bhn-dvcjf.2) [C-07, RI-8].
+bhn-dvcjf.2; bead bhn-4u4ii) [C-07, RI-8].
 
-:func:`collect` runs from any worktree of the repository, on the project's ``<C>`` in git's common dir, under the
-project's store lock, which attach, every part-cache store and every pin writer take too:
+:func:`collect` runs from any worktree of the repository, on the project's ``<C>`` in git's common dir. It takes the
+project's store lock once, which attach, every part-cache store and every pin writer take too, and holds it for
+every step, so no benchhand step runs between one deletion and the next:
 
 1. **Roots, read before anything is deleted.** Every ref each live worktree sees
    (:func:`~benchhand_core.project.retention.live_worktree_refs`, which draft retention reads too): the common
@@ -17,24 +18,30 @@ project's store lock, which attach, every part-cache store and every pin writer 
    live-job pin (:mod:`benchhand_core.project.pins`) whose owner still runs, or can't be judged here, names more.
    A ref or ``HEAD`` that can't be read or names an object the store lacks, a symbolic ref that can't be resolved,
    a parent the store lacks below a commit that is no shallow boundary, a build tree that can't be walked, a pin
-   that can't be read, or a ``<C>`` folder that is a link or can't be listed stops the collection with
-   ``gc.root_unreadable``, and nothing is deleted. A symbolic ref that names a ref that doesn't exist, such as a
-   remote's ``HEAD`` after its branch went, names nothing; so does a shallow clone's boundary, whose parents it
-   lacks.
+   that can't be read, or a ``<C>`` folder on the way to ``large/``, its quarantine or ``part-cache/`` that is a
+   link or can't be listed stops the collection with ``gc.root_unreadable``, and nothing is deleted. A symbolic
+   ref that names a ref that doesn't exist, such as a remote's ``HEAD`` after its branch went, names nothing; so
+   does a shallow clone's boundary, whose parents it lacks. The files each later step removes are chosen here too.
 2. **The sweep of gone worktrees** (:func:`~benchhand_core.project.sweep.sweep_gone_worktrees`), which reads its
-   own roots first and stops the same way.
-3. **Large files.** A regular file ``<C>/large/<sha256>`` that no root names, has one link and was last written
-   more than :data:`LARGE_GRACE_SECONDS` ago (ADR-0026 cut 6) is removed, and so is an attach's temporary file of
-   that age, which only a killed attach leaves, since attach holds the lock while it installs. Anything else under
-   ``large/`` is left as it is.
-4. **Stale pins**, whose owner is gone, are removed.
+   own roots first and stops the same way, before it deletes anything.
+3. **The quarantine, ``<C>/large/.gc-trash/``.** A file there that a root of step 1 names is put back under
+   ``<C>/large/``; one no root names that went there more than :data:`LARGE_GRACE_SECONDS` ago is deleted.
+4. **Large files.** A regular file ``<C>/large/<sha256>`` that no root names, has one link and was last written
+   more than :data:`LARGE_GRACE_SECONDS` ago (ADR-0026 cut 6) is stamped with the time now and moved to the
+   quarantine, never deleted at once: the project lock binds benchhand, not Git, so a ref that Git makes after
+   step 1, a restored tag or a fetch, may name it, and a reader finds it there
+   (:func:`~benchhand_core.kernel.attach.open_large_file`). An attach's temporary file of that age, which only a
+   killed attach leaves, since attach holds the lock while it installs, is deleted. Anything else under ``large/``
+   is left as it is.
+5. **Stale pins**, whose owner is gone, are removed.
+6. **Part-cache eviction** over the whole cache (:func:`~benchhand_core.kernel.part_cache.evict_held`). Part-cache
+   entries hold their own bytes, never a pointer into ``<C>/large/`` (``kernel/part_cache.py``), so none is a
+   root of step 1.
 
-Then, after the lock is released, part-cache eviction runs over the whole cache, under the lock it takes itself
-(:func:`~benchhand_core.kernel.part_cache.evict`). Part-cache entries hold their own bytes, never a pointer into
-``<C>/large/`` (``kernel/part_cache.py``), so none is a root of step 1.
-
-Nothing here touches ``.benchhand/recovered/``, which is the user's, a pending release's ref, or any ref but a gone
-worktree's. ``git gc`` through system git is M6.12's."""
+Only a file or folder that is already gone counts as gone. Any other failure of a removal or a sync stops the
+collection with :class:`Stopped`, which holds what it had removed by then; a part-cache folder eviction couldn't
+remove stops it the same way, at the end. Nothing here touches ``.benchhand/recovered/``, which is the user's, a
+pending release's ref, or any ref but a gone worktree's. ``git gc`` through system git is M6.12's."""
 
 from __future__ import annotations
 
@@ -43,8 +50,8 @@ import os
 import re
 import stat
 import time
-from collections.abc import Set
-from dataclasses import dataclass, field, replace
+from collections.abc import Iterator, Set
+from dataclasses import dataclass, field
 from typing import Final
 
 import pygit2
@@ -54,41 +61,99 @@ from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
 from benchhand_core.jobs.paths import RECEIPT_FILE
-from benchhand_core.kernel.attach import LARGE_DIR
+from benchhand_core.kernel.attach import LARGE_DIR, LARGE_QUARANTINE
 from benchhand_core.kernel.build_job import CHECKS_FILE
-from benchhand_core.kernel.part_cache import Evicted, PartCache, evict
-from benchhand_core.project.pins import PinUnreadableError, read_pins, remove_stale_pins
+from benchhand_core.kernel.part_cache import CACHE_DIR, Evicted, Eviction, PartCache, evict_held
+from benchhand_core.project.faults import fault_point
+from benchhand_core.project.pins import Pins, PinUnreadableError, read_pins, remove_stale_pins
 from benchhand_core.project.retention import SYMBOLIC_DEPTH, WorktreeRef, live_worktree_refs
 from benchhand_core.project.store import Store, project_store_dir
-from benchhand_core.project.sweep import ROOT_UNREADABLE, Swept, sweep_gone_worktrees
+from benchhand_core.project.sweep import ROOT_UNREADABLE, ClearedWorktree, Swept, sweep_gone_worktrees
 from benchhand_core.project.versions import object_header
-from benchhand_core.project.write_stop import WriteStopped, write_stopped
+from benchhand_core.project.write_stop import WRITE_FAILED, WriteStopped, write_stopped
+from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import sync_fd
 from benchhand_core.storage.inside import open_folder_below
 from benchhand_core.storage.lock import hold_store_lock
 
-__all__ = ["LARGE_GRACE_SECONDS", "Collected", "collect", "large_roots"]
+__all__ = ["LARGE_GRACE_SECONDS", "Collected", "Stopped", "collect", "large_roots"]
 
 LARGE_GRACE_SECONDS: Final = 24 * 3600
-"""How long a large file no root names is kept after it was last written (design-v8.7 §9; ADR-0026 cut 6)."""
+"""How long a large file no root names is kept after it was last written, and then in the quarantine after it went
+there (design-v8.7 §9; ADR-0026 cut 6)."""
 _POINTER_MAX: Final = 4096  # the most bytes of a large pointer, as attach reads one (kernel/attach.py)
 _ATTACH_TEMPORARY: Final = ".attach-"
 _SHA256: Final = re.compile(r"^[0-9a-f]{64}$")
+_STOPPED: Final = "gc stopped; the reply's done counts what it did before, and the next gc goes on"
 
 
 @dataclass(frozen=True)
 class Collected:
-    """What a collection removed: ``swept``, the gone worktrees it cleared; ``large``, the name of each file under
-    ``<C>/large/``; ``pins``, the file name of each stale pin; ``evicted``, the part-cache eviction's outcome."""
+    """What a collection did: ``swept``, the gone worktrees it cleared; ``large``, each file under ``<C>/large/`` it
+    moved to the quarantine; ``purged``, each file it deleted, from the quarantine or an attach's temporary file;
+    ``restored``, each file it put back from the quarantine, a root naming it again; ``pins``, the file name of each
+    stale pin; ``evicted``, the part-cache eviction's outcome."""
 
     swept: Swept
     large: tuple[str, ...] = ()
+    purged: tuple[str, ...] = ()
+    restored: tuple[str, ...] = ()
     pins: tuple[str, ...] = ()
     evicted: Evicted = field(default_factory=Evicted)
 
     @property
     def findings(self) -> list[Finding]:
         return self.swept.findings
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """A collection that a failed removal or sync stopped after it began to delete: ``done``, what it had done by
+    then, and ``stopped``, the failure, never published, since a sweep publishes nothing."""
+
+    done: Collected
+    stopped: WriteStopped
+
+
+@dataclass
+class _Progress:
+    """What the destructive steps have done so far, and the area they are in."""
+
+    area: str = "repository"
+    cleared: list[ClearedWorktree] = field(default_factory=list)
+    large: list[str] = field(default_factory=list)
+    purged: list[str] = field(default_factory=list)
+    restored: list[str] = field(default_factory=list)
+    pins: list[str] = field(default_factory=list)
+    eviction: Eviction = field(default_factory=Eviction)
+
+    def collected(self) -> Collected:
+        return Collected(
+            Swept(tuple(self.cleared)),
+            tuple(self.large),
+            tuple(self.purged),
+            tuple(self.restored),
+            tuple(self.pins),
+            self.eviction.done(),
+        )
+
+
+@dataclass
+class _Plan:
+    """What step 1 read and chose, with the folders it opened, which :meth:`close` closes."""
+
+    keep: Set[str]
+    pins: Pins
+    reclaim: tuple[str, ...] = ()
+    quarantined: tuple[tuple[str, float], ...] = ()
+    large: int | None = None
+    quarantine: int | None = None
+    cache: int | None = None
+
+    def close(self) -> None:
+        for fd in (self.large, self.quarantine, self.cache):
+            if fd is not None:
+                os.close(fd)
 
 
 class _Unreadable(Exception):
@@ -104,70 +169,88 @@ def _unreadable(what: str) -> Finding:
     )
 
 
-def collect(store: Store, project_id: str, *, now: float | None = None) -> Collected | Finding | WriteStopped:
-    """Collect the project's local store by the module's steps; ``gc.root_unreadable`` with nothing deleted when a
-    root can't be read, and a :class:`WriteStopped` with ``published: false`` when an ENOSPC, EIO or failed sync
-    stops the sweep, with no large file or pin removed. ``now`` is the time files are aged against, the clock's by
-    default. ``StorageBusyError`` when the store lock isn't free in time."""
+def collect(store: Store, project_id: str, *, now: float | None = None) -> Collected | Finding | Stopped:
+    """Collect the project's local store by the module's steps, under its store lock, taken once; ``gc.root_unreadable``
+    with nothing deleted when a root can't be read, and :class:`Stopped` when a removal or a sync failed, holding
+    what was done before. ``now`` is the time files are aged against, the clock's by default. ``StorageBusyError``
+    when the store lock isn't free in time, with nothing deleted."""
     with hold_store_lock(store.common_dir, project_id):
-        found = _collect_locked(store, project_id, time.time() if now is None else now)
-    if not isinstance(found, Collected):
-        return found
-    return replace(found, evicted=evict(PartCache.of(store, project_id)))
+        at = time.time() if now is None else now
+        with _planned(store, project_id, at) as plan:
+            if isinstance(plan, Finding):
+                return plan
+            return _apply(store, project_id, plan, at)
 
 
-def _collect_locked(store: Store, project_id: str, now: float) -> Collected | Finding | WriteStopped:
+@contextlib.contextmanager
+def _planned(store: Store, project_id: str, now: float) -> Iterator[_Plan | Finding]:
+    plan = _Plan(set(), Pins())
+    try:
+        yield _plan(store, project_id, now, plan)
+    finally:
+        plan.close()
+
+
+def _plan(store: Store, project_id: str, now: float, plan: _Plan) -> _Plan | Finding:
+    """Step 1 into ``plan``: the roots, the files later steps remove and the folders they remove them from."""
     roots = large_roots(store)
     if isinstance(roots, Finding):
         return roots
     try:
-        pins = read_pins(store, project_id)
+        plan.pins = read_pins(store, project_id)
     except PinUnreadableError as failure:
         return _unreadable(f"the live-job pin {failure}")
-    large = _open_large(store, project_id)
-    if isinstance(large, Finding):
-        return large
+    plan.keep = roots | plan.pins.live
+    where = f"the folder {LARGE_DIR}/ of the project's local store"
     try:
-        names = () if large is None else _reclaimed(large, roots | pins.live, now)
+        relative = project_store_dir(store, project_id).relative_to(store.common_dir)
+        plan.large = open_folder_below(store.common_dir, [*relative.parts, LARGE_DIR])
+        if plan.large is not None:
+            plan.reclaim = _reclaimed(plan.large, plan.keep, now)
+            where = f"the folder {LARGE_DIR}/{LARGE_QUARANTINE}/ of the project's local store"
+            plan.quarantine = open_folder_below(plan.large, [LARGE_QUARANTINE])
+            plan.quarantined = () if plan.quarantine is None else _aged(plan.quarantine)
+        where = f"the folder {CACHE_DIR}/ of the project's local store"
+        plan.cache = PartCache.of(store, project_id).open(create=False)
     except OSError:
-        names = None
+        return _unreadable(where)
+    return plan
+
+
+def _apply(store: Store, project_id: str, plan: _Plan, now: float) -> Collected | Finding | Stopped:
+    """Steps 2 to 6 of the module, in order."""
+    fault_point("gc.selected")  # every root is read and every removal chosen; nothing is deleted yet
+    progress = _Progress()
     try:
-        if names is None:
-            return _unreadable(f"the folder {LARGE_DIR}/ of the project's local store")
-        swept = _swept(store, project_id)
-        if not isinstance(swept, Swept):
+        swept = sweep_gone_worktrees(store, project_id, progress.cleared)
+        if isinstance(swept, Finding):
             return swept
-        removed = () if large is None else _remove(large, names)
-    finally:
-        if large is not None:
-            os.close(large)
-    return Collected(swept, removed, remove_stale_pins(store, project_id, pins.stale))
-
-
-def _swept(store: Store, project_id: str) -> Swept | Finding | WriteStopped:
-    """The sweep of gone worktrees, or the write failure that stopped it: the sweep publishes nothing, so that is
-    ``published: false``, and the gone state it left counts as live until the next sweep clears it."""
-    try:
-        return sweep_gone_worktrees(store, project_id)
+        if plan.large is not None:
+            progress.area = "large files"
+            _settle_quarantine(plan, plan.large, now, progress)
+            _quarantine(plan, plan.large, now, progress)
+        progress.area = "pins"
+        remove_stale_pins(store, project_id, plan.pins.stale, progress.pins)
+        fault_point("gc.evicting")
+        if plan.cache is not None:
+            progress.area = "part cache"
+            evict_held(plan.cache, progress.eviction)
     except OSError as failed:  # RefSyncError and GitWriteError included
-        outcome = (
-            "gc stopped and removed no large file; the next gc clears the gone worktree state that is left"
+        return Stopped(progress.collected(), write_stopped(failed, progress.area, False, _STOPPED))
+    done = progress.collected()
+    if done.evicted.failed:
+        message = (
+            f"benchhand couldn't remove {len(done.evicted.failed)} part-cache folders whole; the next gc tries "
+            "again"
         )
-        return write_stopped(failed, "repository", False, outcome)
-
-
-def _open_large(store: Store, project_id: str) -> int | Finding | None:
-    """A descriptor of ``<C>/large/``, None when it is missing; ``gc.root_unreadable`` when a folder on the way is
-    a link or can't be opened."""
-    relative = project_store_dir(store, project_id).relative_to(store.common_dir)
-    try:
-        return open_folder_below(store.common_dir, [*relative.parts, LARGE_DIR])
-    except OSError:
-        return _unreadable(f"the folder {LARGE_DIR}/ of the project's local store")
+        return Stopped(
+            done, WriteStopped(error(WRITE_FAILED, CACHE_DIR, message, subject="part cache"), False)
+        )
+    return done
 
 
 def _reclaimed(large: int, keep: Set[str], now: float) -> tuple[str, ...]:
-    """The name of each entry of the open ``large`` folder that step 3 removes."""
+    """The name of each entry of the open ``large`` folder that step 4 removes."""
     reclaimed: list[str] = []
     for name in sorted(os.listdir(large)):
         if name in keep or not (_SHA256.match(name) or name.startswith(_ATTACH_TEMPORARY)):
@@ -181,17 +264,87 @@ def _reclaimed(large: int, keep: Set[str], now: float) -> tuple[str, ...]:
     return tuple(reclaimed)
 
 
-def _remove(large: int, names: tuple[str, ...]) -> tuple[str, ...]:
-    removed: list[str] = []
-    for name in names:
-        try:
-            os.unlink(name, dir_fd=large)
-        except OSError:  # gone meanwhile, or not removable: kept
+def _aged(quarantine: int) -> tuple[tuple[str, float], ...]:
+    """Each regular file of the open quarantine named as a large file, with the time it went there."""
+    aged: list[tuple[str, float]] = []
+    for name in sorted(os.listdir(quarantine)):
+        if not _SHA256.match(name):
             continue
-        removed.append(name)
-    if removed:
+        try:
+            found = os.stat(name, dir_fd=quarantine, follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(found.st_mode):
+            aged.append((name, found.st_mtime))
+    return tuple(aged)
+
+
+def _settle_quarantine(plan: _Plan, large: int, now: float, progress: _Progress) -> None:
+    """Step 3: put back each quarantined file a root names, and delete each no root names that went there more
+    than :data:`LARGE_GRACE_SECONDS` ago."""
+    quarantine = plan.quarantine
+    if quarantine is None:
+        return
+    restored, purged = len(progress.restored), len(progress.purged)
+    for name, moved in plan.quarantined:
+        if name in plan.keep:
+            if _restore(quarantine, large, name):
+                progress.restored.append(name)
+        elif moved < now - LARGE_GRACE_SECONDS and _unlink(quarantine, name):
+            progress.purged.append(name)
+    if len(progress.restored) > restored:
         sync_fd(large)
-    return tuple(removed)
+    if len(progress.restored) > restored or len(progress.purged) > purged:
+        sync_fd(quarantine)
+
+
+def _restore(quarantine: int, large: int, name: str) -> bool:
+    """Put ``name`` back from the quarantine under ``large``: linked back, or dropped when ``large`` holds it again,
+    as an attach that installed it afresh leaves it. Whether this call put it back; False when it was gone."""
+    try:
+        os.link(name, name, src_dir_fd=quarantine, dst_dir_fd=large, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except FileExistsError:
+        _unlink(quarantine, name)
+        return False
+    _unlink(quarantine, name)
+    return True
+
+
+def _quarantine(plan: _Plan, large: int, now: float, progress: _Progress) -> None:
+    """Step 4: stamp each chosen large file with ``now`` and move it to the quarantine, made when missing; delete
+    each chosen temporary file."""
+    names = [name for name in plan.reclaim if _SHA256.match(name)]
+    purged = len(progress.purged)
+    progress.purged.extend(name for name in plan.reclaim if not _SHA256.match(name) and _unlink(large, name))
+    if names and plan.quarantine is None:
+        plan.quarantine = open_folder_below(large, [LARGE_QUARANTINE], create=True)
+    quarantine = plan.quarantine
+    moved = len(progress.large)
+    for name in names:
+        assert quarantine is not None  # made above
+        try:
+            os.utime(name, (now, now), dir_fd=large, follow_symlinks=False)
+            os.rename(name, name, src_dir_fd=large, dst_dir_fd=quarantine)
+        except FileNotFoundError:
+            continue
+        progress.large.append(name)
+    if len(progress.large) > moved:
+        assert quarantine is not None
+        sync_fd(quarantine)
+    if len(progress.large) > moved or len(progress.purged) > purged:
+        sync_fd(large)
+
+
+def _unlink(folder: int, name: str) -> bool:
+    """Remove the file ``name`` of the open ``folder``: True when this call removed it, False when it was gone.
+    Any other failure raises ``OSError``."""
+    try:
+        os.unlink(name, dir_fd=folder)
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def large_roots(store: Store) -> set[str] | Finding:

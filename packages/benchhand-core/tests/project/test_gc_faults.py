@@ -21,9 +21,8 @@ from pathlib import Path
 import pytest
 from benchhand_core.project import refs
 from benchhand_core.project.faults import fault_hook
-from benchhand_core.project.gc import Collected, collect
+from benchhand_core.project.gc import Collected, Stopped, collect
 from benchhand_core.project.open import Opened, open_project
-from benchhand_core.project.write_stop import WriteStopped
 from git_support import git
 
 from .save_support import World, world
@@ -85,8 +84,9 @@ def test_enospc_and_eio_in_the_sweep_are_unpublished_remove_no_large_file_and_th
     with pytest.MonkeyPatch.context() as monkeypatch, arm(monkeypatch):
         found = collect(store, project_id)
 
-    assert isinstance(found, WriteStopped), found
-    assert (found.finding.code, found.published) == (code, False)
+    assert isinstance(found, Stopped), found
+    assert (found.stopped.finding.code, found.stopped.published) == (code, False)
+    assert (found.done.swept.cleared, found.done.large) == ((), ())  # the worktree was not cleared whole
     assert (len(_gone_refs(project, state)), _held(store, project_id)) == (left, [orphan])
     again = collect(store, project_id)
     assert isinstance(again, Collected), again

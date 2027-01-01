@@ -61,6 +61,7 @@ from benchhand.server import serve as serve_module
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_contracts.models.store.gc_schema import GcCollected
 from benchhand_core import codes as finding_codes
 from benchhand_core.cel import compile as celcompile
 from benchhand_core.config.limits import REGISTRY
@@ -280,6 +281,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project"),),
     ("recovered", "list"): (Row(tool="recovered.list", audit="project"),),
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
+    # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
+    ("gc",): (Row(tool="gc.collect", audit="project"),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
     # but the project's audit entry.
     ("versions",): (Row(tool="version.list", audit="project"),),
@@ -768,6 +771,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("debug", "call"): DOCTOR,
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
+    ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
     ("versions",): JsonResult("ok", (), ("previous", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),

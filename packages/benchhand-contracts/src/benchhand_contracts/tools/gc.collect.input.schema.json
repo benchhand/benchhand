@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/gc.collect.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/store/gc.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand gc arguments, provisional",
+  "description": "Provisional: the arguments of gc.collect, which benchhand gc runs: folder is the project folder, the working directory or --project DIR, resolved. The result is GcCollected on ok and GcStopped on the error of a write that stopped",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "folder"
+  ],
+  "properties": {
+    "folder": {
+      "$ref": "#/$defs/store.recovered.ProjectFolder"
+    }
+  },
+  "examples": [
+    {
+      "folder": "/home/ada/hw/lamp"
+    }
+  ],
+  "$defs": {
+    "store.recovered.ProjectFolder": {
+      "description": "An absolute path: a / or a drive letter with its separator first, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^(/|[A-Za-z]:[\\\\/])[^\\u0000-\\u001f\\u007f]*$"
+    }
+  }
+}

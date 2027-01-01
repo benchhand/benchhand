@@ -10,6 +10,7 @@ import "./build-failed.tsp";
 import "./checks.tsp";
 import "./entities.tsp";
 import "./features.tsp";
+import "./gc.tsp";
 import "./intent.tsp";
 import "./job-owner.tsp";
 import "./large-pointer.tsp";

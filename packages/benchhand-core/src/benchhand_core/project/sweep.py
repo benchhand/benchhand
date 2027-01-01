@@ -18,19 +18,24 @@ project, a live worktree's too, which must name an object the store holds. If on
 ``gc.root_unreadable`` and deletes nothing. Its caller holds the project lock (Open step 3, Delete,
 ``benchhand gc``).
 
-STUB(M2.8): a cleared pending save's published version, and STUB(M2.2a): a cleared intent's ``from`` draft, join
-``worktree.gone_cleared`` with the beads that write those records."""
+``worktree.gone_cleared`` names, besides the refs, the version tag a cleared pending save had published, which
+stays a tag-only version, and the ``from`` draft of a cleared intent, whose ref then ages out by draft retention
+(§9). Each record is read before its ref is deleted; one that can't be read is named as such and cleared all the
+same, since it is no root."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project.faults import fault_point
+from benchhand_core.project.pending_save import read_pending_at
+from benchhand_core.project.plan_records import read_intent_at
 from benchhand_core.project.refs import WorktreeRef, WorktreeState, delete_ref
 from benchhand_core.project.store import Store, read_worktree_id_in
 
@@ -42,18 +47,36 @@ ROOT_UNREADABLE = "gc.root_unreadable"
 
 @dataclass(frozen=True)
 class ClearedWorktree:
-    """The state of the gone worktree ``worktree_id`` that a sweep deleted: the name of each ref, in name order."""
+    """The state of the gone worktree ``worktree_id`` that a sweep deleted: the name of each ref, in name order;
+    ``save_tag``, the version tag its pending save was making, and ``save_published``, whether that tag names the
+    save's tag object, so the version stays as a tag-only one; ``intent_from``, the commit of the draft its intent
+    started from; and ``unread``, the kind of each record, ``pending-save`` or ``intent``, that couldn't be read."""
 
     worktree_id: str
     refs: tuple[str, ...]
+    save_tag: str | None = None
+    save_published: bool = False
+    intent_from: str | None = None
+    unread: tuple[str, ...] = ()
 
     def finding(self) -> Finding:
-        """``worktree.gone_cleared``, naming the worktree id and its refs."""
-        message = (
+        """``worktree.gone_cleared``, naming the worktree id, its refs and what its records held."""
+        parts = [
             f"git no longer has the worktree {self.worktree_id}, so benchhand cleared its state: "
             f"{', '.join(self.refs)}"
+        ]
+        if self.save_tag is not None and self.save_published:
+            parts.append(f"its pending save had published {self.save_tag}, which stays a tag-only version")
+        elif self.save_tag is not None:
+            parts.append(f"its pending save of {self.save_tag} had published nothing")
+        if self.intent_from is not None:
+            parts.append(
+                f"its write started from the draft {self.intent_from}, which draft retention ages out"
+            )
+        parts.extend(f"its {kind} record couldn't be read" for kind in self.unread)
+        return Finding(
+            code=GONE_CLEARED, severity=Severity.info, subject=self.worktree_id, message="; ".join(parts)
         )
-        return Finding(code=GONE_CLEARED, severity=Severity.info, subject=self.worktree_id, message=message)
 
 
 @dataclass(frozen=True)
@@ -67,23 +90,70 @@ class Swept:
         return [entry.finding() for entry in self.cleared]
 
 
-def sweep_gone_worktrees(store: Store, project_id: str) -> Swept | Finding:
+def sweep_gone_worktrees(
+    store: Store, project_id: str, cleared: list[ClearedWorktree] | None = None
+) -> Swept | Finding:
     """Delete the state of each gone worktree of the project ``project_id`` by matching delete, and say what was
-    cleared; ``gc.root_unreadable`` when a root can't be read, with nothing deleted."""
+    cleared; ``gc.root_unreadable`` when a root can't be read, with nothing deleted. Each worktree cleared whole is
+    appended to ``cleared`` too as it goes, so a caller that a failed delete stops keeps what was done before it."""
     live = _live_ids(store)
     if isinstance(live, Finding):
         return live
     gone = _gone_refs(store, project_id, live)
     if isinstance(gone, Finding):
         return gone
-    cleared: list[ClearedWorktree] = []
+    done = [] if cleared is None else cleared
+    start = len(done)
+    records = {worktree_id: _records(store, refs) for worktree_id, refs in gone.items()}  # before any delete
     for worktree_id in sorted(gone):
         refs = sorted(gone[worktree_id])
         for name, target in refs:
             fault_point("sweep.clearing")  # the refs before this one are deleted and synced
             delete_ref(store, name, target)
-        cleared.append(ClearedWorktree(worktree_id, tuple(name for name, _ in refs)))
-    return Swept(tuple(cleared))
+        done.append(ClearedWorktree(worktree_id, tuple(name for name, _ in refs), **records[worktree_id]))
+    return Swept(tuple(done[start:]))
+
+
+def _records(store: Store, refs: list[tuple[WorktreeRef, pygit2.Oid]]) -> dict[str, Any]:
+    """What the pending-save and intent records among ``refs`` hold, as :class:`ClearedWorktree`'s fields; a
+    record that can't be read, a libgit2 failure included, is named in ``unread``."""
+    found: dict[str, Any] = {}
+    unread: list[str] = []
+    for name, _ in refs:
+        kind = name.rpartition("/")[2]
+        try:
+            if kind == "pending-save":
+                found |= _pending_of(store, name)
+            elif kind == "intent":
+                found |= _intent_of(store, name)
+        except (
+            pygit2.GitError,
+            OSError,
+            KeyError,
+            ValueError,
+        ):  # a record is no root: it is cleared all the same
+            unread.append(kind)
+    found["unread"] = tuple(unread)
+    return found
+
+
+def _pending_of(store: Store, name: str) -> dict[str, Any]:
+    pending = read_pending_at(store, name)
+    if not isinstance(pending, tuple):
+        raise ValueError(name)
+    record = pending[1]
+    tag = store.repo.references.get(f"refs/tags/{record.tag}")
+    return {
+        "save_tag": record.tag,
+        "save_published": tag is not None and str(tag.target) == record.tag_object,
+    }
+
+
+def _intent_of(store: Store, name: str) -> dict[str, Any]:
+    intent = read_intent_at(store, name)
+    if not isinstance(intent, tuple):
+        raise ValueError(name)
+    return {"intent_from": intent[1].from_}
 
 
 def _unreadable(what: str, path: Path | None = None) -> Finding:

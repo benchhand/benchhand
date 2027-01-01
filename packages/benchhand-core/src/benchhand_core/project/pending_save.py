@@ -88,6 +88,7 @@ from benchhand_core.project.refs import (
 )
 from benchhand_core.project.save_outcome import BRANCH_SKIPPED, outcome_findings
 from benchhand_core.project.slots import RECORD_INVALID
+from benchhand_core.project.store import Store
 from benchhand_core.project.versions import object_header, read_manifest
 from benchhand_core.record.finding import error, info
 
@@ -108,6 +109,7 @@ __all__ = [
     "parse_record",
     "pending_elsewhere",
     "read_pending",
+    "read_pending_at",
     "read_save_result",
     "result_elsewhere",
     "settle_pending",
@@ -246,8 +248,13 @@ def delete_pending(site: PlanSite, commit: pygit2.Oid) -> None:
 def read_pending(site: PlanSite) -> PendingSave | Finding | None:
     """The commit ``<W>/pending-save`` names and its record, or None when no save runs. A record whose format this
     benchhand doesn't read gives ``store.format_unknown``; one that breaks its schema ``write.record_invalid``."""
-    name = site.state.ref("pending-save")
-    repo = site.store.repo
+    return read_pending_at(site.store, site.state.ref("pending-save"))
+
+
+def read_pending_at(store: Store, name: str) -> PendingSave | Finding | None:
+    """The commit the pending-save ref ``name`` names and its record, as :func:`read_pending` reads it, for any
+    worktree's ``<W>``, a gone one's included (the sweep, :mod:`~benchhand_core.project.sweep`)."""
+    repo = store.repo
     reference = repo.references.get(name)
     if reference is None:
         return None
