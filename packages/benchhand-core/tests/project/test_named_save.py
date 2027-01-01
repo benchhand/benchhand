@@ -844,14 +844,53 @@ def test_enospc_writing_the_result_after_the_commit_point_keeps_the_version_for_
     assert (tags(bracket.root), locks(bracket.root), pending(bracket.root)) == (["v0.1.0"], [], [])
 
 
-def test_a_prefix_git_refuses_in_a_tag_name_is_refused_before_anything_is_written(bracket: World) -> None:
-    _prefix(bracket, ".test")
+@pytest.mark.parametrize(
+    ("prefix", "tag"),
+    [(".test", ".test0.1.0"), ("a..v", "a..v0.1.0")],
+    ids=["leading-dot", "double-dot"],
+)
+def test_a_prefix_git_refuses_in_a_tag_name_is_refused_before_anything_is_written(
+    bracket: World, prefix: str, tag: str
+) -> None:
+    _prefix(bracket, prefix)
     refused = stopped(bracket.save())
     assert (refused.finding.code, refused.finding.subject, refused.published) == (
         "git.tag_prefix_invalid",
-        ".test0.1.0",
+        tag,
         False,
     )
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+
+
+def _version_of(length: int) -> str:
+    """A valid semver of ``length`` characters, which follows no version."""
+    return "2.0." + "9" * (length - len("2.0."))
+
+
+def test_a_version_whose_tag_and_lock_file_name_fit_255_bytes_is_published(bracket: World) -> None:
+    """git writes ``refs/tags/<tag>.lock`` first, so the tag may be 250 bytes: the prefix ``v`` and 249 characters."""
+    version = _version_of(249)
+
+    done = saved(bracket.save(version=version))
+
+    assert (done.version, done.tag, tags(bracket.root)) == (version, f"v{version}", [f"v{version}"])
+
+
+@pytest.mark.parametrize("length", [250, 256])
+def test_a_version_that_passes_the_order_check_but_not_the_ref_write_publishes_nothing(
+    bracket: World, length: int
+) -> None:
+    """250 characters and ``v`` leave no room for the lock file's ``.lock``; 256 is ``VERSION_CAP``."""
+    refused = stopped(bracket.save(version=_version_of(length)))
+
+    assert (refused.finding.code, refused.published) == ("save.write_failed", False)
+    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+
+
+def test_a_version_of_257_characters_is_refused_as_out_of_order_and_publishes_nothing(bracket: World) -> None:
+    refused = stopped(bracket.save(version=_version_of(257)))
+
+    assert (refused.finding.code, refused.published) == ("save.version_order", False)
     assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
 
 

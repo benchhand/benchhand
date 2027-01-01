@@ -735,6 +735,19 @@ LONG = "1" * 4301 + ".0.0"
 
 
 @pytest.mark.parametrize(
+    ("chosen", "code"),
+    [("2.0." + "9" * 252, None), ("2.0." + "9" * 253, "save.version_order")],
+    ids=["256-characters", "257-characters"],
+)
+def test_an_override_of_256_characters_is_taken_and_one_of_257_is_refused(
+    chosen: str, code: str | None
+) -> None:
+    refusal = version_order(chosen, "1.2.3")
+
+    assert (refusal.code if refusal is not None else None) == code
+
+
+@pytest.mark.parametrize(
     ("chosen", "previous", "subject"),
     [("", "1.2.3", None), (LONG, "1.2.3", "1" * 64 + "…"), ("2.0.0", LONG, "2.0.0")],
     ids=["empty", "long-override", "long-previous"],

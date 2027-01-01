@@ -151,6 +151,20 @@ def test_the_message_validates_against_export_tree() -> None:
     assert tree.model == "lamp"
 
 
+def test_a_subassembly_title_of_200_characters_is_a_label_and_one_of_201_is_refused_before_dispatch() -> None:
+    """The record takes any title of 1 or more characters, and a subassembly's is its node's label, which the
+    export tree holds to 200."""
+    titled = {"id": "base", "title": "T" * 200, "occurrences": ["@arm"]}
+    record = assembly([{"id": "arm", "PN": MADE}], [titled])
+
+    tree = assembly_tree("lamp", record, PARTS)
+
+    product = tree.model_dump(mode="json", exclude_none=True)["product"]
+    assert product["children"][0]["label"] == "T" * 200
+    with pytest.raises(TreeRefusedError, match=r"breaks its contract"):
+        assembly_tree("lamp", assembly([{"id": "arm", "PN": MADE}], [titled | {"title": "T" * 201}]), PARTS)
+
+
 def test_a_jointed_assembly_s_scene_holds_no_joint_pose_envelope_finding_or_construction_group() -> None:
     # FR-021: the request carries occurrences and their groups only, so a record with a joint gives the same
     # scene as one without, and no empty [Joints], [Poses], [Envelopes], [Findings] or [Construction] node.

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_core.kernel.part_plan import PartStages, StagedFile, part_stages
-from benchhand_core.kernel.source_budget import REQUEST_FRAME_BYTES, SourceBudget
+from benchhand_core.kernel.source_budget import SourceBudget
 from git_support import LAMP_FDM
 
 PART = "LMP-0001"
@@ -26,6 +26,10 @@ FONT = "assets/fonts/base-engraving.ttf"
 FOLDER = f"parts/{PART}"
 SHA = "0" * 64
 BIG = 1 << 30
+FRAME = 1 << 20
+"""A kernel worker's frame, 1 MiB, which no provider limit raises."""
+REQUEST_BYTES = FRAME - 4096
+"""What a part's request may be of it: the frame less 4,096 bytes for the op, the part number and the folder."""
 
 
 def _staged(tmp_path: Path) -> tuple[Path, dict[str, str]]:
@@ -173,7 +177,7 @@ def _plan_padded(tmp_path: Path, extra: int) -> tuple[PartStages, dict[str, str]
     source, saved = _staged(tmp_path)
     first = _plan(tmp_path, source, saved, SourceBudget(max_files=BIG, max_bytes=BIG))
     entry = 70  # the quotes, colon and comma of an entry, and its 64-character sha256
-    free = REQUEST_FRAME_BYTES - _request_bytes(first) - extra
+    free = REQUEST_BYTES - _request_bytes(first) - extra
     count, rest = divmod(free, 1000 + entry)
     for index in range(count):
         _pad(saved, index, 1000)
@@ -187,7 +191,7 @@ def test_a_request_at_the_worker_frame_s_budget_is_sent(tmp_path: Path) -> None:
     stages, saved = _plan_padded(tmp_path, 0)
 
     assert stages.findings == ()
-    assert _request_bytes(stages) == REQUEST_FRAME_BYTES
+    assert _request_bytes(stages) == REQUEST_BYTES
     assert len(_sent(stages)[PART]["sources"]["files"]) == len(_files_of(saved, PART))
 
 
@@ -199,8 +203,19 @@ def test_a_request_a_byte_over_the_worker_frame_s_budget_is_refused_and_not_sent
     ]
     message = _refused(stages)[0][2]
     assert re.fullmatch(
-        rf"{PART}'s request is {REQUEST_FRAME_BYTES + 1:,} bytes, over the {REQUEST_FRAME_BYTES:,} that one "
+        rf"{PART}'s request is {REQUEST_BYTES + 1:,} bytes, over the {REQUEST_BYTES:,} that one "
         "kernel worker frame holds, so it isn't sent",
         message,
     )
+    assert PART not in _sent(stages)
+
+
+def test_a_request_of_one_mebibyte_is_refused_and_not_sent(tmp_path: Path) -> None:
+    """The frame's own size is past the budget, and the planner reads no provider limit to raise it."""
+    stages, _ = _plan_padded(tmp_path, REQUEST_BYTES - FRAME)  # a request of FRAME bytes
+
+    assert [(code, severity, subject) for code, severity, _, subject in _refused(stages)] == [
+        ("build.sources_too_large", "error", PART)
+    ]
+    assert f"{PART}'s request is {FRAME:,} bytes" in _refused(stages)[0][2]
     assert PART not in _sent(stages)

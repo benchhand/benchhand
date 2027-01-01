@@ -102,6 +102,26 @@ def test_a_name_or_value_the_record_cannot_hold_is_refused_and_nothing_of_the_ca
     assert collected() == {"kept": 1.0}
 
 
+def test_a_name_of_64_characters_is_kept() -> None:
+    """The 65-character refusal is a case of the table above."""
+    name = "n" * 64
+
+    report(**{name: 1.0})
+
+    assert collected() == {name: 1.0}
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["x" * 1000, [1.0] * 64],
+    ids=["1000-characters", "64-numbers"],
+)
+def test_a_value_at_its_bound_is_kept(value: Any) -> None:
+    report(at_bound=value)
+
+    assert collected() == {"at_bound": value}
+
+
 def test_a_report_of_more_than_64_names_is_refused() -> None:
     report(**{f"n{index}": 1.0 for index in range(64)})
 
