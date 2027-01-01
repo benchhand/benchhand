@@ -32,6 +32,10 @@ This narrows the race to an ordinary concurrent edit (ADR-0026); it is no lock. 
 so a save that lands in the window between the final read and the rename, a short one, is replaced by the
 merge of the earlier bytes. A failure of the folder sync after the rename passes, since the new file is in place.
 
+A registration for a folder (``folder`` of ``plan_install``) also removes the entry's ``cwd`` unless it is that
+folder's absolute path (``_elsewhere``), since a host that starts the server in another project binds that one
+before the agent can open the folder; ``Merge.removed`` names it.
+
 A run on a file that already holds the entry changes nothing, and ``dry_run`` makes the whole computation and
 writes nothing."""
 
@@ -231,13 +235,35 @@ def _servers_object(document: dict[str, Any], shape: Shape, label: str, fix: str
     return node
 
 
+def _elsewhere(held: dict[str, Any], shape: Shape, folder: Path | None) -> tuple[str, ...]:
+    """The launch directory key of the ``held`` entry, when a registration for ``folder`` must not keep it: a ``cwd``
+    that isn't the absolute path of ``folder`` makes the host start the server in another project, which the server
+    binds before the agent can open ``folder``. Nothing for a registration that isn't for a folder, or a host whose
+    entry has no such key."""
+    key = shape.cwd
+    if folder is None or key is None or key not in held:
+        return ()
+    here = held[key]
+    same = (
+        isinstance(here, str)
+        and os.path.isabs(here)
+        and Path(os.path.realpath(here)) == Path(os.path.realpath(folder))
+    )
+    return () if same else (key,)
+
+
 def merged(
-    document: dict[str, Any], entry: dict[str, object], label: str, shape: Shape = DEFAULT_SHAPE
+    document: dict[str, Any],
+    entry: dict[str, object],
+    label: str,
+    shape: Shape = DEFAULT_SHAPE,
+    folder: Path | None = None,
 ) -> Merge:
     """``document`` with ``entry`` set on the ``benchhand`` server, and its remote keys removed (``Shape.removed``).
-    The document is edited in place, so the keys' order, a TOML file's comments, the other servers and the other keys
-    stay as they were. A servers object or ``benchhand`` entry that is there and isn't an object, ``null`` included,
-    is refused."""
+    For a registration for ``folder``, the entry's ``cwd`` is removed too unless it is ``folder``'s absolute path
+    (``_elsewhere``). The document is edited in place, so the keys' order, a TOML file's comments, the other servers
+    and the other keys stay as they were. A servers object or ``benchhand`` entry that is there and isn't an object,
+    ``null`` included, is refused."""
     where = ".".join(shape.servers)
     fix = f"Make {where} and {SERVER_KEY} in {label} objects, or move the file aside, then run benchhand install again."
     servers = _servers_object(document, shape, label, fix)
@@ -246,7 +272,7 @@ def merged(
         raise refusal(CONFIG_UNREADABLE, label, f"{SERVER_KEY} in {label} isn't an object.", fix)
     held = None if found is _ABSENT else _plain(found)
     wanted = shape.settle(entry, held)
-    removed = () if held is None else shape.removed(held, wanted)
+    removed = () if held is None else (*shape.removed(held, wanted), *_elsewhere(held, shape, folder))
     updated = {**{key: value for key, value in (held or {}).items() if key not in removed}, **wanted}
     if held == updated:
         return Merge(document, Change.unchanged, held, (), updated)
@@ -349,13 +375,15 @@ class Plan:
     data: bytes | None
 
 
-def plan_install(path: Path, label: str, entry: dict[str, object], shape: Shape = DEFAULT_SHAPE) -> Plan:
-    """The install of ``entry`` into the file ``path``, worked out whole and with nothing written. A link at
-    ``path`` is refused (``read_document``); a link at its folder is followed, so the file is written in the
-    folder the host reads."""
+def plan_install(
+    path: Path, label: str, entry: dict[str, object], shape: Shape = DEFAULT_SHAPE, folder: Path | None = None
+) -> Plan:
+    """The install of ``entry`` into the file ``path``, worked out whole and with nothing written; ``folder`` is the
+    folder a project registration is for (``merged``). A link at ``path`` is refused (``read_document``); a link at
+    its folder is followed, so the file is written in the folder the host reads."""
     target = Path(os.path.realpath(path.parent)) / path.name
     snapshot, document = read_document(target, label, toml=shape.toml)
-    result = merged(document, entry, label, shape)
+    result = merged(document, entry, label, shape, folder)
     data = None if result.change is Change.unchanged else encoded(result.document, label, toml=shape.toml)
     return Plan(target, label, snapshot, result, data)
 

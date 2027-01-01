@@ -75,7 +75,31 @@ The host's configuration can then run `benchhand mcp`, which starts the same ser
 uvx benchhand@<version> install --harness <host>
 ```
 
-`--user` registers benchhand for your user, and `--project DIR` for one project.
+`--user` registers benchhand for your user, and `--project DIR` for a folder.
+The folder can be any existing one: it doesn't need a `benchhand.toml`.
+Without `--user` or `--project`, every host but Claude Desktop registers the working directory.
+
+`install` writes the host's project file in that folder, such as `.mcp.json` for Claude Code or `.pi/mcp.json` for Pi.
+A folder that holds a `benchhand.toml` is registered as `benchhand mcp --project DIR`.
+Any other folder, an empty one or a repository root whose projects sit in subfolders, is registered as plain `benchhand mcp`, and the server binds to the project the agent opens.
+A path that doesn't exist, or isn't a folder, is refused, and no host file is written.
+If the host entry already had a `cwd` that names another folder, `install` removes it and says which, so the host can't start the server in another project.
+
+For a workshop repository with one project in each subfolder, register the repository root once:
+
+```fish
+cd ~/workshop
+ls
+# lamp  stool
+uvx benchhand@<version> install --harness claude-code
+```
+
+Or name the folder from anywhere:
+
+```fish
+uvx benchhand@<version> install --harness pi --project ~/workshop
+```
+
 
 For each host, the command writes the MCP registration, a short bootstrap skill, the agent profiles and the settings that the host needs:
 

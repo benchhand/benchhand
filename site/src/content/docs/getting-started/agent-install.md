@@ -32,7 +32,7 @@ It asks you before it downloads anything, creates a project or approves a releas
   [Agent hosts](/concepts/clients/hosts/) has the notes for each host.
 - The prompt registers benchhand for your user, so the server starts without a project and the agent binds one with the `project.open` tool.
   Claude Desktop has no other kind of registration.
-  A registration for one project (`--project DIR`) needs a folder that already holds a `benchhand.toml`, which `project.open` writes.
+  A registration for one folder (`--project DIR`) takes any existing folder, with or without a `benchhand.toml`.
 - The server is new to the host after the install, so the host has to restart or reload before the agent can call its tools.
   The prompt asks you to do that, and you paste it again afterwards.
   Every step is safe to run twice, and the agent skips what is done.

@@ -413,19 +413,6 @@ def test_a_linked_pi_folder_that_stays_in_the_project_is_still_installed_into(
     }
 
 
-def test_a_folder_that_is_no_project_is_refused_and_nothing_is_written(
-    project: Path, tmp_path: Path, make_edge: MakeEdge
-) -> None:
-    other = tmp_path / "plain"
-    other.mkdir()
-
-    result, envelope = run(make_edge, "--harness", "claude-code", "--project", str(other))
-
-    assert result.exit_code == 1
-    assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
-    assert list(other.iterdir()) == []
-
-
 def test_a_linked_configuration_is_refused_and_the_link_and_its_target_stay(
     project: Path, tmp_path: Path, make_edge: MakeEdge
 ) -> None:

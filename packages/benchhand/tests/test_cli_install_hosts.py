@@ -1288,19 +1288,6 @@ def test_a_profile_install_wrote_and_nobody_edited_is_replaced_when_it_changes_a
     assert [each["code"] for each in envelope.get("findings", [])] == []
 
 
-def test_a_folder_that_is_no_project_is_refused_for_each_new_host(
-    project: Path, tmp_path: Path, make_edge: MakeEdge
-) -> None:
-    other = tmp_path / "plain"
-    other.mkdir()
-
-    for host in ("codex", "opencode", "kiro"):
-        result, envelope = run(make_edge, "--harness", host, "--project", str(other))
-        assert result.exit_code == 1
-        assert [finding["code"] for finding in envelope["findings"]] == ["cli.project_required"]
-    assert list(other.iterdir()) == []
-
-
 def test_the_text_output_lists_the_skill_and_each_agent_profile(project: Path, make_edge: MakeEdge) -> None:
     argv = ["install", "--harness", "kiro", "--project", str(project), "--dry-run"]
 
