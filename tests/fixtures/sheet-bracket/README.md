@@ -11,3 +11,5 @@ suite builds it and reads back the bends, the wall, the hole and the four relief
 (`providers/kernel/tests/kernel/test_sheet_bracket.py`).
 
 The model takes two more parameters for M3.25's variants: `hole_x`, the hole's centre along the base, and `relief_into_base`, which `false` turns into reliefs that cut only the flange and the bend. A `flange_height` equal to the bend's outer radius is a flange with no straight part. The press brake is design-v8.7 §7's: its v12 has a 1.5 mm shoulder, which no die of flatmat's catalogue has (the catalogue's V12 has 1.2 mm), so the sheet plugin sends flatmat no tools for it and reports the mismatch. The plugin's tests give the catalogue die as a case of its own.
+
+`flow.toml`'s `[build]` list holds `cad.document` with `readback`, `mass_target` and `sheet.*`: a list that leaves it out reads it `unknown` with `check.excluded` in every build (bhn-1oget). With a FreeCAD on the host it passes and the release holds the document; without one it is `unknown` with `fcstd.freecad_missing` and a release waives it. `lamp-mixed` takes this brake, this material and this model for its two sheet-metal links.

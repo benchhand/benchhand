@@ -27,11 +27,12 @@ ui/).
 **The backup** is §1's rule: the repo copied with no benchhand process running, restored into a clean folder, where
 the installed ``benchhand verify`` passes. A restore of the lamp's backup with ``<C>/large/`` left out fails it.
 
-``sheet-bracket`` and ``lamp-fdm-full``, the lamp with its steps, sheets and FCStd, run here. The lamp's run lowers the
+``sheet-bracket``, ``lamp-fdm-full``, the lamp with its steps, sheets and FCStd, and ``lamp-mixed``, the lamp whose arm
+links are sheet-metal parts beside its printed ones, run here. The lamp's run lowers the
 large-file threshold of the installed ``benchhand mcp`` (``LARGE_BYTES``), as ``release/test_backup.py`` does in
 process, so its backup holds a released large output. Its FreeCAD document needs a ``freecadcmd`` on the host
-(``tools/ci/freecad_real.py``): without one, ``cad.document`` is waived like every other waivable pair, and the one
-case that reads the document skips, which the FreeCAD qualification workflow counts as a failure.
+(``tools/ci/freecad_real.py``): without one, ``cad.document`` is ``unknown`` with ``fcstd.freecad_missing``, which
+every run's release waives like every other waivable pair, and the one case that reads the document skips, which the FreeCAD qualification workflow counts as a failure.
 
 It builds the candidate and the kernel and flatmat environments: a ``wheel`` test, never a PR's fast tier. It is
 rc.11's acceptance, ``pytest -m rc11 --refuse-skips --expect-cases tools/release/acceptance-rc11-cases.txt``, so the
@@ -74,6 +75,8 @@ pytestmark = [
 FIXTURES = ROOT / "tests" / "fixtures"
 SHEET_BRACKET = FIXTURES / "sheet-bracket"
 LAMP_FDM = FIXTURES / "lamp-fdm"
+LAMP_MIXED = FIXTURES / "lamp-mixed"
+"""The lamp whose base and head are printed and whose two arm links are sheet-metal parts."""
 LAMP_FDM_FULL = FIXTURES / "lamp-fdm-full"
 """The lamp with its steps (``lamp-fdm-steps``' assembly), its two reference sheets (``lamp-fdm-sheets``) and its
 FreeCAD document."""
@@ -99,6 +102,11 @@ LAMP_BRIEF = (
     "sheet for each printed part and a FreeCAD document of the assembly.\n"
 )
 LAMP_FDM_BRIEF = "# Desk lamp\n\nAn FDM desk lamp: a weighted base, two arm links and a shade, printed on the shop's H2D.\n"
+MIXED_BRIEF = (
+    "# Desk lamp\n\nA desk lamp of two processes: a printed base and shade on the shop's H2D, and two arm links folded\n"
+    "from 2 mm DC01 sheet on the press brake `brake-a`. Ship the printed parts' sheets and the folded parts' flat\n"
+    "patterns and bend tables.\n"
+)
 SPEC = "spec.md"
 WORKSHOP = "workshop"
 """The user's git repository, new and empty, which holds the project in a folder of its own."""
@@ -261,6 +269,34 @@ def _recovered(served: Served, journey: Journey, version: str) -> None:
     journey.replies["restore"] = served.call("version.restore", {"version": version, "op_id": new_ulid()})
 
 
+def freecad_host() -> tuple[dict[str, str], Path | None]:
+    """This host's ``freecadcmd`` of the wanted version, or None, and the environment that gives it to the build."""
+    freecadcmd = real_freecadcmd(wanted_version())
+    return ({"FREECADCMD": str(freecadcmd.absolute())} if freecadcmd else {}), freecadcmd
+
+
+def build_checks(journey: Journey) -> list[dict[str, Any]]:
+    """The rows of the ``checks.json`` of the journey's build job, as the build judged each pair."""
+    job = journey.replies["build"]["job"]["jobId"]
+    path = journey.folder / ".benchhand" / "tmp" / f"job-{job}" / "checks.json"
+    return json.loads(path.read_bytes())["checks"]
+
+
+def assert_document_checked(journey: Journey, freecadcmd: Path | None) -> None:
+    """``cad.document`` is one of the build's checks and the list leaves it in: with a FreeCAD on the host it passes,
+    with the release waiving nothing for it, and without one it is ``unknown`` with ``fcstd.freecad_missing``, never
+    ``check.excluded``, which is what a list that leaves it out gives."""
+    (document,) = [row for row in build_checks(journey) if row["check"] == "cad.document"]
+    waived = {pair["check"] for pair in journey.payload("prepare")["view"]["waivable"]}
+    if freecadcmd is None:
+        assert (document["status"], document.get("reason")) == ("unknown", "fcstd.freecad_missing"), document
+        assert "cad.document" in waived
+    else:
+        assert document["status"] == "pass", document
+        assert "cad.document" not in waived
+        assert any(path.startswith("cad/") and path.endswith(".FCStd") for path in journey.recipient["files"])
+
+
 def backed_up_and_restored(folder: Path, scratch: Path) -> Path:
     """§1's rule on the repo that holds the project ``folder``: copied, its git dir included, with no benchhand
     process running, and that backup copied into a clean folder at another path. The restored project folder."""
@@ -317,10 +353,25 @@ def candidate(tmp_path_factory: pytest.TempPathFactory) -> Candidate:
     return build_candidate(tmp_path_factory.mktemp("candidate"))
 
 
+@dataclass(frozen=True)
+class FreeCadRun:
+    """One run of the journey, and the ``freecadcmd`` its host gave the build, or None."""
+
+    journey: Journey
+    freecadcmd: Path | None
+
+
 @pytest.fixture(scope="module")
-def bracket(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> Journey:
-    """One run of the journey on sheet-bracket, for the module."""
-    return run_journey(candidate, tmp_path_factory.mktemp("bracket"), SHEET_BRACKET, BRACKET_BRIEF)
+def bracket_run(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> FreeCadRun:
+    """One run of the journey on sheet-bracket, for the module, with this host's FreeCAD, when it has one."""
+    env, freecadcmd = freecad_host()
+    scratch = tmp_path_factory.mktemp("bracket")
+    return FreeCadRun(run_journey(candidate, scratch, SHEET_BRACKET, BRACKET_BRIEF, Host(env)), freecadcmd)
+
+
+@pytest.fixture(scope="module")
+def bracket(bracket_run: FreeCadRun) -> Journey:
+    return bracket_run.journey
 
 
 def test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_writes_the_new_files(
@@ -354,12 +405,14 @@ def test_the_installed_candidate_builds_the_bracket_with_its_cut_files(bracket: 
 
 
 def test_the_release_is_prepared_approved_and_composed_with_a_waiver_of_each_waivable_pair(
-    bracket: Journey,
+    bracket_run: FreeCadRun,
 ) -> None:
-    """[K-7] No release check fails; the approval names a waiver for each waivable pair; compose tags the release
-    and writes the zip under ``exports/``."""
+    """[K-7] No release check fails; the bracket's ``cad.document`` is judged, not left out (bhn-1oget); the approval
+    names a waiver for each waivable pair; compose tags the release and writes the zip under ``exports/``."""
+    bracket = bracket_run.journey
     view = bracket.payload("prepare")["view"]
     assert view["failed"] == []
+    assert_document_checked(bracket, bracket_run.freecadcmd)
     assert bracket.replies["approve"]["status"] == "ok", bracket.replies["approve"]
     composed = bracket.payload("compose")
     assert (composed["version"], composed["release_tag"]) == ("0.1.0", "refs/tags/release/v0.1.0")
@@ -475,8 +528,7 @@ class FullLamp:
 def full(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> FullLamp:
     """One run of the journey on lamp-fdm-full, for the module, with the large-file threshold lowered and this host's
     FreeCAD, when it has one."""
-    freecadcmd = real_freecadcmd(wanted_version())
-    env = {"FREECADCMD": str(freecadcmd.absolute())} if freecadcmd else {}
+    env, freecadcmd = freecad_host()
     scratch = tmp_path_factory.mktemp("lamp-full")
     journey = run_journey(candidate, scratch, LAMP_FDM_FULL, LAMP_BRIEF, Host(env, LARGE_BYTES))
     return FullLamp(journey, freecadcmd)
@@ -614,3 +666,92 @@ def test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_
     checks = verdicts(envelope["payload"])
     assert checks["build"] == "fail", checks
     assert "pass" not in {checks["build"], checks["entries"]}, checks
+
+
+FDM_PARTS = ["LMP-0001", "LMP-0004"]
+SHEET_PARTS = ["LMP-0002", "LMP-0003"]
+SHEET_CHECKS = {
+    "sheet.unfold",
+    "sheet.k_factor",
+    "sheet.min_flange",
+    "sheet.hole_to_bend",
+    "sheet.bend_relief",
+    "sheet.bend_sequence",
+    "sheet.other_rules",
+}
+"""The seven checks of the sheet process that each sheet part gets."""
+
+
+@pytest.fixture(scope="module")
+def mixed(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> FreeCadRun:
+    """One run of the journey on lamp-mixed, for the module: two printed parts on the H2D and two sheet parts on the
+    press brake, with this host's FreeCAD, when it has one."""
+    env, freecadcmd = freecad_host()
+    scratch = tmp_path_factory.mktemp("lamp-mixed")
+    return FreeCadRun(run_journey(candidate, scratch, LAMP_MIXED, MIXED_BRIEF, Host(env)), freecadcmd)
+
+
+def test_the_mixed_lamp_release_checks_each_part_by_the_rules_and_the_machine_of_its_own_process(
+    mixed: FreeCadRun,
+) -> None:
+    """[bhn-4lbpl] The journey on ``lamp-mixed``: no release check fails and every waived pair is a waivable one of
+    the view. The build judged each printed part by ``fdm.*`` and no sheet check, each sheet part by the seven
+    ``sheet.*`` checks and no printing one, and ``cad.document`` of the whole. The sheet parts' K is the press
+    brake's coupon row, 0.42, and the printed parts' plate is the H2D's."""
+    lamp = mixed.journey
+    view = lamp.payload("prepare")["view"]
+    assert view["failed"] == []
+    assert lamp.replies["approve"]["status"] == "ok", lamp.replies["approve"]
+    checks = build_checks(lamp)
+    by_part = {
+        pn: {row["check"] for row in checks if row["subject"] == pn and row["check"] != "readback"}
+        for pn in (*FDM_PARTS, *SHEET_PARTS)
+    }
+    for pn in FDM_PARTS:
+        assert by_part[pn] and all(
+            name.startswith(("fdm.", "drawing.", "mass_target")) for name in by_part[pn]
+        ), (
+            pn,
+            sorted(by_part[pn]),
+        )
+    for pn in SHEET_PARTS:
+        assert {name for name in by_part[pn] if name.startswith("sheet.")} == SHEET_CHECKS, (
+            pn,
+            sorted(by_part[pn]),
+        )
+        assert not {name for name in by_part[pn] if name.startswith("fdm.")}, (pn, sorted(by_part[pn]))
+    assert_document_checked(lamp, mixed.freecadcmd)
+    assert lamp.owner is not None
+    code, envelope = lamp.owner
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)
+
+
+def test_the_mixed_lamp_release_holds_the_printed_parts_sheets_and_the_sheet_parts_cut_files_and_bend_tables(
+    mixed: FreeCadRun,
+) -> None:
+    """[bhn-4lbpl] The zip holds a PDF sheet for each printed part that has a drawing block, a DXF and a bend table
+    of the press brake's K for each sheet part and the H2D's plate files, and it holds no cut file of a printed part
+    and no print file of a sheet part. §10's recipient test finds every entry and every link local."""
+    found = mixed.journey.recipient
+    files = set(found["files"])
+    drawn = _drawn(LAMP_MIXED)
+    assert drawn == FDM_PARTS
+    assert {f"drawings/{pn}.pdf" for pn in drawn} <= files
+    cut = {f"cut/{pn}.{kind}" for pn in SHEET_PARTS for kind in ("dxf", "bends.json")}
+    assert cut <= files, sorted(cut - files)
+    assert {"print/plates/h2d-1.3mf", "print/plates/h2d-1.step"} <= files
+    assert {path for path in files if path.startswith("cut/")} == cut
+    assert not {path for path in files if path.startswith("print/") and any(pn in path for pn in SHEET_PARTS)}
+    assert not {
+        path for path in files if path.startswith("drawings/") and any(pn in path for pn in SHEET_PARTS)
+    }
+    assert {f"step/{pn}.step" for pn in _made(LAMP_MIXED)} <= files
+    assert all(found["heads"][path].startswith(DXF_HEAD) for path in cut if path.endswith(".dxf"))
+    assert found["bends"] == {f"cut/{pn}.bends.json": [0.42] for pn in SHEET_PARTS}
+    assert set(found["files"]) == set(found["listed"]) | {"manifest.json", "okh.toml"}
+    assert (found["mismatched"], found["external"], found["broken"]) == ([], [], [])
+    check_pdfs(found, "0.1.0", _shipped(LAMP_MIXED))
+    assert found["approved_by"] == OWNER
+    assert mixed.journey.restored is not None
+    code, envelope = mixed.journey.restored
+    assert (code, envelope["status"], verdicts(envelope["payload"])) == (0, "ok", ALL_PASS)

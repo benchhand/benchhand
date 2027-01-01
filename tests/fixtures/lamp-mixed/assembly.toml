@@ -1,0 +1,80 @@
+# The FDM base and head and the bought parts sit at the zero pose in assembly coordinates, in millimetres, as their
+# models build them. The two sheet links are one bracket model each, in its own frame (the web on z = 0, the
+# flanges up, the depth along y), so each occurrence turns it 90 degrees about z, which lays the depth along the
+# arm's x, and moves it to the arm's line. See README.md.
+[subassembly.base_sub]
+title = "Base subassembly (base plate and pivot boss, its bushing)"
+
+[subassembly.arm_sub]
+title = "Arm subassembly (lower link, upper link, and head, with pins, bushing, insert, and rings)"
+
+[occurrence.base]
+pn = "LMP-0001"
+parent = "base_sub"
+
+[occurrence.base-bushing]
+pn = "LMP-0008"
+parent = "base_sub"
+
+# The lower link runs from the base pivot's side to the elbow, x 30 to 150, and the upper link from the elbow to the
+# head tilt, x 165 to 335, each 24 mm wide about the arm's line (y = 0) with its web on z = 32.
+[occurrence.lower-link]
+pn = "LMP-0002"
+parent = "arm_sub"
+at = [150, -12, 32]
+rot = { axis = [0, 0, 1], deg = 90 }
+
+[occurrence.upper-link]
+pn = "LMP-0003"
+parent = "arm_sub"
+at = [335, -12, 32]
+rot = { axis = [0, 0, 1], deg = 90 }
+
+[occurrence.head]
+pn = "LMP-0004"
+parent = "arm_sub"
+
+[occurrence.head-bushing]
+pn = "LMP-0009"
+parent = "arm_sub"
+
+[occurrence.head-insert]
+pn = "LMP-0010"
+parent = "arm_sub"
+
+# The head tilt, J-003 of the reference.
+[joint.j-003]
+type = "revolute"
+parent = "upper-link"
+child = "head"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [-45, 45]
+
+[joint.j-007]
+type = "fixed"
+parent = "base"
+child = "base-bushing"
+axis = [0, 0, 1]
+origin = [0, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-008]
+type = "fixed"
+parent = "head"
+child = "head-bushing"
+axis = [0, 1, 0]
+origin = [360, 0, 40]
+nominal = 0
+range = [0, 0]
+
+[joint.j-009]
+type = "fixed"
+parent = "head"
+child = "head-insert"
+axis = [0, 0, 1]
+origin = [430, 0, 50]
+nominal = 0
+range = [0, 0]

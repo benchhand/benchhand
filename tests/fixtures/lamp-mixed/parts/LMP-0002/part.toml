@@ -1,0 +1,22 @@
+# LMP-0002: a sheet link of the mixed lamp, a 2 mm DC01 channel made on the press brake `brake-a`. Its model is
+# sheet-bracket's BRK-0001 with a channel's numbers; see README.md.
+title = "Lower link"
+supply = "make"
+material = "dc01"
+process = "sheet"
+model = "model.py"
+
+[parameters]
+thickness = 2.0
+inner_radius = 2.0
+base_width = 24.0  # across the arm
+depth = 120.0  # along the arm, x 30 to 150 once placed
+flange_height = 10.0  # at most half the width: a U with a taller flange needs a gooseneck punch
+hole_diameter = 5.0
+relief_width = 1.5
+relief_into_base = true
+hole_x = 12.0  # the middle of the web
+
+[hints.sheet]
+punch = "straight-88"
+die = "v12"
