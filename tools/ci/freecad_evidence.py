@@ -130,6 +130,7 @@ SUITE_PATHS = (
     "tests/fixtures/fea-kirsch",
     "providers/topopt-scikit/host_tests/test_topopt_run.py",
     "providers/topopt-scikit/host_tests/support.py",
+    "tools/pytest_env/staged_build_support.py",
     "providers/freecad/tests/freecad_stand_in.py",
     "tests/_rc_wheels.py",
     "tools/ci/install_freecad.py",

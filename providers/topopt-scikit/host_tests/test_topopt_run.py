@@ -9,7 +9,7 @@ The design space is ``topopt-cantilever``: a 120 x 40 x 10 mm block, x along its
 with 100 N down (-y) on the 10 mm strip at the lower edge of the end face x = 120, and a pad of the top face, from
 x = 50 to 70, to keep. The block is saved as a made part with that load case, and gmsh writes its STEP, with the strip
 and the pad as faces of their own, into a build job directory of the part with its features document and the receipt
-that lists both (``support.hand_built``), and the core
+that lists both (``staged_build_support.hand_built``), and the core
 runs the whole flow on that build as ``benchhand`` does from this checkout: the shipped ``solver-calculix`` and
 ``topopt-scikit`` manifests and locks, each built into its own environment, the core's copy of the built STEP, gmsh
 meshing it at 5 mm, the core's copy of that mesh, scikit-topt on it and the record published with the field. The two
@@ -43,7 +43,8 @@ from benchhand_core.env.solvers import pinned_installs
 from benchhand_core.freecad.host import Host
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.topopt import TopoptOutcome, TopoptRequest, run_topopt
-from support import checkout_edge, hand_built
+from staged_build_support import hand_built
+from support import checkout_edge
 
 BUNDLE_ONLY = "BENCHHAND_TEST_GMSH_FROM_FREECAD"
 RECORD_SCHEMA = "https://benchhand.dev/contracts/solver/topopt.schema.json"
@@ -179,7 +180,7 @@ def _root(destination: Path) -> Path:
 
 
 def _saved_commit(project: Path) -> str:
-    """The version commit of the project's one save, ``support.hand_built``'s."""
+    """The version commit of the project's one save, ``staged_build_support.hand_built``'s."""
     found = subprocess.run(  # noqa: S603 - git on the test's own repository
         ["git", "-C", str(project), "rev-parse", "v0.1.0^{commit}"],  # noqa: S607
         check=True,
