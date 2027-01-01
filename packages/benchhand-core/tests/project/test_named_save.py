@@ -37,11 +37,13 @@ from benchhand_core.machines.library import read_library, write_library
 from benchhand_core.project import capture, entities, git_locks, named_save, pending_save, refs, source_read
 from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.faults import fault_hook
+from benchhand_core.project.job import Job, open_job
 from benchhand_core.project.named_save import Saved, SaveRequest, SaveStopped, save_version
 from benchhand_core.project.open import Opened, Refused, open_project
 from benchhand_core.project.plan import Replayed
 from benchhand_core.project.plan_records import result_ref
 from benchhand_core.project.restore import restore_version
+from benchhand_core.project.settings import load_project_settings
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
 from git_support import git, plain_git, snapshot
@@ -867,31 +869,88 @@ def _version_of(length: int) -> str:
     return "2.0." + "9" * (length - len("2.0."))
 
 
-def test_a_version_whose_tag_and_lock_file_name_fit_255_bytes_is_published(bracket: World) -> None:
-    """git writes ``refs/tags/<tag>.lock`` first, so the tag may be 250 bytes: the prefix ``v`` and 249 characters."""
-    version = _version_of(249)
-
-    done = saved(bracket.save(version=version))
-
-    assert (done.version, done.tag, tags(bracket.root)) == (version, f"v{version}", [f"v{version}"])
-
-
-@pytest.mark.parametrize("length", [250, 256])
-def test_a_version_that_passes_the_order_check_but_not_the_ref_write_publishes_nothing(
-    bracket: World, length: int
+@pytest.mark.parametrize(("length", "code"), [(32, None), (33, "save.version_order")], ids=["32", "33"])
+def test_a_version_of_32_characters_is_published_and_one_of_33_moves_no_ref(
+    bracket: World, length: int, code: str | None
 ) -> None:
-    """250 characters and ``v`` leave no room for the lock file's ``.lock``; 256 is ``VERSION_CAP``."""
-    refused = stopped(bracket.save(version=_version_of(length)))
+    """No version is published past the limit: no ref of the repository moves, though the capture may have left
+    blobs in the object store."""
+    version = _version_of(length)
+    before = bracket.git("for-each-ref")
 
-    assert (refused.finding.code, refused.published) == ("save.write_failed", False)
-    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+    outcome = bracket.save(version=version)
+
+    if code is None:
+        done = saved(outcome)
+        assert (done.version, done.tag, tags(bracket.root)) == (version, f"v{version}", [f"v{version}"])
+        return
+    refused = stopped(outcome)
+    assert (refused.finding.code, refused.published) == (code, False)
+    assert "33 characters, past the 32" in refused.finding.message
+    assert bracket.git("for-each-ref") == before
+    assert (pending(bracket.root), locks(bracket.root)) == ([], [])
 
 
-def test_a_version_of_257_characters_is_refused_as_out_of_order_and_publishes_nothing(bracket: World) -> None:
-    refused = stopped(bracket.save(version=_version_of(257)))
+@pytest.mark.parametrize(
+    ("room", "code"), [(245, None), (246, "git.tag_prefix_invalid")], ids=["250-bytes", "251-bytes"]
+)
+def test_a_first_tag_of_250_bytes_is_published_and_one_of_251_moves_no_ref(
+    bracket: World, room: int, code: str | None
+) -> None:
+    """The prefix and ``0.1.0`` together: git writes ``refs/tags/<tag>.lock`` in a file name of 255 bytes."""
+    _prefix(bracket, "p" * room)
+    before = bracket.git("for-each-ref")
 
-    assert (refused.finding.code, refused.published) == ("save.version_order", False)
-    assert (tags(bracket.root), pending(bracket.root), locks(bracket.root)) == ([], [], [])
+    outcome = bracket.save()
+
+    if code is None:
+        done = saved(outcome)
+        assert (len(done.tag.encode()), tags(bracket.root)) == (250, [f"{'p' * room}0.1.0"])
+        return
+    refused = stopped(outcome)
+    assert (refused.finding.code, refused.published) == (code, False)
+    assert "251 bytes, past the 250" in refused.finding.message
+    assert bracket.git("for-each-ref") == before
+    assert (pending(bracket.root), locks(bracket.root)) == ([], [])
+
+
+def test_a_project_whose_prefix_was_valid_before_still_opens_builds_restores_and_saves(
+    bracket: World,
+) -> None:
+    """A prefix of 219 characters and ``0.1.0`` made a tag of 224 bytes that git wrote, before any limit on a prefix.
+    Reading stays tolerant: the project opens, a build's job reads its configuration, a restore of the version
+    reinstalls it after the prefix was shortened and the project opens again, and the next tag is published while
+    the tag fits 250 bytes and refused past them."""
+    long = "p" * 219
+    _prefix(bracket, long)
+    first = saved(bracket.save())
+    assert first.tag == f"{long}0.1.0"
+
+    opened = bracket.open()  # a project of 219 characters opens
+    job = open_job(opened, "0.1.0")
+    assert isinstance(job, Job), job
+    staged = load_project_settings(job.source).model
+    assert staged is not None and staged.git is not None and staged.git.tag_prefix == long
+
+    config = bracket.folder / "benchhand.toml"
+    config.write_text(config.read_text().replace(long, "p" * 10))
+    restored = restore_version(bracket.open(), "0.1.0", new_ulid())
+    assert isinstance(restored, Replayed) and restored.finished, restored
+    assert config.read_text().count(long) == 1
+    reopened = bracket.open()  # the restored, long prefix opens again
+
+    (bracket.folder / "spec.md").write_text("A wider bracket.\n")
+    before = bracket.git("for-each-ref")
+    refused = stopped(
+        save_version(
+            reopened, SaveRequest("too long", new_ulid(), version=_version_of(32), library=bracket.library)
+        )
+    )
+    assert (refused.finding.code, refused.published) == ("git.tag_prefix_invalid", False)
+    assert "251 bytes, past the 250" in refused.finding.message
+    assert bracket.git("for-each-ref") == before
+    fitting = saved(bracket.save(version=_version_of(31)))
+    assert (len(fitting.tag.encode()), fitting.tag) == (250, f"{long}{_version_of(31)}")
 
 
 def test_a_retry_returns_the_stored_checks_suggestion_and_findings_whatever_the_config_says_now(

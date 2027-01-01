@@ -4,7 +4,7 @@
   "title": "benchhand version.save arguments, provisional",
   "description": "Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,8 +24,8 @@
       "$ref": "#/$defs/OperationId"
     },
     "version": {
-      "description": "The version to save as, over the suggestion: a valid semver above the previous version",
-      "maxLength": 256,
+      "description": "The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold",
+      "maxLength": 32,
       "$ref": "../store/manifest.schema.json#/$defs/ManifestSemver"
     }
   },

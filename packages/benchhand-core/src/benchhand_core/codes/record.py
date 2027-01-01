@@ -21,6 +21,7 @@ CODES: Mapping[str, str] = {
     "record.path_refused": "a record file can't be read or written where it is: it resolves outside the project, it is a link, a folder, a FIFO or another entry that isn't a file, or another file has its name",
     "record.project_id_changed": "an edit of benchhand.toml would change or remove its [project] id, which identifies the project, so nothing was written",
     "record.schema": "a record document breaks its contract at the pointer shown",
+    "record.tag_prefix_too_long": "an edit of benchhand.toml would set a new [git] tag_prefix of more than 218 bytes, which leaves a version name no room in a tag of 250 bytes, so nothing was written; a prefix the file holds already is left as it is",
     "record.too_large": "a record document or folder is past a size limit",
     "record.unit_dimension_mismatch": "a quantity's unit has a dimension that its field doesn't take",
     "record.unit_incomparable": "two quantities have units that can't be compared",

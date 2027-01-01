@@ -55,7 +55,7 @@ export interface VersionSaveInput {
    */
   op_id: string;
   /**
-   * The version to save as, over the suggestion: a valid semver above the previous version
+   * The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold
    */
   version?: string;
 }

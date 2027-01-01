@@ -72,16 +72,18 @@ from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_bytes
 from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.store import Store, find_store
+from benchhand_core.project.suggest import TAG_PREFIX_MAX
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
-__all__ = ["ID_CHANGED", "TOOL", "UNSUPPORTED", "record_edit_body"]
+__all__ = ["ID_CHANGED", "PREFIX_TOO_LONG", "TOOL", "UNSUPPORTED", "record_edit_body"]
 
 TOOL = "record.edit"
 READ = "record.read"
 UNSUPPORTED = "record.edit_unsupported"
 ID_CHANGED = "record.project_id_changed"
+PREFIX_TOO_LONG = "record.tag_prefix_too_long"
 MISSING = "record.missing"
 
 _NO_PROJECT = "the call names no project, so there is no record to edit"
@@ -152,7 +154,7 @@ def _with_project(folder: Path, path: str, goal: bytes) -> list[Finding]:
     if is_assembly_file(path):
         return _assembly(folder, path, goal)
     if path == CONFIG_FILE:
-        return _inputs(folder, goal)
+        return [*_inputs(folder, goal), *_prefix(folder, goal)]
     return []
 
 
@@ -186,6 +188,34 @@ def _inputs(folder: Path, goal: bytes) -> list[Finding]:
             )
             found.append(error(MISSING, CONFIG_FILE, message, subject=name, action=f"Add {target} first."))
     return found
+
+
+def _prefix(folder: Path, goal: bytes) -> list[Finding]:
+    """``record.tag_prefix_too_long`` when ``goal`` sets a ``[git] tag_prefix`` other than the file's own now, of
+    more than ``TAG_PREFIX_MAX`` bytes: a new prefix leaves a version name of the most a save makes room for. A prefix
+    the file holds already is left as it is, since a project that holds one reads, builds and saves with it."""
+    now = read_bytes(folder, CONFIG_FILE)
+    was = _tag_prefix(b"" if isinstance(now, Refused) else now)
+    wanted = _tag_prefix(goal)
+    if wanted is None or wanted == was or len(wanted.encode()) <= TAG_PREFIX_MAX:
+        return []
+    message = (
+        f"[git] tag_prefix is {len(wanted.encode()):,} bytes, past the {TAG_PREFIX_MAX} that leave a version name "
+        "room in a tag of 250 bytes, so nothing was written"
+    )
+    return [
+        error(PREFIX_TOO_LONG, CONFIG_FILE, message, subject="git.tag_prefix", action="Use a shorter prefix.")
+    ]
+
+
+def _tag_prefix(data: bytes) -> str | None:
+    try:
+        document = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return None
+    table = document.get("git")
+    prefix = table.get("tag_prefix") if isinstance(table, dict) else None
+    return prefix if isinstance(prefix, str) else None
 
 
 def _input_table(data: bytes) -> Mapping[str, Any]:

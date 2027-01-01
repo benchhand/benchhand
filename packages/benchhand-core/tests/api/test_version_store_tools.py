@@ -1138,6 +1138,23 @@ def test_an_op_id_past_128_bits_is_refused_at_op_id_before_the_body(world: World
         assert result["findings"][0]["argument"]["pointer"] == "/op_id", result
 
 
+def test_a_version_of_33_characters_is_refused_at_its_argument_and_one_of_32_is_saved(world: World) -> None:
+    """``version.save``'s ``version`` holds at most 32 characters, the most a sheet's revision holds."""
+    before = _all_refs(world)
+
+    refused = world.call(
+        "version.save", {"message": "a save", "op_id": new_ulid(), "version": "2.0." + "9" * 29}
+    )
+    assert (refused["status"], _codes(refused)) == ("error", ["chain.validation.argument_invalid"]), refused
+    assert refused["findings"][0]["argument"]["pointer"] == "/version", refused
+    assert _all_refs(world) == before
+
+    kept = world.call(
+        "version.save", {"message": "a save", "op_id": new_ulid(), "version": "2.0." + "9" * 28}
+    )
+    assert _ok(kept)["version"] == "2.0." + "9" * 28
+
+
 def test_the_audit_digest_of_a_save_or_a_restore_leaves_the_op_id_out() -> None:
     registry, _chain = build_chain(Inputs(), defined_flags=FLAGS, enabled_flags=())
     listed = registry.view(Surface.mcp)

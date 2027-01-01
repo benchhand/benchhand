@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.28.0",
+  "x-version": "0.28.1",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -244,7 +244,7 @@
           "$ref": "#/$defs/GitBranchMode"
         },
         "tag_prefix": {
-          "description": "The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version",
+          "description": "The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version. A tag is at most 250 bytes, since git writes it through <tag>.lock in a file name of 255: a save refuses a version whose tag, prefix and version together, would be longer, and an edit that sets a new prefix of more than 218 characters, which leaves a version name of 32 no room, is refused. A prefix already in the file is read whatever its length",
           "type": "string",
           "pattern": "^[A-Za-z0-9._-]+$",
           "default": "v"
