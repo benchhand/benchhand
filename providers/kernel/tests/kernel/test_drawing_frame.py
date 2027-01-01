@@ -1149,9 +1149,10 @@ LAMP_FITS = {
 isn't known."""
 
 
-def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any]) -> Sheet:
+def _fitted(shapes: dict[str, Any], pn: str, table: dict[str, Any], *, multi_sheet: bool = False) -> Sheet:
     title = Title(pn, "Lamp part", "PETG", "As printed", "v0.1.0", "2026-12-28")
-    asked = Asked(ProjectPartDrawing.model_validate(table), DEFAULTS, LAMP_FITS[pn], fit_diameters=True)
+    record = ProjectPartDrawing.model_validate(table)
+    asked = Asked(record, DEFAULTS, LAMP_FITS[pn], fit_diameters=True, multi_sheet=multi_sheet)
     return compose(shapes[pn], _entry(pn), asked, title)
 
 

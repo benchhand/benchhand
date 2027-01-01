@@ -44,7 +44,7 @@ from benchhand_kernel.drawing.detail import (
     text_of,
 )
 from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM
-from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, UNSUPPORTED, refused
+from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, TABLE_INVALID, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment
 from benchhand_kernel.drawing.layout import LEADER_ANGLES, along_view, leader_direction
 from benchhand_kernel.drawing.plan import View
@@ -438,6 +438,12 @@ def plan_details(
             raise refused(
                 UNSUPPORTED,
                 f"detail {record.id}: no view draws {record.feature} as a round feature seen along its axis",
+            )
+        if record.sheet is not None and record.sheet != parent.plan.sheet:
+            raise refused(
+                TABLE_INVALID,
+                f"view {record.id}: sheet {record.sheet}: a detail view goes on its parent view "
+                f"{parent.plan.id}'s sheet, {parent.plan.sheet}",
             )
         plans.append(DetailPlan(record.id, lettered[record.id], record.feature, text, factor, parent.plan.id))
     return plans

@@ -9,19 +9,20 @@ A rear view goes right of every other orthographic view, in the principal's row.
 (``compose``), the rear view is packed below the other views instead, and those keep their projected places. It is
 then lettered: a reference arrow on the first view in record order that sees the rear view's direction in its plane
 (its base), pointing the way the rear view is seen, with the letter beyond its tail, and the same letter over the rear
-view. The letter is the first the detail and section views don't take, so a letter still names one view of the
-sheet. A sheet whose other views all look along the rear view's direction has no base, so its rear view isn't
+view. The letter is the first the detail and section views and the datum features don't take, so a letter still
+names one view of the sheet. A view off sheet 1 (``pages``, bead bhn-ap1t7) is lettered the same way, its arrow on the
+first view of sheet 1 in its projected place that sees its direction in its plane (``off_sheet``). A sheet whose other views all look along the rear view's direction has no base, so its rear view isn't
 relieved. The arrow is a filled polygon and a line of role ``arrow``, the letters texts of role ``label``, all owned by
 ``view_<id>``: ``check_reference`` reads them from the painted list."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from benchhand_kernel.drawing.detail import LETTERS, letters
-from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, Finding
+from benchhand_kernel.drawing.findings import CHARACTERISTIC_MISSING, UNSUPPORTED, Finding, refused
 from benchhand_kernel.drawing.geometry import Point
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive, Tag, Text, line, text_at, text_size
@@ -48,7 +49,7 @@ class Reference:
 
 
 def _rear(views: Mapping[str, View]) -> View | None:
-    return next((v for v in views.values() if v.plan.beside == "rear"), None)
+    return next((v for v in views.values() if v.plan.beside == "rear" and v.plan.sheet == 1), None)
 
 
 def _base(views: Mapping[str, View], rear: View) -> View | None:
@@ -63,10 +64,56 @@ def _base(views: Mapping[str, View], rear: View) -> View | None:
     )
 
 
-def free_letter(drawing: Any) -> str:
-    """The first letter no detail or section view takes. ``compose`` bounds the views at 16, within the 23 letters."""
-    taken = set(letters(drawing).values())
-    return next(letter for letter in LETTERS if letter not in taken)
+def free_letter(drawing: Any, taken: Iterable[str] = ()) -> str:
+    """The first letter no detail or section view takes, no datum feature's label, nor ``taken``. ``compose`` bounds
+    the views at 16, and the datums at 26 labels, of which a part names few."""
+    used = set(letters(drawing).values()) | set(drawing.datum_features or {}) | set(taken)
+    return next(letter for letter in LETTERS if letter not in used)
+
+
+def _host(views: Mapping[str, View], view: View, lettered: Iterable[str]) -> View | None:
+    """The view that carries the reference arrow of ``view``, off sheet 1 (the prototype's ``arrow_host``): the
+    first, in record order, of the views on sheet 1 that no letter names, which sees its direction in its plane, so
+    the arrow never stands where a view's own letter does."""
+    named = set(lettered)
+    return next(
+        (
+            v
+            for v in views.values()
+            if v.plan.sheet == 1
+            and v.plan.id not in named
+            and v.plan.id != view.plan.id
+            and abs(dot(v.plan.direction, view.plan.direction)) <= 1e-9
+        ),
+        None,
+    )
+
+
+def names_all(views: Mapping[str, View], lettered: Iterable[str]) -> bool:
+    """Whether each view off sheet 1 has a view to carry its reference arrow, with ``lettered`` the views out of
+    their projected place on sheet 1."""
+    named = set(lettered) | {key for key, v in views.items() if v.plan.sheet != 1}
+    return all(_host(views, v, named) is not None for v in views.values() if v.plan.sheet != 1)
+
+
+def off_sheet(views: Mapping[str, View], drawing: Any, taken: Sequence[Reference]) -> list[Reference]:
+    """A reference for each orthographic view off sheet 1 that ``taken`` doesn't name (bead bhn-ap1t7): its letter,
+    the first free one, and its arrow on its host (``_host``). ``drawing.unsupported`` for one that no view can host,
+    so no arrow can name it."""
+    out = list(taken)
+    named = {r.view for r in taken} | {key for key, v in views.items() if v.plan.sheet != 1}
+    for view in views.values():
+        if view.plan.sheet == 1 or any(r.view == view.plan.id for r in out):
+            continue
+        base = _host(views, view, named)
+        if base is None:
+            raise refused(
+                UNSUPPORTED,
+                f"view {view.plan.id}: sheet {view.plan.sheet}: no view on sheet 1 in its projected place sees its "
+                "direction in its plane, so no reference arrow can name it off sheet 1",
+            )
+        out.append(Reference(view.plan.id, base.plan.id, free_letter(drawing, [r.letter for r in out])))
+    return out[len(taken) :]
 
 
 def relieve(views: Mapping[str, View], drawing: Any, gap: float) -> tuple[dict[str, View], Reference] | None:
@@ -77,7 +124,7 @@ def relieve(views: Mapping[str, View], drawing: Any, gap: float) -> tuple[dict[s
     base = _base(views, rear) if rear is not None else None
     if rear is None or base is None:
         return None
-    others = [v.box for v in views.values() if v is not rear]
+    others = [v.box for v in views.values() if v is not rear and v.plan.sheet == 1]
     top = max(b.y1 for b in others) + gap + LETTER_MM + LABEL_GAP_MM
     moved = rear.moved(Point(min(b.x0 for b in others) - rear.box.x0, top - rear.box.y0))
     relieved = {key: moved if view is rear else view for key, view in views.items()}
@@ -124,7 +171,7 @@ def reference_marks(references: Sequence[Reference], views: Mapping[str, View]) 
 def _in_row(view: View, views: Mapping[str, View]) -> bool:
     """Whether the rear view stands in its projected place: level with the principal, right of every other view."""
     principal = next(iter(views.values()))
-    others = [v.box.x1 for v in views.values() if v is not view]
+    others = [v.box.x1 for v in views.values() if v is not view and v.plan.sheet == view.plan.sheet]
     return abs(view.origin.y - principal.origin.y) <= 1e-6 and view.box.x0 >= max(others)
 
 
@@ -159,12 +206,14 @@ def _reference_message(
 def check_reference(
     views: Mapping[str, View], references: Sequence[Reference], painted: Sequence[Primitive]
 ) -> list[Finding]:
-    """Each rear view out of its projected place, with its letter over it and its reference arrow with that letter on
-    its base view, the arrow pointing the way the view is seen, as the painted list holds them."""
+    """Each rear view out of its projected place, and each view off sheet 1, with its letter over it and its reference
+    arrow with that letter on its base view, the arrow pointing the way the view is seen, as the painted list holds
+    them."""
     by_view = {r.view: r for r in references}
     findings = []
     for view in views.values():
-        if view.plan.beside != "rear" or (_in_row(view, views) and view.plan.id not in by_view):
+        placed = view.plan.beside != "rear" or _in_row(view, views)
+        if view.plan.sheet == 1 and placed and view.plan.id not in by_view:
             continue
         message = _reference_message(by_view.get(view.plan.id), view, views, painted)
         if message is not None:

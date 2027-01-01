@@ -23,6 +23,12 @@ Relationships in diagram 1:
 | SheetSection | composition via `plane` | SheetPlane | 1 |
 | SheetSection | composition via `faces` | SheetCutFace | 1..64 |
 | sheet | composition via `sections` | SheetSection | 0..16 |
+| SheetFurther | composition via `fields` | SheetField | 1..32 |
+| SheetFurther | composition via `views` | SheetView | 1..16 |
+| SheetFurther | composition via `details` | SheetDetail | 0..15 |
+| SheetFurther | composition via `items` | SheetItem | 0..20000 |
+| SheetFurther | composition via `sections` | SheetSection | 0..16 |
+| sheet | composition via `sheets` | SheetFurther | 0..15 |
 
 ### 2. `SheetItem`
 
@@ -61,10 +67,11 @@ In diagram 1.
 | `projection` | `enum first_angle\|third_angle` | yes |  |
 | `font` | `const DejaVu Sans Mono` | yes | The font every text is set in. Each glyph advances 1233/2048 em and a line is 1 em tall, so the layout knows every text box |
 | `fields` | `SheetField[1..32]` | yes | The ISO 7200 title block fields, in the order they are painted |
-| `views` | `SheetView[1..16]` | yes | The views, the principal view first |
+| `views` | `SheetView[1..16]` | yes | The views on sheet 1, the principal view first |
 | `details` | `SheetDetail[0..15]` | no | One entry for each detail view in views, in view order; omitted when the sheet has none |
 | `items` | `SheetItem[0..20000]` | yes | What is painted over the views: annotations first, then the border and the title block |
 | `sections` | `SheetSection[0..16]` | no | The section views, in view order; omitted when the sheet has none. Each also has its entry in `views` |
+| `sheets` | `SheetFurther[1..15]` | no | The drawing's further sheets, sheet 2 on, in order; omitted for a drawing of one sheet. Each is painted on a page of `page`'s size at `scale`, with its own border and title block |
 
 ### `SheetPage`
 
@@ -167,6 +174,21 @@ One cut face: its outer loop first, then the loops of its own holes
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `loops` | `SheetLoop[1..16]` | yes |  |
+
+### `SheetFurther`
+
+In diagram 1.
+
+One sheet after the first of a drawing of several: its number, its title block fields, and its views and items as `DrawingSheet` holds sheet 1's, in sheet millimetres from its own page's top-left corner. Sheet 1 holds the notes and the general surface texture
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `number` | `integer` | yes | The sheet's number, one more than the sheet before it |
+| `fields` | `SheetField[1..32]` | yes | The ISO 7200 title block fields, in the order they are painted; the Sheet field reads `n/m` |
+| `views` | `SheetView[1..16]` | yes | The views on this sheet, in view order |
+| `details` | `SheetDetail[0..15]` | no | One entry for each detail view in views, in view order; omitted when the sheet has none |
+| `items` | `SheetItem[0..20000]` | yes | What is painted over the views: annotations first, then the border and the title block |
+| `sections` | `SheetSection[0..16]` | no | The section views on this sheet, in view order; omitted when it has none. Each also has its entry in `views` |
 
 ### `SheetItem` «abstract»
 

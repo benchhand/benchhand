@@ -19,6 +19,7 @@ direction: right
     "details": "SheetDetail[0..15]"
     "items": "SheetItem[0..20000]" { constraint: "req" }
     "sections": "SheetSection[0..16]"
+    "sheets": "SheetFurther[1..15]"
   }
   "drawing_sheet__SheetPage": {
     class: owned
@@ -90,6 +91,17 @@ direction: right
     shape: sql_table
     "loops": "SheetLoop[1..16]" { constraint: "req" }
   }
+  "drawing_sheet__SheetFurther": {
+    class: owned
+    label: "SheetFurther  «type»"
+    shape: sql_table
+    "number": "integer" { constraint: "req" }
+    "fields": "SheetField[1..32]" { constraint: "req" }
+    "views": "SheetView[1..16]" { constraint: "req" }
+    "details": "SheetDetail[0..15]"
+    "items": "SheetItem[0..20000]" { constraint: "req" }
+    "sections": "SheetSection[0..16]"
+  }
 }
 "stub__drawing_sheet__SheetItem": {
   class: stub
@@ -106,3 +118,9 @@ direction: right
 "aggregate__drawing_sheet"."drawing_sheet__SheetSection"."plane" -> "aggregate__drawing_sheet"."drawing_sheet__SheetPlane": "plane [1]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet__SheetSection"."faces" -> "aggregate__drawing_sheet"."drawing_sheet__SheetCutFace": "faces [1..64]" { class: composition }
 "aggregate__drawing_sheet"."drawing_sheet"."sections" -> "aggregate__drawing_sheet"."drawing_sheet__SheetSection": "sections [0..16]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetFurther"."fields" -> "aggregate__drawing_sheet"."drawing_sheet__SheetField": "fields [1..32]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetFurther"."views" -> "aggregate__drawing_sheet"."drawing_sheet__SheetView": "views [1..16]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetFurther"."details" -> "aggregate__drawing_sheet"."drawing_sheet__SheetDetail": "details [0..15]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetFurther"."items" -> "stub__drawing_sheet__SheetItem": "items [0..20000]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet__SheetFurther"."sections" -> "aggregate__drawing_sheet"."drawing_sheet__SheetSection": "sections [0..16]" { class: composition }
+"aggregate__drawing_sheet"."drawing_sheet"."sheets" -> "aggregate__drawing_sheet"."drawing_sheet__SheetFurther": "sheets [0..15]" { class: composition }

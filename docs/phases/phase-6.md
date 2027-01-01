@@ -118,7 +118,7 @@ Review r1 of #1716 found that the first runs' checker could credit steps 1 and 2
   - `profile_tolerance_mm` on 6 features: the sheet draws no feature profile tolerance yet;
   - `profile = "controlled_model"` on 8: no `profile_surface` frame controls them, and the sheet draws a model-defined profile only under one (2 of these also have a dimension that names them);
   - `presentation = "general_note"` on 2: the sheet draws `auto` only (M6.4a's gap);
-  - `multi_sheet = true`: the sheet draws one sheet (bhn-ap1t7, after 0.3.0).
+  - `multi_sheet = true`: the sheet draws one sheet (bhn-ap1t7; drawn since rc.12 under a host that negotiates `multi-sheet`).
 - **Motion: accepted from `lamp-fdm-motion`.** The record holds no motion case, and the gate asks none of it (owner decision on O-M6R-1, below). Step 2's motion evidence is the `lamp-fdm-motion` build of the same run: `motion.hold` `head-reach/j-003`, drift 7.503e-14 deg, `unknown` with `motion.mass_estimated`. It is recorded as `unknown`, not as a pass.
 
 **Step 3 fails** at `release.prepare`, before any approval: no `release.approve` was called, so no waiver was applied. Four pairs fail, which no waiver can clear:
@@ -202,7 +202,7 @@ Review r1 of #1716 found three ways the gate's own checker could credit a step i
 From this gate:
 
 - **`gate-m6` fails** on `gate-test`: the sheet, and IF-011, j-001 and GHA-0002's ribs. bhn-gaqnh (rc.12) fixes IF-011 and j-001, and bhn-3hgx2 waits on its rib rule.
-- **The sheet layer's refusals of the source's ring block**, grouped by cause: `profile_tolerance_mm` (6 features), a `controlled_model` profile without a `profile_surface` frame (8), `general_note` presentation (2), and `multi_sheet` (1, bhn-ap1t7, after 0.3.0). The first three are bhn-3w8cg, bhn-m5pef and bhn-xpml3, after 0.3.0. They are rc.12 gaps of M6.4's "every dimension a part needs can be stated on its sheet".
+- **The sheet layer's refusals of the source's ring block**, grouped by cause: `profile_tolerance_mm` (6 features), a `controlled_model` profile without a `profile_surface` frame (8), `general_note` presentation (2), and `multi_sheet` (1, bhn-ap1t7, lifted in rc.12 under a host that negotiates `multi-sheet`). The first three are bhn-3w8cg, bhn-m5pef and bhn-xpml3, after 0.3.0. They are rc.12 gaps of M6.4's "every dimension a part needs can be stated on its sheet".
 - **The load case doesn't converge** at five levels, and its Poisson's ratio is assumed.
 - **The reach of the push tube** is a new figure, 7 mm, and the placing step cites no interface, where the source cites IF-012.
 - **macOS arm64 not run** (D22).

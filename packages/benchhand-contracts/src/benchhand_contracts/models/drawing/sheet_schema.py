@@ -398,6 +398,48 @@ class SheetSection(ContractModel):
     """
 
 
+class SheetFurther(ContractModel):
+    """
+    One sheet after the first of a drawing of several: its number, its title block fields, and its views and items as `DrawingSheet` holds sheet 1's, in sheet millimetres from its own page's top-left corner. Sheet 1 holds the notes and the general surface texture
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    number: Annotated[int, Field(ge=2, le=16)]
+    """
+    The sheet's number, one more than the sheet before it
+    """
+    fields: Annotated[list[SheetField], Field(max_length=32, min_length=1)]
+    """
+    The ISO 7200 title block fields, in the order they are painted; the Sheet field reads `n/m`
+    """
+    views: Annotated[list[SheetView], Field(max_length=16, min_length=1)]
+    """
+    The views on this sheet, in view order
+    """
+    details: Annotated[list[SheetDetail] | None, Field(max_length=15)] = None
+    """
+    One entry for each detail view in views, in view order; omitted when the sheet has none
+    """
+    items: Annotated[
+        list[
+            Annotated[
+                SheetLine | SheetPolygon | SheetCircle | SheetRect | SheetText, Field(discriminator="kind")
+            ]
+        ],
+        Field(max_length=20000),
+    ]
+    """
+    What is painted over the views: annotations first, then the border and the title block
+    """
+    sections: Annotated[list[SheetSection] | None, Field(max_length=16)] = None
+    """
+    The section views on this sheet, in view order; omitted when it has none. Each also has its entry in `views`
+    """
+
+
 class DrawingSheet(ContractModel):
     """
     Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets)
@@ -429,7 +471,7 @@ class DrawingSheet(ContractModel):
     """
     views: Annotated[list[SheetView], Field(max_length=16, min_length=1)]
     """
-    The views, the principal view first
+    The views on sheet 1, the principal view first
     """
     details: Annotated[list[SheetDetail] | None, Field(max_length=15)] = None
     """
@@ -449,4 +491,8 @@ class DrawingSheet(ContractModel):
     sections: Annotated[list[SheetSection] | None, Field(max_length=16)] = None
     """
     The section views, in view order; omitted when the sheet has none. Each also has its entry in `views`
+    """
+    sheets: Annotated[list[SheetFurther] | None, Field(max_length=15, min_length=1)] = None
+    """
+    The drawing's further sheets, sheet 2 on, in order; omitted for a drawing of one sheet. Each is painted on a page of `page`'s size at `scale`, with its own border and title block
     """

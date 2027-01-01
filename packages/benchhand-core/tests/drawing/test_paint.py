@@ -12,7 +12,9 @@ that list in one place each, so a refusal is the change's. The PDF profiles are 
 validated the bytes of the fixture's PDF once, by hand (docs/phases/m4-12a-sheet-painter.md).
 ``fixtures/BRK-0001-mixed.sheet.json`` is ``bracket-sheet-section``'s BRK-0001 with the 6 mm hole's detail at 5:1
 before its section and the detail's own diameter dimension, on A2 (``test_drawing_section._mixed``), as M4.13's
-``draw_sheet`` returns it. Tests that need a hook
+``draw_sheet`` returns it. ``fixtures/BRK-0001-two-sheets.sheet.json`` is ``bracket-sheet``'s BRK-0001 with its view
+``right`` on sheet 2, as ``draw_sheet`` returns it under a host that negotiates ``multi-sheet`` (bead bhn-ap1t7;
+``test_drawing_sheets``): its ``sheets`` holds sheet 2. Tests that need a hook
 into Typst call ``paint_in_process``; the others go through ``paint_sheet``, which renders in a child process."""
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from benchhand_core.drawing.paint import _text_findings
 
 FIXTURE = Path(__file__).parent / "fixtures" / "BRK-0001.sheet.json"
 MIXED = Path(__file__).parent / "fixtures" / "BRK-0001-mixed.sheet.json"
+TWO = Path(__file__).parent / "fixtures" / "BRK-0001-two-sheets.sheet.json"
 ADVANCE_EM = 1233 / 2048
 """DejaVu Sans Mono's advance, which the layout's boxes are built from (contracts/drawing/sheet.tsp, ``font``)."""
 
@@ -1075,3 +1078,70 @@ def test_a_detail_s_dimension_named_scale_is_no_second_scale_field(mixed: dict[s
         if item["owner"] == "hole_diameter_detail":
             item["owner"] = "scale"
     assert preflight(changed) == []
+
+
+@pytest.fixture(scope="module")
+def two() -> dict[str, Any]:
+    return json.loads(TWO.read_text(encoding="utf-8"))  # type: ignore[no-any-return]
+
+
+def _pages(pdf: bytes) -> int:
+    return len(re.findall(rb"/Type\s*/Page\b(?!s)", pdf))
+
+
+def test_a_drawing_of_two_sheets_is_one_pdf_of_two_pages_with_its_list_attached(two: dict[str, Any]) -> None:
+    """Bead bhn-ap1t7: sheet 1, then sheet 2 on a page of its own, in one PDF/A-3a with PDF/UA-1, the whole list
+    attached once; the previews Typst sets from the same text are one PNG and one SVG for each sheet."""
+    assert [s["number"] for s in two["sheets"]] == [2]
+    pdf = paint_sheet(two)
+    assert _pages(pdf) == 2
+    assert json.loads(_attachment(pdf)) == two
+    text = sheet_text(two)
+    for format in ("png", "svg"):
+        pages = paint_module.sheet_compiler(text).compile(format=format, ppi=72)
+        assert isinstance(pages, list) and len(pages) == 2, format
+
+
+def test_each_sheet_of_a_drawing_is_measured_after_the_one_before(two: dict[str, Any]) -> None:
+    """The cross-check reads every sheet's texts and images, sheet 1's first: a text of sheet 2 that Typst sets
+    wider than its box refuses the drawing."""
+    changed = _changed(two)
+    text = next(i for i in changed["sheets"][0]["items"] if i["kind"] == "text" and not i["rotated"])
+    text["box"]["x1"] += 1.0
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(changed)
+    assert _codes(refused) == ["sheet.text_metrics"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("number", "the list's sheet 2 is numbered 3"),
+        ("field", "sheet 2: its Sheet field says ['1/2'], not 2/2"),
+    ],
+    ids=["misnumbered", "sheet-field"],
+)
+def test_a_further_sheet_out_of_its_number_refuses_the_drawing(two: dict[str, Any], change: str, message: str) -> None:
+    """Each sheet reads its number of the drawing's count, ``n/m``, and the sheets are numbered in order."""
+    changed = _changed(two)
+    further = changed["sheets"][0]
+    if change == "number":
+        further["number"] = 3
+    else:
+        for each in [*further["fields"], *further["items"]]:
+            if each.get("key") == "sheet" or (each.get("role") == "value" and each.get("owner") == "sheet"):
+                each["value" if "key" in each else "text"] = "1/2"
+    found = preflight(changed)
+    assert [(f.code, f.message) for f in found] == [("sheet.field_mismatch", message)]
+
+
+def test_an_item_off_a_further_sheet_s_page_refuses_the_drawing_naming_that_sheet(two: dict[str, Any]) -> None:
+    """Sheet 2 is held to the page as sheet 1 is, and the finding names it: its view's letter moved off the page."""
+    changed = _changed(two)
+    _moved(_first(changed["sheets"][0]), -50.0, 10.0)
+    found = preflight(changed)
+    assert found and all(f.code == "sheet.outside" and f.message.startswith("sheet 2: ") for f in found)
+
+
+def _first(sheet: dict[str, Any]) -> dict[str, Any]:
+    return next(i for i in sheet["items"] if i["kind"] == "text" and i["owner"] == "view_right")

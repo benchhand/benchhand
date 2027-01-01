@@ -198,6 +198,7 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
                 "step-import",
                 "reach-engagement",
                 "fit-diameter",
+                "multi-sheet",
             ],
         },
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},
