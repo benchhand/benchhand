@@ -29,7 +29,7 @@ def test_a_held_race_counts_the_cancel_only_once_it_has_entered_the_service(tmp_
         return commit(*args)
 
     def cancel_held_back(job_id: str) -> Any:
-        time.sleep(0.5)  # the scheduler holds the cancel thread back before it reaches the service
+        time.sleep(0.5)  # a deliberate delay: it holds the cancel thread back before it reaches the service
         events.append("cancel_entered")
         return cancel_answer(job_id)
 

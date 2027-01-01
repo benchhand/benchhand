@@ -25,7 +25,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +49,7 @@ from test_server_tools import (  # noqa: F401 - the module fixtures `opened_proj
     opened_project,
     saved_project,
 )
+from wait_support import wait_until
 
 # The child of a fork (write.replay) runs only code the test process has already imported.
 pytestmark = pytest.mark.filterwarnings("ignore:This process .* is multi-threaded:DeprecationWarning")
@@ -159,10 +159,11 @@ class Lane:
 def _retrieved(client: Client, started: dict[str, Any]) -> dict[str, Any]:
     """The final result of the job ``started`` names, once it has ended: the envelope ``jobs.result`` keeps."""
     job_id = started["job"]["jobId"]
-    deadline = time.monotonic() + WAIT_S
-    while client.call("jobs.status", {"job_id": job_id})["payload"]["status"] in RUNNING:
-        assert time.monotonic() < deadline, "the job never ended"
-        time.sleep(0.05)
+    wait_until(
+        lambda: client.call("jobs.status", {"job_id": job_id})["payload"]["status"] not in RUNNING,
+        WAIT_S,
+        what="the job to end",
+    )
     kept = client.call("jobs.result", {"job_id": job_id})
     assert kept["status"] == "ok", kept
     final: dict[str, Any] = kept["payload"]["result"]

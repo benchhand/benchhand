@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import queue
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -22,6 +21,7 @@ from benchhand_core.project.drafts import Drafted, take_draft
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.plan import Replayed, replay
 from git_support import git, plain_git, refs, repository
+from wait_support import poll
 
 from .plan_support import killed_at, site_at, two_paths
 
@@ -38,10 +38,7 @@ def _drafts(folder: Path, project_id: str) -> list[str]:
 def _ended(autosaver: Autosaver) -> bool:
     """Whether the autosaver's passes end within the liveness bound; the pass that reported may still be
     returning."""
-    deadline = time.monotonic() + _PASS_WAIT_SECONDS
-    while autosaver.running and time.monotonic() < deadline:
-        time.sleep(0.001)
-    return not autosaver.running
+    return poll(lambda: not autosaver.running, _PASS_WAIT_SECONDS)
 
 
 def _next(outcomes: queue.Queue[Drafted | Finding]) -> Drafted | Finding:

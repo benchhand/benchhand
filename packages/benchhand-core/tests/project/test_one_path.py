@@ -20,7 +20,6 @@ import os
 import shutil
 import signal
 import threading
-import time
 import tomllib
 from collections.abc import Callable, Collection
 from pathlib import Path
@@ -36,6 +35,7 @@ from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import hold_store_lock
 from git_support import snapshot
 from pause_support import wait_until_ready
+from wait_support import poll
 
 SPEC = "spec.md"
 START = b"# Lamp\n\nA desk lamp.\n"
@@ -135,11 +135,8 @@ def _child(
     def hook(name: str) -> None:
         if name in pause:
             (signals / f"{name}.ready").touch()
-            deadline = time.monotonic() + _WAIT_SECONDS
-            while not (signals / f"{name}.go").exists():
-                if time.monotonic() > deadline:
-                    os._exit(3)
-                time.sleep(0.001)
+            if not poll((signals / f"{name}.go").exists, _WAIT_SECONDS):
+                os._exit(3)
         if name == kill:
             os.kill(os.getpid(), signal.SIGKILL)
 
@@ -212,10 +209,8 @@ def _open_waiting(folder: Path, signals: Path) -> tuple[threading.Thread, list[O
 
     thread = threading.Thread(target=run)
     thread.start()
-    while (
-        not (signals / "open.locking.ready").exists() and thread.is_alive()
-    ):  # an open that left needs no lock wait
-        time.sleep(0.001)
+    # an open that left needs no lock wait
+    poll(lambda: (signals / "open.locking.ready").exists() or not thread.is_alive(), _WAIT_SECONDS)
     return thread, result
 
 

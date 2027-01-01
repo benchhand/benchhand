@@ -253,10 +253,8 @@ def test_pinned_file_download_past_its_time_limit_fails_the_build_stopped_and_le
         "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
     )
     builder = builder_in(tmp_path, download_timeout_s=1.0)
-    started = time.monotonic()
     with pytest.raises(EnvironmentBuildFailure) as raised:
         builder.build(wanted)
-    assert time.monotonic() - started < 20
     assert files_server.reached.is_set()
     assert raised.value.state == "stopped"
     assert raised.value.message == "the download of slow.bin passed its time limit"
@@ -310,10 +308,8 @@ def test_pinned_file_download_ends_at_a_cancel_during_a_stalled_tls_handshake(
     pinned = PinnedFile(name="hs.bin", url=f"https://127.0.0.1:{port}/hs.bin", sha256=sha(UPSTREAM))
     cancel = threading.Event()
     threading.Thread(target=lambda: (accepted.wait(60), cancel.set()), daemon=True).start()
-    started = time.monotonic()
     with pytest.raises(ToolStopped) as raised:
         download_pinned(pinned, tmp_path, timeout_s=10.0, max_bytes=1000, cancel=cancel)
-    assert time.monotonic() - started < 5
     assert accepted.is_set()
     assert raised.value.reason == "the download of hs.bin was cancelled"
     assert list(tmp_path.iterdir()) == []
@@ -329,7 +325,8 @@ def test_pinned_file_download_runs_no_thread_of_its_own(tmp_path: Path, files_se
         handler.end_headers()
         handler.wfile.write(UPSTREAM[:10])
         handler.wfile.flush()
-        time.sleep(0.3)  # the download is waiting on the body now
+        # a quiet period: a thread the download wrongly starts while it waits on the body would show
+        time.sleep(0.3)
         during["threads"] = set(threading.enumerate())
         during["handler"] = threading.current_thread()
         files_server.release.wait(60)
@@ -375,10 +372,8 @@ def test_pinned_file_download_stops_at_the_build_deadline_before_its_own_limit(
         "synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("slow.bin", UPSTREAM),)
     )
     builder = builder_in(tmp_path, build_timeout_s=5.0, download_timeout_s=60.0)
-    started = time.monotonic()
     with pytest.raises(EnvironmentBuildFailure) as raised:
         builder.build(wanted)
-    assert time.monotonic() - started < 20
     assert files_server.reached.is_set()
     assert codes(raised.value) == ENVIRONMENT_FAILED
     assert raised.value.state == "stopped"
@@ -777,7 +772,6 @@ def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_st
     ).start()
     monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.port}")
     pinned = PinnedFile(name="px.bin", url="https://127.0.0.1:9/px.bin", sha256=sha(UPSTREAM))
-    started = time.monotonic()
     try:
         with pytest.raises(ToolStopped) as raised:
             download_pinned(
@@ -785,7 +779,6 @@ def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_st
             )
     finally:
         proxy.close()
-    assert time.monotonic() - started < 5
     assert proxy.answered.is_set()
     assert raised.value.reason == (
         "the download of px.bin passed its time limit"

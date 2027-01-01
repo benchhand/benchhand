@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import signal
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +25,7 @@ from benchhand_core.project.plan import Plan, PlanStep, begin_plan
 from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.refs import WorktreeState, create_ref
 from benchhand_core.project.store import Store, find_store, new_ulid
+from wait_support import poll
 
 OLD, NEW = b"old = 1\n", b"new = 2\n"
 PART = "part.toml"
@@ -92,10 +92,7 @@ def killed_in(pauses: Path, point: str, run: Callable[[], object]) -> None:
         finally:
             os._exit(1)
     ready = signal_file(pauses, point, "ready")
-    for _ in range(2000):
-        if ready.exists():
-            break
-        time.sleep(0.005)
+    poll(ready.exists, 10)
     os.kill(pid, signal.SIGKILL)
     _, status = os.waitpid(pid, 0)
     assert ready.exists() and os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGKILL, status

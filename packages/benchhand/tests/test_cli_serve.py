@@ -19,7 +19,6 @@ import signal
 import socket
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +27,7 @@ import pygit2
 import pytest
 from benchhand_core.project.open import Opened, open_project
 from test_server_stdio import LAMP_FDM, WAIT_S
+from wait_support import poll
 
 pytestmark = pytest.mark.enable_socket
 
@@ -135,9 +135,7 @@ def _until_exists(path: Path) -> None:
     :data:`WAIT_S`. ``serve`` stops waiting for the launcher it started after a wait of its own, so a test that stops
     ``serve`` before the browser has run can't tell a slow launch from none; the caller's assertion then names what is
     missing."""
-    deadline = time.monotonic() + WAIT_S
-    while not path.exists() and time.monotonic() < deadline:
-        time.sleep(0.05)
+    poll(path.exists, WAIT_S)
 
 
 def _free_port() -> int:

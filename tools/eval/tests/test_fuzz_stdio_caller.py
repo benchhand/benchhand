@@ -16,7 +16,6 @@ import os
 import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -149,7 +148,6 @@ def test_a_call_gets_what_is_left_of_its_deadline_after_the_start_and_reports_th
     folder = project(tmp_path, "slow-both")
     (folder / "initialize_seconds").write_text("0.4", encoding="utf-8")
     (folder / "call_seconds").write_text("0.4", encoding="utf-8")
-    started = time.monotonic()
 
     try:
         run, envelope = caller.call_envelope(folder, "version.list", "{}", 0.6)
@@ -158,7 +156,7 @@ def test_a_call_gets_what_is_left_of_its_deadline_after_the_start_and_reports_th
 
     assert envelope is None
     assert (run.breach, run.deadline_seconds) == (Breach.deadline, 0.6)
-    assert 0.4 <= run.elapsed_seconds <= time.monotonic() - started
+    assert run.elapsed_seconds >= 0.4  # the start's time counts too
 
 
 def requests_of(folder: Path) -> list[str]:

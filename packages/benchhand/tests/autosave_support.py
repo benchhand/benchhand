@@ -14,12 +14,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import time
 from collections.abc import Callable
 from pathlib import Path
 
 from benchhand_core.project.open import Opened, open_project
 from repo_support import CHECKOUT
+from wait_support import wait_until
 
 LAMP_FDM = CHECKOUT / "tests" / "fixtures" / "lamp-fdm"
 WATCHDOG_S = 60.0
@@ -95,7 +95,4 @@ def drafted(folder: Path, note: str, *, worktree: str | None = None) -> bool:
 
 def until(found: Callable[[], bool], what: str) -> None:
     """Wait until ``found`` holds; the watchdog fails a test whose wait never ends."""
-    deadline = time.monotonic() + WATCHDOG_S
-    while not found():
-        assert time.monotonic() < deadline, what
-        time.sleep(POLL_S)
+    wait_until(found, WATCHDOG_S, what=what)

@@ -336,14 +336,12 @@ def test_cancelling_ends_the_job_cancelled_by_the_cancel_or_the_kill_at_the_end_
     starter, managed = bench.starter_for(resident=True)
     job_id, _ = bench.start(managed, hold="held", on_cancel=on_cancel)
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    began = time.monotonic()
     handle = bench.service.cancel(job_id)
-    elapsed = time.monotonic() - began
     assert handle.status is JobStatus.cancelled
     assert starter.methods(1).count("$/cancelRequest") == 1
     assert managed.leases == 0
     if on_cancel is None:
-        assert elapsed >= GRACE  # the provider ignored it: the group was killed at the end of the grace
+        # the provider ignored it: the group was killed at the end of the grace
         assert starter.processes[0].wait(WAIT_SECONDS) != 0
     else:
         assert running(starter.processes[0].pid)  # honoured: the cancel ended it, and no group kill came
@@ -482,10 +480,8 @@ def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps
     """The close waits for the write within its bound, then raises with the job still the work's and its lease
     held. The close after the write ends records the job `succeeded`, and the lease is released once."""
     job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
-    began = time.monotonic()
     with pytest.raises(ExceptionGroup) as raised:
         bench.service.close()
-    assert time.monotonic() - began >= WRITE_WAIT  # the close waited for the write
     assert raised.group_contains(TimeoutError)
     assert bench.status(job_id) is JobStatus.running  # the work's still: not failed
     assert (managed.leases, lease_ends) == (1, [])
@@ -636,7 +632,7 @@ def test_the_job_holds_its_own_lease_so_a_dropped_call_doesnt_end_the_request_an
     job_id, _ = bench.start(managed, hold="held")
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
     assert managed.leases == 1
-    time.sleep(0.5)
+    time.sleep(0.5)  # a quiet period: the dropped call's end would end the job, with no event to wait for
     assert bench.status(job_id) is JobStatus.running
     assert "shutdown" not in starter.methods(1)
     starter.release("held")

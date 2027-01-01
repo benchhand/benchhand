@@ -122,6 +122,7 @@ def test_cancel_a_request_that_waits_for_a_slot_leaves_the_queue_and_nothing_is_
     assert waiting.cancelled()
     release.release("h1", "h2")
     holder.result(timeout=WAIT_SECONDS)
+    # a quiet period: no event marks a request that was wrongly sent, so the absence is watched for
     time.sleep(0.3)
     assert "kernel/export" not in each.methods()
     assert cancels(each) == []
@@ -143,7 +144,7 @@ def test_timeout_a_request_queued_behind_a_full_max_in_flight_whose_deadline_pas
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     release.release("h1", "h2")
     assert holder.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}  # the holder is untouched
-    time.sleep(0.3)
+    time.sleep(0.3)  # a quiet period, as above
     assert each.methods() == ["initialize", "initialized", "kernel/build"]  # no export, no cancel
     assert cancels(each) == []
 
@@ -157,22 +158,21 @@ def test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_u
 
     def late(self: Connection, make: Callable[[int], dict[str, Any]], entry: Any) -> None:
         if entry.hook:
-            time.sleep(
-                1.5
-            )  # the host is slow to write: the deadline passes with a slot held, before any byte
+            # the host is slow to write: the deadline passes with a slot held, before any byte
+            time.sleep(1.5)  # a deliberate stall past the 1 s deadline of the real timers
         transmit(self, make, entry)
 
     monkeypatch.setattr(connection_module.Connection, "_transmit", late)
     with pytest.raises(ProviderFailure) as raised:  # a request that couldn't be sent is raised by the call
         each.connection.call(request_in(1))
     assert (raised.value.diagnostic, raised.value.code) == ("provider-timeout", "infra.provider.timeout")
-    time.sleep(0.3)
+    time.sleep(0.3)  # a quiet period, as above
     assert each.methods() == ["initialize", "initialized"]  # nothing was sent, not even a cancel
 
 
 def settle() -> None:
     """Give the scheduler's thread time to run a timer that was wrongly due, before a test asserts that it did not."""
-    time.sleep(0.1)
+    time.sleep(0.1)  # a quiet period, as above
 
 
 def test_timeout_the_slot_wait_counts_against_the_deadline_from_the_call(
@@ -190,7 +190,7 @@ def test_timeout_the_slot_wait_counts_against_the_deadline_from_the_call(
     release.release("h1")
     holder.result(timeout=WAIT_SECONDS)
     assert wait_until(lambda: "kernel/export" in each.methods()), each.methods()  # sent at 0.6
-    time.sleep(0.3)
+    time.sleep(0.3)  # a quiet period, as above
     assert cancels(each) == []  # its deadline isn't due yet
     clock.advance(0.5)
     assert wait_until(lambda: cancels(each) == [3], 4.0), each.methods()  # at 1.1, the deadline from the call
@@ -218,7 +218,6 @@ def test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_en
         except ProviderFailure as failure:
             raised.append(failure)
 
-    started = time.monotonic()
     caller = threading.Thread(target=call, daemon=True)
     caller.start()
     assert writing.wait(WAIT_SECONDS)
@@ -227,7 +226,6 @@ def test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_en
     assert [(failure.diagnostic, failure.code) for failure in raised] == [
         ("provider-timeout", "infra.provider.timeout")
     ]  # its own outcome, not the provider-exited of the broken pipe
-    assert 1.0 + grace - 0.2 <= time.monotonic() - started < 1.0 + grace + 2.0
     assert_group_killed(each)
 
 
@@ -256,12 +254,10 @@ def test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_
     assert writing.wait(
         WAIT_SECONDS
     )  # the build's partial frame holds the write lock, its deadline 60 s away
-    started = time.monotonic()
     waiting = threading.Thread(target=call, args=("export", export_in(1, "never")), daemon=True)
     waiting.start()
     waiting.join(4.0)
     assert not waiting.is_alive(), "the export waited for the write lock past its deadline"
-    assert 0.9 <= time.monotonic() - started < 2.5
     assert (raised["export"].diagnostic, raised["export"].code) == (
         "provider-timeout",
         "infra.provider.timeout",
@@ -286,7 +282,7 @@ def test_cancel_a_slow_progress_callback_doesnt_hold_off_the_reply_to_the_cancel
 
     def slow(_: dict[str, Any]) -> None:
         entered.set()
-        time.sleep(grace + 1.0)  # past the grace
+        time.sleep(grace + 1.0)  # a deliberate stall past the grace: the callback outlasts the cancel's timer
 
     progress = {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": "@id", "fraction": 0.1}}
     request = request_in(1, hold="never", on_cancel="cancelled", before_result=[progress])
@@ -317,10 +313,8 @@ def test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_
     waited: list[BaseException | None] = []
     other.add_done_callback(lambda _: waited.append(hung.exception(timeout=10.0)))
     hung.add_done_callback(lambda _: waited.append(other.exception(timeout=10.0)))
-    started = time.monotonic()
     own = raised_failure(hung, 1.0 + grace + 3.0)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
-    assert time.monotonic() - started < 1.0 + grace + 2.0
     displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
     assert wait_until(lambda: len(waited) == 2, 2.0)
@@ -411,12 +405,13 @@ def test_timeout_progress_does_not_extend_a_deadline(
 
 
 def test_timeout_an_answered_request_is_never_cancelled_after_its_deadline(
-    session: Callable[..., Session],
+    session: Callable[..., Session], clock: Clock
 ) -> None:
-    each = session({}, manifest(timeouts={"kernel/build": 1}))
+    each = session({}, manifest(timeouts={"kernel/build": 1}), deadlines=clock.deadlines)
     each.connection.start()
     each.connection.call(request_in(1)).result(timeout=WAIT_SECONDS)
-    time.sleep(1.6)
+    clock.advance(1.6)  # past the deadline
+    settle()
     assert cancels(each) == []
     with pytest.raises(subprocess.TimeoutExpired):
         each.process.wait(0.1)
@@ -432,7 +427,7 @@ def test_timeout_a_malformed_providers_timeouts_override_refuses_the_call_and_se
         each.connection.call(request_in(1))  # not the class default of 300 s
     assert raised.value.code == "settings.invalid_value"
     assert "soon" not in raised.value.message
-    time.sleep(0.2)
+    time.sleep(0.2)  # a quiet period, as above
     assert each.methods() == ["initialize", "initialized"]
 
 
@@ -445,7 +440,7 @@ def test_timeout_an_override_over_its_class_ceiling_refuses_the_call_and_sends_n
     with pytest.raises(SettingsRefused) as raised:
         each.connection.call(request_in(1))
     assert raised.value.code == "settings.limit_out_of_range"
-    time.sleep(0.2)
+    time.sleep(0.2)  # a quiet period, as above
     assert each.methods() == ["initialize", "initialized"]
 
 

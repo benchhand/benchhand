@@ -20,7 +20,6 @@ import signal
 import stat
 import subprocess
 import sys
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -39,6 +38,7 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.versions import download_for, shipped
 from pydantic import ValidationError
 from repo_support import CHECKOUT
+from wait_support import wait_until
 
 BEAM = CHECKOUT / "tests" / "fixtures" / "fea-beam"
 
@@ -531,8 +531,7 @@ def _alive(pid: int) -> bool:
 def _wait_until_gone(pid: int) -> None:
     """Return once ``pid`` no longer runs. A process that is never ended keeps this waiting, and the test's own
     timeout fails it: no bound on the time it takes is asserted here."""
-    while _alive(pid):
-        time.sleep(0.02)
+    wait_until(lambda: not _alive(pid), 600, what=f"process {pid} to end")
 
 
 def test_a_version_read_is_ended_with_its_children_when_setup_is_killed(tmp_path: Path) -> None:
@@ -549,9 +548,12 @@ time.sleep(600)
     setup = subprocess.Popen([sys.executable, "-c", SETUP_THAT_READS_A_VERSION, str(tool)])  # noqa: S603
     pids: list[int] = []
     try:
-        while not pid_file.exists():
-            assert setup.poll() is None, "setup ended before the tool started"
-            time.sleep(0.02)
+
+        def tool_started() -> bool:
+            assert setup.poll() is None or pid_file.exists(), "setup ended before the tool started"
+            return pid_file.exists()
+
+        wait_until(tool_started, 60, what="the tool to start")
         pids = [int(pid) for pid in pid_file.read_text().split()]
         setup.send_signal(signal.SIGKILL)
         setup.wait()

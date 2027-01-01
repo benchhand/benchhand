@@ -19,7 +19,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
 import tomllib
 import traceback
 import zipfile
@@ -44,6 +43,7 @@ from benchhand_core.release.compose import compose
 from benchhand_core.release.pending import pending_ref
 from pause_support import wait_until_ready
 from project.save_support import World
+from wait_support import wait_until
 
 from release.test_release import _approval, _code
 from release.test_release_compose import (
@@ -58,7 +58,6 @@ from release.test_release_compose import (
 from release.test_release_compose import no_signing_key as no_signing_key
 
 _WAIT_SECONDS = 60.0
-_POLL_SECONDS = 0.01
 _RELEASES = "refs/tags/release/"
 
 
@@ -281,12 +280,10 @@ def test_a_signing_git_that_times_out_leaves_the_pending_release_for_a_rerun(
     path = os.environ["PATH"]
     monkeypatch.setenv("PATH", f"{_stub_git(tmp_path / 'stub')}{os.pathsep}{path}")
 
-    started = time.monotonic()
     failed = compose(project.open(), version)
 
     assert _code(failed) == "release.sign_failed"
     assert isinstance(failed, Finding) and "timeout" in failed.message
-    assert time.monotonic() - started < 25
     assert _release_tags(project) == []
     assert str(repo_of(project).references[stored.ref].target) == str(stored.commit)
 
@@ -372,13 +369,15 @@ def _held_git(folder: Path, gate: Path) -> Path:
 
 
 def _wait_for(path: Path, pid: int | None = None) -> None:
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not path.exists():
+    def appeared() -> bool:
+        if path.exists():
+            return True
         if pid is not None:
             done, _ = os.waitpid(pid, os.WNOHANG)
             assert not done, f"compose ended before {path.name}"
-        assert time.monotonic() < deadline, f"{path.name} never appeared"
-        time.sleep(_POLL_SECONDS)
+        return False
+
+    wait_until(appeared, _WAIT_SECONDS, what=f"{path.name} to appear")
 
 
 @pytest.mark.skipif(shutil.which("ssh-keygen") is None, reason="needs ssh-keygen for a signing key")

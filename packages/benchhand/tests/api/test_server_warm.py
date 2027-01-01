@@ -15,7 +15,6 @@ import logging
 import shutil
 import sys
 import threading
-import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,6 +26,7 @@ from benchhand.cli.edge import CONFIG_FILE, Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_core.middleware import ToolReport
 from test_server_stdio import INSTRUCTIONS, LAMP_FDM, WAIT_S, Client, v8_view
+from wait_support import wait_until
 
 HELD_UV = """#!{python}
 import os, sys, time
@@ -99,10 +99,7 @@ class Machine:
 
     def wait_started(self) -> None:
         """Wait until the held build has started its ``uv``, so the warm-up is running."""
-        deadline = time.monotonic() + WAIT_S
-        while not self.started.exists():
-            assert time.monotonic() < deadline, "the warm-up never started its build"
-            time.sleep(0.01)
+        wait_until(self.started.exists, WAIT_S, what="the warm-up to start its build")
 
 
 @pytest.fixture
@@ -178,17 +175,15 @@ def test_end_of_input_while_the_warm_up_build_is_held_exits_0_and_ends_the_build
     edge = machine.edge(tmp_path)
     client = Client(edge)
     machine.wait_started()
-    deadline = time.monotonic() + WAIT_S
-    while not (written := machine.started.read_text(encoding="utf-8")).endswith("\n"):
-        assert time.monotonic() < deadline, "the held build never wrote its process id"
-        time.sleep(0.01)
-    (pid,) = (int(line) for line in written.split())
+    wait_until(
+        lambda: machine.started.read_text(encoding="utf-8").endswith("\n"),
+        WAIT_S,
+        what="the held build to write its process id",
+    )
+    (pid,) = (int(line) for line in machine.started.read_text(encoding="utf-8").split())
 
     assert client.end_input() == 0
-    deadline = time.monotonic() + WAIT_S
-    while _running(pid):
-        assert time.monotonic() < deadline, "the held build outlived the server"
-        time.sleep(0.02)
+    wait_until(lambda: not _running(pid), WAIT_S, what="the held build to end with the server")
     assert not machine.released.exists()  # it ended by the close, not by a release
 
 

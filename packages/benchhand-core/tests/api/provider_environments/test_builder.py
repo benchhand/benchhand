@@ -773,13 +773,14 @@ def test_build_a_queued_waiter_does_not_sweep_a_partial_while_the_killed_builder
         fake_uv.set(FAKE_UV_HOLD="")  # the waiter's own build runs to its end
         children.append(build_process(tmp_path, fake_uv.path, 2, wanted, go))
         assert wait_until(lambda: fake_uv.commands().count("python find") == 2, 30.0)
-        time.sleep(0.5)  # the waiter polls the lock
+        # the waiter polls the lock: its polls leave no trace to wait for, so a few of them are given time
+        time.sleep(0.5)
         syncing = fake_uv.processes()[2]  # python find, venv, pip sync
         supervisor = supervisor_of(syncing)
         os.kill(supervisor, signal.SIGSTOP)  # its owner dies while the supervisor hasn't yet ended the group
         children[0].send_signal(signal.SIGKILL)
         children[0].wait(WAIT_SECONDS)
-        time.sleep(1.5)
+        time.sleep(1.5)  # a quiet period: a waiter that wrongly sweeps the partial folder would have by now
         assert alive(syncing)
         assert len(partial_folders(builder)) == 1
         assert fake_uv.commands().count("venv") == 1
@@ -910,7 +911,8 @@ def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drain
 
     def stall(line: str) -> None:
         if line == "first":
-            time.sleep(3.0)  # the time limit passes and the group is killed while `second` waits unread
+            # a deliberate stall: the time limit passes and the group is killed while `second` waits unread
+            time.sleep(3.0)
 
     bounds = Bounds(time.monotonic() + 2.0, threading.Event())
     with pytest.raises(ToolStopped) as stopped:

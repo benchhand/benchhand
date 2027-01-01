@@ -48,6 +48,7 @@ from release_eval.scope import (
     release_scope,
 )
 from round_support import Round
+from wait_support import poll
 
 DOCUMENT = """# rc.10 eval and fuzz round
 
@@ -192,12 +193,10 @@ class StartedFirstClock:
         if self.released_at is not None:
             time.sleep(seconds)
             return
-        waited = time.monotonic()
-        while not self.gate.exists() or not self.gate.read_text().endswith("\n"):  # written whole by one echo
-            if time.monotonic() - waited > self.patience:
-                self.released_at = time.monotonic()
-                pytest.fail(f"the child wrote no pid to {self.gate} within {self.patience} seconds")
-            time.sleep(0.005)
+        # written whole by one echo
+        if not poll(lambda: self.gate.exists() and self.gate.read_text().endswith("\n"), self.patience):
+            self.released_at = time.monotonic()
+            pytest.fail(f"the child wrote no pid to {self.gate} within {self.patience} seconds")
         self.step += 1
         if self.step >= len(self.readings):
             self.released_at = time.monotonic()

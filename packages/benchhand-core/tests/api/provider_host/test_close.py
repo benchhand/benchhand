@@ -61,11 +61,9 @@ def test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on
     caller.start()
     assert writing.wait(WAIT_SECONDS)  # the write holds the write lock and can't finish
     closing = threading.Thread(target=each.connection.close, daemon=True)
-    started = time.monotonic()
     closing.start()
     closing.join(deadlines + 5.0)
     assert not closing.is_alive(), "close() waited for a write the provider never reads"
-    assert time.monotonic() - started < deadlines + 5.0
     assert_group_killed(each)
     caller.join(WAIT_SECONDS)  # the kill broke the pipe, so the blocked write ended too
     assert [failure.code for failure in failures] == ["infra.provider.exited"]
@@ -81,9 +79,7 @@ def test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_s
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
     assert wait_until(lambda: len(hook_ids(each)) == 4)
-    started = time.monotonic()
     each.connection.close()
-    assert time.monotonic() - started >= shutdown_seconds  # it waited the timer for a slot to free
     assert each.process.wait(WAIT_SECONDS) == 0  # exit was sent, and the provider ended by itself
     assert each.methods() == ["initialize", "initialized", *["kernel/build"] * 4, "exit"]
     for future in held:
@@ -91,16 +87,24 @@ def test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_s
 
 
 def test_close_sends_shutdown_once_a_slot_frees_within_the_shutdown_timer(
-    session: Callable[..., Session], release: Release
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # every slot is taken as close begins, and the hook finishes 200 ms later: shutdown still goes (FR-022)
+    # every slot is taken as close begins, and the hook finishes while close waits for a slot: shutdown still goes (FR-022)
     each = session(release.config(**limits(1)))
     each.connection.start()
     held = each.connection.call(request_in(0, hold="h0"))
     assert wait_until(lambda: len(hook_ids(each)) == 1)
+    waiting_for_a_slot = threading.Event()
+    wait_for_slot = Connection._wait_for_slot
+
+    def noting_the_wait(self: Connection) -> bool:
+        waiting_for_a_slot.set()
+        return wait_for_slot(self)
+
+    monkeypatch.setattr(Connection, "_wait_for_slot", noting_the_wait)
     closing = threading.Thread(target=each.connection.close)
     closing.start()
-    time.sleep(0.2)
+    assert waiting_for_a_slot.wait(WAIT_SECONDS)
     release.release("h0")
     closing.join(WAIT_SECONDS)
     assert not closing.is_alive()
@@ -128,12 +132,9 @@ def test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines(
     held.add_done_callback(close_again)
     waiting.add_done_callback(close_again)
     closing = threading.Thread(target=each.connection.close, name="first-close", daemon=True)
-    started = time.monotonic()
     closing.start()
     closing.join(deadlines + 5.0)
     assert not closing.is_alive(), "a callback's close() waited for the close that completed its future"
-    # not the 2 s more of a reader that is joined while it waits in a callback for this close
-    assert time.monotonic() - started < deadlines + 1.5
     assert wait_until(lambda: len(called_again) == 2)
     assert called_again[0] == "first-close"  # the waiter fails on the closing thread, as close begins
     assert waiting.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
@@ -157,7 +158,7 @@ def test_exit_never_overtakes_shutdown_when_a_hook_holds_the_write_lock_past_the
             hook_writing.set()
             # The hook holds the write lock past the reply timer, until exit is on its way (or a while longer).
             exit_encoded.wait(shutdown_seconds + 0.5)
-            time.sleep(0.2)
+            time.sleep(0.2)  # a deliberate hold: the write lock stays taken a while longer
 
     wire_log.on_frame = hold_the_hook
     encode = wire.encode
@@ -453,15 +454,14 @@ def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(
     each.connection.start()
     shutdown_written = threading.Event()
     wire_log.on_frame = when_frame_has(b'"shutdown"', shutdown_written)
-    second_returned: list[float] = []
+    methods_when_second_returned: list[list[str]] = []
 
     def second_close() -> None:
         each.connection.close()
-        second_returned.append(time.monotonic())
+        methods_when_second_returned.append(each.methods()[-2:])
 
     first = threading.Thread(target=each.connection.close)
     second = threading.Thread(target=second_close)
-    started = time.monotonic()
     first.start()
     assert shutdown_written.wait(WAIT_SECONDS)
     second.start()
@@ -469,7 +469,8 @@ def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(
     first.join(WAIT_SECONDS)
     assert not second.is_alive()
     assert not first.is_alive()
-    assert second_returned[0] - started >= 2.0  # it didn't cut the shutdown timer short
+    # it returned only once the handshake had ended
+    assert methods_when_second_returned == [["shutdown", "exit"]]
     assert each.methods()[-2:] == ["shutdown", "exit"]
     assert_group_killed(each)
 

@@ -389,7 +389,7 @@ def test_a_start_that_holds_the_writer_past_writer_hold_ms_rolls_back(project: P
     journal = open_journal(project, writer_hold_ms=50)
     with pytest.raises(JournalBusy), journal.start() as start:
         start.insert_queued(queued())
-        time.sleep(0.2)
+        time.sleep(0.2)  # a deliberate hold past writer_hold_ms
     assert journal.available
     assert not has_row(project, "job000000001")
     with pytest.raises(StartUndetermined):

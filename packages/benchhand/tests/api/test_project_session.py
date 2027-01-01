@@ -39,6 +39,7 @@ from benchhand_core.middleware import Surface
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.tools import project_open
 from test_server_stdio import LAMP_FDM, WAIT_S, host
+from wait_support import poll
 
 ROOTS = {"roots": {"listChanged": True}}
 READ_ONLY_SANDBOX = {"experimental": {"codex/sandbox-state": {"sandboxPolicy": {"type": "read-only"}}}}
@@ -335,7 +336,7 @@ def test_on_2026_07_28_discovery_starts_at_the_first_request(
     """FR-026: no ``initialized`` comes, so nothing binds before the first request, which ends the discovery."""
     lamp = _lamp(tmp_path, "lamp")
     client = _start(clients, tmp_path, lamp, options={"initialize": False})
-    time.sleep(0.2)
+    time.sleep(0.2)  # a quiet period: a wrong bind before the first request has no event to wait for
     before = client.edge.session.binding()
 
     client.request("tools/list", {"_meta": _modern_meta(ROOTS)})
@@ -1082,9 +1083,7 @@ def _held_while_a_root_binds(
     )
     assert admitted.wait(WAIT_S)
     client.send({"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
-    deadline = time.monotonic() + WAIT_S
-    while client.edge.session.binding() is None and time.monotonic() < deadline:
-        time.sleep(0.01)
+    poll(lambda: client.edge.session.binding() is not None, WAIT_S)
     bound = client.edge.session.binding()
     release.set()
     reply = client._replies.get(timeout=WAIT_S)  # noqa: SLF001 - the reply of the raw request above

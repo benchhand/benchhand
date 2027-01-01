@@ -515,7 +515,7 @@ class PinnedServer:
         megabyte, sends ten bytes and holds the connection open: a client that read it would stall."""
 
         def route(handler: BaseHTTPRequestHandler) -> None:
-            time.sleep(delay)
+            time.sleep(delay)  # a deliberate delay before the redirect
             handler.send_response(302)
             handler.send_header("Location", location)
             handler.send_header("Content-Length", "1000000" if unread_body else "0")

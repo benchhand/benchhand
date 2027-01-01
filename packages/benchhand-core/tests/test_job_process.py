@@ -129,9 +129,8 @@ def test_the_group_still_dies_when_the_supervisor_is_killed_after_it_sent_termin
     child, grandchild = pids.family(marker)
     pids.known.append(process.pid)
     process._popen.send_signal(signal.SIGTERM)  # the supervisor sends TERM to the group, which ignores it
-    time.sleep(
-        1
-    )  # real time: proves the group is not killed within a second, well past the supervisor's poll, before its KILL
+    # a quiet period: a group killed before the supervisor's own KILL shows within a second, past its poll
+    time.sleep(1)
     assert running(child) and running(grandchild)
     process._popen.kill()  # the supervisor stalls and its owner's timeout kills it
     pids.assert_gone(child, grandchild)

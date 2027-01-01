@@ -272,7 +272,7 @@ def test_residency_a_resident_provider_stays_up_after_its_last_lease_until_the_h
     lease = managed.lease()
     assert serve(lease, 1).coverage == "pass"
     lease.release()
-    time.sleep(0.5)
+    time.sleep(0.5)  # a quiet period: a wrong shutdown has no event to wait for
     assert starter.methods(1) == ["initialize", "initialized", "kernel/build"]
     managed.close()
     assert starter.processes[0].wait(WAIT_SECONDS) == 0
@@ -319,7 +319,7 @@ def test_residency_a_non_resident_provider_waits_for_the_request_in_flight_after
     call = in_flight(lease, 1)
     assert wait_until(lambda: "kernel/build" in starter.methods(1))
     lease.release()
-    time.sleep(0.5)
+    time.sleep(0.5)  # a quiet period, as above
     assert "shutdown" not in starter.methods(1)
     starter.release("held")
     assert call.result(WAIT_SECONDS).coverage == "pass"
@@ -910,7 +910,7 @@ def test_residency_the_kill_and_the_scheduler_close_get_what_is_left_of_the_one_
 
         def kill(self, timeout: float | None = None) -> int:
             given["kill"] = timeout
-            time.sleep(1.0)
+            time.sleep(1.0)  # a deliberately slow kill
             stuck.set()  # the kill ends the start
             return -9
 

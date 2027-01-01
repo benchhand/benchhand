@@ -577,7 +577,7 @@ def test_two_inits_of_one_folder_at_once_agree_on_one_project_id(
 
     def slow_read(path: Path):  # noqa: ANN202 - the wrapped loader's own type
         loaded = read(path)
-        time.sleep(0.02)
+        time.sleep(0.02)  # a deliberately slow read: it widens the window the second init races in
         return loaded
 
     monkeypatch.setattr(opening, "load_project_settings", slow_read)

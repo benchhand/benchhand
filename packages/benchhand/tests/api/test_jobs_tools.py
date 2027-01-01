@@ -26,7 +26,6 @@ import json
 import os
 import signal
 import sys
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,7 +33,6 @@ from typing import Any
 import pytest
 import test_server_lifecycle as lifecycle
 from test_server_lifecycle import (
-    POLL_S,
     WATCHDOG_S,
     Options,
     Server,
@@ -46,6 +44,7 @@ from test_server_lifecycle import (
     _running,
     _world,
 )
+from wait_support import wait_until
 
 JOBS_LAUNCHER = Path(__file__).with_name("jobs_launcher.py")
 
@@ -57,10 +56,7 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="th
 
 def _until(found: Callable[[], bool], what: str) -> None:
     """Wait until ``found`` holds; the watchdog fails a test whose wait never ends."""
-    deadline = time.monotonic() + WATCHDOG_S
-    while not found():
-        assert time.monotonic() < deadline, what
-        time.sleep(POLL_S)
+    wait_until(found, WATCHDOG_S, what=what)
 
 
 def _lines(path: Path) -> list[str]:
