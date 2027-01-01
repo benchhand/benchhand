@@ -35,7 +35,7 @@ def test_a_readback_that_passed_with_no_failure_passes() -> None:
     assert outcome([row("pass")]) == (
         "pass",
         None,
-        "lib3mf and trimesh read the print files back as asked for",
+        "the 3MF and STL print files read back and match the part",
     )
 
 
@@ -44,17 +44,16 @@ def test_a_readback_that_failed_fails_naming_each_field() -> None:
     assert (found.status.value, found.reason) == ("fail", None)
     assert (
         found.message
-        == "the print files read back wrong: 3mf.unit: 3mf.unit is wrong; stl.volume: stl.volume is wrong"
+        == "the print files were read back and don't match the part: 3mf.unit: 3mf.unit is wrong; stl.volume: stl.volume is wrong"
     )
     assert found.report == {"fields": ["3mf.unit", "stl.volume"]}
 
 
 def test_a_host_without_lib3mf_gives_unknown_with_oracle_missing() -> None:
-    assert outcome([row("unknown", reason="readback.oracle_missing")]) == (
-        "unknown",
-        "readback.oracle_missing",
-        "the kernel environment has no lib3mf (py-lib3mf on Linux arm64) or trimesh, or lib3mf doesn't load, to read the print files back",
-    )
+    status, reason, message = outcome([row("unknown", reason="readback.oracle_missing")])
+    assert (status, reason) == ("unknown", "readback.oracle_missing")
+    # Bead bhn-b8h6v: the message says what to run to get the readback libraries, not only which ones are missing.
+    assert "`benchhand setup`" in message
 
 
 def test_a_pass_that_names_the_missing_oracle_is_unknown_never_a_pass() -> None:

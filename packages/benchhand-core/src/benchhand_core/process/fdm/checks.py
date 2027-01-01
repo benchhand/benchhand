@@ -52,13 +52,16 @@ _AXES = ("x", "y", "z")
 
 
 def _no_machine(i: Inputs, check: str) -> CheckResult:
-    message = f"the project has no FDM machine, so {check} can't assess {i.part.pn}"
+    message = (
+        f"{check} can't judge {i.part.pn}: the project names no FDM machine. Name one under [machines] in "
+        "benchhand.toml"
+    )
     return finish(i.part.pn, check, [unknown(message, MACHINE_MISSING)])
 
 
 def _no_material(i: Inputs, check: str) -> CheckResult:
     named = i.part.file.material or "no material"
-    message = f"{i.part.pn} has no FDM sub-table for {named}, so {check} can't assess it"
+    message = f"{check} can't judge {i.part.pn}: its material, {named}, has no [fdm] settings in materials.toml. Add them"
     return finish(i.part.pn, check, [unknown(message, MATERIAL_MISSING)])
 
 
@@ -72,11 +75,16 @@ def fits_build_volume(i: Inputs) -> CheckResult:
         return _no_machine(i, FITS_BUILD_VOLUME)
     box = measured.bounds(i.measured)
     if box is None:
-        message = f"{i.part.pn} has no measured bounds, so it isn't known to fit"
+        message = (
+            f"{i.part.pn}'s size wasn't measured, so it isn't known to fit the build volume. Build again"
+        )
         return finish(i.part.pn, FITS_BUILD_VOLUME, [unknown(message, MEASUREMENT_MISSING)])
     extent = oriented_extent(box, i.hints.orientation if i.hints is not None else None)
     if extent is None:
-        message = f"{i.part.pn}'s orientation is no rotation anyone can apply, so its extent is unknown"
+        message = (
+            f"{i.part.pn}'s [hints.fdm] orientation isn't a rotation that can be applied, so its size as printed "
+            "is unknown. Fix the orientation"
+        )
         return finish(i.part.pn, FITS_BUILD_VOLUME, [unknown(message, ORIENTATION_UNEXACT)])
     return finish(i.part.pn, FITS_BUILD_VOLUME, [_fit(i.part.pn, extent.mm, extent.exact, machine)])
 
@@ -98,7 +106,8 @@ def _fit(pn: str, extent: Sequence[float], exact: bool, machine: FdmMachine) -> 
             CheckResultStatus.fail, f"{pn} is {shown} mm and exceeds the build volume: {', '.join(over)}"
         )
     message = (
-        f"{pn} may exceed the build volume ({', '.join(over)}), but its rotation gives only bounds of its box"
+        f"{pn} may not fit the build volume ({', '.join(over)}): its orientation isn't a quarter turn about an axis, "
+        "so only an upper bound of its printed size is known. Turn it by quarter turns to get an exact size"
     )
     return unknown(message, ORIENTATION_UNEXACT)
 
@@ -111,10 +120,10 @@ def material_supported(i: Inputs) -> CheckResult:
     if name is None:
         return _no_material(i, MATERIAL_SUPPORTED)
     if machine.materials is None:
-        message = f"the machine lists no materials, so only {name}'s temperatures are checked"
+        message = f"the machine lists no materials, so whether it prints {name} isn't known; only the temperatures are checked"
         return finish(i.part.pn, MATERIAL_SUPPORTED, [Step(CheckResultStatus.warn, message)])
     if name in machine.materials:
-        return finish(i.part.pn, MATERIAL_SUPPORTED, [ok(f"the machine prints {name}")])
+        return finish(i.part.pn, MATERIAL_SUPPORTED, [ok(f"the machine lists {name} among its materials")])
     message = f"the machine lists {', '.join(machine.materials)} and not {name}"
     return finish(i.part.pn, MATERIAL_SUPPORTED, [Step(CheckResultStatus.fail, message)])
 
@@ -128,17 +137,24 @@ def _range_step(what: str, wanted: tuple[float, float], highest: float | None, m
     overlap by under 10 degrees, unknown when the machine omits the maximum."""
     low, high = wanted
     if highest is None:
-        return unknown(f"the machine omits {machine_name}, so the {what} range is unchecked", LIMIT_MISSING)
+        return unknown(
+            f"the {what} temperature isn't checked: the machine doesn't state {machine_name}. Add it to the machine",
+            LIMIT_MISSING,
+        )
     if low > highest:
         return Step(
             CheckResultStatus.fail,
-            f"the material needs at least {low:g} C for the {what}, over {highest:g} C",
+            f"the material needs a {what} of at least {low:g} C, and the machine reaches only {highest:g} C",
         )
     usable = min(high, highest) - low
     if usable < _OVERLAP_C:
-        message = f"the {what} range overlaps the machine's by only {usable:g} C"
+        message = (
+            f"the material's {what} range fits the machine's by only {usable:g} C, which leaves little margin"
+        )
         return Step(CheckResultStatus.warn, message)
-    return ok(f"the {what} range {low:g} to {high:g} C meets the machine's maximum {highest:g} C")
+    return ok(
+        f"the material's {what} range of {low:g} to {high:g} C is within the machine's {highest:g} C maximum"
+    )
 
 
 def temperatures(i: Inputs) -> CheckResult:
@@ -173,7 +189,8 @@ def _need(material: FdmMaterial, machine: FdmMachine) -> Step:
 def _heated(machine: FdmMachine) -> Step:
     if machine.heated_chamber is None:
         return unknown(
-            "the material needs a heated chamber and the machine omits heated_chamber", LIMIT_MISSING
+            "the material needs a heated chamber, and the machine doesn't state heated_chamber. Add it to the machine",
+            LIMIT_MISSING,
         )
     if machine.heated_chamber:
         return ok("the machine has the heated chamber the material needs")
@@ -182,12 +199,15 @@ def _heated(machine: FdmMachine) -> Step:
 
 def _required(machine: FdmMachine) -> Step:
     if machine.enclosed or machine.vented:
-        return ok("the machine is enclosed or vented, as the material requires")
+        return ok("the machine is enclosed or vented, as the material needs")
     if machine.enclosed is None:
-        return unknown("the material requires an enclosure and the machine omits enclosed", LIMIT_MISSING)
+        return unknown(
+            "the material needs an enclosure, and the machine doesn't state enclosed. Add it to the machine",
+            LIMIT_MISSING,
+        )
     return Step(
         CheckResultStatus.fail,
-        "the material requires an enclosure and the machine is neither enclosed nor vented",
+        "the material needs an enclosure, and the machine is neither enclosed nor vented",
     )
 
 
@@ -195,8 +215,11 @@ def _recommended(machine: FdmMachine) -> Step:
     if machine.enclosed:
         return ok("the machine is enclosed, as the material recommends")
     if machine.enclosed is None:
-        return unknown("the material recommends an enclosure and the machine omits enclosed", LIMIT_MISSING)
-    return Step(CheckResultStatus.warn, "the material recommends an enclosure and the machine is open")
+        return unknown(
+            "the material recommends an enclosure, and the machine doesn't state enclosed. Add it to the machine",
+            LIMIT_MISSING,
+        )
+    return Step(CheckResultStatus.warn, "the material recommends an enclosure, and the machine is open")
 
 
 def enclosure_applies(material: FdmMaterial | None) -> bool:

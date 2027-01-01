@@ -123,7 +123,7 @@ def result(status: CheckResultStatus, reason: str | None = None) -> CheckResult:
         subject="P-1",
         status=status,
         reason=reason,
-        message="lib3mf and trimesh read the print files back as asked for",
+        message="the 3MF and STL print files read back and match the part",
         report={"files": {"3mf": "a" * 64}},
     )
 

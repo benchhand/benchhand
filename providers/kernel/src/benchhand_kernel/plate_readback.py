@@ -107,7 +107,7 @@ def _imprecise(pn: str, item: _Item, own: _Item | None) -> Failure | None:
     if spacing <= BED_TOLERANCE_MM / 4:  # a NaN or an infinity is no reach to trust either
         return None
     message = (
-        f"{pn}'s item reaches {reach:g} mm, where lib3mf's 32-bit coordinates are {spacing:g} mm apart: "
+        f"{pn} reaches {reach:g} mm from the origin, where the 3MF's 32-bit coordinates are {spacing:g} mm apart: "
         f"its placement can't be held to {BED_TOLERANCE_MM:g} mm"
     )
     return ("plate.read", pn, message)
@@ -184,7 +184,7 @@ def _own(pn: str, data: bytes, oracles: tuple[Any, Any, Any]) -> _Item | Failure
     try:
         _, items = _read(data, oracles)
     except (print_readback.Unreadable, oracles[0].ELib3MFException) as failure:
-        return ("plate.read", pn, f"lib3mf can't read {pn}'s own 3MF: {failure}")
+        return ("plate.read", pn, f"{pn}'s own 3MF can't be read: {failure}")
     if len(items) != 1:
         return ("plate.read", pn, f"{pn}'s own 3MF has {len(items)} build items, not one")
     return items[0]
@@ -215,9 +215,9 @@ def _plate_failures(
     try:
         unit, items = _read(package, oracles)
     except (print_readback.Unreadable, lib3mf.ELib3MFException) as failure:
-        return [("plate.read", None, f"lib3mf can't read the plate's 3MF: {failure}")], []
+        return [("plate.read", None, f"the plate's 3MF can't be read: {failure}")], []
     if unit != lib3mf.ModelUnit.MilliMeter:
-        return [("plate.read", None, f"the plate's unit is {unit.name}, not the millimetre")], []
+        return [("plate.read", None, f"the plate is in {unit.name}, not millimetres")], []
     if len(items) != len(expected.items):
         return [
             ("plate.items", None, f"the plate has {len(items)} build items, not {len(expected.items)}")

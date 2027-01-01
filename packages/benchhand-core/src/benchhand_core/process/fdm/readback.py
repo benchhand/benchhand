@@ -87,7 +87,7 @@ def export_rotation(orientation: str | Mapping[str, Any] | None) -> dict[str, An
 
 def _failed(found: KernelPrintReadback) -> Step:
     named = "; ".join(f"{each.field.value}: {each.message}" for each in found.failures)
-    return Step(CheckResultStatus.fail, f"the print files read back wrong: {named}")
+    return Step(CheckResultStatus.fail, f"the print files were read back and don't match the part: {named}")
 
 
 def _step(found: KernelPrintReadback) -> Step:
@@ -95,22 +95,27 @@ def _step(found: KernelPrintReadback) -> Step:
         return _failed(found)  # a failure found is never softened, whatever the row also says
     if found.reason == READBACK_ORACLE_MISSING:
         return unknown(
-            "the kernel environment has no lib3mf (py-lib3mf on Linux arm64) or trimesh, or lib3mf doesn't load, to read the print files back",
+            "the print files couldn't be read back to confirm them: the build123d kernel environment is missing "
+            "lib3mf or trimesh, the libraries that read 3MF and STL files, or lib3mf doesn't load. Run `benchhand "
+            "doctor` to see what is missing, then `benchhand setup` to install it",
             READBACK_ORACLE_MISSING,
         )
     if found.reason == READBACK_NOT_COMPARED and found.status is not KernelReadbackStatus.pass_:
         return unknown(
-            "the kernel couldn't hold the print files' bodies to the STEP: the comparison was past its bounds, or the "
-            "export's own mesh of the STEP lies too far from it at some point to tell a correct file from a wrong "
-            "one, as it can at a thin rounded rim (docs/design/print-readback-reach.md)",
+            "the print files were read back, but couldn't be compared with the part's STEP model: the meshes were "
+            "too large to compare, or the model has a detail, such as a thin rounded rim, where a correct file "
+            "can't be told from a wrong one. Check the 3MF and STL in a slicer before you print",
             READBACK_NOT_COMPARED,
         )
     if found.status is KernelReadbackStatus.unknown:
-        return unknown(f"the readback is unknown with {found.reason}", READBACK_MISSING)
+        return unknown(
+            f"the print files weren't read back ({found.reason}), so they aren't confirmed", READBACK_MISSING
+        )
     if found.status is KernelReadbackStatus.pass_ and not found.failures and found.reason is None:
-        return Step(CheckResultStatus.pass_, "lib3mf and trimesh read the print files back as asked for")
+        return Step(CheckResultStatus.pass_, "the 3MF and STL print files read back and match the part")
     return unknown(
-        f"the readback is {found.status.value} with {len(found.failures)} failures and reason {found.reason}",
+        f"the readback of the print files contradicts itself ({found.status.value} with {len(found.failures)} "
+        f"failures and reason {found.reason}), so the files aren't confirmed. Build again",
         READBACK_INCONSISTENT,
     )
 
@@ -122,9 +127,17 @@ def print_readback(
     of each file read back by its format, join its report."""
     own = [each for each in readback or () if each.pn == pn]
     if not own:
-        step = unknown("no print-file readback came back for the part", READBACK_MISSING)
+        step = unknown(
+            "the print files weren't read back, so they aren't confirmed. A part exported in one format only has "
+            "none to read",
+            READBACK_MISSING,
+        )
     elif len(own) > 1:
-        step = unknown(f"the part was read back {len(own)} times", READBACK_INCONSISTENT)
+        step = unknown(
+            f"the print files were read back {len(own)} times, where one is expected, so they aren't confirmed. "
+            "Build again",
+            READBACK_INCONSISTENT,
+        )
     else:
         step = _step(own[0])
     fields = [each.field.value for found in own for each in found.failures]
@@ -162,6 +175,8 @@ def held(found: CheckResult, roles: Collection[str]) -> CheckResult:
     if all(role in roles for role in print_roles(found.subject)):
         return found
     step = unknown(
-        "the print files read back aren't both the bytes the build published at their roles", READBACK_MISSING
+        "the print files that were read back aren't the ones the build kept, so the kept files aren't confirmed. "
+        "Build again",
+        READBACK_MISSING,
     )
     return finish(found.subject, PRINT_READBACK, [step], found.report)
