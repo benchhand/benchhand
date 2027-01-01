@@ -62,20 +62,29 @@ direction: right
     "stage": "discriminator" { constraint: "req" }
   }
 }
+"provider_protocol__PartGeometry": {
+  class: owned
+  label: "PartGeometry  «type»"
+  shape: sql_table
+  "pn": "KernelPartNumber" { constraint: "req" }
+  "step": "KernelFileRef" { constraint: "req" }
+  "glb": "KernelFileRef" { constraint: "req" }
+  "source": "enum built|reused" { constraint: "req" }
+}
 "stub__provider_protocol__KernelBuildPartsInput": {
   class: stub
   label: "KernelBuildPartsInput"
+  link: "./kernelbuildpartsinput.svg"
+}
+"stub__provider_protocol__KernelFileRef": {
+  class: stub
+  label: "KernelFileRef"
   link: "./kernelbuildpartsinput.svg"
 }
 "stub__provider_protocol__KernelSweepJoint": {
   class: stub
   label: "KernelSweepJoint"
   link: "./kernelinspectinput.svg"
-}
-"stub__provider_protocol__PartGeometry": {
-  class: stub
-  label: "PartGeometry"
-  link: "./kernelmeasureinput.svg"
 }
 
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeNode" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeChild": { class: inheritance }
@@ -86,5 +95,6 @@ direction: right
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeNode": "product, scene [1]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree"."joints" -> "stub__provider_protocol__KernelSweepJoint": "joints [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."trees" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTree": "trees [1..8000]" { class: composition }
-"aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."geometry" -> "stub__provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
+"aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput"."outputs" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput__outputs": "outputs [1..8000]" { class: composition }

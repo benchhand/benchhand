@@ -620,6 +620,7 @@ jobs:
               providers/kernel/tests/kernel/test_features.py
               providers/kernel/tests/kernel/test_glb_sliver.py
               providers/kernel/tests/kernel/test_imported.py
+              providers/kernel/tests/kernel/test_insertion_access.py
               providers/kernel/tests/kernel/test_inspect.py
               providers/kernel/tests/kernel/test_joint_sweep.py
               providers/kernel/tests/kernel/test_lamp_wall.py

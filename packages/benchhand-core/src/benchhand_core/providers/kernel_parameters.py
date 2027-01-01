@@ -32,7 +32,9 @@ A `tool_reach` request is guarded too (schema 2.26.0, bead bhn-bn3w.9.21; PR #14
 change, but a pass means more: a provider before 2.26.0 leaves the operated part and its unit out of the obstacles
 over the whole travel, so its valid pass may hide a collision with them. So the host sends `tool_reach` only to a
 provider whose negotiated features hold `reach-engagement`; any other is refused with `kernel.provider_outdated`
-and nothing sent, and every reach of the request stays unknown."""
+and nothing sent, and every reach of the request stays unknown. A reach with `unit_travels`, a part's own insertion
+path (schema 2.36.0, bead bhn-i1lhf), needs `reach-insertion` too: a provider before it drops the field and meets the
+unit as an obstacle."""
 
 from __future__ import annotations
 
@@ -41,7 +43,12 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_core.providers import sinks
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.negotiation import INTEGER_PARAMETERS, REACH_ENGAGEMENT, STEP_IMPORT
+from benchhand_core.providers.negotiation import (
+    INTEGER_PARAMETERS,
+    REACH_ENGAGEMENT,
+    REACH_INSERTION,
+    STEP_IMPORT,
+)
 
 if TYPE_CHECKING:
     from benchhand_core.providers.connection import HookRequest
@@ -50,6 +57,7 @@ __all__ = [
     "OUTDATED_FIX",
     "PROVIDER_OUTDATED",
     "REACH_OUTDATED_FIX",
+    "REACH_INSERTION_FIX",
     "STEP_OUTDATED_FIX",
     "integer_parameters",
     "outdated_build_refusal",
@@ -74,6 +82,12 @@ STEP_OUTDATED_FIX = f"upgrade the kernel provider to one built for provider prot
 REACH_OUTDATED_FIX = (
     f"upgrade the kernel provider to one built for provider protocol schema 2.26.0 or later, which lists "
     f"{REACH_ENGAGEMENT}"
+)
+
+
+REACH_INSERTION_FIX = (
+    f"upgrade the kernel provider to one built for provider protocol schema 2.36.0 or later, which lists "
+    f"{REACH_INSERTION}"
 )
 
 
@@ -165,15 +179,34 @@ def outdated_reach_refusal(request: HookRequest, features: frozenset[str]) -> Pr
     ``features`` lack `reach-engagement`: it would exempt the operated part and its unit over the whole travel, so its
     pass could hide a collision with them. None for any other request. The request isn't sent, so the call is
     UNKNOWN."""
-    if (request.kind, request.hook_id) != INSPECT_HOOK or REACH_ENGAGEMENT in features:
+    if (request.kind, request.hook_id) != INSPECT_HOOK or {REACH_ENGAGEMENT, REACH_INSERTION} <= features:
         return None
     given = request.params.get("input")
     if not isinstance(given, dict) or given.get("operation") != REACH_OPERATION:
         return None
+    if REACH_ENGAGEMENT in features:
+        return _insertion_refusal(given)
     return ProviderFailure(
         OUTDATED,
         code=PROVIDER_OUTDATED,
         message=f"the kernel provider doesn't list {REACH_ENGAGEMENT}, so it would leave the operated part and its "
         "unit out of a tool reach's obstacles and could pass a reach that collides with them; the request isn't sent",
         detail={"fix": REACH_OUTDATED_FIX},
+    )
+
+
+def _insertion_refusal(given: dict[str, Any]) -> ProviderFailure | None:
+    """`kernel.provider_outdated` for a `tool_reach` request that holds a reach with `unit_travels` to a provider that
+    doesn't list `reach-insertion`, else None."""
+    reaches = given.get("reaches")
+    if not isinstance(reaches, list) or not any(
+        isinstance(each, dict) and each.get("unit_travels") for each in reaches
+    ):
+        return None
+    return ProviderFailure(
+        OUTDATED,
+        code=PROVIDER_OUTDATED,
+        message=f"the kernel provider doesn't list {REACH_INSERTION}, so it would drop a reach's unit_travels and meet "
+        "the travelling part as an obstacle of its own path; the request isn't sent",
+        detail={"fix": REACH_INSERTION_FIX},
     )

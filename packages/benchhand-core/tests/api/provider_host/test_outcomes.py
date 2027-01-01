@@ -605,6 +605,41 @@ def test_kernel_inspect_tool_reach_is_sent_only_to_a_provider_that_lists_reach_e
 
 
 @pytest.mark.parametrize(
+    "optional",
+    [["reach-engagement"], ["reach-engagement", "reach-insertion"]],
+    ids=["older", "reach-insertion"],
+)
+def test_kernel_inspect_a_reach_whose_unit_travels_is_sent_only_to_a_provider_that_lists_reach_insertion(
+    session: Callable[..., Session], optional: list[str]
+) -> None:
+    """Bead bhn-i1lhf: a kernel provider before protocol schema 2.36.0 drops a reach's ``unit_travels`` and meets
+    the travelling part as an obstacle of its own path. A request that holds one is UNKNOWN with
+    ``kernel.provider_outdated`` and never sent to it; a tool reach without the field still reaches it."""
+    inspect = ("kernel", "inspect")
+    reply = {
+        "hooks": [{"kind": "kernel", "id": "inspect"}],
+        "features": {"required": [], "optional": optional},
+    }
+    each = session({"reply": reply}, manifest(inspect))
+    each.connection.start()
+    travelling = {"operation": "tool_reach", "reaches": [{"id": "seat#0", "unit_travels": True}]}
+    params = {"projectRoot": "/project", "outDir": "/project/out", "input": travelling}
+    pending = call_hook([each.connection], HookRequest(*inspect, params))
+    outcome = pending.result(timeout=KILLED_SECONDS)
+    if "reach-insertion" in optional:
+        assert "kernel/inspect" in each.wait_for_methods(3)
+        return
+    assert not pending.dispatched
+    assert outcome.failure is not None
+    assert outcome.failure.code == "kernel.provider_outdated"
+    assert "reach-insertion" in str(outcome.failure.fix)
+    assert "kernel/inspect" not in each.methods()
+    tool = {**params, "input": {"operation": "tool_reach", "reaches": [{"id": "fasten#0"}]}}
+    call_hook([each.connection], HookRequest(*inspect, tool))
+    assert "kernel/inspect" in each.wait_for_methods(3)
+
+
+@pytest.mark.parametrize(
     ("models", "count"),
     [({"kFactor": None}, 0), ({"kStandard": "din6935"}, 2)],
     ids=["none", "two"],

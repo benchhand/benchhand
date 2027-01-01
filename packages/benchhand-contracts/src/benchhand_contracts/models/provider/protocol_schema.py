@@ -1224,6 +1224,37 @@ class KernelSweepFitKind(Enum):
     contact = "contact"
 
 
+class KernelReachFit(ContractModel):
+    """
+    A fit or contact interface of a part's own insertion path: its id as the record has it, its two ends' instance paths and the region each end states, a box in that end's occurrence's frame, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    a_region: ARegion | None = None
+    """
+    Axis-aligned bounds, in mm
+    """
+    b_region: BRegion | None = None
+    """
+    Axis-aligned bounds, in mm
+    """
+
+
 class KernelReachEnvelopeFile(ContractModel):
     """
     An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is
@@ -5313,6 +5344,14 @@ class KernelReach(ContractModel):
     envelope: KernelPartRef | KernelReachEnvelopeFile
     """
     The tool's envelope: a project part's built geometry, by its part number among the request's `geometry` (the tool access's `envelope_part`), or a sourced STEP file with its sha256 (its `envelope`). It holds at least one solid
+    """
+    unit_travels: bool | None = None
+    """
+    `true` for a part's own insertion path (provider protocol 2.36.0): the envelope is the geometry of an occurrence of `unit`, and the whole unit travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply to it. The obstacles are `in_place` less `unit`, and `receiving`, the receiver the part ends engaged in, is one of them when the host lists it in `in_place`. The receiver takes the engagement tolerance instead: over the first 1/64 mm of travel the envelope may meet it, and the pose at the band's far end must show no overlap with it that a fit of `fits` doesn't explain. An overlap with the receiver at the installed pose that no fit explains can't be told from a wall the part is pressed through, so the receiver is then left unbounded over the whole travel, `reach.clearance_unbounded`, never clear. A provider lists the feature `reach-insertion` to be sent a reach that sets it. Absent, `false`
+    """
+    fits: Annotated[list[KernelReachFit] | None, Field(max_length=16)] = None
+    """
+    The intended engagement regions of a part's own insertion path (provider protocol 2.36.0): the step's `fit` or `contact` interface, once for each pair of instance paths it names, `a` or `b` the reach's `base` and the other an obstacle. At each sample an overlap component of that pair inside every region the fit states is intended, one on a region's boundary and outside none is ambiguous and leaves the reach `unknown` with `reach.clearance_unbounded`, and any other is a `reach.collision`; between samples the pair is certified on what is left of each region's occurrence once the region's interior is cut, as `joint_sweep` reads a fit region. A fit that states no region explains nothing. Only a reach that sets `unit_travels` may carry them
     """
 
 
