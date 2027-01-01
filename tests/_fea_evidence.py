@@ -14,8 +14,8 @@ the report's levels, here and not with the core's own function, and checks each 
 - A report ``converged`` has at least two levels, and the largest displacement and the largest stress outside the
   zone each changed by less than 3 % of the later value between its last two. ``fea.stiffness`` measures the
   finest level's displacement in mm, and passes or fails only with the limit of a requirement that judged it; with
-  none it is ``unknown`` with ``limit.missing`` (bead bhn-s25t2). ``fea.strength`` is never ``pass``: FEA reads no stress inside the exclusion
-  zones, so it credits only the region outside them (bead bhn-1n1pz). When the stress is eligible, the report's
+  none it is ``unknown`` with ``limit.missing`` (bead bhn-s25t2). ``fea.strength`` is never ``pass``: FEA reads no
+  stress inside the exclusion zones, so it credits only the region outside them (bead bhn-1n1pz). When the stress is eligible, the report's
   ``regional_safety_factor`` is the material's strength over the finest level's stress, and the report holds no
   whole-part ``safety_factor``: below 1 the result is ``fail`` with that factor measured, and otherwise ``unknown``
   with ``fea.strength_regional`` and no ``measured``. An ineligible stress, or an eligible one the core withholds on

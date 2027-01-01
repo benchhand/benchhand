@@ -133,7 +133,10 @@ def test_a_0_6_mm_floor_at_0_2_mm_layers_adds_no_fail_and_reads_the_wall_rule(wo
     assert row["rays_outside_skins"] == {"across": 0, "up": 0}
     found = _judged(row, 0.2)
     assert (found.status.value, found.basis.value if found.basis else None) == ("warn", "machine")
-    assert found.message == "a sampled wall of 0.6 mm is under the 0.8 mm limit"
+    assert (
+        found.message
+        == "a wall measures 0.6 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    )
 
 
 def test_a_floor_drawn_away_from_z_0_is_never_given_more_than_its_planes_are_apart(world: World) -> None:
@@ -150,7 +153,7 @@ def test_a_floor_a_hair_under_three_layers_fails_by_its_layers(world: World) -> 
     found = _judged(row, 0.25)
     assert (found.status.value, found.basis.value if found.basis else None) == ("fail", "generic")
     assert found.message.startswith(
-        "the thinnest horizontal skin is 0.74999999975 mm, 2 layers of 0.25 mm, against the 3"
+        "the thinnest horizontal skin is 0.74999999975 mm, 2 layers of 0.25 mm, fewer than the 3"
     )
 
 
@@ -180,7 +183,10 @@ def test_a_thin_upright_wall_beside_a_passing_floor_fails_by_its_calibrated_limi
     assert (failed.status.value, failed.basis.value if failed.basis else None) == ("fail", "calibrated")
     warned = _judged(row, 0.2)
     assert (warned.status.value, warned.basis.value if warned.basis else None) == ("warn", "machine")
-    assert warned.message == "a sampled wall of 0.65 mm is under the 0.8 mm limit"
+    assert (
+        warned.message
+        == "a wall measures 0.65 mm, under 0.8 mm (two nozzle widths), so it prints with fewer than two perimeters"
+    )
 
 
 def test_an_upright_wall_a_hair_under_the_nozzle_beside_a_passing_skin_fails(world: World) -> None:

@@ -834,7 +834,7 @@ def test_at_analysis_regional_strength_only_meets_the_build_conditions_and_names
         "LMP-0001/arm",
         None,
     )
-    assert limitation.message.startswith("FEA reports regional strength only")
+    assert limitation.message.startswith("the analysis judges strength only away from the held and loaded faces")
     assert _ZONES in limitation.message and "regional safety factor 2.5" in limitation.message
 
 

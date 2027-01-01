@@ -32,7 +32,8 @@ core's judgement of the levels a load case was solved at:
 - *Results* (:func:`results`). Only a converged report sets ``measured``: ``fea.stiffness`` measures its
   ``displacement`` in mm and is judged by the limit of each requirement of ``displacement`` that it verifies, like
   ``motion.hold``'s drift: within each is a ``pass``, outside any a ``fail``, and no limit ``unknown`` with
-  ``limit.missing`` (bead bhn-s25t2), since a converged model alone says nothing about stiffness. ``fea.strength`` is never ``pass``. When the stress is eligible and the material states
+  ``limit.missing`` (bead bhn-s25t2), since a converged model alone says nothing about stiffness. ``fea.strength``
+  is never ``pass``. When the stress is eligible and the material states
   ``strength_mpa``, a regional safety factor below 1 is a ``fail`` with it measured, since a region that fails proves
   the part fails, but only when the stress exceeds the strength on both levels compared or at the peak by more than
   the convergence band (:func:`_exceeds`); any other is ``unknown`` with ``fea.strength_regional``, no ``measured``, and the regional figures
@@ -367,10 +368,10 @@ def results(
 def _stiffness(
     report: AnalysisReport, displacement: float, limits: Sequence[tuple[str, RequirementLimit | None]]
 ) -> CheckResult:
-    """``fea.stiffness`` of a converged report, whose largest ``displacement`` is judged against the limit of every requirement of ``displacement``
-    that verifies it (bead bhn-s25t2): ``pass`` when the largest displacement lies within each, ``fail`` when it lies
-    outside any, and ``unknown`` with ``limit.missing`` when no requirement gives a limit that can bound it. A
-    converged displacement with nothing to judge it by credits nothing."""
+    """``fea.stiffness`` of a converged report, whose largest ``displacement`` is judged against the limit of every
+    requirement of ``displacement`` that verifies it (bead bhn-s25t2): ``pass`` when it lies within each, ``fail``
+    when it lies outside any, and ``unknown`` with ``limit.missing`` when no requirement gives a limit that can bound
+    it. A converged displacement with nothing to judge it by credits nothing."""
     subject = load_case_subject(report.part, report.load_case)
     measured = CheckResultMeasured(quantity=DISPLACEMENT, value=displacement, unit=Units.mm)
     verdicts = [(req_id, lies_within(displacement, Units.mm.value, limit)) for req_id, limit in limits]

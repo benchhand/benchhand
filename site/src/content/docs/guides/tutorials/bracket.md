@@ -169,7 +169,7 @@ At DESIGN FREEZE the agent shows you the reconciled version, its checks and its 
 
 At RELEASE, `release.prepare` gives the release gate view of the version that has the kept build you release.
 The view lists each release check, the payload files of the zip, and in `waivable` and `failed` the (check, subject) pairs that need a waiver or can't be released.
-For this bracket, `waivable` holds pairs such as `fea.strength` on `BKT-0001/shelf`, `fdm.min_feature`, whose wall sampling bounds nothing, and `requirements_met` for `REQ-002` and `REQ-003`.
+For this bracket, `waivable` holds pairs such as `fea.strength` on `BKT-0001/shelf`, `fdm.min_feature`, whose wall sampling bounds nothing, `mass_target`, whose nominal solid mass is only an upper bound for a part printed below 100 % infill, and `requirements_met` for `REQ-002` and `REQ-003`.
 `requirements_met` for `REQ-001` passes when `fea.stiffness` measured a displacement within its 1 mm limit.
 The agent shows you the view and asks for your approval and a reason for each waivable pair.
 `release.approve` records your answer, with one waiver for each pair by its check and subject, and `release.compose` writes the zip to `exports/` and tags the release.
