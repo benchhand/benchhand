@@ -28,7 +28,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | interfaces | references | assembly | 1 ref |
 | interfaces | references | common (library) | 44 refs |
 | interfaces | references | drawing (library) | 5 refs |
-| list (library) | references | common (library) | 1 ref |
+| list | references | common (library) | 1 ref |
 | manufacturing-capabilities | references | common (library) | 56 refs |
 | manufacturing-evidence | references | bundle-manifest | 1 ref |
 | manufacturing-evidence | references | common (library) | 34 refs |

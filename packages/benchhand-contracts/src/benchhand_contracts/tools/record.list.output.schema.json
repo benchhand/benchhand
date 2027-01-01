@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.list.output.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.9.4"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/record/list.schema.json#/$defs/RecordListPayload",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1151,12 +1151,14 @@
       "pattern": "^[0-9a-f]{64}$"
     },
     "record.list.RecordListPayload": {
-      "description": "What record.list returns: the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, and whether they are all of them",
+      "description": "What record.list returns: a page of the files of the project's record in path order, at most 2,000, each with the sha256 of its bytes, the total of the listing, the next page's cursor and whether the listing holds every file",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "files",
-        "complete"
+        "total",
+        "complete",
+        "inventory_complete"
       ],
       "properties": {
         "files": {
@@ -1166,8 +1168,24 @@
             "$ref": "#/$defs/record.list.RecordListedFile"
           }
         },
+        "total": {
+          "description": "How many files the inventory holds, on every page: the page's files are some of them. It counts a file the page left out at the stamp, and holds at most 2,000, so a file past that bound can't be reached by paging",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        },
+        "next_cursor": {
+          "description": "The exclusive scan boundary, the path of the last entry the page scanned and the cursor of the next page; absent when the page ends the listing. It may be a file the page left out, which a warning names",
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+)(/([^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.[^/\\\\\\u0000.][^/\\\\\\u0000]*|\\.\\.[^/\\\\\\u0000]+))*$"
+        },
         "complete": {
-          "description": "True only when files holds every file a version.save would capture now: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan",
+          "description": "True only when files holds every file a version.save would capture now: the reply is the whole listing, no page of a longer one, with no cursor, no next_cursor and no file left out, and inventory_complete is true",
+          "type": "boolean"
+        },
+        "inventory_complete": {
+          "description": "True only when the inventory, whole, holds every file a version.save would capture now, on every page: false when a warning names a file or folder left out, a bound of the call was reached, or an interrupted write leaves the folder mid-plan",
           "type": "boolean"
         }
       },
@@ -1187,7 +1205,9 @@
               "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             }
           ],
-          "complete": true
+          "total": 3,
+          "complete": true,
+          "inventory_complete": true
         },
         {
           "files": [
@@ -1196,7 +1216,21 @@
               "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
             }
           ],
-          "complete": false
+          "total": 3,
+          "next_cursor": "benchhand.toml",
+          "complete": false,
+          "inventory_complete": true
+        },
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            }
+          ],
+          "total": 1,
+          "complete": false,
+          "inventory_complete": false
         }
       ]
     },

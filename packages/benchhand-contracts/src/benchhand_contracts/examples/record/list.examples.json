@@ -4,7 +4,11 @@
     {
       "schema_id": "https://benchhand.dev/contracts/record/list.schema.json",
       "valid": [
-        {}
+        {},
+        {
+          "cursor": "parts/LMP-0001/part.toml",
+          "limit": 200
+        }
       ],
       "invalid": [
         {
@@ -22,6 +26,25 @@
           "instance": [
             "not-an-object"
           ]
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "cursor": "parts/LMP-0001/part.toml",
+            "limit": 200,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/cursor",
+          "instance": {
+            "cursor": 12345,
+            "limit": 200
+          }
         }
       ]
     },
@@ -43,7 +66,9 @@
               "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
             }
           ],
-          "complete": true
+          "total": 3,
+          "complete": true,
+          "inventory_complete": true
         },
         {
           "files": [
@@ -52,7 +77,21 @@
               "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
             }
           ],
-          "complete": false
+          "total": 3,
+          "next_cursor": "benchhand.toml",
+          "complete": false,
+          "inventory_complete": true
+        },
+        {
+          "files": [
+            {
+              "path": "benchhand.toml",
+              "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+            }
+          ],
+          "total": 1,
+          "complete": false,
+          "inventory_complete": false
         }
       ],
       "invalid": [
@@ -61,7 +100,9 @@
           "mutation": "remove-property",
           "pointer": "/files",
           "instance": {
-            "complete": true
+            "total": 3,
+            "complete": true,
+            "inventory_complete": true
           }
         },
         {
@@ -83,7 +124,9 @@
                 "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
               }
             ],
+            "total": 3,
             "complete": true,
+            "inventory_complete": true,
             "x-conformance-unknown": true
           }
         },
@@ -95,7 +138,9 @@
             "files": {
               "not": "an-array"
             },
-            "complete": true
+            "total": 3,
+            "complete": true,
+            "inventory_complete": true
           }
         },
         {
@@ -103,7 +148,10 @@
           "mutation": "remove-property",
           "pointer": "/files",
           "instance": {
-            "complete": false
+            "total": 3,
+            "next_cursor": "benchhand.toml",
+            "complete": false,
+            "inventory_complete": true
           }
         },
         {
@@ -117,7 +165,10 @@
                 "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
               }
             ],
+            "total": 3,
+            "next_cursor": "benchhand.toml",
             "complete": false,
+            "inventory_complete": true,
             "x-conformance-unknown": true
           }
         },
@@ -129,7 +180,50 @@
             "files": {
               "not": "an-array"
             },
-            "complete": false
+            "total": 3,
+            "next_cursor": "benchhand.toml",
+            "complete": false,
+            "inventory_complete": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/files",
+          "instance": {
+            "total": 1,
+            "complete": false,
+            "inventory_complete": false
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "files": [
+              {
+                "path": "benchhand.toml",
+                "sha256": "5c94ebc299e93fb48808a0f875f9d33610e28e8e4adf1a6a5000a11a9bf6fae9"
+              }
+            ],
+            "total": 1,
+            "complete": false,
+            "inventory_complete": false,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/files",
+          "instance": {
+            "files": {
+              "not": "an-array"
+            },
+            "total": 1,
+            "complete": false,
+            "inventory_complete": false
           }
         }
       ]
