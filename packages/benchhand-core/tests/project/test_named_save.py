@@ -13,6 +13,7 @@ import errno
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -46,7 +47,7 @@ from benchhand_core.project.restore import restore_version
 from benchhand_core.project.settings import load_project_settings
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.project.version_tree import gitignore_bytes
-from git_support import git, plain_git, snapshot
+from git_support import LAMP_FDM, git, plain_git, snapshot
 
 from .save_support import (
     World,
@@ -1639,3 +1640,62 @@ def test_a_lock_the_exit_of_a_refusal_cannot_remove_is_a_warning_beside_the_refu
         if each.code == "save.lock_left"
     ]
     assert left == [("save.lock_left", "warning", "HEAD.lock")]
+
+
+SHEET_PROJECT = LAMP_FDM.parent / "bracket-sheet"
+
+
+@pytest.mark.parametrize(("length", "code"), [(17, None), (18, "drawing.cell_unfit")])
+def test_a_drawn_project_s_version_fits_the_rev_cell_at_1_8_mm_or_is_refused(
+    tmp_path: Path, length: int, code: str | None
+) -> None:
+    """The title block's Rev. cell holds the version's semver: 8 characters at 3.5 mm, and 17 shrunk to 1.8 mm, the
+    smallest size (bead bhn-h3q4z). A project with a part sheet takes a version of 17; one of 18 is refused before
+    anything is published, naming the cell and the length."""
+    drawn = world(tmp_path, source=SHEET_PROJECT)
+    version = _version_of(length)
+
+    outcome = drawn.save(version=version)
+
+    if code is None:
+        assert (saved(outcome).version, tags(drawn.root)) == (version, [f"v{version}"])
+        return
+    refused = stopped(outcome)
+    assert (refused.finding.code, refused.finding.subject, refused.published) == (code, "revision", False)
+    assert "18 characters" in refused.finding.message
+    assert "Rev. cell" in refused.finding.message
+    assert (tags(drawn.root), pending(drawn.root), locks(drawn.root)) == ([], [], [])
+
+
+def _bought(folder: Path) -> None:
+    """Each part of the bracket bought, with the ``[drawing]`` table it keeps: a build draws no sheet of it."""
+    for part in sorted((folder / "parts").glob("*/part.toml")):
+        text = part.read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if not line.startswith(("process = ", "kernel = "))]
+        text = "\n".join(lines).replace(
+            'supply = "make"', 'supply = "buy"\nmanufacturer = "Acme"\nmpn = "BRK"'
+        )
+        part.write_text(text + "\n", encoding="utf-8")
+
+
+def _no_defaults(folder: Path) -> None:
+    config = folder / "benchhand.toml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text[: text.index("# The part-sheet defaults")], encoding="utf-8")
+
+
+@pytest.mark.parametrize("change", [_bought, _no_defaults], ids=["bought", "no_defaults"])
+def test_a_project_whose_build_draws_no_sheet_takes_a_version_the_rev_cell_doesn_t_hold(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    """The Rev. cell binds only a version whose build draws a sheet: a made part with a ``[drawing]`` table in a
+    project with the ``[drawing]`` defaults (``cellfit.draws_sheet``, review of PR #1797 r1, P2)."""
+    source = tmp_path / "source"
+    shutil.copytree(SHEET_PROJECT, source, ignore=shutil.ignore_patterns("__pycache__"))
+    change(source)
+    drawn = world(tmp_path, source=source)
+    version = _version_of(18)
+
+    outcome = drawn.save(version=version)
+
+    assert saved(outcome).version == version

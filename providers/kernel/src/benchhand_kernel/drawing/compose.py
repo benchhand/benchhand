@@ -49,6 +49,15 @@ from benchhand_kernel.drawing.annotations import (
     flag_number,
     named_features,
 )
+from benchhand_kernel.drawing.cellfit import (
+    BOTTOM_MM,
+    LABEL_MM,
+    LABEL_TOP_MM,
+    LEADING,
+    LEFT_MM,
+    CellFit,
+    fit_cell,
+)
 from benchhand_kernel.drawing.checks import check_sheet
 from benchhand_kernel.drawing.detail import DetailView
 from benchhand_kernel.drawing.edgenote import EDGE_NOTE_OWNER, edge_notes, refuse_noted_faces
@@ -97,6 +106,7 @@ from benchhand_kernel.drawing.primitives import (
     Primitive,
     Rect,
     Tag,
+    Text,
     line,
     text_at,
 )
@@ -125,7 +135,16 @@ from benchhand_kernel.drawing.sectionview import (
 )
 from benchhand_kernel.drawing.sectionview import extent as section_extent
 from benchhand_kernel.drawing.sheet import Cell, Sheet
-from benchhand_kernel.drawing.titleblock import Field, Title, title_block_fields
+from benchhand_kernel.drawing.titleblock import (
+    BIG_FIELDS,
+    BIG_MM,
+    TITLE_CELLS,
+    TITLE_HEIGHT,
+    TITLE_WIDTH,
+    Field,
+    Title,
+    title_block_fields,
+)
 from benchhand_kernel.drawing.turning import prove_axis_datums
 from benchhand_kernel.drawing.views import draw_view
 
@@ -143,29 +162,7 @@ AUTO_SCALES = ("5:1", "2:1", "1:1", "1:2", "1:5", "1:10")
 FILING_MARGIN, MARGIN = 20.0, 10.0  # ISO 5457
 BORDER_MM = 0.7
 VIEW_GAP_MM = 32.0
-LABEL_MM, BIG_MM = 1.8, 5.0
 
-# ISO 7200 title block, 180 mm wide: (key, x, y, width, height) from its top-left corner
-TITLE_CELLS = [
-    ("legal_owner", 0, 0, 70, 9),
-    ("creator", 70, 0, 45, 9),
-    ("approval_person", 115, 0, 65, 9),
-    ("document_type", 0, 9, 70, 9),
-    ("document_status", 70, 9, 45, 9),
-    ("date_of_issue", 115, 9, 65, 9),
-    ("material", 0, 18, 70, 9),
-    ("finish", 70, 18, 110, 9),
-    ("title", 0, 27, 120, 11),
-    ("identification_number", 120, 27, 60, 11),
-    ("revision", 0, 38, 20, 9),
-    ("sheet", 20, 38, 20, 9),
-    ("language", 40, 38, 20, 9),
-    ("scale", 60, 38, 25, 9),
-    ("general_tolerances", 85, 38, 55, 9),
-    ("projection", 140, 38, 40, 9),
-]
-TITLE_WIDTH, TITLE_HEIGHT = 180.0, 47.0
-BIG_FIELDS = {"title", "identification_number"}
 
 MAX_VIEWS, MAX_ITEMS = 16, 20000  # drawing/sheet's bounds; views.MAX_SVG_BYTES bounds a view's SVG
 MAX_SVG_JSON_BYTES = 10 * 1024 * 1024
@@ -472,18 +469,37 @@ def _title_block(frame: Box, fields: list[Field], projection: str) -> tuple[Box,
         box = Box(block.x0 + x, block.y0 + y, block.x0 + x + w, block.y0 + y + h)
         prims.append(Rect(box, FRAME_LINE_MM, "cell", "title_block"))
         label = by_key[key].label if key in by_key else "Projection"
-        prims.append(text_at(label, LABEL_MM, Point(box.x0 + 1.0, box.y0 + 0.6), Tag("label", "title_block")))
-        value = None
-        if key in by_key:
-            size = BIG_MM if key in BIG_FIELDS else TEXT_MM
-            value = text_at(
-                by_key[key].value, size, Point(box.x0 + 1.0, box.y1 - 0.8 - size), Tag("value", key)
+        prims.append(
+            text_at(
+                label, LABEL_MM, Point(box.x0 + LEFT_MM, box.y0 + LABEL_TOP_MM), Tag("label", "title_block")
             )
-            prims.append(value)
+        )
+        value: tuple[Text, ...] = ()
+        if key in by_key:
+            value = _cell_values(by_key[key].value, box, BIG_MM if key in BIG_FIELDS else TEXT_MM, key)
+            prims += value
         else:
             prims += _projection_symbol(box, projection)
         cells.append(Cell(key, box, value))
     return block, cells, prims
+
+
+def _cell_values(text: str, box: Box, size: float, key: str) -> tuple[Text, ...]:
+    """The value's lines as ``cellfit.fit_cell`` fits them, the last one ``cellfit.BOTTOM_MM`` above the cell's
+    bottom; a value that fits no way is painted on one line at ``size``, which ``check_title`` refuses."""
+    fitted = fit_cell(text, box.x1 - box.x0, box.y1 - box.y0, size) or CellFit(size, (text,))
+    pitch = fitted.size * (1 + LEADING)
+    last = box.y1 - BOTTOM_MM - fitted.size
+    count = len(fitted.lines)
+    return tuple(
+        text_at(
+            line_text,
+            fitted.size,
+            Point(box.x0 + LEFT_MM, last - (count - 1 - index) * pitch),
+            Tag("value", key),
+        )
+        for index, line_text in enumerate(fitted.lines)
+    )
 
 
 def _note_lines(annotations: Annotations) -> list[tuple[str, str]]:

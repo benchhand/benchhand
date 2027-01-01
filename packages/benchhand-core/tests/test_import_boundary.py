@@ -6,7 +6,7 @@
 
 Importing every ``benchhand_core`` module, in a fresh interpreter, loads no CAD kernel, no FreeCAD, no built-in
 provider's package, no part of ``benchhand_provider`` beyond the modules the host shares with it (framing, contract,
-errors) and the conformance kit with its fake provider, and no module from a provider environment under the cache
+errors, and the sheet text measure with its glyph table) and the conformance kit with its fake provider, and no module from a provider environment under the cache
 root or the prebuilt folder. ``benchhand_provider`` has no code that loads a provider into the calling process.
 
 The static half, that no ``benchhand_core`` source imports those names, is a set of import-linter contracts in
@@ -51,6 +51,8 @@ HOST_SHARED_PROVIDER_MODULES = frozenset(
         "benchhand_provider.contract",
         "benchhand_provider.framing",
         "benchhand_provider.errors",
+        "benchhand_provider.sheet_glyphs",
+        "benchhand_provider.sheet_text",
     }
 )
 CONFORMANCE_KIT = "benchhand_provider.conformance"

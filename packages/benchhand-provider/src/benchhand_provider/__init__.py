@@ -25,8 +25,10 @@ start child processes or scratch files that must not outlive it registers a quic
 those functions have run or ``AT_EXIT_SECONDS`` have passed.
 
 :mod:`benchhand_provider.framing` and :mod:`benchhand_provider.contract` import nothing else of the runtime,
-so the host's side of the connection uses the same framing and validator (research R4). The names below load
-on first use, so importing either of those two loads no more of the runtime.
+so the host's side of the connection uses the same framing and validator (research R4).
+:mod:`benchhand_provider.sheet_text` imports only its generated table, :mod:`benchhand_provider.sheet_glyphs`, so the
+drawing provider and the core's record checks set a sheet's text with one measure. The names below load on first use,
+so importing any of those loads no more of the runtime.
 """
 
 from __future__ import annotations

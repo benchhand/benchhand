@@ -58,6 +58,13 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.edit_schema import RecordEditInput, RecordEditPayload
 
+from benchhand_core.drawing.cellfit import (
+    TEXT_UNSUPPORTED,
+    Problem,
+    materials_problems,
+    part_problems,
+    settings_problems,
+)
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
@@ -65,7 +72,7 @@ from benchhand_core.project.assembly import ASSEMBLY_DIR, assembly_sources, is_a
 from benchhand_core.project.capture import source_rules
 from benchhand_core.project.entities import Unrepresentable, derive_entities, is_project_file
 from benchhand_core.project.faults import fault_point
-from benchhand_core.project.load import DECISIONS_DIR
+from benchhand_core.project.load import DECISIONS_DIR, MATERIALS_FILE, part_file
 from benchhand_core.project.onepath import CONFLICT, OnePathResult, OnePathWrite, sha256_of, write_one_path
 from benchhand_core.project.open import CHANGED, Opened, inspect_project
 from benchhand_core.project.plan import interrupted
@@ -76,7 +83,7 @@ from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.suggest import TAG_PREFIX_MAX
-from benchhand_core.record.finding import error
+from benchhand_core.record.finding import error, pointer
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
 
@@ -109,6 +116,7 @@ _CONFLICT_REASON = (
     "the file no longer holds the bytes start names, as after an editor's save, so nothing was written and its "
     "bytes stay as they are"
 )
+_SHEET_ACTIONS = {TEXT_UNSUPPORTED: "Write the value without the character named."}
 _CHANGED = (
     "benchhand.toml names another project, or the project lives elsewhere, than when this call opened it, so "
     "nothing was written; open the folder again with project.open"
@@ -157,8 +165,52 @@ def _with_project(folder: Path, path: str, goal: bytes) -> list[Finding]:
     if is_assembly_file(path):
         return _assembly(folder, path, goal)
     if path == CONFIG_FILE:
-        return [*_inputs(folder, goal), *_prefix(folder, goal)]
+        return [*_inputs(folder, goal), *_prefix(folder, goal), *_sheet_values(folder, path, goal)]
+    return _sheet_values(folder, path, goal)
+
+
+def _document(data: bytes | Refused) -> dict[str, Any]:
+    if isinstance(data, Refused):
+        return {}
+    try:
+        return tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return {}
+
+
+def _sheet_problems(path: str, document: dict[str, Any], settings: dict[str, Any]) -> list[Problem]:
+    """What no part sheet can hold of ``document`` as the file ``path`` (``benchhand_core.drawing.cellfit``), with
+    ``settings`` the project's ``benchhand.toml``."""
+    parts = PurePosixPath(path).parts
+    if path == CONFIG_FILE:
+        return settings_problems(document)
+    if path == MATERIALS_FILE:
+        return materials_problems(document, settings)
+    if len(parts) == 3 and path == part_file(parts[1]):
+        return part_problems(document)
     return []
+
+
+def _sheet_values(folder: Path, path: str, goal: bytes) -> list[Finding]:
+    """The finding of each value ``goal`` writes that no part sheet can hold (``benchhand_core.drawing.cellfit``). A
+    value the file holds already at the same place is left as it is, so an edit of another value of a file that holds
+    one still writes; a list of notes already too long may shrink but not grow. The notes of clearance-only fits,
+    which ``interfaces.toml`` adds, are counted by the save's ``schema`` check and the build."""
+    settings = _document(goal if path == CONFIG_FILE else read_bytes(folder, CONFIG_FILE))
+    now = _document(read_bytes(folder, path))
+    held = {(each.at, each.text): each.count for each in _sheet_problems(path, now, settings)}
+    return [
+        error(
+            each.code,
+            path,
+            f"{each.message(path)}; nothing was written",
+            pointer=pointer(*each.at),
+            subject=each.field,
+            action=_SHEET_ACTIONS.get(each.code, "Shorten the value."),
+        )
+        for each in _sheet_problems(path, _document(goal), settings)
+        if held.get((each.at, each.text), -1) < each.count
+    ]
 
 
 def _assembly(folder: Path, path: str, goal: bytes) -> list[Finding]:

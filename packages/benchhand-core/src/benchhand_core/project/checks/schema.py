@@ -15,6 +15,8 @@ import math
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from benchhand_core.checks import fits
+from benchhand_core.drawing.cellfit import Problem, materials_problems, part_problems, settings_problems
 from benchhand_core.project.checks.explorations import exploration_schema_issues
 from benchhand_core.project.checks.loaded import LoadedProject
 from benchhand_core.project.checks.status import FAIL, UNKNOWN, Issue, issue
@@ -30,7 +32,44 @@ def schema_issues(project: LoadedProject) -> list[Issue]:
         found.extend(_load_case_issues(pn, part))
     found.extend(_mount_issues(project.assembly))
     found.extend(exploration_schema_issues(project))
+    found.extend(_sheet_issues(project))
     return found
+
+
+def _sheet_issues(project: LoadedProject) -> Iterator[Issue]:
+    """Each value of a part with a ``[drawing]`` table, of ``benchhand.toml``'s ``[drawing]``, or of
+    ``materials.toml`` in a project with that table, that no part sheet can hold (``benchhand_core.drawing.cellfit``), a ``fail`` at the value."""
+    added = _clearance_counts(project)
+    sources: list[tuple[str, str | None, list[Problem]]] = [
+        (part_file(pn), pn, part_problems(part.document or {}, added.get(pn, 0)))
+        for pn, part in project.parts.items()
+    ]
+    settings = project.settings.document or {}
+    sources.append(
+        (project.materials.path, None, materials_problems(project.materials.document or {}, settings))
+    )
+    sources.append((project.settings.path, None, settings_problems(settings)))
+    for path, pn, problems in sources:
+        for each in problems:
+            at = pointer(*each.at)
+            yield issue(FAIL, each.code, path, each.message(path), pointer=at, subject=pn or each.field)
+
+
+def _clearance_counts(project: LoadedProject) -> dict[str, int]:
+    """How many notes of clearance-only fits a build adds to each part's sheet (``fits.clearance_notes``, as
+    ``kernel.sheet_stage`` names an end's part): none while ``interfaces.toml`` breaks its contract, which fails."""
+    interfaces = project.interfaces.model
+    if interfaces is None:
+        return {}
+    assembly = project.assembly.model
+    occurrences = (assembly.occurrence or {}) if assembly is not None else {}
+
+    def part_of(occ: str) -> str | None:
+        occurrence = occurrences.get(occ)
+        pn = occurrence.pn if occurrence is not None else occ
+        return pn if pn in project.parts else None
+
+    return {pn: len(fits.clearance_notes(pn, interfaces.root, part_of)[0]) for pn in project.parts}
 
 
 def _parameter_issues(pn: str, part: Loaded[Any]) -> Iterator[Issue]:

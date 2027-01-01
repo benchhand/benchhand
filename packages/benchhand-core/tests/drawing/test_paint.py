@@ -36,10 +36,17 @@ import pytest
 import typst
 from benchhand_contracts.models.drawing.sheet_schema import SheetFinding
 from benchhand_core import paint_worker
-from benchhand_core.drawing import RenderLimits, SheetRefusedError, paint_in_process, paint_sheet, sheet_text
+from benchhand_core.drawing import (
+    RenderLimits,
+    SheetRefusedError,
+    paint_in_process,
+    paint_sheet,
+    sheet_text,
+)
 from benchhand_core.drawing import paint as paint_module
 from benchhand_core.drawing.guard import MAX_SHEET_BYTES, MAX_SVG_BYTES, preflight, svg_findings
 from benchhand_core.drawing.paint import _text_findings
+from benchhand_provider.sheet_text import BOTTOM_MM, LEADING, LEFT_MM, fit_cell, normalised
 
 FIXTURE = Path(__file__).parent / "fixtures" / "BRK-0001.sheet.json"
 MIXED = Path(__file__).parent / "fixtures" / "BRK-0001-mixed.sheet.json"
@@ -319,6 +326,84 @@ def test_a_field_with_no_painted_value_refuses_the_sheet(sheet: dict[str, Any]) 
     with pytest.raises(SheetRefusedError) as refused:
         paint_in_process(changed)
     assert _codes(refused) == ["sheet.field_mismatch"]
+
+
+def _title_cell(sheet: dict[str, Any]) -> dict[str, float]:
+    title = _text(sheet, "title")
+    return next(
+        i["box"]
+        for i in sheet["items"]
+        if i["kind"] == "rect"
+        and i["role"] == "cell"
+        and i["box"]["x0"] <= title["box"]["x0"] <= i["box"]["x1"]
+        and i["box"]["y0"] <= title["box"]["y0"] <= i["box"]["y1"]
+    )
+
+
+def _wrapped_title(
+    sheet: dict[str, Any], lines: tuple[str, ...], size: float = 2.5, *, swapped: bool = False
+) -> dict[str, Any]:
+    """The sheet with its title painted on ``lines`` at ``size`` inside the Title cell, where the drawing provider
+    places a value (``benchhand_provider.sheet_text``): the last line 0.8 mm above the cell's bottom. ``swapped``
+    keeps the list's order but paints the first line below the second."""
+    changed = _changed(sheet)
+    title = _text(changed, "title")
+    cell = _title_cell(changed)
+    index = changed["items"].index(title)
+    pitch, last = size * (1 + LEADING), cell["y1"] - BOTTOM_MM - size
+    rows = list(range(len(lines)))[::-1] if swapped else list(range(len(lines)))
+    painted = []
+    for row, text in zip(rows, lines, strict=True):
+        x0, y0 = cell["x0"] + LEFT_MM, last - (len(lines) - 1 - row) * pitch
+        box = {"x0": x0, "y0": y0, "x1": x0 + len(text) * ADVANCE_EM * size, "y1": y0 + size}
+        painted.append({**title, "text": text, "size_mm": size, "box": box})
+    changed["items"][index : index + 1] = painted
+    return changed
+
+
+def _titled(sheet: dict[str, Any], value: str, painted: str) -> dict[str, Any]:
+    """The sheet whose title field is ``value``, with ``painted`` set in the Title cell as the provider fits it."""
+    cell = _title_cell(sheet)
+    fitted = fit_cell(painted, cell["x1"] - cell["x0"], cell["y1"] - cell["y0"], 5.0)
+    assert fitted is not None
+    changed = _wrapped_title(sheet, fitted.lines, fitted.size)
+    next(f for f in changed["fields"] if f["key"] == "title")["value"] = value
+    return changed
+
+
+def test_a_title_block_value_wrapped_onto_two_lines_in_its_cell_is_painted(sheet: dict[str, Any]) -> None:
+    """The two lines joined by one space are the field's value, and both are in its one cell (bead bhn-it4fx)."""
+    assert next(f for f in sheet["fields"] if f["key"] == "title")["value"] == "L-bracket 2 mm"
+    assert paint_in_process(_wrapped_title(sheet, ("L-bracket", "2 mm"))).startswith(b"%PDF")
+
+
+def test_two_painted_lines_that_don_t_join_to_the_field_s_value_refuse_the_sheet(
+    sheet: dict[str, Any],
+) -> None:
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(_wrapped_title(sheet, ("L-bracket", "3 mm")))
+    assert _codes(refused) == ["sheet.field_mismatch"]
+    assert "title" in refused.value.findings[0].message
+
+
+def test_two_lines_listed_in_order_but_painted_bottom_first_refuse_the_sheet(sheet: dict[str, Any]) -> None:
+    """The PDF reads ``2 mm L-bracket``: the guard joins the lines as they read, top first (review r1, P2)."""
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(_wrapped_title(sheet, ("L-bracket", "2 mm"), swapped=True))
+    assert _codes(refused) == ["sheet.field_mismatch"]
+    assert "['2 mm', 'L-bracket']" in refused.value.findings[0].message
+
+
+def test_a_title_of_decomposed_accents_is_painted_once_normalized(sheet: dict[str, Any]) -> None:
+    """45 ``e`` + U+0301 compose to 45 U+00E9, one cell each, which Typst measures as the box the fit gave; the same
+    text left decomposed measures otherwise, which the build's normalization keeps from the painter (review r1, P1 2)."""
+    decomposed = "e\u0301" * 45
+    title = normalised(decomposed)
+    assert len(title) == 45
+    assert paint_in_process(_titled(sheet, title, title)).startswith(b"%PDF")
+    with pytest.raises(SheetRefusedError) as refused:
+        paint_in_process(_titled(sheet, decomposed, decomposed))
+    assert "sheet.text_metrics" in _codes(refused)
 
 
 def test_the_pdf_attaches_the_snapshot_that_was_measured_even_when_the_caller_changes_the_list(

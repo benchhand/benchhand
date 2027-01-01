@@ -51,7 +51,6 @@ from __future__ import annotations
 import math
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
-from decimal import Decimal
 from typing import Any
 
 from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing
@@ -60,6 +59,7 @@ from benchhand_contracts.models.record.drawing_schema import (
     GeometricTolerance,
     TextureRequirement,
 )
+from benchhand_provider.sheet_text import exact as exact
 
 from benchhand_kernel.drawing import fits as fit_text
 from benchhand_kernel.drawing.findings import (
@@ -122,15 +122,6 @@ def profile_frame_id(tolerance_id: str, feature: str, part: int = 0) -> str:
     <feature>``, on its later ones ``_2``, ``_3`` after it (``SurfaceFeature.parts``; PR #1776 review r1)."""
     base = f"{tolerance_id}_on_{feature}"
     return base if part == 0 else f"{base}_{part + 1}"
-
-
-def exact(value: float) -> str:
-    """A value the record states, as the record writes it: the shortest decimal that reads back as the same float,
-    with no exponent and no trailing zero, so 0.1234 is 0.1234 and 1.0 is 1."""
-    text = format(Decimal(repr(abs(value) + 0.0)), "f")
-    if "." in text:
-        text = text.rstrip("0").rstrip(".")
-    return ("-" if value < 0 else "") + text
 
 
 @dataclass(frozen=True)

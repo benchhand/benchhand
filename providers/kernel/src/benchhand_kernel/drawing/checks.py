@@ -277,10 +277,9 @@ def check_frame_attachment(sheet: Sheet) -> list[Finding]:
     return findings
 
 
-def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
+def _scale_findings(sheet: Sheet, text: str) -> list[Finding]:
     """The painted scale ``n:d`` must be the factor every view but a detail view is drawn at, which the detail's own
     label states (``detail_checks``); anything else is a false pass."""
-    text = painted["scale"].text if "scale" in painted else ""
     numerator, _, denominator = text.partition(":")
     if not (numerator.isdigit() and denominator.isdigit() and int(denominator) > 0):
         return [Finding("title.scale", f"scale {text!r} is not of the form n:d")]
@@ -292,17 +291,32 @@ def _scale_findings(sheet: Sheet, painted: dict[str, Text]) -> list[Finding]:
     ]
 
 
+def title_lines(sheet: Sheet) -> dict[str, list[Text]]:
+    """The painted title block value texts by their field's key, a wrapped value's lines top first."""
+    lines: dict[str, list[Text]] = {}
+    for p in sheet.furniture:
+        if isinstance(p, Text) and p.role == "value":
+            lines.setdefault(p.owner, []).append(p)
+    return lines
+
+
+def title_values(sheet: Sheet) -> dict[str, str]:
+    """The painted title block values by their field's key: a wrapped value's lines joined by the one space the
+    wrap took out (``cellfit``)."""
+    return {key: " ".join(t.text for t in texts) for key, texts in title_lines(sheet).items()}
+
+
 def check_title(sheet: Sheet) -> list[Finding]:
-    """No placeholder, no claim of approval, a scale every view is drawn at, and every value inside its cell, read
-    from the painted title block texts."""
-    painted = {p.owner: p for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
-    values = {key: text.text for key, text in painted.items()}
+    """No placeholder, no claim of approval, a scale every view is drawn at, and every line of every value inside its
+    cell, read from the painted title block texts."""
+    lines = title_lines(sheet)
+    values = title_values(sheet)
     keys = [f.key for f in sheet.fields]
     findings = check_title_block(values, keys, sheet.date)
-    findings += _scale_findings(sheet, painted)
+    findings += _scale_findings(sheet, values.get("scale", ""))
     for cell in sheet.cells:
-        value = painted.get(cell.key)
-        if value is not None and not cell.box.shrunk(0.5).contains(value.box):
+        inside = cell.box.shrunk(0.5)
+        if any(not inside.contains(text.box) for text in lines.get(cell.key, ())):
             findings.append(Finding("title.overflow", f"{cell.key} does not fit its cell"))
     return findings
 
@@ -1152,7 +1166,7 @@ def _note_findings(sheet: Sheet) -> list[Finding]:
 
 def _field_findings(sheet: Sheet) -> list[Finding]:
     """Each title block value as the request and the record give it, read from the painted title block."""
-    painted = {p.owner: p.text for p in sheet.furniture if isinstance(p, Text) and p.role == "value"}
+    painted = title_values(sheet)
     return [
         Finding(
             CHARACTERISTIC_MISSING,
