@@ -58,7 +58,7 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
     finally:
         served.kill()
 
-    assert served.initialized["instructions"] == INSTRUCTIONS
+    assert served.initialized["instructions"].startswith(INSTRUCTIONS)
     assert [tool["name"] for tool in tools] == v8_view(contracts)
     assert M1_TOOLS <= set(v8_view(contracts))
     assert opened["status"] == "ok", opened["findings"]

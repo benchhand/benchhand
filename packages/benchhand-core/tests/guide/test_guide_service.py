@@ -367,6 +367,13 @@ def test_no_project_payload_is_the_no_project_variant() -> None:
     assert GuidePayload.model_validate(payload).root.__class__ is GuideNoProjectPayload
 
 
+def test_compact_changes_nothing_with_no_project_and_no_stage() -> None:
+    """bhn-ymorx: the contract says the steps and tools that open a project come back whole, `compact` or not."""
+    opened = NoProject(next_actions=[action("project.open", {})])
+    whole = call(opened).payload
+    assert "steps" in whole and call(opened, compact=True).payload == whole
+
+
 def test_project_payload_is_the_project_variant_with_gate_states() -> None:
     payload = call(stage_state(Stage.analysis), role="cad-part-designer").payload
     root = GuidePayload.model_validate(payload).root

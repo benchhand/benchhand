@@ -45,11 +45,13 @@ __all__ = ["TOOL", "record_write_exploration_body"]
 
 TOOL = "record.write_exploration"
 _SAVE_REASON = (
-    "save a version so the user sees this round in 3D: the viewer reads saved versions, never the folder; pass a "
-    "new op_id"
+    "ask the user whether to save a version now, so the Design page can show this round's concepts and sketches: it "
+    "reads saved versions, never the folder, and a saved version is a tag that stays, so save only on their yes; "
+    "pass a new op_id"
 )
 _SERVE_REASON = (
-    "start the viewer, or find it running, and give the user the URL it returns to compare the concepts"
+    "start the viewer, or find it running, and give the user the URL it returns: the Design page lists the round's "
+    "concepts and sketches side by side once a saved version holds the round"
 )
 _AGAIN = (
     "Call again once the finding is resolved: change the arguments, or read the exploration's files again"
@@ -99,14 +101,16 @@ def record_write_exploration_body(
 
 
 def _shown(arguments: Arguments) -> list[EnvelopeNextAction]:
-    """The calls that show a round written to the user in 3D: ``version.save``, then ``serve.start``, whose URL
-    the user gets (bead bhn-jas5j). A new exploration has no concepts to show yet."""
+    """The calls that show a round written to the user as sketches on the Design page: ``version.save``, which needs
+    the user's yes because it publishes a tag that stays, then ``serve.start``, whose URL the user gets (bead
+    bhn-jas5j). Neither builds geometry, so the round has no 3D view. A new exploration has no concepts to show
+    yet."""
     if arguments.action is Action.create:
         return []
     message = f"Concept round of {arguments.exploration}"
     return [
         EnvelopeNextAction(
-            tool="version.save", arguments={"message": message}, reason=_SAVE_REASON, needs_user=False
+            tool="version.save", arguments={"message": message}, reason=_SAVE_REASON, needs_user=True
         ),
         EnvelopeNextAction(tool="serve.start", arguments={}, reason=_SERVE_REASON, needs_user=False),
     ]

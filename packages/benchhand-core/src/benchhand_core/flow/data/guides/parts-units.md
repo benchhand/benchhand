@@ -21,9 +21,9 @@ State a missing capability, criterion, process coverage or test evidence as unkn
 
 ### A minimal part
 
-A part builds on {{default_kernel}} unless its `part.toml` sets `kernel`, or `kernel` in the `[build]` table of `benchhand.toml` sets the default for every part. The kernels are {{kernels}}. Import the kernel your part builds on in its `model.py`: a CadQuery model under the default kernel doesn't build. A change to either key counts from the next save and build, with no restart.
+A part builds on {{default_kernel}} unless its `part.toml` sets `kernel`, or `kernel` in the `[build]` table of `benchhand.toml` sets the default for every part. The kernels are {{kernels}}. Import the kernel your part builds on in its `model.py`: a CadQuery model under the default kernel doesn't build. A change to either key counts from the next save and build on a benchhand that reloads its settings for each call; on one that doesn't, it counts after the server restarts, so ask the user to restart it when a build still uses the old kernel.
 
-A made part's `part.toml`. `[parameters]` lists every parameter its `model.py` reads, and a build of a part that leaves one out fails with `parameters.missing`:
+A made part's `part.toml`. `[parameters]` lists every parameter its `model.py` reads, except one that `[inputs]` binds to a staged input file's path, and a build of a part that leaves one out of both fails with `parameters.missing`:
 
 ```toml https://benchhand.dev/contracts/project/part.schema.json
 ```

@@ -73,8 +73,8 @@ _FIRST_REASON = "check that the environment is ready before any build, the stage
 SERVE = "serve.start"
 _PREVIEW_STAGE = Stage.concept.value
 _PREVIEW_REASON = (
-    "show the user the concept variants in 3D: start the viewer and give the user the URL it returns; each saved "
-    "round then shows there"
+    "start the viewer and give the user the URL it returns: its Design page shows each saved round's concepts and "
+    "sketches side by side, and its 3D view shows a built version"
 )
 _REPLAY_REASON = (
     "a write plan of this project was interrupted, and no benchhand write runs until it is finished; resume reaches "
@@ -162,7 +162,8 @@ def _advised(opened: Opened, builds: BuildChecks | None) -> FlowState:
         )
     evaluated = conditions(facts)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
-    # At the concept stage the user compares the variants in 3D, so the viewer starts with the stage (bhn-jas5j).
+    # At the concept stage the user compares the variants as sketches on the Design page, so the viewer starts with the
+    # stage (bhn-jas5j).
     preview = [_preview()] if facts.stage == _PREVIEW_STAGE else []
     return FlowState(
         stage=_stage(facts.stage),

@@ -16,8 +16,8 @@ Type: object
 | `role` | string | no | An agent profile, such as cad-part-designer. The service refuses a role that the flow doesn't name `minLength: 1` |
 | `unit` | string | no | One item of the record, such as a part number or a concept variant. The service refuses a unit that the record doesn't hold, and echoes the unit it validated. For reference guidance the unit narrows nothing: the steps and tools depend only on the stage and the role `minLength: 1` |
 | `stage` | [`stage`](../record/common.md#stage) | no | A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions |
-| `compact` | `true` | no | Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact |
-| `overview` | `true` | no | Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument |
+| `compact` | `true` | no | Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there |
+| `overview` | `true` | no | Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores |
 
 No other properties are allowed.
 
@@ -98,7 +98,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `overview` | string | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read `minLength: 1` |
+| `overview` | string | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read `minLength: 1` |
 
 No other properties are allowed.
 

@@ -37,11 +37,11 @@ Each stage guide shows its file shapes, made from the contracts. The parts guide
 
 ## Kernels
 
-A part builds on {{default_kernel}} unless its `part.toml` sets `kernel`, or `kernel` in the `[build]` table of `benchhand.toml` sets the default for every part. The kernels are {{kernels}}. A `model.py` imports the kernel its part builds on. A change to either key counts from the next save and build, with no restart.
+A part builds on {{default_kernel}} unless its `part.toml` sets `kernel`, or `kernel` in the `[build]` table of `benchhand.toml` sets the default for every part. The kernels are {{kernels}}. A `model.py` imports the kernel its part builds on. A change to either key counts from the next save and build on a benchhand that reloads its settings for each call; on one that doesn't, it counts after the server restarts, so ask the user to restart it when a build still uses the old kernel.
 
-## 3D preview
+## The viewer
 
-Save a version with `version.save`, then call `serve.start`, which returns the URL to give the user. The viewer reads saved versions, never the folder, so save again after each change the user should see, one version for each exploration round and never one for each concept. At the concept stage the next actions do this for you after each round.
+`serve.start` returns the URL to give the user. The viewer reads saved versions, never the folder. Its Design page shows the record of a saved version, with each exploration round's concepts and sketches side by side. Its 3D view shows a version that has a kept build, so build a saved version with `model.build` for the user to see it in 3D. Save a version with `version.save` when the user wants one or the flow needs one. A save publishes a tag that stays, so ask the user first.
 
 ## Large replies
 

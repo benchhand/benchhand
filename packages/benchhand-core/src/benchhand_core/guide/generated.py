@@ -8,7 +8,7 @@ A guide never holds a hand-written copy of a shape or of a value the code owns. 
 is rendered:
 
 - An empty fenced block whose info string is a language and a contract ``$id``, such as
-  ``toml https://benchhand.dev/contracts/project/requirements.schema.json``, gets that contract's first example,
+  ``toml <the contract's $id>``, gets that contract's first example,
   or the one a third word numbers from 0, written in the language: ``toml`` for a file the user's project holds, ``json`` for a tool's arguments.
 - An empty fenced block whose info string is a language and ``example:<name>``, such as ``python
   example:part/model.py``, gets the shipped example file ``examples/<name>`` beside the flow, less a leading

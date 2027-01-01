@@ -34,7 +34,7 @@ _FLOW_UNREADABLE = "The shipped flow could not be read ({errno})."
 _FLOW_INVALID = "The shipped flow holds no stages and transitions the map can list."
 _BRIEF = (
     "Stages, in order: {stages}. Tool families: {families}. Call `flow.guide` with `overview` for the map: what each "
-    "family is for, where the examples are, how to show the user 3D, and how to read a reply that came back in part."
+    "family is for, where the examples are, how to show the user a version in the viewer, and how to read a reply that came back in part."
 )
 
 

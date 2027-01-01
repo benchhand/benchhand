@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.7.0",
       note: """
-        `flow/guide.schema.json` 0.7.0 answers the rc.11 design walkthrough (beads `bhn-6p7we`, `bhn-ymorx` and `bhn-4nv94`). `GuideProjectPayload` gains `transitions`, for live guidance the stages `flow.advance` may move to from the stage the project is at, in flow order, so an agent never guesses a `to`. `GuideRequest` gains `compact` and `overview`. With `compact` the payload leaves out `steps` and `tools`, which the agent has read already, and says so with `compact: true`; `steps` and `tools` are therefore optional, present on every reply without `compact`. With `overview` the payload is the new `GuideOverviewPayload`: one `overview`, the agent map of the stages, their transitions, the tool families and where the examples are, made from the shipped flow and the tool registry; `overview` takes no other argument. A consumer that reads `steps` or `tools` unconditionally breaks only on a reply to a request that set `compact`, so the change is breaking for 0.x in that one case and the minor version goes up. Migration note: a consumer that sets `compact` reads `steps` and `tools` as optional.
+        `flow/guide.schema.json` 0.7.0 answers the rc.11 design walkthrough (beads `bhn-6p7we`, `bhn-ymorx` and `bhn-4nv94`). `GuideProjectPayload` gains `transitions`, for live guidance the stages `flow.advance` may move to from the stage the project is at, in flow order, so an agent never guesses a `to`. `GuideRequest` gains `compact` and `overview`. With `compact` the payload leaves out `steps` and `tools`, which the agent has read already, and says so with `compact: true`; `steps` and `tools` are therefore optional, present on every reply without `compact`. With `overview` the payload is the new `GuideOverviewPayload`: one `overview`, the agent map of the stages, their transitions, the tool families and where the examples are, made from the shipped flow and the tool registry; `overview` wins over every other argument, which it ignores. A consumer that reads `steps` or `tools` unconditionally breaks only on a reply to a request that set `compact`, so the change is breaking for 0.x in that one case and the minor version goes up. Migration note: a consumer that sets `compact` reads `steps` and `tools` as optional.
         """,
     },
     #{
@@ -101,10 +101,10 @@ model GuideRequest {
   /** A stage to get the guidance of, such as layout. A stage other than the project's current one, or any stage with no project open, gets reference guidance: the steps and tools, marked reference, with no open gates and no next actions */
   stage?: Records.Common.stage;
 
-  /** Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact */
+  /** Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there */
   compact?: true;
 
-  /** Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument */
+  /** Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores */
   overview?: true;
 }
 
@@ -127,7 +127,7 @@ union GuidePayload {
 
 /** The agent map a request with overview gets: one short index of the flow and the tools, made from the shipped flow and the tool registry, so it can't go stale (bead bhn-4nv94). The object is closed */
 model GuideOverviewPayload {
-  /** The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read */
+  /** The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read */
   @minLength(1)
   overview: string;
 }

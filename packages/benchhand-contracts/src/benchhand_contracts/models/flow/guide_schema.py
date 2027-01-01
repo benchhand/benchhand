@@ -36,11 +36,11 @@ class GuideRequest(ContractModel):
     """
     compact: Literal[True] | None = None
     """
-    Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact
+    Leave out the steps and the tools, which you have read already: the payload keeps the stage, its goal, the gates, the transitions, the conditions and the next actions, and carries compact. With no project open and no stage, the steps and tools come back whole: compact changes nothing there
     """
     overview: Literal[True] | None = None
     """
-    Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It takes no other argument
+    Return the agent map instead of a stage's guidance: the stages in order and their transitions, one line for each tool family and what it is for, and where the examples are. It wins over every other argument, which it ignores
     """
 
 
@@ -74,7 +74,7 @@ class GuideOverviewPayload(ContractModel):
     )
     overview: Annotated[str, Field(min_length=1)]
     """
-    The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a 3D preview, and how to page a large read
+    The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read
     """
 
 

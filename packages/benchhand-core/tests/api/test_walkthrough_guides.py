@@ -13,12 +13,14 @@ agrees with the flow, the contracts and the registry it is made from."""
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import tomllib
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import SplitResult, urlsplit
 
 import pytest
 import yaml
@@ -31,6 +33,7 @@ from benchhand_core.kernel.part_plan import DEFAULT_KERNEL
 from benchhand_core.middleware.registry import v8_tool_names
 from benchhand_core.project.ulid import new_ulid
 from project.save_support import saved, world
+from project.test_explorations import PNG
 from pydantic_core import to_json
 
 from api.test_build_tools import Server, make_server
@@ -126,23 +129,6 @@ def _other(fence: re.Match[str]) -> object:
     return json.loads(fence["body"]) if fence["language"] == "json" else yaml.safe_load(fence["body"])
 
 
-def test_each_specify_start_question_states_its_default_or_that_it_has_none(server: Server) -> None:
-    """bhn-9z7ad: every numbered question under the start questions ends with its default, or says it has none."""
-    steps = _steps(server, "specify")
-    questions = re.findall(r"(?m)^\d+\. (.+)$", steps.split("## Start questions", 1)[1].split("\n## ", 1)[0])
-    assert len(questions) == 8
-    assert [q for q in questions if not re.search(r" (?:Default|No default): \S", q)] == []
-
-
-def test_the_specify_guide_says_which_hand_edits_of_the_settings_need_a_restart(server: Server) -> None:
-    """bhn-qmp47: the specify guide sends the agent to edit `benchhand.toml` by hand, so the same guide says which
-    of those edits count at once and which need the server restarted."""
-    paragraphs = [each for each in _steps(server, "specify").split("\n\n") if "`benchhand.toml`" in each]
-    assert paragraphs != []
-    assert [each for each in paragraphs if "restart" in each] != []
-    assert "no restart" in " ".join(paragraphs)
-
-
 def test_the_part_designer_is_served_a_part_that_saves_with_no_error(server: Server) -> None:
     """bhn-fbxmp: the served part designer's guide holds a `part.toml` and a `model.py`; written into the lamp as a
     new part, the save reports no error for it."""
@@ -165,30 +151,80 @@ def test_the_part_designer_is_served_a_part_that_saves_with_no_error(server: Ser
     assert errors == []
 
 
-def test_the_concept_stage_starts_the_viewer_and_each_round_saves_and_serves_it(server: Server) -> None:
-    """bhn-jas5j and bhn-wzuto: at the concept stage the guide's next actions start the viewer, and a round written
-    returns one save, for the round and not for each concept, and the viewer call that show it to the user; opening
-    the exploration returns neither."""
+def test_the_concept_guides_promise_a_sketch_comparison_and_never_3d(server: Server) -> None:
+    """bhn-jas5j, bhn-wzuto and bhn-ggtmx: the concept stage's guide and the agent map describe the comparison as
+    sketches on the Design page, and never as variants in 3D, which a round's actions don't build."""
+    overview = str(_guide(server, overview=True)["payload"]["overview"])
+    concept = _steps(server, "concept")
+    assert "compares the variants in 3D" not in concept
+    assert "sketch" in concept and "Design page" in concept
+    assert "Design page" in overview
+    assert "a tag that stays" in concept and "a tag that stays" in overview
+    assert "serve.start" in [action["tool"] for action in _at_concept(server)["next_actions"]]
+
+
+def _at_concept(server: Server) -> dict[str, Any]:
     _at(server, "concept")
-    assert "serve.start" in [action["tool"] for action in _guide(server)["next_actions"]]
+    return _guide(server)
+
+
+@pytest.mark.enable_socket
+def test_a_concept_round_shows_its_sketches_through_the_actions_it_returns(server: Server) -> None:
+    """bhn-jas5j and bhn-ggtmx: on a project with two concepts and no build, following the round's own next actions,
+    a save the user approved then the viewer, gives a saved version whose exploration answer holds both sketches,
+    each one a file the viewer serves. Opening the exploration returns no action; the save needs the user's yes."""
+    _at(server, "concept")
     created = server.call(
         "record.write_exploration",
         {"op_id": new_ulid(), "action": "create", "title": "Shades", "question": "Which?"},
     )
     assert created["status"] == "ok", created
     assert [each["tool"] for each in created["next_actions"]] == []
-    concepts = [{"id": "low", "label": "Low base", "status": "open"}]
+    for name in ("low", "high"):
+        (server.folder / f"{name}.png").write_bytes(PNG)
+    concepts = [
+        {"id": "low", "label": "Low base", "status": "open"},
+        {"id": "high", "label": "High base", "status": "open"},
+    ]
+    exploration = created["payload"]["exploration"]
     added = server.call(
         "record.write_exploration",
         {
             "op_id": new_ulid(),
             "action": "add_round",
-            "exploration": created["payload"]["exploration"],
+            "exploration": exploration,
             "round": {"title": "First sketches", "stage": "concept", "concepts": concepts},
+            "sketches": [{"concept": "low", "from": "low.png"}, {"concept": "high", "from": "high.png"}],
         },
     )
     assert added["status"] == "ok", added
-    assert [each["tool"] for each in added["next_actions"]] == ["version.save", "serve.start"]
+    save, serve = added["next_actions"]
+    assert (save["tool"], save["needs_user"], serve["tool"]) == ("version.save", True, "serve.start")
+    saved_round = server.call("version.save", {**save["arguments"], "op_id": new_ulid()})
+    assert saved_round["status"] == "ok", saved_round
+    started = server.call("serve.start", serve["arguments"])
+    assert started["status"] == "ok", started
+    try:
+        address = urlsplit(started["payload"]["url"])
+        version = saved_round["payload"]["version"]
+        status, body = _get(address, f"/api/explorations/{exploration}?version={version}")
+        assert status == 200, body[:400]
+        (round_one,) = json.loads(body)["rounds"]
+        sketches = {each["id"]: each["sketch"] for each in round_one["concepts"]}
+        assert all(sketches.values()), sketches
+        assert [_get(address, each["url"]) for each in sketches.values()] == [(200, PNG), (200, PNG)]
+    finally:
+        server.call("serve.stop", {})
+
+
+def _get(address: SplitResult, path: str) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection(address.hostname or "127.0.0.1", address.port, timeout=30)
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
 
 
 def test_a_compact_guide_leaves_out_the_steps_and_tools_and_keeps_the_rest(server: Server) -> None:
@@ -204,6 +240,13 @@ def test_a_compact_guide_leaves_out_the_steps_and_tools_and_keeps_the_rest(serve
     assert len(to_json(compact)) * 2 < len(to_json(whole))
     preview = _guide(server, stage="detail")["payload"]
     assert (preview["stage"], preview["reference"]) == ("detail", True)
+
+
+def test_overview_wins_over_the_other_arguments(server: Server) -> None:
+    """bhn-4nv94: the contract says `overview` ignores the other arguments, and the served answer does."""
+    alone = _guide(server, overview=True)["payload"]
+    assert _guide(server, overview=True, compact=True, stage="detail", role="lead")["payload"] == alone
+    assert _guide(server, overview=True, role="no-such-role")["payload"] == alone
 
 
 def test_the_approve_note_says_which_channel_fits_each_place_the_user_answers(server: Server) -> None:

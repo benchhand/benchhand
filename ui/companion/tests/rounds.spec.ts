@@ -370,10 +370,21 @@ test("on a wide screen six concepts, the most a round keeps open, read as three 
     first.round.concepts.push({ ...first.round.concepts[at]!, id: `flat-${n}`, label: `Flat base ${n}` });
     first.concepts.push({ ...first.concepts[at]!, id: `flat-${n}` });
   }
-  site.override("explorations/EX-002?version=0.3.0", { body: JSON.stringify(body) });
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await design(page);
-  await tabOf(page, "EX-002", 1).click();
+  // The page the server ships, not a build of the source: a stale bundle would pass a test that builds its own.
+  const shipped = await startSite("lamp", true);
+  try {
+    shipped.override("explorations/EX-002?version=0.3.0", { body: JSON.stringify(body) });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${shipped.url}?page=design`);
+    await settled(page);
+    await tabOf(page, "EX-002", 1).click();
+    await expectSixInTwoRows(page);
+  } finally {
+    await shipped.close();
+  }
+});
+
+async function expectSixInTwoRows(page: Page): Promise<void> {
   const boxes = await section(page, "EX-002")
     .locator(".concept")
     .evaluateAll((els) =>
@@ -385,7 +396,7 @@ test("on a wide screen six concepts, the most a round keeps open, read as three 
   expect(rows.map((top) => boxes.filter((b) => b.top === top).length)).toEqual([3, 3]);
   expect(new Set(boxes.map((b) => b.left)).size).toBe(3);
   expect(await sideways(page)).toEqual([]);
-});
+}
 
 test("on a phone the concepts of a round are a list, a small sketch beside the label and the score at the end", async ({
   page,

@@ -9,7 +9,7 @@
 // from the build. It is a test double: the real host's routes are tested in packages/benchhand-core.
 
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -112,10 +112,15 @@ async function answerOf(project: Project, route: string, query: URLSearchParams)
   }
 }
 
-/** Build the page and serve it, with the stand-in's routes, on a free port of the loopback interface. */
-export async function startSite(project: Project = "latch"): Promise<Site> {
+/** The committed bundle `benchhand serve` ships, which `task companion-check` holds equal to a fresh build. */
+const PACKAGED = path.join(root, "../../packages/benchhand-core/src/benchhand_core/companion");
+
+/** Serve the page, with the stand-in's routes, on a free port of the loopback interface: a fresh build of the source,
+ * or, with `packaged`, a copy of the committed bundle that the server ships. */
+export async function startSite(project: Project = "latch", packaged = false): Promise<Site> {
   const dir = await scratchDir();
-  await buildInto(dir);
+  if (packaged) await cp(PACKAGED, dir, { recursive: true });
+  else await buildInto(dir);
   const requests: string[] = [];
   const overrides = new Map<string, Answer>();
   const clients = new Set<ServerResponse>();

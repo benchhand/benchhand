@@ -34,7 +34,7 @@ from benchhand.flags import FLAGS_FILE, file_provider
 from benchhand.server import serve as serve_module
 from benchhand.server.serve import serve
 from benchhand_contracts import Envelope
-from benchhand_core.guide.bootstrap import server_instructions
+from benchhand_core.guide.bootstrap import INSTRUCTIONS_BUDGET_BYTES, server_instructions
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
 from benchhand_core.tools import project_open as project_open_tool
 from mcp.server.lowlevel.server import Server
@@ -44,6 +44,10 @@ REPOSITORY = CHECKOUT
 LAMP_FDM = REPOSITORY / "tests" / "fixtures" / "lamp-fdm"
 BUNDLED = Path(benchhand_contracts.__file__).parent / "tools"
 WAIT_S = 30
+BOOTSTRAP = (
+    "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
+    "ask the user at gates as instructed."
+)
 INSTRUCTIONS = server_instructions()
 """The instructions the server must send byte for byte: the bootstrap message and the agent map in brief, which
 packages/benchhand-core/tests/api/test_walkthrough_guides.py holds to the flow and the registry (bead bhn-4nv94)."""
@@ -199,6 +203,8 @@ def test_initialize_gives_the_bootstrap_instructions_and_tools_alone(unbound: Cl
     result = unbound.initialized["result"]
 
     assert result["instructions"] == INSTRUCTIONS
+    assert result["instructions"].startswith(BOOTSTRAP)
+    assert len(result["instructions"].encode()) <= INSTRUCTIONS_BUDGET_BYTES
     assert set(result["capabilities"]) == {"tools"}
     assert result["serverInfo"]["name"] == "benchhand"
 
@@ -216,6 +222,7 @@ def test_each_negotiated_protocol_version_gets_the_bootstrap_instructions_byte_f
     result = client.initialized["result"]
 
     assert result["instructions"] == INSTRUCTIONS
+    assert result["instructions"].startswith(BOOTSTRAP)
     if protocol != MODERN_VERSION:
         assert result["protocolVersion"] == protocol
     assert client.end_input() == 0

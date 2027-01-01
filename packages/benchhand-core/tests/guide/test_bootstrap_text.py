@@ -5,8 +5,9 @@
 """The bootstrap texts (spec 008, B9; FR-029, FR-030, SC-008; research R17).
 
 The server instructions and the bootstrap skill point the agent at ``flow.guide``; the instructions then give the agent
-map in brief (bead bhn-4nv94), which tests/api/test_agent_map.py checks through the server. Both come from ``BOOTSTRAP_MESSAGE``: the instructions are the constant, and the skill is made from it
-by ``render_skill``. Writing the skill into a host is ``harness.install`` (tests/test_cli_install.py).
+map in brief (bead bhn-4nv94), which tests/api/test_walkthrough_guides.py checks through the server. Both start
+from ``BOOTSTRAP_MESSAGE``: the instructions open with the constant, and the skill is made from it by
+``render_skill``. Writing the skill into a host is ``harness.install`` (tests/test_cli_install.py).
 """
 
 from __future__ import annotations
