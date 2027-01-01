@@ -1,12 +1,14 @@
 # Limits audit: where a supplied value must fit a fixed limit
 
-Status: audit for bead `bhn-1yu6k`, on `main` at the commit this branch starts from. It follows `bhn-fej7q`, where a tag prefix overflowed a drawing's revision cell. That bead is being fixed on its own and is only referenced here.
+Status: audit for bead `bhn-1yu6k`, a snapshot of `main` at the commit this branch starts from (its release manifest names rc.10). It is not a check of the final 0.3.0: reconcile the table against the release commit before the release. It follows `bhn-fej7q`, where a tag prefix overflowed a drawing's revision cell. That bead is being fixed on its own, so every row that says "after `bhn-fej7q`" describes a behaviour that doesn't exist yet.
 
 ## Verdict
 
-- **Most limits are validated at input.** A tool's arguments are checked against their contract by the chain's validation middleware, and a record file against its contract when it loads. So every `maxLength`, `maxItems`, `maximum` and `pattern` on an input shape refuses a bad value at input.
-- **The gaps sit where an input shape has no bound and an output shape has one.** The core builds a provider request, a title block or a file name from record values, and that output has a fixed limit the input doesn't share. Thirteen such gaps are filed as beads, in three areas: the drawing (7), names and git refs (4), and the record's ids and part parameters (2). None is fixed here.
-- **Ten test cases are added**, at and just past limits that are validated at input but had no boundary test. Each numeric one was checked against a mutant: moving its limit by one, either way, fails a test.
+- **A limit on an input shape is validated at input.** A tool's arguments are checked against their contract by the chain's validation middleware, and a record file against its contract when it loads. So a `maxLength`, `maxItems`, `maximum` or `pattern` on an input shape refuses a bad value there.
+- **The gaps sit where an input shape has no bound and an output shape has one.** The core builds a provider request, a title block, a file name or a ref from record values, and that output has a fixed limit the input doesn't share. Twenty such gaps are filed as beads, in four areas: the drawing (7), names and git refs (7), the record's ids, titles and part parameters (5), and the companion (1). None is fixed here.
+- **The search is by reading, not a proof of completeness.** A first version of this audit missed limits that stop a valid build or release (the subassembly title, the plate's material and machine id, the prefixed zip path, the worker frame, the companion's caps); review found them, and they are rows now. Treat a value that isn't in the table as unchecked, not as safe.
+- **The Validated column names the place that refuses the value**, not only whether something does. A value can parse at input and still fail when a request is built, when the file is written, or at a downstream tool.
+- **Test cases are added** at and just past limits that had no boundary test. Each numeric one was checked against a mutant: moving its limit by one, either way, fails a test. Where a case pins a behaviour that already holds, it passes on the old code; the mutant is what shows it guards the limit.
 
 ## How the search was made
 
@@ -22,32 +24,32 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 - **Value**: what is supplied.
 - **Source**: who supplies it, and where.
 - **Limit**: the fixed limit it must fit, and where that is.
-- **Validated**: *at input* (the tool call or the record load refuses it), *downstream* (it passes input and fails later, at build, draw or release), or *nowhere*.
-- **Test**: the test that covers it, or the bead for a gap.
+- **Validated**: the place that refuses it. *At input*: the tool call or the record load refuses it. *At request*: it passes input, and the core refuses the provider request it builds before anything is sent. *Downstream*: it passes both and fails later, at a write, at draw or at release. *Nowhere*: nothing refuses it. The result is named by its code.
+- **Test**: the test that drives that boundary, or the bead for a gap. A test of a helper is named as one.
 
 ## Drawing title block and sheet
 
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
-| Part title | `part.toml` `title`, `minLength` 1 only | Title cell: 39 characters at 5 mm (`compose.py` `TITLE_CELLS`); `KernelLabel` 200 (`kernel/inspect.tsp` `KernelSheetTitle`) | Downstream: `title.overflow` at draw | Gap `bhn-it4fx` |
-| Part finish | `part.toml` `finish`, `minLength` 1 only | Finish cell: 51 characters; `KernelLabel` 200 | Downstream: `title.overflow` | Gap `bhn-lobti` |
-| Material name | `materials.toml` `name`, `minLength` 1 only | Material cell: 32 characters; `KernelLabel` 200 | Downstream: `title.overflow` | Gap `bhn-sfyrf` |
+| Part title | `part.toml` `title`, `minLength` 1 only | Title cell: 39 characters at 5 mm (`compose.py` `TITLE_CELLS`); `KernelLabel` 200 (`kernel/inspect.tsp` `KernelSheetTitle`) | At request for 201 or more: `build.request_invalid`, before the sheet is drawn (`kernel/sheet_stage.py` `_request`). Downstream for 40 to 200: `title.overflow` at draw | Gap `bhn-it4fx` |
+| Part finish | `part.toml` `finish`, `minLength` 1 only | Finish cell: 51 characters; `KernelLabel` 200 | At request for 201 or more: `build.request_invalid`. Downstream for 52 to 200: `title.overflow` | Gap `bhn-lobti` |
+| Material name | `materials.toml` `name`, `minLength` 1 only | Material cell: 32 characters; `KernelLabel` 200 | At request for 201 or more: `build.request_invalid`. Downstream for 33 to 200: `title.overflow` | Gap `bhn-sfyrf` |
 | Part number | `ProjectPartNumber`, `^[A-Z]{2,5}-[0-9]{4}$`, at most 10 characters | Identification number cell: 19 characters at 5 mm | At input: the record contract | The pattern bounds it below the cell |
-| Revision (tag name) | `[git] tag_prefix` plus the semver | Rev. cell: 8 characters; `KernelSheetTitle.revision` 32 | Downstream | `bhn-fej7q`, being fixed separately |
-| Revision (semver alone, after `bhn-fej7q`) | The save's version, up to `VERSION_CAP` 256 | Rev. cell: 8 characters | Downstream: `title.overflow` for a version such as `10.10.100` | Gap `bhn-h3q4z` |
+| Revision (tag name) | `[git] tag_prefix` plus the semver | Rev. cell: 8 characters; `KernelSheetTitle.revision` 32 | At request past 32: `build.request_invalid`. Downstream for 9 to 32: `title.overflow` | `bhn-fej7q`, being fixed separately; hypothetical after it lands |
+| Revision (semver alone, after `bhn-fej7q`) | The save's version, up to `VERSION_CAP` 256 | Rev. cell: 8 characters | Downstream: `title.overflow` for a version such as `10.10.100`; at request past 32 characters, `build.request_invalid` | Gap `bhn-h3q4z` |
 | Date of issue | The version commit's date, `YYYY-MM-DD` | Date cell: 30 characters | Fixed form, always 10 characters | `KernelSheetTitle.date` pattern |
 | General tolerances | `[drawing]` tolerance policy numbers, formatted by `compose._limits` | Cell: 25 characters | Downstream: `title.overflow` for many decimals | Gap `bhn-2nqrr` |
 | Scale | A stated `SheetScale`, `^[1-9][0-9]*:[1-9][0-9]*$`, or an `AUTO_SCALES` one | Scale cell: 11 characters | Downstream for a stated scale; the auto scales fit | Gap `bhn-fla3u` |
-| Sheet notes | `[drawing]` `notes[].text`, `minLength` 1; no `maxItems` | `AnnotationNote` 500 characters, 100 notes (`drawing/annotations.tsp`); one painted line each | Downstream: the kernel's reply | Gap `bhn-1q9hw` |
+| Sheet notes | `[drawing]` `notes[].text`, `minLength` 1; no `maxItems` | `AnnotationNote` 500 characters, 100 notes (`drawing/annotations.tsp`); one painted line each | Downstream: the kernel's reply, as the contract's bound or one painted line each | Gap `bhn-1q9hw` |
 | Datum labels | `AnnotationDatumLabel`, `^[A-HJ-NPR-Z]{1,2}$` | Datum frame cell | At input: the record contract | Fixed length, 1 or 2 letters |
 | A drawn sheet's reply | The kernel's painted list | `MAX_REPLY_BYTES` 12 MiB and the negotiated message limit (`drawing/serve.py`) | Checked before the reply is sent: `drawing.over_budget` | `providers/kernel/tests/kernel/test_drawing.py` |
-| A sheet's SVG and PDF | The painted sheet | `MAX_SHEET_BYTES`, `MAX_SVG_BYTES`, `MAX_PDF_BYTES` (`benchhand_core/drawing/guard.py`, `paint.py`) | Checked when the sheet is read | `packages/benchhand-core/tests/drawing/test_paint.py` |
+| A sheet's text, SVG and PDF | The painted sheet | `MAX_SHEET_BYTES` 24 MiB, `MAX_SVG_BYTES` 16 MiB (`benchhand_core/drawing/guard.py`), `MAX_PDF_BYTES` 64 MiB (`paint.py`) | The text and SVG before Typst runs, the PDF on the output Typst gives, each `sheet.over_budget`. Nothing is checked as a sheet is read | `packages/benchhand-core/tests/drawing/test_paint.py` |
 
 ## Report, BOM and PDF
 
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
-| BOM fields (supplier, MPN, designation) | `part.toml` supply fields | No fixed limit: `bom.csv` is CSV, and the Typst table's text columns are `1fr` and wrap (`report/report.typ`) | Not needed | None. A long token with no break point may cross the column; `untested` |
+| BOM fields (supplier, MPN, designation) | `part.toml` supply fields | No cell limit in the writer (`report/__init__.py` `bom_csv`), and the Typst table's text columns are `1fr` and wrap (`report/report.typ`). `bom.csv` is one of the build's documents, at most `DOCUMENT_MAX_BYTES`, 1 GiB (`kernel/build_documents.py`, `checks/outputs.py`) | A cell: not needed. The file: at the build's write, `build.report_refused` | None for the 1 GiB. A long token with no break point may cross the column; `untested` |
 | Field image caption lines | Set by the core (`kernel/field_image.py`) | `ReportImageLine` 200 characters, 8 lines (`report/report.tsp`) | The core writes a fixed text | Not supplied by a user |
 | The page's embedded JSON | The report | None; a title that closes a script is escaped | At render | `packages/benchhand-core/tests/report/test_report.py` |
 
@@ -58,7 +60,9 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 | DXF layer names | flatmat's own layers | DXF layer name rules | Fixed by flatmat; no user value | The readback checks every entity's layer (`benchhand_flatmat/readback.py`) |
 | DXF bend labels | flatmat's `bend_label` of a bend | None | Fixed form | Readback `bend-label-missing` |
 | DXF file name | `cut/<PN>.dxf` | File name 255 bytes | The part number is at most 10 characters | Pattern |
-| 3MF object and material names | Part number and material | None in the format; the text is XML-escaped (`threemf.py`) | Not needed | `packages/benchhand-core/tests/api/test_build_tools.py` reads the 3MF a build writes |
+| 3MF object and material names, in a part's own 3MF | Part number and material | None in the format; the text is XML-escaped (`threemf.py`) | Not needed | `packages/benchhand-core/tests/api/test_build_tools.py` reads the 3MF a build writes |
+| Plate material | The part's material id, `ProjectMaterialId`, unbounded | `KernelExportPlate.material` 128 (`contracts/provider/protocol/kernel/export.tsp`) | At request: past 128 characters, `build.plates_unrun` (`kernel/plate_stage.py` `_request`) | `packages/benchhand-core/tests/kernel/test_plate_request_limits.py`, 128 and 129. Gap `bhn-6xr6s` |
+| Plate name | `<machine id>-<n>` (`process/fdm/plates.py` `layout`); the machine id, `MachineId`, unbounded | `KernelPlateName`: a machine id of 64 characters | At request: a 65-character machine id, `build.plates_unrun` | `test_plate_request_limits.py`, 64 and 65. Gap `bhn-vj7aq` |
 | Unfold material name | The part's material id, unbounded | `CadAppUnfoldMaterial.name` 64 | Cut to 64 at the request (`process/sheet/unfold.py` `material_name`) | No failure; the same cut is compared on both sides |
 
 ## Zip and file names
@@ -66,46 +70,49 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
 | Handover zip name | `<project folder>-<tag>-<sha8>.zip` (`release/compose.py` `_stem`) | File name 255 bytes | Downstream: `release.exports_unusable` at compose | Gap `bhn-23kid` |
-| Handover zip entry paths | The build's roles and the source paths | ZIP name field 65,535 bytes | The paths are record paths | None needed |
+| Handover zip entry paths | The build's roles, and `source/` plus each source path of the version's tree | `PayloadPath` 4,096 characters, prefix included (`contracts/release/view.tsp`); the zip's name field, 65,535 bytes, is never reached | Downstream, at release planning: a 4,097-character entry is a `ValidationError` in `plan_payload`, reported as `release.record_unreadable`, before any zip is written. Nothing bounds the source path at save | `packages/benchhand-core/tests/release/test_release_payload_paths.py`, at 4,096 and 4,097 of `_source`. Gap `bhn-om0ek` |
+| Paths of a job's materialised store | The job folder's location, plus the record's paths | `KernelAbsPath` 4,096 characters in each request, and the operating system's pathname limit where a file is opened by name (`project/job.py`, `kernel/part_plan.py`, `provider/protocol/kernel/common.tsp`). The walk opens each level by descriptor, so the folder depth alone isn't limited | At request: `build.request_invalid`. Reported by review | `untested`. Gap `bhn-6qaif` |
 | FreeCAD document name | Project folder name, `[project] id` or a title slug (`freecad/document_input.py`) | `CadAppDocumentExportInput.project` 128; `cad/<name>.FCStd` 255 bytes | Downstream: `freecad.document_refused` at build | Gap `bhn-mr37y` |
 | Decision file name | A slug of the title, `MAX_SLUG` 100 (`project/decision_links.py`) | File name 255 bytes | At input | `packages/benchhand-core/tests/project/test_decision_write.py` |
 | Decision number | `DR-nnn`, `MAX_NUMBER` 999 | Three digits | At input: `decision.numbers_exhausted` | `test_decision_write.py`: past 999, and DR-999 taken after DR-998 (added) |
 | Exploration folder number | `EX-nnn`, `MAX_NUMBER` 999 | Three digits | At input: `exploration.numbers_exhausted` | `test_exploration_write.py`: past 999, and EX-999 taken after EX-998 (added) |
 | Exploration round number | `round-NN.toml`, `MAX_ROUND` 99 | Two digits | At input: `exploration.rounds_exhausted` | `test_exploration_write.py`: round 99 after 98, refused after 99 (both added) |
 | Sketch file name | The concept id and the image's kind | 255 bytes staged as `.<name>.<16 hex>.tmp` (`exploration_write._NAME_MAX`) | At input: `exploration.sketch_name` | `test_exploration_write.py`, at 255 and past it |
-| Build input paths | `[build.inputs]` paths | File name 255 bytes | A path that can't exist is a missing input | Not a separate limit |
+| Build input paths | `[build.inputs]` paths | File name 255 bytes; the request's 4,096 | A name that can't exist is a missing input | Not a separate limit |
 
 ## Git refs and tags
 
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
 | Tag prefix characters | `[git] tag_prefix`, `^[A-Za-z0-9._-]+$` | Git's ref name rules | At input: the config contract, then `git.tag_prefix_invalid` at save | `test_named_save.py`: a leading dot, and `..` (added) |
-| Tag prefix length | `[git] tag_prefix`, no `maxLength` | The loose ref's file name, 255 bytes | Downstream: `save.write_failed` (`InvalidSpecError`) at the ref write, after every check passed. Seen in the audit with a 251-character prefix | Gap `bhn-34d2w` |
-| Chosen version name | `version.save`'s version, `VERSION_CAP` 256 (`project/suggest.py`) | 256 characters | At input: `save.version_order` | `test_suggest.py`: 256 taken, 257 refused (added) |
-| Suggested version name | The bump of the last saved version | `VERSION_CAP` 256 | At input: `save.version_too_long` | `test_suggest.py`, past the cap and at it |
-| Version name in a build | The saved version | `CadAppVersionName` 64, `CadAppDocumentMeta.version` 64, `KernelSheetTitle.revision` 32 | Downstream: `freecad.document_refused`, a refused sheet request | Gap `bhn-if30t` |
+| Tag prefix length | `[git] tag_prefix`, no `maxLength` | The loose ref's file name, 255 bytes | Downstream: `save.write_failed` (`InvalidSpecError`) at the ref write, after every check passed. Seen in the audit with a 251-character prefix. git writes `<tag>.lock` first, so the tag is 250 bytes at most, not 255 | Gap `bhn-34d2w` |
+| Chosen version name | `version.save`'s version, `VERSION_CAP` 256 (`project/suggest.py`) | 256 characters by the order check; 250 bytes for the whole tag, prefix included, at the ref write | `save.version_order` at input past 256. For 250 to 256 with the prefix `v`, downstream: `save.write_failed` at the ref write, with nothing published | `test_named_save.py`, through `version.save` with `v`: 249 publishes, 250 and 256 are `save.write_failed`, 257 is `save.version_order`. `test_suggest.py` tests the `version_order` helper alone, at 256 and 257. Gap `bhn-bj34o` |
+| Suggested version name | The bump of the last saved version | `VERSION_CAP` 256, then the same tag name limit | `save.version_too_long` past 256; a suggestion of 250 to 256 has the same downstream failure as a chosen one | `test_suggest.py`, past the cap and at it. Gap `bhn-bj34o` |
+| Version name in a build | The saved version | `CadAppVersionName` 64, `CadAppDocumentMeta.version` 64, `KernelSheetTitle.revision` 32 | Downstream: `build.document_refused` for the FreeCAD document; at request for a sheet, `build.request_invalid` | Gap `bhn-if30t` |
 | Tag prefix per project | The repository's other tags | One namespace for every project | At save: `git.tag_prefix_conflict`, `git.tag_prefix_changed` | `test_named_save.py`, `test_named_save_kills.py` |
 
 ## Ids and slugs
 
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
-| Subassembly, occurrence and joint ids | `ProjectEntityId`, `^[a-z][a-z0-9_-]*$`, no `maxLength` | `CadAppEntityId` 64; `ExportTreeNode.key` (`KernelSlug`) 64 | Downstream: `freecad.document_refused`, a refused export tree | Gap `bhn-lryp0` |
+| Subassembly, occurrence and joint ids | `ProjectEntityId`, `^[a-z][a-z0-9_-]*$`, no `maxLength` | `CadAppEntityId` 64; `ExportTreeNode.key` (`KernelSlug`) 64 | Downstream: `build.document_refused`, and `kernel.tree_refused` for a refused export tree | Gap `bhn-lryp0` |
+| Subassembly title | `assembly.toml` `title`, `minLength` 1 only | The tree node's label, `KernelLabel` 200; a subassembly's title is a STEP product label (`kernel/trees.py`). A standalone part is named by its part number instead | At request: a 201-character title is `kernel.tree_refused`, when the export tree is built, after the record loaded | `packages/benchhand-core/tests/kernel/test_trees.py`, 200 and 201. Gap `bhn-t79h8` |
 | Feature and sheet slugs | `FeatureSlug`, `SheetSlug`, 64 | Same 64 on both sides | At input | The contract |
 | Project id | `[project] id`, a ULID | 26 characters | At input | The contract |
 | `op_id` | A ULID | 26 characters | At input | The contract |
-| Material ids | `ProjectMaterialId`, unbounded | The unfold request's 64, which it cuts to | No failure | See DXF and 3MF |
-| Machine ids | `MachineId`, unbounded | None found downstream; a snapshot is named by its process | Not needed | None |
+| Material ids | `ProjectMaterialId`, unbounded | The unfold request's 64, which it cuts to; the plate request's 128 | Unfold: no failure. Plate: at request, `build.plates_unrun` | See DXF and 3MF. Gap `bhn-6xr6s` |
+| Machine ids | `MachineId`, unbounded | A plate's name holds 64 (`KernelPlateName`); a snapshot is named by its process | At request: a 65-character id, `build.plates_unrun` | See DXF and 3MF. Gap `bhn-vj7aq` |
 | SDK report names and values | `report(...)` in a part model (`benchhand_sdk/report.py`) | Name 64 characters, 64 names, text 1,000, list 64 numbers, 102,400 bytes | At input: `ValueError` at the call | `packages/benchhand-sdk/tests/test_report.py`: past each bound, and now a name of 1 to 128 characters generated, and a value at each bound kept (added) |
 
 ## Part record to kernel request
 
 | Value | Source | Limit (where) | Validated | Test |
 |---|---|---|---|---|
-| Parameter names, count, vectors and inputs | `part.toml` `[parameters]` and `inputs`, unbounded | `KernelParameterName` 128, 1,000 parameters, 1,000 numbers, 64 inputs (`kernel/build.tsp`) | Downstream: `kernel.request_invalid` at build (`kernel/part_plan.py`) | Gap `bhn-dgnlw` |
+| Parameter names, count, vectors and inputs | `part.toml` `[parameters]` and `inputs`, unbounded | `KernelParameterName` 128, 1,000 parameters, 1,000 numbers, 64 inputs (`kernel/build.tsp`) | At request: `build.request_invalid` at build (`kernel/part_plan.py`) | Gap `bhn-dgnlw` |
 | Parameter text | `PartParameterText` 256 | `KernelParameterText` 256 | At input | The contract |
 | Load cases | `load_case`, at most 64 | The same | At input | The contract |
-| A part's request size | The part's sources | The negotiated frame (`frame_refusal`) | At build, before the send: `kernel.sources_too_large` | `packages/benchhand-core/tests/kernel/test_build_source_budget.py` |
+| A part's request size | The part's sources, parameters and paths | One worker frame, 1 MiB, less 4,096 bytes for the frame's other fields: 1,044,480 bytes of the request's compact JSON (`kernel/source_budget.py` `frame_refusal`). It isn't the provider's negotiated message limit, which a 16 MiB default doesn't raise | At request, before the send: `build.sources_too_large` | `packages/benchhand-core/tests/kernel/test_part_source_budget.py`: 1,044,480 sent, 1,044,481 and 1 MiB refused. `test_build_source_budget.py` covers the build's use |
+| A provider frame's size | The host or the provider | `MAX_FRAME` 1 MiB between the host and a kernel worker (`benchhand_kernel/frames.py`); JSON nesting 64, 8 header lines of 1,024 bytes, and 1 MiB before `initialize` (`benchhand_provider/framing.py`) | On read, a `FramingError` raised before the body is read, never a uniform `message-too-large` | `packages/benchhand-provider/tests/test_runtime.py` |
 
 ## Machines and materials
 
@@ -122,7 +129,8 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 |---|---|---|---|---|
 | Titles, part numbers, file names | The record, shown read-only | None: the CSS wraps them (`overflow-wrap: anywhere`) or ends them with an ellipsis (`ui/companion/public/css/app.css`) | Not needed | The companion has no free-text field to bound |
 | Explorations listed | The record | `EXPLORATIONS_READ` 8 (`ui/companion/src/pages.ts`) | A display cut, not a refusal | None found |
-| Preview API path parameters | The browser | Echoed in a message cut to 200 characters (`preview/api_files.py`) | At the API | `packages/benchhand-core/tests/preview/test_serve_api.py` |
+| Preview API path parameters | The browser | The finding's subject is cut to 200 characters (`preview/api_files.py`); the path itself isn't bounded | The cut bounds the reply, not the input | `packages/benchhand-core/tests/preview/test_serve_api.py` |
+| A file the Files route gives | The version's tree | `FILE_MAX_BYTES` 64 MiB (`preview/api_files.py`); the companion's fetch caps are 16 MiB for JSON and 512 MiB for a file (`ui/companion/src/url.ts`) | The route answers 404 past 64 MiB; the companion's zip download (`zip.ts` `packAll`) throws `PackError` on a failed fetch | `untested`. Gap `bhn-uj4xf` |
 
 ## Provider protocol and MCP caps
 
@@ -131,7 +139,7 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 | An MCP request | The client | `server.max_request_bytes`, 2 MiB by default | At input | `packages/benchhand/tests/api/test_project_session.py`, `packages/benchhand-core/tests/config/test_limits.py` |
 | A tool's arguments | The agent | `chain.max_arguments_bytes` 1 MiB, `chain.max_arguments_depth` 64 | At input | `packages/benchhand/tests/api/test_debug_call_parity.py`, `packages/benchhand/tests/test_cli_config.py` |
 | A tool argument's fields | The agent | Each contract bound | At input: `chain.validation.argument_invalid` | For example `test_decision_write.py` (`by` past 200, `quote` past 4,000) |
-| A provider message | The host or the provider | `maxMessageBytes` from `initialize`, 16 MiB by default | On send and on read: `message-too-large` | `packages/benchhand-provider/tests/test_runtime.py`, `packages/benchhand-core/tests/api/provider_discovery/test_send_budget.py` |
+| A provider message | The host or the provider | `maxMessageBytes` from `initialize`, 16 MiB by default | On send: `message-too-large`, in the host's connection and the provider's reply. On read: a `FramingError` before the body is read | `packages/benchhand-provider/tests/test_runtime.py`, `packages/benchhand-core/tests/api/provider_discovery/test_send_budget.py` |
 | A limit set in a file or by `--limit` | The user | The registry's minimum and ceiling (`config/limits.py`) | At input: a refusal naming the range | `packages/benchhand-core/tests/config/test_limits.py` |
 | A provider's log line | The provider | 1,000 characters (`benchhand_kernel/quiet.py` `MAX_CHARS`) | Cut where it is written | `providers/kernel/tests/kernel/test_quiet.py` |
 
@@ -140,19 +148,27 @@ A cell's capacity is computed as the code measures it: `text_size` gives each ch
 All are `-t bug`, labelled `rc.12` and discovered from `bhn-1yu6k`. The `area:limits-*` label groups them for a bundled pull request.
 
 - `area:limits-drawing`: `bhn-it4fx` (title), `bhn-lobti` (finish), `bhn-sfyrf` (material name), `bhn-2nqrr` (general tolerance), `bhn-fla3u` (scale), `bhn-1q9hw` (notes), `bhn-h3q4z` (the revision cell after `bhn-fej7q`, related to it).
-- `area:limits-names`: `bhn-34d2w` (tag prefix length), `bhn-23kid` (zip name), `bhn-mr37y` (FreeCAD document name), `bhn-if30t` (version name past 32 or 64).
-- `area:limits-record`: `bhn-lryp0` (entity ids), `bhn-dgnlw` (part parameters and inputs).
+- `area:limits-names`: `bhn-34d2w` (tag prefix length), `bhn-23kid` (zip name), `bhn-mr37y` (FreeCAD document name), `bhn-if30t` (version name past 32 or 64), `bhn-om0ek` (source path in the zip entry), `bhn-6qaif` (absolute paths of a deep store, untested), `bhn-bj34o` (tag name past 250 bytes).
+- `area:limits-record`: `bhn-lryp0` (entity ids), `bhn-dgnlw` (part parameters and inputs), `bhn-t79h8` (subassembly title), `bhn-6xr6s` (material id in a plate), `bhn-vj7aq` (machine id in a plate name).
+- `area:limits-companion`: `bhn-uj4xf` (a file over the route's 64 MiB in the zip download, untested).
 
 ## Tests added
 
-- `packages/benchhand-sdk/tests/test_report.py`: a generated name of 1 to 128 characters, with 64 and 65 always tried, is kept up to 64 and refused past it; a 1,000-character string and a list of 64 numbers are kept.
-- `packages/benchhand-core/tests/project/test_suggest.py`: a chosen version of 256 characters is taken and one of 257 is `save.version_order`.
-- `packages/benchhand-core/tests/project/test_named_save.py`: a tag prefix holding `..` is `git.tag_prefix_invalid` before anything is written, beside the leading-dot case.
-- `packages/benchhand-core/tests/project/test_exploration_write.py`: round 99 follows round 98, a round after 99 is `exploration.rounds_exhausted` and writes nothing, and EX-999 follows EX-998.
+- `packages/benchhand-sdk/tests/test_report.py`: a name of 64 characters is kept (the 65-character refusal is a case of the existing table); a 1,000-character string and a list of 64 numbers are kept.
+- `packages/benchhand-core/tests/project/test_suggest.py`: the `version_order` helper takes 256 characters and refuses 257. It tests the helper, not a save.
+- `packages/benchhand-core/tests/project/test_named_save.py`: a tag prefix holding `..` is `git.tag_prefix_invalid` before anything is written, beside the leading-dot case; and through `version.save` with the prefix `v`, a 249-character version publishes, 250 and 256 are `save.write_failed` with nothing published, and 257 is `save.version_order`.
+- `packages/benchhand-core/tests/project/test_exploration_write.py`: round 99 follows round 98, a round after 99 is `exploration.rounds_exhausted` and writes nothing, and EX-999 follows EX-998. The fixture writes every round in between, because the writer checks the numbers run on without a gap.
 - `packages/benchhand-core/tests/project/test_decision_write.py`: DR-999 follows DR-998.
+- `packages/benchhand-core/tests/kernel/test_trees.py`: a subassembly title of 200 characters is a label and 201 is `kernel.tree_refused`.
+- `packages/benchhand-core/tests/kernel/test_plate_request_limits.py`: a machine id of 64 and a material id of 128 make a plates request; 65 or 129 is `build.plates_unrun`.
+- `packages/benchhand-core/tests/release/test_release_payload_paths.py`: a source entry of 4,096 characters with its `source/` prefix is planned, and 4,097 is refused while the payload is planned.
+- `packages/benchhand-core/tests/kernel/test_part_source_budget.py`: the frame budget is pinned as 1,044,480 bytes, and a request of 1 MiB is refused.
 
 ## Not covered
 
+- The table is a snapshot of the base commit. `bhn-fej7q` is pending, and the release commit isn't audited.
+- No DXF layer or block name is user-controlled in the callers checked: flatmat owns the DXF writer and the kernel's drawing exporter passes literal layer names. A limit of the writer's own isn't audited.
+- `gitleaks` scans the Git history and the staged diff (`Taskfile.yml`); it isn't run on a handover zip, so the zip has no scanner limit.
 - The Typst PDF with a long token that has no break point was not rendered; whether it crosses its column is `untested`.
 - Windows path limits (260 characters) for an unpacked handover zip are out of scope: benchhand runs on Linux and macOS.
 - Limits that are internal resource bounds, such as read caps and job sizes, aren't listed unless a user value meets them. `docs/phases/limits-remeasure.md` covers the configurable ones.

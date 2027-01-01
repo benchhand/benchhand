@@ -15,11 +15,6 @@ from typing import Any
 
 import pytest
 from benchhand_sdk.report import collected, report, reset
-from hypothesis import example, given, settings
-from hypothesis import strategies as st
-
-NAME_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
-"""What a report name holds after its first letter."""
 
 
 @pytest.fixture(autouse=True)
@@ -107,24 +102,13 @@ def test_a_name_or_value_the_record_cannot_hold_is_refused_and_nothing_of_the_ca
     assert collected() == {"kept": 1.0}
 
 
-@settings(max_examples=60, deadline=None, derandomize=True, database=None)
-@given(
-    name=st.integers(min_value=1, max_value=128).flatmap(
-        lambda size: st.text(NAME_CHARS, min_size=size - 1, max_size=size - 1).map(lambda rest: "n" + rest)
-    )
-)
-@example(name="n" * 64)
-@example(name="n" * 65)
-def test_a_name_of_at_most_64_characters_is_kept_and_a_longer_one_is_refused(name: str) -> None:
-    reset()
+def test_a_name_of_64_characters_is_kept() -> None:
+    """The 65-character refusal is a case of the table above."""
+    name = "n" * 64
 
-    if len(name) <= 64:
-        report(**{name: 1.0})
-        assert collected() == {name: 1.0}
-    else:
-        with pytest.raises(ValueError, match="at most 64 characters"):
-            report(**{name: 1.0})
-        assert collected() == {}
+    report(**{name: 1.0})
+
+    assert collected() == {name: 1.0}
 
 
 @pytest.mark.parametrize(
