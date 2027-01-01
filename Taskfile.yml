@@ -583,7 +583,7 @@ tasks:
       - pnpm --dir ui --filter @benchhand/companion run build
 
   companion-flow:
-    desc: Regenerate the lamp's flow fixture (ui/companion/scripts/lamp-flow.json) and ui/companion/fixtures/lamp/api/flow.json from the host's GET /api/flow.
+    desc: Regenerate the lamp's flow fixture (ui/companion/scripts/lamp-flow.json) and ui/companion/fixtures/lamp/api/flow.json from the host's GET /api/flow. Needs `pnpm install` in ui/ first (it formats with ui's biome).
     cmds:
       - PYTHONPATH=packages/benchhand-core/tests uv run --all-packages python -m companion_flow_support
 
