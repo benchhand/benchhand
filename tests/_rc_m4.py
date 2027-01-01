@@ -47,13 +47,14 @@ import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from _rc_candidate import Candidate, user_of
 from _rc_m2 import assert_contained
 from _rc_m3 import PRINT_FILES, M3Run, Project, _build, _check_job, _machines
 from _rc_mcp import Served, open_or_init
 from _rc_release import ALL_PASS, benchhand_verify, open_viewer, recipient, verdicts
+from _rc_retrieve import Caller, retrieve_parts
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.lookup import Refused, Selected, lookup
 
@@ -76,8 +77,6 @@ GIT_IDENTITY = {
     "GIT_COMMITTER_EMAIL": "m4-gate@example.com",
 }
 
-MAX_PARTS = 64
-"""More parts than any gate view here needs: a retrieve loop that never ends fails instead."""
 Waivers = Sequence["Waiver"]
 """The owner's waivers, one per release pair (`Waiver`)."""
 
@@ -308,12 +307,6 @@ def host_freecad(host: Host) -> tuple[dict[str, str], list[Waiver]]:
     return {}, [Waiver("cad.document", "project", "unknown", ("fcstd.freecad_missing",), reason)]
 
 
-class Caller(Protocol):
-    """What `whole_prepare` calls a tool on: a served `benchhand mcp` session, or a test's stand-in."""
-
-    def call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]: ...
-
-
 def whole_prepare(served: Caller, reply: Mapping[str, Any]) -> dict[str, Any]:
     """`reply`, a `release.prepare` envelope, with its whole gate view: a view over the MCP result bound comes cut, a
     prefix of each `x-bounded` list, and `result.retrieve` gives the rest in parts (`release/view` 0.1.1, #1629). Each
@@ -322,13 +315,8 @@ def whole_prepare(served: Caller, reply: Mapping[str, Any]) -> dict[str, Any]:
     whole = json.loads(json.dumps(reply))
     assert whole["status"] == "ok", whole
     payload = whole["payload"]
-    handle = (whole.get("truncated") or {}).get("handle")
-    parts = 1
-    while handle is not None:
-        parts += 1
-        assert parts <= MAX_PARTS, f"release.prepare's view takes more than {MAX_PARTS} parts"
-        part = served.call("result.retrieve", {"handle": handle})
-        assert part["status"] == "ok", part
+    retrieved = retrieve_parts(served, whole, what="release.prepare's view")
+    for part in retrieved:
         body = part["payload"]
         assert "lossy" not in body and body["whole_status"] == "ok", body
         if "payload" in body:
@@ -342,7 +330,7 @@ def whole_prepare(served: Caller, reply: Mapping[str, Any]) -> dict[str, Any]:
                     payload["view"][key] += value
                 else:
                     assert value == payload["view"][key], key
-        handle = (part.get("truncated") or {}).get("handle")
+    parts = 1 + len(retrieved)
     whole.pop("truncated", None)
     whole["parts"] = parts
     return whole

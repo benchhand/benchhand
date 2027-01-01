@@ -33,9 +33,15 @@ from _rc_mcp import (
     open_or_init,
     v8_view,
 )
+from _rc_retrieve import whole_read
 from _rc_wheels import UV, install_wheels
+from benchhand_core.envelope.limits import RESULT_BOUND_BYTES
+from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
 
 pytestmark = [pytest.mark.m1_gate]
+
+BUDGET_BYTES = RESULT_BOUND_BYTES - CHAIN_RESERVE_BYTES
+"""What the chain sends whole on the MCP surface; a file whose reply is over it comes cut (#1629)."""
 
 
 def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp_path: Path) -> None:
@@ -52,7 +58,10 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
         tools = served.request("tools/list", {})["tools"]
         opened = open_or_init(served, project)
         guide = served.call("flow.guide", {})
-        read = {path: served.call("record.read", {"path": path}) for path in [PROJECT_FILE, *parts]}
+        read = {
+            path: whole_read(served, served.call("record.read", {"path": path}))
+            for path in [PROJECT_FILE, *parts]
+        }
         doctor = served.call("env.doctor", {})
         served.close()
     finally:
@@ -66,9 +75,17 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
     assert guide["status"] == "ok", guide["findings"]
     assert guide["next_actions"], "the guide names no next action on the gate record"
     assert parts, "the gate record holds no parts/*/part.toml"
-    for path, envelope in read.items():
+    for path, result in read.items():
+        envelope = result.envelope
         assert envelope["status"] == "ok", (path, envelope["findings"])
         data = (project / path).read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        assert envelope["payload"] == {"path": path, "text": data.decode("utf-8"), "sha256": digest}
+        if result.unshown:
+            # A text past the bound can't be split by result.retrieve: the parts name it, and the reply's own
+            # provenance still binds the file by digest, so a cut reply is never read as the file.
+            assert len(data) > BUDGET_BYTES, (path, result.unshown)
+            assert "/payload/text" in result.unshown, (path, result.unshown)
+            assert {"path": path, "sha256": digest} in envelope["provenance"]["inputs"], path
+        else:
+            assert envelope["payload"] == {"path": path, "text": data.decode("utf-8"), "sha256": digest}
     assert doctor["status"] == "ok", doctor["findings"]
