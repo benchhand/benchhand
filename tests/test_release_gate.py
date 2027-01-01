@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from benchhand_pytest_env import read_cases
 from release_gate import gate
 from release_gate.cli import main
 from release_gate.gate import FAIL, INCOMPLETE, PASS, RETIRED, Result, exit_code, run_gate
@@ -546,18 +548,25 @@ def test_a_changed_eval_smoke_argv_fails_and_never_runs(changed: list[str]) -> N
     assert "acceptance-eval-smoke: run must be exactly" in result.evidence
 
 
-def test_the_committed_candidates_fail_closed_past_rc10() -> None:
-    """rc.1 to rc.10 are set and pass their own tag; rc.11, the tag past the last candidate and the stable tag fail.
-    The stable tag fails until the owner declares the release ready by changing this test. The number of candidates
-    is read from the committed file, since candidates are added as the release grows."""
+def test_the_committed_candidates_pass_their_own_tag_once_set_and_fail_closed_otherwise() -> None:
+    """Each candidate with a summary and an acceptance passes its own tag, and rc.11, M5, is one of them; a candidate
+    not set yet (rc.11 with its acceptance taken out), the tag past the last candidate and the stable tag fail. The
+    stable tag fails until the owner declares the release ready by changing this test. The candidates, and which of
+    them are set, are read from the committed file, since candidates are added and set as the release grows."""
     committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
     listed = gate.candidates(committed)
     cuts = [c.cut for c in listed]
     assert all(cut.startswith("bhn-") for cut in cuts)
     assert len(set(cuts)) == len(cuts), "two candidates share a cut bead"
-    for tag in [f"rc/v0.3.0-rc.{n}" for n in range(1, 11)]:
-        assert gate.check_candidate(committed, tag).status == PASS, tag
-    for tag in ("rc/v0.3.0-rc.11", f"rc/v0.3.0-rc.{len(listed) + 1}", "v0.3.0"):
+    configured = {c.n for c in listed if c.summary and c.acceptance}
+    assert 11 in configured
+    for c in listed:
+        status = PASS if c.n in configured else FAIL
+        assert gate.check_candidate(committed, f"rc/v0.3.0-rc.{c.n}").status == status, c.n
+    unset = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    next(entry for entry in unset["candidate"] if entry["n"] == 11)["acceptance"] = ""
+    assert gate.check_candidate(unset, "rc/v0.3.0-rc.11").status == FAIL
+    for tag in (f"rc/v0.3.0-rc.{len(listed) + 1}", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
 
 
@@ -695,8 +704,8 @@ def _committed() -> dict:
 
 
 def _rc12_ready() -> dict:
-    """The committed configuration with every candidate before rc.12 that isn't set yet, such as rc.11 while M5.R is
-    open, set to rc.1's summary and acceptance, so rc.12's own entries decide what its tag runs."""
+    """The committed configuration with every candidate before rc.12 that isn't set yet set to rc.1's summary and
+    acceptance, so rc.12's own entries decide what its tag runs. Since M5.R each one is set, and this changes none."""
     committed = _committed()
     for candidate in committed["candidate"]:
         if candidate["n"] < 12 and not (candidate["summary"] and candidate["acceptance"]):
@@ -749,6 +758,91 @@ def test_rc12_s_acceptance_runs_only_in_a_gate_that_covers_rc12() -> None:
         results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
         assert runner.ran.count(rc12) == 1, tag
         assert results["acceptance-rc12"].status == FAIL, tag
+
+
+def test_the_committed_m5_candidate_names_its_summary_acceptance_and_owner_scenario() -> None:
+    """rc.11 names M5.R's phase summary, M5.6's installed-wheel journey with the backup cases, and the owed M5 gate,
+    each pinned like every other, and its candidate item passes with the summary in the tree."""
+    committed = _committed()
+    rc11 = next(c for c in gate.candidates(committed) if c.n == 11)
+    assert (rc11.summary, rc11.acceptance, rc11.owner_scenario) == (
+        "docs/phases/phase-5.md",
+        "acceptance-rc11",
+        "gate-m5",
+    )
+    command = next(entry for entry in committed["command"] if entry["id"] == "acceptance-rc11")
+    assert tuple(command["run"]) == gate.TRUSTED_COMMANDS["acceptance-rc11"]
+    result = gate.check_candidate(committed, "rc/v0.3.0-rc.11")
+    assert result.status == PASS, result.evidence
+
+
+def test_rc11_s_acceptance_runs_only_in_a_gate_that_covers_rc11_and_its_failure_fails_it() -> None:
+    """rc.11's acceptance installs every wheel and builds the lamp, so a pull request's run without a tag and rc.10's
+    gate leave it out, and rc.11's, rc.12's and the stable gate run it once. A run that exits nonzero fails the item;
+    what makes the real run exit nonzero is checked at its entry point, below."""
+    committed = _committed()
+    rc11 = gate.TRUSTED_COMMANDS["acceptance-rc11"]
+    for tag in (None, "rc/v0.3.0-rc.10"):
+        runner = Runner()
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert rc11 not in runner.ran and "acceptance-rc11" not in results, tag
+    for tag in ("rc/v0.3.0-rc.11", "rc/v0.3.0-rc.12", "v0.3.0"):
+        runner = Runner({rc11: (1, "")})
+        results = by_id(run_gate(committed, runner, commands_only=True, tag=tag))
+        assert runner.ran.count(rc11) == 1, tag
+        assert results["acceptance-rc11"].status == FAIL, tag
+
+
+RC11_CASES = ROOT / "tools/release/acceptance-rc11-cases.txt"
+JOURNEY = "tests/test_acceptance_journey.py::"
+FCSTD_CASE = JOURNEY + "test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made"
+KEPT_BY_K = (
+    JOURNEY + "test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_benchhand_verify"
+)
+"""The one listed case that ``-k a_backup_that_left_out_the_large_files`` keeps."""
+ENTRY_TIMEOUT_S = 600
+
+
+def _rc11_entry(addopts: str) -> subprocess.CompletedProcess[str]:
+    """rc.11's pinned acceptance argv, run from the repository root by this venv's pytest (what `uv run --locked`
+    starts), with ``PYTEST_ADDOPTS`` set as a user's shell might leave it."""
+    argv = gate.TRUSTED_COMMANDS["acceptance-rc11"]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
+    env["PYTEST_ADDOPTS"] = addopts
+    return subprocess.run(  # noqa: S603 - this interpreter's pytest with the gate's pinned arguments
+        [sys.executable, "-m", *argv[argv.index("pytest") :]],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=ENTRY_TIMEOUT_S,
+    )
+
+
+@pytest.mark.timeout(ENTRY_TIMEOUT_S + 60)
+@pytest.mark.parametrize(
+    ("addopts", "kept"),
+    [
+        pytest.param("-k a_backup_that_left_out_the_large_files", {KEPT_BY_K}, id="a -k filter"),
+        pytest.param(
+            f"--deselect {FCSTD_CASE}", read_cases(RC11_CASES) - {FCSTD_CASE}, id="the FCStd case deselected"
+        ),
+    ],
+)
+def test_rc11_s_acceptance_refuses_a_selection_that_leaves_out_an_expected_case_and_names_it(
+    addopts: str, kept: frozenset[str]
+) -> None:
+    """A `-k` or `--deselect` left in ``PYTEST_ADDOPTS`` narrows the real acceptance run; it exits nonzero before any
+    case runs, naming each listed case it left out and no other, and never passes on the cases that remain."""
+    done = _rc11_entry(addopts)
+
+    out = done.stdout + done.stderr
+    assert done.returncode == pytest.ExitCode.USAGE_ERROR, out[-2000:]
+    refused = next(line for line in out.splitlines() if "the selection leaves out" in line)
+    named = {case for case in read_cases(RC11_CASES) if f"{case}," in f"{refused},"}
+    assert named == read_cases(RC11_CASES) - kept, refused
+    assert re.search(r"\b\d+ passed\b", out) is None, out[-2000:]
 
 
 def test_rc11_names_the_owed_m5_gate_and_its_full_gate_fails_until_the_owner_s_run_passes() -> None:
@@ -1177,10 +1271,10 @@ def test_check_config_passes_a_configured_candidate_and_fails_one_that_is_not(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     # The two items of the gate that run no command: the release workflows' validate jobs call them on every tag.
-    assert main(["check-config", "rc/v0.3.0-rc.10"]) == 0
+    assert main(["check-config", "rc/v0.3.0-rc.11"]) == 0
     rows = [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
     assert rows == [["commands-configured", "pass"], ["candidate", "pass"]]
-    for tag in ("rc/v0.3.0-rc.11", "v0.3.0"):
+    for tag in ("rc/v0.3.0-rc.13", "v0.3.0"):
         assert main(["check-config", tag]) == 1, tag
         assert ["candidate", "fail"] in [line.split()[:2] for line in capsys.readouterr().out.splitlines()]
     assert main(["check-config", "v0.3"]) == 1

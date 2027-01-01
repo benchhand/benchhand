@@ -1,0 +1,15 @@
+# The cases `acceptance-rc11` must pass (tools/release/release_gate/gate.py, `--expect-cases`): M5.6's installed-wheel
+# journey, every one. The run refuses a selection that leaves one out or holds one this list doesn't name, so a
+# `PYTEST_ADDOPTS` `-k` or `--deselect` never passes it. One node id per line; a reason may follow whitespace and `#`.
+tests/test_acceptance_journey.py::test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_writes_the_new_files
+tests/test_acceptance_journey.py::test_the_installed_candidate_builds_the_bracket_with_its_cut_files
+tests/test_acceptance_journey.py::test_the_release_is_prepared_approved_and_composed_with_a_waiver_of_each_waivable_pair
+tests/test_acceptance_journey.py::test_version_verify_and_the_owner_s_benchhand_verify_pass_every_check_of_the_release
+tests/test_acceptance_journey.py::test_the_recipient_opens_the_bracket_s_zip_with_no_benchhand
+tests/test_acceptance_journey.py::test_a_backup_by_the_rule_restored_into_a_clean_folder_keeps_the_recovered_edit_and_passes_benchhand_verify
+tests/test_acceptance_journey.py::test_the_lamp_fdm_release_ships_the_print_plates_its_build_laid_out
+tests/test_acceptance_journey.py::test_the_lamp_fdm_release_holds_an_okh_toml_that_says_it_is_partial_and_what_it_lacks
+tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_its_assembly_guide_and_both_sheets_and_the_recipient_opens_it
+tests/test_acceptance_journey.py::test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made  # the FCStd: a FreeCAD host
+tests/test_acceptance_journey.py::test_a_backup_of_the_lamp_holding_a_released_large_output_and_a_recovered_file_passes_benchhand_verify
+tests/test_acceptance_journey.py::test_a_backup_that_left_out_the_large_files_of_the_lamp_fails_the_installed_benchhand_verify
