@@ -432,6 +432,7 @@
     "project.shared.ProjectEntityId": {
       "description": "The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter",
       "type": "string",
+      "maxLength": 64,
       "pattern": "^[a-z][a-z0-9_-]*$"
     },
     "record.write-exploration.RecordWriteExplorationAction": {

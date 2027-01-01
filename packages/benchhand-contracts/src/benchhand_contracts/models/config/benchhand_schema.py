@@ -322,7 +322,7 @@ class BenchhandConfig(ContractModel):
     machines: (
         dict[
             Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")],
-            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z0-9][a-z0-9_-]*$")],
         ]
         | None
     ) = None

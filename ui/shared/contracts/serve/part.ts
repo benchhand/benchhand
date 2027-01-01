@@ -151,6 +151,7 @@ export type EdgeLimits = [number, number];
  * A vector of numbers, in project units
  *
  * @minItems 1
+ * @maxItems 1000
  *
  * This interface was referenced by `PartFile`'s JSON-Schema
  * via the `definition` "PartParameterVector".

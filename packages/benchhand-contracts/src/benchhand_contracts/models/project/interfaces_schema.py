@@ -169,7 +169,9 @@ class ProjectInterface(ContractModel):
     """
     The intended clearance, in millimetres
     """
-    fasteners: list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None = None
+    fasteners: (
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]] | None
+    ) = None
     """
     The occurrence ids of the fasteners that join it
     """

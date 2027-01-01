@@ -141,7 +141,7 @@ direction: right
 "aggregate__project_part"."project_part__PartFurnished"."ranges" -> "aggregate__project_part"."project_part__PartFurnishedRange": "ranges [0..*]" { class: composition }
 "aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."drawing" -> "stub__project_drawing__ProjectPartDrawing": "drawing [0..1]" { class: association }
-"aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
+"aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..1000]" { class: composition }
 "aggregate__project_part"."project_part"."manufacture" -> "aggregate__project_part"."project_part__PartManufacture": "manufacture [0..1]" { class: composition }
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
 "aggregate__project_part"."project_part__PartHints"."sheet" -> "stub__process_sheet__SheetHints": "sheet [0..1]" { class: association }

@@ -77,7 +77,7 @@ class PartParameterVector(RootModel[list[float]]):
     A vector of numbers, in project units
     """
 
-    root: Annotated[list[float], Field(min_length=1)]
+    root: Annotated[list[float], Field(max_length=1000, min_length=1)]
     """
     A vector of numbers, in project units
     """
@@ -258,7 +258,7 @@ class PartFile(ContractModel):
     )
     title: Annotated[str, Field(min_length=1)]
     supply: PartSupply
-    material: Annotated[str | None, Field(pattern="^[a-z0-9][a-z0-9_-]*$")] = None
+    material: Annotated[str | None, Field(max_length=128, pattern="^[a-z0-9][a-z0-9_-]*$")] = None
     """
     A material id of materials.toml or a built-in of the part's process plugin
     """
@@ -323,17 +323,18 @@ class PartFile(ContractModel):
     """
     The part's drawing table, from which the build draws its part sheet (design-v8.7 §10 Part sheets). The save checks also read whether it is there, as a to_drawing part needs it
     """
-    parameters: (
+    parameters: Annotated[
         dict[
-            Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
             float
             | PartParameterVector
             | bool
             | PartParameterRange
             | Annotated[str, StringConstraints(max_length=256)],
         ]
-        | None
-    ) = None
+        | None,
+        Field(max_length=1000),
+    ] = None
     """
     The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2)
     """
@@ -341,13 +342,14 @@ class PartFile(ContractModel):
     """
     How the part is made relative to its installed shape. Omitted, it is made as installed (design-v8.7 §2, C-22)
     """
-    inputs: (
+    inputs: Annotated[
         dict[
-            Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")],
             Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_-]*$")],
         ]
-        | None
-    ) = None
+        | None,
+        Field(max_length=64),
+    ] = None
     """
     The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml
     """

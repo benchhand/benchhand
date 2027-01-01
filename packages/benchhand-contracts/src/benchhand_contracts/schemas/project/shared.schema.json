@@ -4,7 +4,7 @@
   "title": "ProjectShared",
   "description": "Provisional: the definitions the project files share. A definitions-only contract",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "examples": [
     "LMP-0001",
     {
@@ -25,6 +25,7 @@
     "ProjectMaterialId": {
       "description": "A material id, such as petg",
       "type": "string",
+      "maxLength": 128,
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
     },
     "ProjectProcessId": {
@@ -35,6 +36,7 @@
     "ProjectEntityId": {
       "description": "The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter",
       "type": "string",
+      "maxLength": 64,
       "pattern": "^[a-z][a-z0-9_-]*$"
     },
     "ProjectVec3": {

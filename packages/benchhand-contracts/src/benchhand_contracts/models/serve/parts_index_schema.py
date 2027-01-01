@@ -24,7 +24,7 @@ class ServePartRow(ContractModel):
     """
     title: Annotated[str, Field(min_length=1)]
     supply: part_schema.PartSupply
-    material: Annotated[str | None, Field(pattern="^[a-z0-9][a-z0-9_-]*$")] = None
+    material: Annotated[str | None, Field(max_length=128, pattern="^[a-z0-9][a-z0-9_-]*$")] = None
     """
     A material id of materials.toml or a built-in of the part's process plugin
     """

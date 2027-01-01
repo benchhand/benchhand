@@ -21,7 +21,7 @@ from typing import Any
 import pygit2
 import pytest
 from benchhand_core.middleware import ServerSession
-from benchhand_core.project import decision_write
+from benchhand_core.project import decision_write, exploration_write
 from benchhand_core.project.ulid import new_ulid
 from git_support import plain_git, repository
 
@@ -874,27 +874,42 @@ def test_a_scale_an_editor_lowers_as_the_round_plan_begins_is_judged_again_and_r
     assert not intent_exists(project.folder)
 
 
-def test_a_sketch_name_too_long_to_stage_is_refused_before_anything_is_written(project: Project) -> None:
-    """A concept id the contract takes can make a sketch name that, with its staged suffix, is past a file name's
-    255 bytes: the call is ``exploration.sketch_name`` before any intent, and nothing is written."""
+LONGEST_CONCEPT = "k" * 64
+"""The longest concept id the tool takes (``ProjectEntityId``), so the longest sketch name is this and ``.png``."""
+
+
+def _staged_size(name: str) -> int:
+    """The bytes of the temporary file a sketch called ``name`` stages as, ``.<name>.<16 hex>.tmp``."""
+    return len(name.encode()) + len(".x.0123456789abcdef.tmp") - 1
+
+
+def test_a_sketch_name_too_long_to_stage_is_refused_before_anything_is_written(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sketch name whose staged temporary name is past the file name limit is ``exploration.sketch_name`` before any
+    intent, and nothing is written. The concept id holds 64 characters, so no sketch of a real file name reaches 255
+    bytes any more, and the limit is lowered to the longest name's staged size less one."""
+    monkeypatch.setattr(exploration_write, "_NAME_MAX", _staged_size(f"{LONGEST_CONCEPT}.png") - 1)
     _created(project)
-    concept = "k" * 230
     source = _image(project, "render.png", PNG)
     before = files_of(project.folder)
-    content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
+    content = {"title": "Long", "concepts": [{"id": LONGEST_CONCEPT, "label": "Knob", "status": "open"}]}
 
-    result = _round(project, content, sketches=[{"concept": concept, "from": source}])
+    result = _round(project, content, sketches=[{"concept": LONGEST_CONCEPT, "from": source}])
 
     assert (result["status"], codes(result)) == ("refused", ["exploration.sketch_name"])
     assert result["findings"][0]["pointer"] == "/sketches/0/concept"
     assert files_of(project.folder) == before
 
 
-def test_a_sketch_name_that_stages_in_exactly_255_bytes_is_written(project: Project) -> None:
-    """The longest sketch name the plan stages in a file name's 255 bytes, ``.<name>.<16 hex>.tmp``, is written:
-    a 229-character concept and ``.png`` is 233 bytes, 255 staged (bead bhn-5trm5, review r1 P1)."""
+def test_a_sketch_name_that_stages_in_exactly_the_file_name_limit_is_written(
+    project: Project, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The longest sketch name the plan stages within the limit is written (bead bhn-5trm5, review r1 P1): the
+    64-character concept and ``.png`` stage in exactly the lowered limit."""
+    monkeypatch.setattr(exploration_write, "_NAME_MAX", _staged_size(f"{LONGEST_CONCEPT}.png"))
     _created(project)
-    concept = "k" * 229
+    concept = LONGEST_CONCEPT
     source = _image(project, "render.png", PNG)
     content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
 
@@ -904,3 +919,17 @@ def test_a_sketch_name_that_stages_in_exactly_255_bytes_is_written(project: Proj
     assert reply["written"] == [ROUND_1, sketch]
     assert (project.folder / sketch).read_bytes() == PNG
     assert _toml(project, ROUND_1)["concepts"][0]["sketch"] == f"sketches/{concept}.png"
+
+
+def test_a_concept_id_of_65_characters_is_refused_before_anything_is_written(project: Project) -> None:
+    """The tool's contract holds a concept id to 64 characters (``ProjectEntityId``, bead bhn-lryp0), the longest
+    the export tree and the FreeCAD document take, so the one past it is refused at the call's arguments."""
+    _created(project)
+    concept = "k" * 65
+    before = files_of(project.folder)
+    content = {"title": "Long", "concepts": [{"id": concept, "label": "Knob", "status": "open"}]}
+
+    result = _round(project, content)
+
+    assert (result["status"], codes(result)) == ("error", ["chain.validation.argument_invalid"])
+    assert files_of(project.folder) == before

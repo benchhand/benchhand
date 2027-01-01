@@ -297,12 +297,14 @@ def test_a_binding_to_an_input_the_job_didn_t_stage_is_refused(tmp_path: Path) -
 
 
 def test_a_part_past_the_protocol_s_bound_of_parameters_is_refused_alone(tmp_path: Path) -> None:
+    """The part's contract holds the request's 1,000 parameters, so the part is refused as a record that breaks its
+    contract (``record.schema``), where it loads, and not by the request it would have made."""
     many = "".join(f"p{index} = 1.0\n" for index in range(1001))
     source = _source(tmp_path, "LMP-0008", "[parameters]\n", f"[parameters]\n{many}")
 
     stages = part_stages(source, _inputs(source), tmp_path / "out")
 
-    assert [(each.code, each.subject) for each in stages.findings] == [("build.request_invalid", "LMP-0008")]
+    assert [(each.code, each.subject) for each in stages.findings] == [("record.schema", "LMP-0008")]
     assert "LMP-0001" in [part.pn for stage in stages.stages.values() for part in stage.parts]
 
 

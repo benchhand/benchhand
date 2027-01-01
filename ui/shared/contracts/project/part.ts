@@ -163,6 +163,7 @@ export type PartParameter = number | PartParameterVector | PartParameterText | b
  * A vector of numbers, in project units
  *
  * @minItems 1
+ * @maxItems 1000
  */
 export type PartParameterVector = [number, ...number[]];
 /**

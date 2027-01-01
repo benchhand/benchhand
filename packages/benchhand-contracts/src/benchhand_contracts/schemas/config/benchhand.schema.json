@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.27.1",
+  "x-version": "0.28.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -123,6 +123,7 @@
     "MachineId": {
       "description": "A machine id of the machine library or the project's machines.toml",
       "type": "string",
+      "maxLength": 64,
       "pattern": "^[a-z0-9][a-z0-9_-]*$"
     },
     "ProjectRelativePath": {

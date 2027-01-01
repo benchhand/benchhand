@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.9.0",
+      note: """
+        `project/part.schema.json` 0.9.0 bounds what the kernel's part request holds (bead `bhn-dgnlw`), so the record check refuses a value the request would refuse at build with `kernel.request_invalid`: a name in `parameters` or `inputs` is at most 128 characters (`KernelParameterName`), `parameters` holds at most 1,000 entries, a vector parameter at most 1,000 numbers, and `inputs` at most 64 entries. It takes `project/shared` 0.2.0's bound of 128 characters on a material id (bead `bhn-6xr6s`). Migration note: a part that went past a bound was accepted by 0.8.0 and failed at build; it is now refused by the record check.
+        """,
+    },
+    #{
       version: "0.8.0",
       note: """
         `project/part.schema.json` 0.8.0 adds the optional `features` table to `PartFile`, `store/features`' `RecordFeatures` (bead `bhn-4umo9`, design note bhn-7m48k section 1): the named features of a part imported as STEP, which runs no `drawing_features` hook, each a `kind` (`bore`, `shaft` or `plane_face`) and a witness on each of its faces. The table needs `step`, so a part with a `model`, whose hook gives its features, has none. The kernel checks the table against the STEP it reads back, and a table that doesn't hold fails the part with `kernel.features_invalid`. Migration note: none, because the field is new.
@@ -78,7 +84,7 @@ namespace Project.Part;
 /** Provisional: one part.toml. model and step are exclusive, an mpn needs its manufacturer, and a features table needs step. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("${ID_PREFIX}project/part.schema.json")
-@extension("x-version", "0.8.0")
+@extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
@@ -153,6 +159,7 @@ model PartFile {
   drawing?: Project.Drawing.ProjectPartDrawing;
 
   /** The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) */
+  @maxProperties(1000)
   @extension("propertyNames", PartParameterName)
   parameters?: Record<PartParameter>;
 
@@ -160,6 +167,7 @@ model PartFile {
   manufacture?: PartManufacture;
 
   /** The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml */
+  @maxProperties(64)
   @extension("propertyNames", PartParameterName)
   inputs?: Record<PartInputName>;
 
@@ -278,6 +286,7 @@ scalar PartFilePath extends string;
 
 /** A parameter name as the model reads it: a Python identifier */
 @pattern("^[A-Za-z_][A-Za-z0-9_]*$")
+@maxLength(128)
 scalar PartParameterName extends string;
 
 /** The name of a [build.inputs] entry of benchhand.toml */
@@ -295,6 +304,7 @@ union PartParameter {
 
 /** A vector of numbers, in project units */
 @minItems(1)
+@maxItems(1000)
 model PartParameterVector is float64[];
 
 /** A string parameter, at most 256 characters */

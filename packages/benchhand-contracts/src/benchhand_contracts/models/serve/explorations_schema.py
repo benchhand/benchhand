@@ -87,7 +87,7 @@ class ServeConcept(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """

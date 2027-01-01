@@ -40,7 +40,7 @@ class RecordWriteExplorationFate(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The open concept of the previous round
     """
@@ -58,7 +58,7 @@ class RecordWriteExplorationFate(ContractModel):
     """
     Why, at most 500 characters
     """
-    into: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    into: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     merged: the concept it went into
     """
@@ -73,7 +73,7 @@ class RecordWriteExplorationSketch(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    concept: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    concept: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """
@@ -139,7 +139,7 @@ class RecordWriteExplorationRound(ContractModel):
     """
     One line, at most 120 characters
     """
-    stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    stage: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The flow stage it ran in, such as concept
     """

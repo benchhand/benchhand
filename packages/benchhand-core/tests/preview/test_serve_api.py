@@ -16,6 +16,7 @@ import dataclasses
 import hashlib
 import http.client
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -47,6 +48,7 @@ from benchhand_core.preview.kept import KeptBuilds
 from benchhand_core.project.store import find_store
 from kernel.test_attach import _build
 from project.save_support import World, saved, world
+from repo_support import CHECKOUT
 
 pytestmark = pytest.mark.enable_socket
 
@@ -577,6 +579,44 @@ def test_the_listing_stops_at_its_caps_while_it_walks(lamp: Lamp, monkeypatch: p
     assert (files.value.status, files.value.findings[0].code) == (500, "serve.read_failed")
     assert "1 files" in files.value.findings[0].message
     assert len(visited) < len(version.tree)
+
+
+def test_the_file_route_gives_the_most_bytes_the_companion_fetches_for_a_file() -> None:
+    """The zip download fetches each file under ``LIMITS.file`` (``ui/companion/src/url.ts``), so the route's cap is
+    the same number: a file between the two would fail the whole zip with a valid version (bead bhn-uj4xf)."""
+    source = (CHECKOUT / "ui" / "companion" / "src" / "url.ts").read_text()
+    match = re.search(r"file:\s*(\d+)\s*\*\s*1024\s*\*\s*1024", source)
+
+    assert match is not None
+    assert int(match.group(1)) * 1024 * 1024 == api_files.FILE_MAX_BYTES == 512 * 1024 * 1024
+
+
+def test_a_file_of_the_cap_is_served_and_one_byte_more_is_not_found(
+    lamp: Lamp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the cap the route gives every byte, and past it the route answers ``serve.not_found`` naming the cap, where
+    the listing still shows the file and a link to it (``served_file``) promises nothing. The cap is set low so the
+    blobs are small; the value the real run holds is the test above."""
+    monkeypatch.setattr(api_files, "FILE_MAX_BYTES", 4096)
+    version = open_saved(KeptBuilds(lamp.project.open()), "0.3.0")
+    repo = version.store.repo
+    builder = repo.TreeBuilder(version.tree)
+    builder.insert("at-cap.bin", repo.create_blob(b"a" * 4096), pygit2.GIT_FILEMODE_BLOB)
+    builder.insert("past-cap.bin", repo.create_blob(b"b" * 4097), pygit2.GIT_FILEMODE_BLOB)
+    doctored = dataclasses.replace(version, tree=repo[builder.write()].peel(pygit2.Tree))
+
+    served = api_files.file_bytes(doctored, ("at-cap.bin",))
+    with pytest.raises(ApiError) as refused:
+        api_files.file_bytes(doctored, ("past-cap.bin",))
+    listed = {each["path"]: each["size"] for each in json.loads(api_files.listing(doctored).body)["files"]}
+
+    assert (served.status, served.body) == (200, b"a" * 4096)
+    assert (refused.value.status, refused.value.findings[0].code) == (404, "serve.not_found")
+    assert "4096" in refused.value.findings[0].message
+    assert (listed["at-cap.bin"], listed["past-cap.bin"]) == (4096, 4097)
+    assert api_files.served_file(doctored, "at-cap.bin") and not api_files.served_file(
+        doctored, "past-cap.bin"
+    )
 
 
 def test_the_bom_of_a_report_from_before_steps_is_still_read(

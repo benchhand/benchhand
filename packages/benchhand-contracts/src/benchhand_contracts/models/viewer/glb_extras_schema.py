@@ -83,7 +83,7 @@ class GlbJointMark(ContractModel):
         populate_by_name=True,
     )
     kind: Literal["joint"]
-    joint: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    joint: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """

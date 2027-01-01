@@ -348,7 +348,7 @@ class ReportStep(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """
@@ -356,7 +356,7 @@ class ReportStep(ContractModel):
     part: (
         shared_schema.ProjectPartNumber
         | assembly_schema.ProjectOccurrenceRef
-        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]
         | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*@[a-z][a-z0-9_-]*$")]
     )
     """
@@ -374,7 +374,7 @@ class ReportStep(ContractModel):
     """
     The direction `part` travels to its installed pose, in the receiving part's model frame
     """
-    sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    sub_build: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The sub-build unit the step belongs to: the id of the subassembly the unit builds; absent for the main build
     """

@@ -37,7 +37,7 @@ class ProjectRoundCriterion(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter
     """
@@ -70,7 +70,7 @@ class ProjectRoundConcept(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     Stable for the whole exploration: the same id in a later round is the same concept
     """
@@ -101,14 +101,17 @@ class ProjectRoundConcept(ContractModel):
     Relative to the exploration folder, under sketches/: a PNG, JPEG or WebP image
     """
     from_: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None,
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]] | None,
         Field(alias="from", max_length=12),
     ] = None
     """
     Earlier concepts this one grows out of, from this or an earlier round, at most 12
     """
     scores: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectRoundScore] | None,
+        dict[
+            Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")], ProjectRoundScore
+        ]
+        | None,
         Field(max_length=12),
     ] = None
     """
@@ -125,7 +128,7 @@ class ProjectRoundConcept(ContractModel):
     """
     Why it was dropped, merged, carried or chosen, at most 500 characters
     """
-    into: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    into: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     merged: the concept it went into, in this round or the next
     """
@@ -159,7 +162,7 @@ class RoundFile(ContractModel):
     """
     The day the round was held, YYYY-MM-DD; never before the previous round's
     """
-    stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    stage: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The flow stage it ran in, such as concept
     """

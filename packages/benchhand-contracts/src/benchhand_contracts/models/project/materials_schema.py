@@ -60,10 +60,18 @@ class ProjectMaterial(ContractModel):
 
 
 class MaterialsFile(
-    RootModel[dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], ProjectMaterial]]
+    RootModel[
+        dict[
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            ProjectMaterial,
+        ]
+    ]
 ):
     root: Annotated[
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")], ProjectMaterial],
+        dict[
+            Annotated[str, StringConstraints(max_length=128, pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+            ProjectMaterial,
+        ],
         Field(
             examples=[
                 {

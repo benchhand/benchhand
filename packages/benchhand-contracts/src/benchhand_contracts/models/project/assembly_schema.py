@@ -99,8 +99,8 @@ class ProjectSubassembly(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    title: Annotated[str, Field(min_length=1)]
-    parent: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    title: Annotated[str, Field(max_length=200, min_length=1)]
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The subassembly it nests in; omitted at the top
     """
@@ -123,11 +123,11 @@ class ProjectOccurrence1(ContractModel):
     """
     A part number, such as LMP-0001
     """
-    sub: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    sub: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The subassembly this occurrence places
     """
-    parent: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The subassembly it sits in; omitted at the top
     """
@@ -158,11 +158,11 @@ class ProjectOccurrence2(ContractModel):
     """
     A part number, such as LMP-0001
     """
-    sub: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    sub: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The subassembly this occurrence places
     """
-    parent: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The subassembly it sits in; omitted at the top
     """
@@ -245,14 +245,14 @@ class ProjectInsertionPath(ContractModel):
 
 
 class ProjectRetainingSteps(
-    RootModel[list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]]]
+    RootModel[list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]]]
 ):
     """
     The ids of the joining steps that retain a placed part, each once
     """
 
     root: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]],
         Field(examples=[["press_head_pin", "fit_head_rings"]], min_length=1),
     ]
     """
@@ -471,7 +471,7 @@ class ProjectOperation(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_-]*$")]
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
     """
     The step's id, unique across the assembly files
     """
@@ -479,13 +479,13 @@ class ProjectOperation(ContractModel):
     part: (
         Annotated[str, StringConstraints(pattern=r"^[A-Z]{2,5}-[0-9]{4}$")]
         | Annotated[str, StringConstraints(pattern=r"^@[a-z][a-z0-9_-]*$")]
-        | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]
+        | Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]
         | Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*@[a-z][a-z0-9_-]*$")]
     )
     """
     The part the step moves or works on, or a sub-build's unit that a place or joining step installs as one unit: its subassembly id, or one placement of it as the subassembly id, `@` and the id of the occurrence that places it
     """
-    sub_build: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    sub_build: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The sub-build unit the step belongs to: the id of the subassembly the unit builds. A bench step opens the unit
     """
@@ -508,12 +508,13 @@ class ProjectOperation(ContractModel):
     acceptance: ProjectAcceptance | None = None
     tools: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
     consumables: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
-    verify_joint: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    verify_joint: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
     """
     The joint the step makes, by its id
     """
     predecessors: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]] | None, Field(min_length=1)
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]] | None,
+        Field(min_length=1),
     ] = None
     closes: Annotated[
         list[
@@ -609,7 +610,7 @@ class ProjectMotionCase(ContractModel):
     A motion case's id: lower case, digits, _ and -, starting with a letter, at most 64 characters, as the dynamics/hold request carries it
     """
     held: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")]],
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]],
         Field(max_length=64, min_length=1),
     ]
     """
@@ -631,7 +632,11 @@ class ProjectMotionCase(ContractModel):
     The masses the case adds to the scene, such as a load the head carries
     """
     joint: (
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectMotionJoint] | None
+        dict[
+            Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")],
+            ProjectMotionJoint,
+        ]
+        | None
     ) = None
     """
     The case's figures for each joint, by joint id
@@ -649,14 +654,18 @@ class AssemblyFile(ContractModel):
         populate_by_name=True,
     )
     subassembly: (
-        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectSubassembly] | None
+        dict[
+            Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")],
+            ProjectSubassembly,
+        ]
+        | None
     ) = None
     """
     The subassemblies, by id
     """
     occurrence: (
         dict[
-            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")],
+            Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")],
             ProjectOccurrence1 | ProjectOccurrence2,
         ]
         | None
@@ -664,11 +673,17 @@ class AssemblyFile(ContractModel):
     """
     The occurrences, by id
     """
-    joint: dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectJoint] | None = None
+    joint: (
+        dict[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")], ProjectJoint]
+        | None
+    ) = None
     """
     The joints, by id
     """
-    kit: dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]*$")], ProjectKitLine] | None = None
+    kit: (
+        dict[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")], ProjectKitLine]
+        | None
+    ) = None
     """
     The kit lines, unplaced items that ship with the product, by id
     """

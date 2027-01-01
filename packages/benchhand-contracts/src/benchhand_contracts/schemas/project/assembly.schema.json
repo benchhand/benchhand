@@ -4,7 +4,7 @@
   "title": "AssemblyFile",
   "description": "Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.4.1",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -222,7 +222,8 @@
       "properties": {
         "title": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "maxLength": 200
         },
         "parent": {
           "description": "The subassembly it nests in; omitted at the top",

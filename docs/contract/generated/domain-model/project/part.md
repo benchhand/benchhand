@@ -21,7 +21,7 @@ Relationships in diagram 1:
 | PartFurnished | composition via `ranges` | PartFurnishedRange | 0..* |
 | part | composition via `furnished` | PartFurnished | 0..1 |
 | part | association via `drawing` | ProjectPartDrawing (project/drawing) | 0..1 |
-| part | composition via `parameters` | PartParameterRange | 0..* |
+| part | composition via `parameters` | PartParameterRange | 0..1000 |
 | part | composition via `manufacture` | PartManufacture | 0..1 |
 | PartHints | association via `fdm` | FdmHints (process/fdm) | 0..1 |
 | PartHints | association via `sheet` | SheetHints (process/sheet) | 0..1 |

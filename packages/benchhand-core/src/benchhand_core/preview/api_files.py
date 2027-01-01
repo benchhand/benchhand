@@ -31,8 +31,9 @@ from benchhand_core.project.versions import object_header
 
 __all__ = ["FILE_MAX_BYTES", "MOST_FILES", "file_bytes", "listing", "served_file", "served_segment"]
 
-FILE_MAX_BYTES: Final = 64 * 1024 * 1024
-"""The most bytes of one file the file route gives."""
+FILE_MAX_BYTES: Final = 512 * 1024 * 1024
+"""The most bytes of one file the file route gives: the companion's fetch cap for a file (``LIMITS.file`` in
+``ui/companion/src/url.ts``, which a test pins equal), so the zip download never asks for a file the route refuses."""
 MOST_FILES: Final = 100_000
 """The most files ``serve/files`` lists, which its contract holds."""
 _MOST_ENTRIES: Final = 1_000_000
