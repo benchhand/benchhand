@@ -7,7 +7,8 @@ that starts its own job: ``evidence.assess`` and ``version.seal``.
 
 ``start_thread`` starts ``run`` on a daemon thread. ``run`` returns the job's output, written atomically to the job's
 output file before the work counts as exited, and its exit status. Anything ``run`` raises ends the work with status
-1 and no output, logged. ``terminate`` sets the work's ``cancel`` event, which ``run`` may ask, and waits up to its
+1 and no output, logged. Work that fails also writes why to the job's log, bounded by its size, so a failed job
+never has an empty log (bead bhn-krsec): each error finding of its output, or what it raised. ``terminate`` sets the work's ``cancel`` event, which ``run`` may ask, and waits up to its
 grace for the work to end, plus the work's stop allowance: how long the work takes at most to stop once it sees the
 cancel, such as a build's provider request, which ends only after the provider's cancel grace and its group's kill
 (``kernel.build_stage.STOP_ALLOWANCE_S``).
@@ -20,6 +21,7 @@ commit point leaves the job its own result."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -31,7 +33,8 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 
 from benchhand_core.jobs import WorkLaunch
 from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.work import WaitTimedOut
+from benchhand_core.jobs.supervisor import LOG_TRUNCATED_LINE
+from benchhand_core.jobs.work import BoundedLog, WaitTimedOut
 from benchhand_core.storage.atomic import write_atomic
 
 __all__ = ["WORK_FAILED", "ThreadWork", "start_thread"]
@@ -50,9 +53,16 @@ class ThreadWork:
     """One job's work on a thread. Its status is ``run``'s, or ``WORK_FAILED`` when ``run`` raised.
     ``stop_allowance_s`` is how long the work takes at most to end once it sees its cancel, beyond the grace."""
 
-    def __init__(
-        self, identity: ProcessIdentity, output: Path, name: str, *, stop_allowance_s: float = 0.0
+    def __init__(  # noqa: PLR0913 - the identity, the output, the name, the stop allowance and the log, each named
+        self,
+        identity: ProcessIdentity,
+        output: Path,
+        name: str,
+        *,
+        stop_allowance_s: float = 0.0,
+        log_file: _LogFile | None = None,
     ) -> None:
+        self._log_file = log_file
         self._identity = identity
         self._output = output
         self._name = name
@@ -77,14 +87,20 @@ class ThreadWork:
 
     def start(self, run: Run) -> None:
         def target() -> None:
+            why = b""
             try:
                 output, status = run()
+                if status != 0:
+                    why = _failure_lines(output, status)
                 if output is not None:
                     write_atomic(self._output, output)
                 self._status = status
-            except Exception:  # noqa: BLE001 - the job fails, whatever went wrong
+            except Exception as error:  # noqa: BLE001 - the job fails, whatever went wrong
                 log.exception("the job work %s failed", self._name)
+                why = f"benchhand: the job failed: {type(error).__name__}: {error}\n".encode()
             finally:
+                if self._log_file is not None:
+                    self._log_file.write_and_close(why)
                 self._done.set()
 
         self._thread = threading.Thread(target=target, name=self._name, daemon=True)
@@ -134,8 +150,71 @@ def start_thread(
     identity = process_identity(pid)
     if identity is None:
         raise RuntimeError("the process has no identity")
+    log_file = _LogFile.of(launch.log)
     work = ThreadWork(
-        ProcessIdentity(pid=pid, identity=identity), launch.output, name, stop_allowance_s=stop_allowance_s
+        ProcessIdentity(pid=pid, identity=identity),
+        launch.output,
+        name,
+        stop_allowance_s=stop_allowance_s,
+        log_file=log_file,
     )
-    work.start(run(work))
+    try:
+        work.start(run(work))
+    except BaseException:
+        if log_file is not None:
+            log_file.write_and_close(b"")
+        raise
     return work
+
+
+class _LogFile:
+    """The job's log, held open by a descriptor of its own past the launch, which closes the service's: the work
+    writes why it failed once, bounded by the log's size, and closes it."""
+
+    def __init__(self, fd: int, max_bytes: int) -> None:
+        self._fd = fd
+        self._max_bytes = max_bytes
+
+    @classmethod
+    def of(cls, bounded: BoundedLog) -> _LogFile | None:
+        """A descriptor of its own on ``bounded``'s file, or None when it can't be had: the work then logs nothing."""
+        try:
+            return cls(os.dup(bounded.file.fileno()), bounded.max_bytes)
+        except (OSError, ValueError):
+            return None
+
+    def write_and_close(self, data: bytes) -> None:
+        """Append ``data`` within what is left of the log's size, with the truncation line when it doesn't fit,
+        then close. A log that can't be written is left as it is."""
+        try:
+            if data:
+                room = max(0, self._max_bytes - os.fstat(self._fd).st_size)
+                kept = (
+                    data
+                    if len(data) <= room
+                    else data[:room] + f"\n{LOG_TRUNCATED_LINE.format(self._max_bytes)}\n".encode()
+                )
+                os.write(self._fd, kept)
+        except OSError:
+            pass
+        finally:
+            os.close(self._fd)
+
+
+def _failure_lines(output: bytes | None, status: int) -> bytes:
+    """Why work that ended with ``status`` failed, as log lines: each error finding of its JSON ``output``, or the
+    status alone when it gives none."""
+    try:
+        document = json.loads(output) if output is not None else None
+    except ValueError:
+        document = None
+    findings = document.get("findings") if isinstance(document, dict) else None
+    lines = [
+        f"benchhand: {each.get('code')}: {each.get('message')}"
+        for each in (findings if isinstance(findings, list) else [])
+        if isinstance(each, dict) and each.get("severity") == "error"
+    ]
+    return (
+        "\n".join(lines or [f"benchhand: the job failed with status {status} and gave no finding"]).encode()
+        + b"\n"
+    )

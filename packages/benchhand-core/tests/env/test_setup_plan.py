@@ -1021,7 +1021,8 @@ def test_environment_step_fails_with_a_fix_that_names_the_provider_and_others_st
 
 CHANGED = "infra.provider.manifest_changed"
 RESTART_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
+    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
+    "launched, then run benchhand setup again."
 )
 
 

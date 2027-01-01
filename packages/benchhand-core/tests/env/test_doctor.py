@@ -1702,7 +1702,8 @@ PROVIDER_CHECKS = (
 )
 CHANGED = "infra.provider.manifest_changed"
 CHANGED_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
+    "launched, then run benchhand doctor again."
 )
 
 

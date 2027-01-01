@@ -11,10 +11,12 @@ manifest check validates without starting the provider (FR-019). Only the setup 
 host's warm-up, and only after the user consented to the plan.
 
 Discovery runs once per session, so its inspection can be stale. Each source first runs the host's input check
-(``ProviderHost.check_inputs``), the one a lease runs: once a settings or manifest file discovery read has changed,
-is gone or its path leads to another file, a check fails with ``infra.provider.manifest_changed`` and the restart
-that picks up the change, the plan is refused, and a step neither starts a warm-up nor reports one done. A file that
-appears where discovery found none changes nothing until the restart. Nothing is reloaded.
+(``ProviderHost.check_inputs``), the one a lease runs: it loads a changed settings file again and takes it when it
+validates and launches every provider as before (bead bhn-krsec). A file that no longer validates, or a change to how
+a provider is launched (a manifest, the provider locations and selection, ``env_passthrough``), fails the check with
+``infra.provider.manifest_changed``: the plan is refused, and a step neither starts a warm-up nor reports one done.
+A launch change applies when benchhand restarts. A file that appears where discovery found none changes nothing until
+the restart.
 
 - ``provider.manifest.<name>``: ``pass`` for a valid, runnable manifest, ``warn`` for one with a warning,
   ``fail`` for one with an error finding or one a name collision refused, ``skip`` for one ``providers.select``
@@ -127,10 +129,12 @@ _CHANGED_REASON = (
     "so this session refuses their calls."
 )
 _CHANGED_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
+    "launched, then run benchhand doctor again."
 )
 _RESTART_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand setup again."
+    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
+    "launched, then run benchhand setup again."
 )
 _GAP_FIX = (
     "The environment of {name} is built when the provider starts, under the FreeCAD found then, so "

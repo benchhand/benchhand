@@ -7,6 +7,7 @@ is ``jobs.log_folder_refused`` with no row and nothing written, and a plain fold
 
 from __future__ import annotations
 
+import json
 import threading
 from functools import partial
 from pathlib import Path
@@ -96,3 +97,51 @@ def test_a_job_in_a_real_job_logs_folder_writes_its_log_output_and_kept_result_t
         f"{job_id}.result.json",
     ]
     assert (logs / f"{job_id}.output.json").read_bytes() == b'{"answer": 42}'
+
+
+def _failing_start(body: object) -> JobStart:
+    """A job whose work on a thread runs ``body`` at once."""
+
+    def launcher(launch: object) -> object:
+        return start_thread(launch, lambda _work: body, "test-job")  # type: ignore[arg-type]
+
+    return JobStart(
+        tool="jobs.start",
+        arguments={},
+        spec=WorkSpec("test/thread", launcher),  # type: ignore[arg-type]
+        finaliser=EMPTY_RESULT,  # type: ignore[arg-type]
+    )
+
+
+def _refused_findings() -> tuple[bytes | None, int]:
+    finding = {
+        "code": "infra.provider.manifest_changed",
+        "severity": "error",
+        "message": "the manifest changed",
+    }
+    note = {"code": "build.note", "severity": "info", "message": "a note"}
+    return json.dumps({"findings": [finding, note]}).encode(), 1
+
+
+def _raises() -> tuple[bytes | None, int]:
+    raise RuntimeError("the work broke")
+
+
+@pytest.mark.parametrize(
+    ("body", "line"),
+    [
+        (_refused_findings, "benchhand: infra.provider.manifest_changed: the manifest changed\n"),
+        (_raises, "benchhand: the job failed: RuntimeError: the work broke\n"),
+    ],
+)
+def test_a_failed_thread_job_writes_why_it_failed_to_its_log(
+    project: Path, service: JobService, body: object, line: str
+) -> None:
+    """Bead bhn-krsec: the owner's M5 build job failed with an empty log. A thread's work that fails writes each
+    error finding of its output, or what it raised, to the job's log; a finding that isn't an error isn't logged."""
+    outcome = start_job(service, _failing_start(body))
+
+    assert not isinstance(outcome, Refused), outcome
+    job_id = outcome.handle.job_id
+    assert ended(service, job_id) is JobStatus.failed
+    assert (project / JOBS / f"{job_id}.log").read_text(encoding="utf-8") == line
