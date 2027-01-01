@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `drawing/sheet.schema.json` 0.5.0 adds drawings of several sheets (design-v8.8 §M6.4d; bead `bhn-ap1t7`). `DrawingSheet` gains the optional `sheets`, one `SheetFurther` for each sheet after the first, in order: its `number`, from 2, its title block `fields`, whose Sheet field reads `n/m`, and its own `views`, `details`, `items` and `sections`, each as `DrawingSheet` holds them for sheet 1, on a page of the same `page` size at the same `scale`. The top level stays sheet 1, with the principal view. A view's reference arrow or a section's cutting plane may stand on a view of another sheet. The change is minor, because `sheets` is optional. Migration note: additive over 0.4.1; a 0.4.1 sheet is a valid 0.5.0 sheet of one page, and a reader that ignores `sheets` paints sheet 1 alone.
+        """,
+    },
+    #{
       version: "0.4.1",
       note: """
         `drawing/sheet.schema.json` 0.4.1 changes a description only (design-v8.8 §M6.4d; bead `bhn-bn3w.9.14`). `SheetView.beside` `rear` names the view `opposite` the principal view wherever it stands: right of every other view, in the principal's row, or, when that row doesn't fit the sheet, packed below the other views, which keep their projected places. A rear view packed below is lettered as ISO 5456-2's reference arrangement asks: a filled polygon and a line of role `arrow` on another orthographic view, pointing the way the rear view is seen, with its letter beside it, and the same letter over the rear view, both texts of role `label`, all owned by `view_<id>`. The change is a patch, because no shape changes. Migration note: none; a reader that places a `rear` view by its `origin` and `box` already places it.
@@ -53,7 +59,7 @@ namespace Drawing.Sheet;
 /** Provisional: one part sheet's painted list. Every length is in sheet millimetres, from the sheet's top-left corner with y down. Each item names its role and the annotation that owns it, so a check reads where a thing is painted, never where the layout meant it to be. The object is closed (design-v8.7 §10 Part sheets) */
 @summary("DrawingSheet")
 @id("${ID_PREFIX}drawing/sheet.schema.json")
-@extension("x-version", "0.4.1")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model DrawingSheet {
   format: "benchhand.sheet/1";
@@ -73,7 +79,7 @@ model DrawingSheet {
   @maxItems(32)
   fields: SheetField[];
 
-  /** The views, the principal view first */
+  /** The views on sheet 1, the principal view first */
   @minItems(1)
   @maxItems(16)
   views: SheetView[];
@@ -87,6 +93,41 @@ model DrawingSheet {
   items: SheetItem[];
 
   /** The section views, in view order; omitted when the sheet has none. Each also has its entry in `views` */
+  @maxItems(16)
+  sections?: SheetSection[];
+
+  /** The drawing's further sheets, sheet 2 on, in order; omitted for a drawing of one sheet. Each is painted on a page of `page`'s size at `scale`, with its own border and title block */
+  @minItems(1)
+  @maxItems(15)
+  sheets?: SheetFurther[];
+}
+
+/** One sheet after the first of a drawing of several: its number, its title block fields, and its views and items as `DrawingSheet` holds sheet 1's, in sheet millimetres from its own page's top-left corner. Sheet 1 holds the notes and the general surface texture */
+model SheetFurther {
+  /** The sheet's number, one more than the sheet before it */
+  @minValue(2)
+  @maxValue(16)
+  number: int32;
+
+  /** The ISO 7200 title block fields, in the order they are painted; the Sheet field reads `n/m` */
+  @minItems(1)
+  @maxItems(32)
+  fields: SheetField[];
+
+  /** The views on this sheet, in view order */
+  @minItems(1)
+  @maxItems(16)
+  views: SheetView[];
+
+  /** One entry for each detail view in views, in view order; omitted when the sheet has none */
+  @maxItems(15)
+  details?: SheetDetail[];
+
+  /** What is painted over the views: annotations first, then the border and the title block */
+  @maxItems(20000)
+  items: SheetItem[];
+
+  /** The section views on this sheet, in view order; omitted when it has none. Each also has its entry in `views` */
   @maxItems(16)
   sections?: SheetSection[];
 }

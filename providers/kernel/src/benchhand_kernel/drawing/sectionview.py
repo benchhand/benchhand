@@ -11,8 +11,10 @@ painted for it:
 - on the **parent view**, the cutting-plane line: a thin chain line with a wide stroke at each end, the plane's trace
   across the parent view's outline, clipped to the box round it and running past it by 8 mm on both sides, an
   arrowhead at each end pointing the way the section is seen, and the section's letter beyond each arrowhead
-  (ISO 128-40);
-- on the **section view**, each cut face's lining or solid fill (``hatch``), and the label "A-A" beneath it.
+  (ISO 128-40), and, when the section is on another sheet (bead bhn-ap1t7), that sheet's locator beside the first
+  letter, away from the line;
+- on the **section view**, each cut face's lining or solid fill (``hatch``), and the label "A-A" beneath it, with its
+  parent view's sheet's locator beneath that when the parent view is on another sheet.
 
 The marks and the fills are functions of the final positions of the views. The marks are drawn before the sheet is
 centred, for the placer and the sheet's extent, and again after it; the fills, which lie on the section view, only
@@ -30,7 +32,8 @@ from benchhand_kernel.drawing.findings import OVER_BUDGET, DrawingRefused, refus
 from benchhand_kernel.drawing.geometry import Box, Point
 from benchhand_kernel.drawing.hatch import Face
 from benchhand_kernel.drawing.plan import View
-from benchhand_kernel.drawing.primitives import Polygon, Primitive, Tag, line, text_at, text_size
+from benchhand_kernel.drawing.primitives import Polygon, Primitive, Tag, Text, line, text_at, text_size
+from benchhand_kernel.drawing.reference import LOCATOR_MM, beyond, locator
 from benchhand_kernel.drawing.resolved import Vector, dot
 
 NARROW_MM, WIDE_MM = 0.25, 0.5  # ISO 128-20 line widths of the 0.5 group
@@ -103,7 +106,7 @@ def _arrow(end: Point, across: Point, seen: Point, owner: str) -> Polygon:
     return Polygon((tip, *base), True, NARROW_MM, "section", owner)
 
 
-def _letter(letter: str, end: Point, seen: Point, owner: str) -> Primitive:
+def _letter(letter: str, end: Point, seen: Point, owner: str) -> Text:
     width, height = text_size(letter, LETTER_MM)
     reach = ARROW_LENGTH_MM + LETTER_GAP_MM
     centre = end + seen.scaled(reach) + Point(seen.x * width / 2, seen.y * height / 2)
@@ -123,8 +126,12 @@ def plane_marks(parent: View, section: SectionView) -> list[Primitive]:
         line(inner[0], inner[1], NARROW_MM, tag, "chain"),
         line(inner[1], end, WIDE_MM, tag),
     ]
-    for tip in (start, end):
-        marks += [_arrow(tip, along, seen, owner), _letter(section.letter, tip, seen, owner)]
+    letters = [_letter(section.letter, tip, seen, owner) for tip in (start, end)]
+    for tip, letter in zip((start, end), letters, strict=True):
+        marks += [_arrow(tip, along, seen, owner), letter]
+    there = section.view.plan.sheet
+    if there != parent.plan.sheet:
+        marks.append(beyond(letters[0], along.scaled(-1.0), locator(there), tag))
     return marks
 
 
@@ -168,12 +175,25 @@ def label(section: SectionView) -> Primitive:
     return text_at(section.label, LABEL_MM, at, Tag("section", section.id))
 
 
+def labels(section: SectionView, parent: View) -> list[Primitive]:
+    """The view's label, and beneath it, when its parent view is on another sheet, that sheet's locator."""
+    caption = label(section)
+    if section.view.plan.sheet == parent.plan.sheet:
+        return [caption]
+    words = locator(parent.plan.sheet)
+    width, _ = text_size(words, LOCATOR_MM)
+    box = caption.box
+    at = Point((box.x0 + box.x1) / 2 - width / 2, box.y1 + LETTER_GAP_MM)
+    return [caption, text_at(words, LOCATOR_MM, at, Tag("section", section.id))]
+
+
 def section_marks(sections: Sequence[SectionView], views: dict[str, View]) -> list[Primitive]:
-    """The marks painted for the sections, in view order: the marks on each parent view and each section's label."""
+    """The marks painted for the sections, in view order: the marks on each parent view and each section's labels."""
     out: list[Primitive] = []
     for section in sections:
-        out += plane_marks(views[section.parent], section)
-        out.append(label(section))
+        parent = views[section.parent]
+        out += plane_marks(parent, section)
+        out += labels(section, parent)
     return out
 
 

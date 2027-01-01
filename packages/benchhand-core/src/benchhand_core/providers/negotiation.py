@@ -41,6 +41,7 @@ HOST_FEATURES: tuple[str, ...] = (
     "reach-engagement",
     "reach-insertion",
     "fit-diameter",
+    "multi-sheet",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
@@ -51,7 +52,9 @@ the host may send `kernel/inspect` a `tool_reach` request and reads its result w
 (`kernel_parameters.py`), and `reach-insertion` that it may send a reach with schema 2.36.0's `unit_travels`, a
 part's own insertion path. `fit-diameter` says the host checks a fit painted on the diameter a sheet adds to a fitted
 feature no size dimension gives, bound to that feature by the reply's annotation model, and expects its stated
-limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`)."""
+limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`). `multi-sheet` says the host reads a
+`draw_sheet` reply of several sheets, `drawing/sheet` 0.5.0's `sheets`, and paints and checks each sheet (schema 2.35.0,
+`drawing/guard.py`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
@@ -77,6 +80,10 @@ FIT_DIAMETER = "fit-diameter"
 """The feature a kernel provider lists when its `draw_sheet` adds the diameter of a fitted feature no size dimension
 gives (provider protocol schema 2.30.0, bead bhn-hdcaj.36): a sheet that adds one under a connection without it is
 refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
+MULTI_SHEET = "multi-sheet"
+"""The feature a kernel provider lists when its `draw_sheet` honours a view's `sheet` and `multi_sheet = true` and
+replies with every sheet (provider protocol schema 2.35.0, bead bhn-ap1t7): a reply of several sheets under a
+connection without it is refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

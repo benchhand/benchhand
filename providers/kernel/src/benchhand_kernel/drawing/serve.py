@@ -31,6 +31,7 @@ from benchhand_provider import Context, HookParamsBase, HookResultBase, framing
 from benchhand_kernel.drawing import fits
 from benchhand_kernel.drawing.compose import Asked, draw_sheet
 from benchhand_kernel.drawing.findings import OVER_BUDGET, UNSUPPORTED, DrawingRefused, Finding
+from benchhand_kernel.drawing.intent import MULTI_SHEET
 from benchhand_kernel.drawing.sheet import painted_list
 from benchhand_kernel.drawing.titleblock import Title
 from benchhand_kernel.inspection import (
@@ -78,7 +79,14 @@ def _values(
 ) -> tuple[dict[str, Any], Coverage]:
     try:
         fitted = fits.from_request(request.fits)
-        asked = Asked(request.drawing, request.defaults, fitted, fits.FIT_DIAMETER in ctx.features)
+        negotiated = ctx.features
+        asked = Asked(
+            request.drawing,
+            request.defaults,
+            fitted,
+            fits.FIT_DIAMETER in negotiated,
+            MULTI_SHEET in negotiated,
+        )
         sheet = draw_sheet(shape, features, asked, _title(request))
         values = {"sheet": painted_list(sheet), "annotations": sheet.model.contract()}
         _reply_budget(values, _budget(ctx))

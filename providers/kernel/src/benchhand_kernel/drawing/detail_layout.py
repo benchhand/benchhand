@@ -20,9 +20,8 @@ line, where its extension lines end, so the dimension is drawn below the view.""
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import reduce
 from typing import Any
 
 from benchhand_kernel.drawing import lint
@@ -40,6 +39,7 @@ from benchhand_kernel.drawing.layout import (
     tolerance_frame,
     unplaced_findings,
 )
+from benchhand_kernel.drawing.pages import page_of
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.primitives import PlacedFrame, Primitive, Tag, text_at, text_size
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature
@@ -215,15 +215,25 @@ class Details:
         return out
 
 
-def _stacked(drawn: Sequence[DetailView], extent: Box) -> dict[str, DetailView]:
+def _stacked(drawn: Sequence[DetailView], extents: Mapping[int, Box]) -> dict[str, DetailView]:
+    """Each detail view right of what its sheet holds (``extents``, by sheet), top to bottom on each sheet."""
     placed: dict[str, DetailView] = {}
-    top = extent.y0
+    tops = {number: box.y0 for number, box in extents.items()}
     for view in drawn:
-        box = view.box
-        moved = view.moved(Point(extent.x1 + GAP_MM - box.x0, top - box.y0))
+        box, extent = view.box, extents[view.plan.sheet]
+        moved = view.moved(Point(extent.x1 + GAP_MM - box.x0, tops[view.plan.sheet] - box.y0))
         placed[view.plan.id] = moved
-        top = moved.box.y1 + STACK_MM
+        tops[view.plan.sheet] = moved.box.y1 + STACK_MM
     return placed
+
+
+def _extents(views: Iterable[View], laid_out: Iterable[Primitive]) -> dict[int, Box]:
+    """The box round each sheet's views and painted items, by sheet (``pages``)."""
+    boxes = [(v.plan.sheet, v.box) for v in views] + [(page_of(p.box), p.box) for p in laid_out]
+    extents: dict[int, Box] = {}
+    for number, box in boxes:
+        extents[number] = box if number not in extents else extents[number].union(box)
+    return extents
 
 
 def place_details(
@@ -233,7 +243,7 @@ def place_details(
     features: dict[str, Feature],
     laid_out: Sequence[Primitive],
 ) -> Details:
-    """The detail views to the right of the other views, top to bottom, and a placement for each letter, label and
+    """The detail views to the right of the other views of their sheet, top to bottom, and a placement for each letter, label and
     dimension that clashes with nothing placed before it. ``DrawingRefused`` with ``drawing.layout_unplaced`` names
     two circles that cross, or the first item that has no placement and each frame drawn with it."""
     if not drawn:
@@ -241,8 +251,7 @@ def place_details(
     circles = callouts(drawn, ordinary_views)
     for later, earlier in crossings(circles):
         raise refused(LAYOUT_UNPLACED, f"detail {later}: its circle crosses the circle of detail {earlier}")
-    extent = reduce(Box.union, [*(v.box for v in ordinary_views.values()), *(p.box for p in laid_out)])
-    placed = _stacked(drawn, extent)
+    placed = _stacked(drawn, _extents(ordinary_views.values(), laid_out))
     views: dict[str, View] = {**ordinary_views, **placed}
     painted = circle_strokes(circles)
     board = _Board(

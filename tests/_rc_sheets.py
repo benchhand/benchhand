@@ -32,6 +32,7 @@ import json
 import math
 import re
 import zlib
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -273,8 +274,29 @@ def attached_sheet(pdf: bytes) -> dict[str, Any]:
 # --- what a drawn sheet must paint --------------------------------------------------------------------------------
 
 
+def pages(sheet: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Each page of the drawing, sheet 1 first (`drawing/sheet` 0.5.0 `sheets`), as its own views and items at the
+    drawing's one scale: a view or an item is held to the page it stands on (PR #1780 review r1)."""
+    further = [each for each in sheet.get("sheets", []) if isinstance(each, Mapping)]
+    return [
+        {"scale": sheet.get("scale"), "views": page.get("views", []), "items": page.get("items", [])}
+        for page in (sheet, *further)
+    ]
+
+
+def _items(sheet: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every item the drawing paints, on any of its pages."""
+    return [each for page in pages(sheet) for each in page["items"]]
+
+
 def _owned(sheet: Mapping[str, Any], owner: str, roles: tuple[str, ...]) -> bool:
-    return any(each.get("owner") == owner and each.get("role") in roles for each in sheet.get("items", []))
+    """Whether ``owner`` paints an item of ``roles`` on exactly one page: one painted on two is drawn twice."""
+    held = [
+        page
+        for page in pages(sheet)
+        if any(each.get("owner") == owner and each.get("role") in roles for each in page["items"])
+    ]
+    return len(held) == 1
 
 
 ON_POINT_MM = 0.01
@@ -436,7 +458,7 @@ def _surface_owners(sheet: Mapping[str, Any], tolerance: Mapping[str, Any], name
     edge-connected surface and `_2`, `_3` after it on any others (`annotations.profile_frame_id`)."""
     base = f"{tolerance['id']}_on_{name}"
     later = re.compile(re.escape(base) + r"_[2-9][0-9]*")
-    owners = {str(each.get("owner")) for each in sheet.get("items", [])}
+    owners = {str(each.get("owner")) for each in _items(sheet)}
     return [base, *sorted(owner for owner in owners if later.fullmatch(owner))]
 
 
@@ -462,9 +484,13 @@ def surface_frame_painted(
     """Whether the sheet paints the frame ``owner`` of a profile tolerance on its surface ``name`` (ruling D6): one outline, reading
     the record's zone and datums (``0.4 | A | B | C``) with the profile symbol in its first compartment, and its one
     leader from that outline to a witness point of ``name`` that an orthographic view projects (``witnesses``), where
-    it ends with one dot; the tip it ends on, or None. What only the kernel knows, whether a view sees that point, its
-    reconciliation holds."""
-    own = [each for each in sheet.get("items", []) if each.get("owner") == owner]
+    it ends with one dot, all on one page and that page's views; the tip it ends on, or None. What only the kernel
+    knows, whether a view sees that point, its reconciliation holds."""
+    held = [page for page in pages(sheet) if any(each.get("owner") == owner for each in page["items"])]
+    if len(held) != 1:
+        return None
+    (page,) = held
+    own = [each for each in page["items"] if each.get("owner") == owner]
     outlines = [each for each in own if each.get("kind") == "rect" and each.get("role") == "frame"]
     if len(outlines) != 1:
         return None
@@ -473,7 +499,7 @@ def surface_frame_painted(
     if not _frame_reads(own, box, expected):
         return None
     tip = _leader_tip(own, box)
-    if tip is None or not any(_near(tip, point) for point in witnesses(sheet, features, name)):
+    if tip is None or not any(_near(tip, point) for point in witnesses(page, features, name)):
         return None
     return tip if _dotted(own, tip) else None
 
@@ -490,9 +516,7 @@ def _tolerance_painted(
 
 def _texts(sheet: Mapping[str, Any], role: str) -> list[str]:
     return [
-        str(each["text"])
-        for each in sheet.get("items", [])
-        if each.get("kind") == "text" and each.get("role") == role
+        str(each["text"]) for each in _items(sheet) if each.get("kind") == "text" and each.get("role") == role
     ]
 
 
@@ -575,7 +599,7 @@ def _flagged(sheet: Mapping[str, Any], number: int, text: str) -> bool:
     flag = f"note_flag_{number}"
     numbers = [
         str(each.get("text"))
-        for each in sheet.get("items", [])
+        for each in _items(sheet)
         if each.get("owner") == flag and each.get("kind") == "text" and each.get("role") == "note"
     ]
     return len(listed) == 1 and numbers == [listed[0].partition(". ")[0]] and _owned(sheet, flag, ("frame",))
@@ -591,14 +615,15 @@ def unpainted(
     pn: str, table: Mapping[str, Any], sheet: Mapping[str, Any], features: Mapping[str, Any] | None = None
 ) -> list[str]:
     """Each item of `pn`'s `table` that the painted list `sheet` (`drawing/sheet`, as `sheet.json` holds it) doesn't
-    paint: a view by its id, a dimension's value and a tolerance's frame by their owners, a datum's indicator
+    paint: a view by its id, once on any of its pages, a dimension's value and a tolerance's frame by their owners, on
+    one page, a datum's indicator
     (`_datum_painted`), a note's text, a note's reference by its flag (`_flagged`), a feature's size or profile
     (`_feature_painted`), the edges' note and an open texture's note. A profile tolerance's frame is painted on each
     surface it controls, held to the record and to a witness of that surface in `features`, the part's entry of the
     `features.json` the sheet was drawn from (`profile_frame_painted`); without it no profile is painted."""
     features = features or {}
-    views = {str(each.get("id")) for each in sheet.get("views", [])}
-    missing = [f"view {each['id']}" for each in table.get("views", []) if each["id"] not in views]
+    views = Counter(str(each.get("id")) for page in pages(sheet) for each in page["views"])
+    missing = [f"view {each['id']}" for each in table.get("views", []) if views[each["id"]] != 1]
     missing += [
         f"dimension {each['id']}"
         for each in table.get("dimensions", [])

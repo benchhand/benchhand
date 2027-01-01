@@ -62,6 +62,7 @@ from .assemble import serve_assemble
 from .build import serve_parts
 from .diff import serve_diff
 from .drawing.fits import FIT_DIAMETER
+from .drawing.intent import MULTI_SHEET
 from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
 
@@ -84,9 +85,12 @@ OPTIONAL_FEATURES: tuple[str, ...] = (
     REACH_ENGAGEMENT,
     REACH_INSERTION,
     FIT_DIAMETER,
+    MULTI_SHEET,
 )
 """The features this provider lists, all optional. ``fit-diameter``: its sheet adds the diameter of a fitted feature
-no size dimension gives, followed by its fit (schema 2.30.0), only when the host offers it."""
+no size dimension gives, followed by its fit (schema 2.30.0), only when the host offers it. ``multi-sheet``: its sheet
+honours a view's ``sheet`` and ``multi_sheet = true`` and replies with every sheet (schema 2.35.0), only when the host
+offers it."""
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
 
