@@ -89,5 +89,5 @@ class ProjectOpenPayload(ContractModel):
     """
     builds: Annotated[list[ProjectOpenBuild] | None, Field(max_length=1000, min_length=1)] = None
     """
-    The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5); absent when it queued none
+    The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5), at most 1,000; a version whose start was refused, as at the job service's capacity, or past the bound isn't named and stays queued for the next open; absent when none started
     """

@@ -46,6 +46,7 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
+from itertools import islice
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -79,6 +80,12 @@ _BOUND_MESSAGE = (
 )
 _UNBOUND_MESSAGE = "this session takes no project after it started; start it in this folder to work on it"
 _REPORT_REASON = "report the project this session works on"
+_MAX_BUILDS = next(
+    each.max_length
+    for each in ProjectOpenPayload.model_fields["builds"].metadata
+    if getattr(each, "max_length", None) is not None
+)
+"""The most builds an open starts by itself: the most its payload's ``builds`` names (``server/project-open``)."""
 
 
 def _action(arguments: dict[str, object], reason: str, *, needs_user: bool) -> EnvelopeNextAction:
@@ -205,7 +212,9 @@ def _after_open(
         settings_written(opened.folder, opened.settings_write)
     if not opened.queued:
         return {}
-    return runner.dispatch(call.context, opened.folder, opened.queued_commits)
+    # At most as many as the payload's builds can name: the rest stay queued, and the next open starts them.
+    bounded = dict(islice(opened.queued_commits.items(), _MAX_BUILDS))
+    return runner.dispatch(call.context, opened.folder, bounded)
 
 
 def _unwatched(_folder: Path, _write: SettingsWrite) -> None:

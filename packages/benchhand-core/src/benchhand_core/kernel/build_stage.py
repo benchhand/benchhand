@@ -32,7 +32,9 @@ which the build's receipt lists. Nothing here writes into the job directory."""
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import stat
 import threading
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -70,6 +72,7 @@ from benchhand_core.providers.kernel_parameters import (
     step_outdated_parts,
 )
 from benchhand_core.record.finding import error
+from benchhand_core.storage.inside import open_folder_below
 
 __all__ = [
     "GLB_ROLE",
@@ -213,7 +216,9 @@ class HostPartsKernel:
         this job was cancelled meanwhile: one job's cancel never fails another's work (bead bhn-y8hlu)."""
         outcome = self._send_once(name, out_dir, sendable, hook)
         failure = outcome.failure if isinstance(outcome, HookOutcome) else outcome
-        if failure is None or not displaced(failure) or self._cancelled() or not _emptied(out_dir):
+        if failure is None or not displaced(failure) or self._cancelled():
+            return outcome
+        if not _emptied(self._host.project_root, out_dir):
             return outcome
         log.warning(
             "a %s request of %s was displaced by another request's stop; it is sent again", hook, name
@@ -240,7 +245,8 @@ class HostPartsKernel:
             return lease.failure
         with lease:
             stage = sendable(lease.features)
-            if stage is None:
+            if stage is None:  # nothing sent, though the provider may have started cold for it
+                self._unsent(lease)
                 return None
             params = {
                 "projectRoot": str(self._host.project_root),
@@ -250,17 +256,31 @@ class HostPartsKernel:
             sent = None if clock is None else clock.since_start()
             pending = lease.call(hook, params)
             outcome = self._wait(pending)
+            if not pending.dispatched:
+                self._unsent(lease)
         if clock is not None and leased is not None and sent is not None:
             _timed(clock, (name, hook), (leased, sent), pending.uses)
-        self._uses.update((use.name, use) for use in pending.uses)
-        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
-        for use in pending.uses:
-            self._report.used(use)
-        if pending.dispatched:
-            self._record_launch(name, pending.uses)
+        self._used(name, pending.uses, dispatched=pending.dispatched)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
         return outcome
+
+    def _unsent(self, lease: Any) -> None:
+        """Report the leased provider as started cold for the job when its process started for ``lease``, whose
+        request wasn't sent: the job's ``warm`` counts it, its provenance doesn't (bead bhn-qbxte)."""
+        for use in lease.held_uses():
+            if use.started:
+                self._report.started_cold(use)
+
+    def _used(self, name: str, uses: Sequence[ProviderUse], *, dispatched: bool) -> None:
+        """Record the provider ``uses`` of one request of ``name`` with the host and the job's report; a sent one's
+        launch too."""
+        self._uses.update((use.name, use) for use in uses)
+        self._host.record_uses(self._report.context.call_id, tuple(self._uses.values()))
+        for use in uses:
+            self._report.used(use)
+        if dispatched:
+            self._record_launch(name, uses)
 
     def _record_launch(self, name: str, uses: Sequence[ProviderUse]) -> None:
         ran = [use.environment_key for use in uses if use.name == name]
@@ -281,17 +301,42 @@ class HostPartsKernel:
                     return pending.result(None)
 
 
-def _emptied(out_dir: Path) -> bool:
-    """Whether ``out_dir``, a request's own output folder in the job's directory, is now empty: what a displaced
-    request wrote there is removed, a link as a link, so its second send starts where its first did."""
+def _emptied(root: Path, out_dir: Path) -> bool:
+    """Whether ``out_dir``, a request's own output folder in the job's directory below the project folder ``root``,
+    is now empty: what a displaced request wrote there is removed, a link as a link, so its second send starts where
+    its first did. The folder is opened from ``root`` with no link followed, and emptied through that descriptor:
+    a link at it or at a folder above it below ``root``, as a move of the job's directory may leave, is refused, so
+    nothing it leads to is removed and the request isn't sent again."""
     try:
-        for child in out_dir.iterdir():
-            if child.is_dir() and not child.is_symlink():
-                shutil.rmtree(child)
-            else:
-                child.unlink()
-    except FileNotFoundError:
+        parts = out_dir.relative_to(root).parts
+    except ValueError:
+        try:
+            parts = out_dir.relative_to(root.resolve()).parts
+        except ValueError:  # not below the project folder: not a folder of this job's to empty
+            return False
+    if not parts:  # the project folder itself is never a request's to empty
+        return False
+    try:
+        fd = open_folder_below(root, parts)
+    except OSError:  # a link, or not a folder, on the way: refused
+        return False
+    if fd is None:  # never made: nothing to remove
         return True
+    try:
+        return _empty_at(fd)
+    finally:
+        os.close(fd)
+
+
+def _empty_at(fd: int) -> bool:
+    """Remove every entry of the open folder ``fd``, a folder's tree with no link followed (``shutil.rmtree`` over
+    ``dir_fd``); False when one can't be removed."""
+    try:
+        for child in os.listdir(fd):
+            if stat.S_ISDIR(os.stat(child, dir_fd=fd, follow_symlinks=False).st_mode):
+                shutil.rmtree(child, dir_fd=fd)
+            else:
+                os.unlink(child, dir_fd=fd)
     except OSError:
         return False
     return True

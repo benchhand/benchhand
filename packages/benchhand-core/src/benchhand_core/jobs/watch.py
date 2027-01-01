@@ -10,7 +10,8 @@ service's exit callback (``JobService.watch_exits``) gets one watcher thread per
 exit, then calls the callback with the job's id, which reaps that job on the thread that owns the service. A work
 that offers ``wait_exited`` is waited on; any other is asked ``exited()`` every ``POLL_S``. The watcher ends once the
 job no longer holds that work, as after a cancel or a close that reaped it, so it never outlives the job's work
-by more than one wait."""
+by more than one wait. The row's ``finishedAt`` is then the reap's time, within one wait of the exit, not the work's
+own exit time; a row a busy journal deferred is written by the host's later catch-up (``JobService.catch_up``)."""
 
 from __future__ import annotations
 

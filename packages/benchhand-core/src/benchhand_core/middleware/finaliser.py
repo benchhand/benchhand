@@ -130,7 +130,7 @@ class ChainResultFinaliser:
             message = (
                 f"The job {finished.job_id} is not the job this call of {self._descriptor.name} started."
             )
-            call.envelope = _refused(codes.JOB_MISMATCH, message)
+            call.envelope = _refused(codes.JOB_MISMATCH, message, call.report.uses)
         return canonical_json(self._finish(call).to_wire())
 
     def _matches(self, finished: FinishedJob) -> bool:
@@ -158,11 +158,12 @@ def _envelope_of(
     """The envelope the builder makes of the job's output, or the refusal of FR-062 that the output gives. With
     ``success_report``, a succeeded job's output is a success report. ``uses`` are the providers the job reported
     using (``ToolReport.used``): its ``warm`` and ``warm_reason`` say which of them started cold, or that none
-    ran (spec 008, FR-003; bead bhn-qbxte)."""
+    ran (spec 008, FR-003; bead bhn-qbxte), on every envelope, a refusal of the job's output included: a provider
+    that started cold for a job whose worker then failed before writing its output still started cold."""
     status = finished.status.value
     if finished.output is None:
         message = f"The job {finished.job_id} ended {status} with no output."
-        return _refused(codes.JOB_OUTPUT_INVALID, message)
+        return _refused(codes.JOB_OUTPUT_INVALID, message, uses)
     payload = _payload_of(finished.output)
     if finished.status is not JobStatus.succeeded:
         return _failed(finished, payload, uses)
@@ -173,7 +174,7 @@ def _envelope_of(
         except ValueError:
             pass  # a ContractRefusal: the output isn't a payload the envelope can hold
     message = f"The job {finished.job_id} wrote output that isn't one JSON value the tool's result can hold."
-    return _refused(codes.JOB_OUTPUT_INVALID, message)
+    return _refused(codes.JOB_OUTPUT_INVALID, message, uses)
 
 
 def _failed(finished: FinishedJob, output: JsonValue | _NotPayload, uses: Sequence[ProviderUse]) -> Envelope:
@@ -184,7 +185,7 @@ def _failed(finished: FinishedJob, output: JsonValue | _NotPayload, uses: Sequen
     status = finished.status.value
     if report is None:
         message = f"The job {finished.job_id} ended {status}, so its output is not used."
-        return _refused(codes.JOB_NOT_SUCCEEDED, message)
+        return _refused(codes.JOB_NOT_SUCCEEDED, message, uses)
     reported, detail = report
     message = (
         f"The job {finished.job_id} ended {status}; the findings and detail before this one are its own."
@@ -202,7 +203,7 @@ def _failed(finished: FinishedJob, output: JsonValue | _NotPayload, uses: Sequen
     except ValueError:
         pass  # a ContractRefusal: the report doesn't fit the envelope
     message = f"The job {finished.job_id} ended {status}, so its output is not used."
-    return _refused(codes.JOB_NOT_SUCCEEDED, message)
+    return _refused(codes.JOB_NOT_SUCCEEDED, message, uses)
 
 
 def _succeeded(output: JsonValue, *, success_report: bool) -> ResultParts | None:
@@ -291,6 +292,7 @@ def _within_depth(value: JsonValue) -> bool:
     return True
 
 
-def _refused(code: str, message: str) -> Envelope:
+def _refused(code: str, message: str, uses: Sequence[ProviderUse] = ()) -> Envelope:
+    """The ``error`` envelope of the refusal ``code``, whose ``warm`` says which of ``uses`` started cold."""
     finding = codes.chain_finding(code, Severity.error, codes.JOB_SUBJECT, message)
-    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+    return build(ResultParts(status=EnvelopeStatus.error, findings=[finding], provider_uses=tuple(uses)))

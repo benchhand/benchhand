@@ -53,6 +53,10 @@ __all__ = ["BUILD_KEY_PREFIX", "BUILD_TOOL", "ChainBuilds", "ServerRuntime", "Se
 
 log = logging.getLogger("benchhand.server")
 
+CATCH_UP_S = (0.5, 1.0, 2.0, 4.0, 8.0)
+"""The waits before each catch-up of a final row a busy journal deferred after a watcher's reap (bead bhn-0tql2):
+after the last, the next call about any job writes it, as it did before the watcher."""
+
 BUILD_TOOL = "model.build"
 BUILD_KEY_PREFIX = "open-attach:"
 """The idempotency key of the build Open starts of a version is this prefix and the commit the version's tag names:
@@ -99,7 +103,7 @@ class SessionJobs:
 
             def reap_on_exit(job_id: str) -> None:
                 if started:
-                    started[0].post(lambda service: service.reap_job(job_id))
+                    started[0].post(_reaper(started[0], job_id))
 
             def opened() -> JobService:
                 service = self._open_service(root)
@@ -282,3 +286,23 @@ class ServerRuntime:
             self.jobs.close()
         finally:
             self.hosts.close()
+
+
+def _reaper(thread: JobThread, job_id: str) -> Callable[[JobService], None]:
+    """The operation that reaps the job ``job_id`` once its watcher saw its work exit, on ``thread``. A journal too
+    busy to take the final row defers it (``JobService.catch_up``); the operation then posts catch-ups after each
+    wait of ``CATCH_UP_S`` until it is written. The row's ``finishedAt`` is the reap's time, within one watcher wait
+    of the work's exit, or the catch-up's once the row was deferred, never the work's own exit time."""
+
+    def caught_up(attempt: int) -> Callable[[JobService], None]:
+        def run(service: JobService) -> None:
+            if not service.catch_up() and attempt < len(CATCH_UP_S):
+                thread.post_after(CATCH_UP_S[attempt], caught_up(attempt + 1))
+
+        return run
+
+    def reap(service: JobService) -> None:
+        service.reap_job(job_id)
+        caught_up(0)(service)
+
+    return reap

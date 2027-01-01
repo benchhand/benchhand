@@ -505,7 +505,6 @@ class JobService:
                 output=job.output,
                 log=BoundedLog(log, self._log_max_bytes),
                 grace_seconds=self.grace_seconds,
-                log_path=Path(entry.log_path),
             )
             launched.append(launcher(launch))
 
@@ -540,6 +539,14 @@ class JobService:
         with self._locked():
             self._catch_up()
             return self._reap_job(job_id)
+
+    def catch_up(self) -> bool:
+        """Write what a busy journal deferred, as every call does first: True once nothing waits to be written. A
+        host whose watcher reaped a job into a busy journal calls it again later, so the job's final row doesn't wait
+        for the next call about any job (bead bhn-0tql2)."""
+        with self._locked():
+            self._catch_up()
+            return not self._unwritten and self._journal.flush()
 
     def _watch(self, job: _Job, work: JobWork) -> None:
         """Start the watcher of a job that now runs ``work``, when a host asked for one (``watch_exits``)."""

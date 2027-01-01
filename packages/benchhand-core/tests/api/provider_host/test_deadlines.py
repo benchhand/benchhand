@@ -389,6 +389,32 @@ def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provide
     assert (displaced.detail, DISPLACED_BY in (own.detail or {})) == ({DISPLACED_BY: 3}, False)
 
 
+def test_timeout_a_provider_seen_exiting_by_itself_before_the_grace_kill_displaces_no_request(
+    session: Callable[..., Session], release: Release, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1805 review r1 (P2): when the supervisor already saw the provider exit by itself as a request's cancel
+    grace runs out, the other request fails ``provider-exited`` as on a crash, with no displacement mark, so its
+    caller doesn't send it again (at ed83b73ee it kept ``displaced_by``)."""
+    config, declared = two_hooks(release, 4, build=60, export=1)
+    each = session(config, declared, deadlines=clock.deadlines)
+    each.connection.start()
+    other = each.connection.call(request_in(1, hold="never"))
+    hung = each.connection.call(export_in(2, "never"))
+    assert wait_until(lambda: "kernel/export" in each.methods()), each.methods()
+    assert clock.armed(1.0)
+    clock.advance(1.0)
+    assert wait_until(lambda: cancels(each) == [3], KILLED_SECONDS), each.methods()
+    assert clock.armed(GRACE)
+    monkeypatch.setattr(each.connection, "_exited", lambda: True)  # the supervisor saw it exit first
+    clock.advance(GRACE)
+    raised_failure(hung)
+    crashed = raised_failure(other, 1.0)
+
+    assert (crashed.diagnostic, DISPLACED_BY in (crashed.detail or {})) == ("provider-exited", False), (
+        crashed.detail
+    )
+
+
 def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_time(
     session: Callable[..., Session], release: Release, clock: Clock
 ) -> None:

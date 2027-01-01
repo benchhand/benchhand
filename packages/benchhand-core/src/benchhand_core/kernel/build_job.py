@@ -1151,12 +1151,14 @@ def _analysed(solver: Solver, built: _Rows, over: tuple[Record, BuildCall, Seque
 
 
 def _doomed(call: BuildCall, built: _Rows, plan: Sequence[PlannedOutput]) -> str | None:
-    """Why the build fails whatever its later stages give, or None: a part that didn't build, or, for a build of
-    every part, a process stage that failed and left a process output the plan needs unpublished, such as a print
-    file whose export the provider never answered."""
+    """Why the build fails whatever its later stages give, or None: a part that didn't build, an assembly that
+    failed (its error fails the build), or, for a build of every part, a process stage that failed and left a
+    process output the plan needs unpublished, such as a print file whose export the provider never answered."""
     failed = sorted(pn for pn, row in built.rows.items() if row["state"] not in DONE)
     if failed:
         return f"the part {failed[0]} didn't build"
+    if built.assembly_error is not None:
+        return f"the assembly failed with {built.assembly_error.code}"
     if call.parts is not None or not any(each.severity is Severity.error for each in built.process.findings):
         return None
     published = dict(built.process.published) | built.printed

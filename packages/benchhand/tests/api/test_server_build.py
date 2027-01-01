@@ -951,7 +951,7 @@ def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follo
     assert opened["builds"] == [{"version": version, "job_id": row["jobId"]}], opened
     assert (running["status"], running["progress"]) == (
         "running",
-        {"fraction": 0.333, "message": "assemble running"},
+        {"fraction": 0.3, "message": "assemble running"},
     ), running
     assert (again["status"], again["job"]["jobId"]) == ("pending", row["jobId"]), again
     assert [(each["code"], each["severity"]) for each in again["findings"]] == [("build.coalesced", "info")]

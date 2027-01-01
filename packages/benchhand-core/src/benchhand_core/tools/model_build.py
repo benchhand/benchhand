@@ -35,7 +35,8 @@ rather than replay it.
 
 A call for the same version commit, parts and kernel as a build this body started that is still queued or running,
 one a ``project.open`` started included, starts nothing: it answers that job's handle, ``pending``, with the info
-finding ``build.coalesced`` (bead bhn-2folh). The payload's ``stages`` lists each stage's time, which the job's log
+finding ``build.coalesced`` (bead bhn-2folh). A call with an idempotency key never follows: the key is claimed by
+its own start. The payload's ``stages`` lists each stage's time, which the job's log
 holds too, and ``jobs.status`` reports the stage running as the job's progress (bead bhn-u5t3d).
 
 A run with no job service refuses the call with ``build.job_unavailable``; a run with no provider host builds
@@ -45,6 +46,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
@@ -82,7 +84,7 @@ from benchhand_core.middleware import (
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.process.sheet import SheetPlugin
-from benchhand_core.project.job import version_commit
+from benchhand_core.project.job import saved_commit
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error, info
@@ -115,10 +117,19 @@ class _Building:
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
         def run(work: ThreadWork) -> Callable[[], tuple[bytes | None, int]]:
-            clock = StageClock(launch.log_path, max_bytes=launch.log.max_bytes, progress=work.report_progress)
-            return lambda: self._context.run(self._run, work, (launch.job_id, clock))
+            # The job's log, as the service opened it, kept open past the launch: never reopened by its path.
+            log = os.dup(launch.log.file.fileno())
+            clock = StageClock(log, max_bytes=launch.log.max_bytes, progress=work.report_progress)
+            return lambda: self._context.run(self._timed_run, work, (launch.job_id, clock))
 
         return start_thread(launch, run, "model-build-job", stop_allowance_s=STOP_ALLOWANCE_S)
+
+    def _timed_run(self, work: ThreadWork, timed: tuple[str, StageClock]) -> tuple[bytes | None, int]:
+        """``_run``, with the clock's log closed however it ends."""
+        try:
+            return self._run(work, timed)
+        finally:
+            timed[1].close()
 
     def _run(self, work: ThreadWork, timed: tuple[str, StageClock]) -> tuple[bytes | None, int]:
         """The job's output and exit status; the job's report is frozen however the build ends. The payload lists
@@ -223,8 +234,8 @@ class _Builds:
 class _Running:
     """The build jobs this server's ``model.build`` started, by what each builds, while it may still run (bead
     bhn-2folh). ``lock`` is held from the lookup to the start, so two calls for the same build, such as the agent's
-    and the one a ``project.open`` started, start one job. A job found finished is dropped, so this holds at most
-    one entry per build that ran since."""
+    and the one a ``project.open`` started, start one job. Each lookup drops every job it finds ended, not only
+    the one it asks for, so this holds only the builds that may still run and the one just started."""
 
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -232,17 +243,14 @@ class _Running:
 
     def running(self, builds: _Builds, jobs: JobServicePort) -> JobHandle | None:
         """The handle of the job that builds ``builds`` while it is queued or running, else None."""
-        job_id = self._jobs.get(builds)
-        if job_id is None:
-            return None
-        try:
-            handle = jobs.run(lambda service: service.status(job_id))
-        except (JobError, JobServiceUnavailable):  # its row is gone or unreadable: no job to follow
-            handle = None
-        if handle is None or handle.status not in _RUNNING:
-            del self._jobs[builds]
-            return None
-        return handle
+        found = None
+        for each, job_id in list(self._jobs.items()):
+            handle = _status(jobs, job_id)
+            if handle is None:
+                del self._jobs[each]
+            elif each == builds:
+                found = handle
+        return found
 
     def started(self, builds: _Builds, handle: JobHandle) -> None:
         """Keep the job of ``handle`` as the one that builds ``builds`` while it is queued or running."""
@@ -250,10 +258,19 @@ class _Running:
             self._jobs[builds] = handle.job_id
 
 
+def _status(jobs: JobServicePort, job_id: str) -> JobHandle | None:
+    """The handle of the job ``job_id`` while it is queued or running, else None."""
+    try:
+        handle = jobs.run(lambda service: service.status(job_id))
+    except (JobError, JobServiceUnavailable):  # its row is gone or unreadable: no job to follow
+        return None
+    return handle if handle.status in _RUNNING else None
+
+
 def _builds_of(opened: Opened, arguments: BuildInput) -> _Builds | None:
     """What the call builds, or None for a version this project didn't save, which the job refuses itself."""
-    commit = version_commit(opened, arguments.version)
-    if commit is None:
+    commit = saved_commit(opened, arguments.version)
+    if not isinstance(commit, str):
         return None
     parts = tuple(arguments.parts) if arguments.parts else None
     kernel = None if arguments.kernel is None else arguments.kernel.value
@@ -270,6 +287,14 @@ def _coalesced(arguments: BuildInput, handle: JobHandle) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.pending, job=handle, findings=[note]))
 
 
+def _may_follow(arguments: BuildInput, host: ProviderHost | None) -> bool:
+    """Whether the call may follow a running build of its inputs: it has no idempotency key, and the settings and
+    manifest files the host's discovery read still hold (``ProviderHost.check_inputs``)."""
+    if arguments.idempotency_key is not None:
+        return False
+    return host is None or host.check_inputs() is None
+
+
 def _started(
     call: CallState,
     opened: Opened,
@@ -277,13 +302,16 @@ def _started(
     host: ProviderHost | None,
     over: tuple[JobServicePort, _Running],
 ) -> Envelope:
-    """Start the build, or follow the one of the same inputs this server already runs (``_Running``)."""
+    """Start the build, or follow the one of the same inputs this server already runs (``_Running``). A keyed call
+    never follows: its key is checked and claimed by the start alone, so a key another build holds is refused with
+    ``jobs.key_conflict``, and a fresh key names the job it started, which a retry under it replays. Nor does a call
+    whose provider inputs changed since discovery follow: its own start refuses it, as any fresh call's would."""
     jobs, running = over
     builds = _builds_of(opened, arguments)
     if builds is None:
         return _start(call, opened, arguments, host, jobs)
     with running.lock:
-        found = running.running(builds, jobs)
+        found = running.running(builds, jobs) if _may_follow(arguments, host) else None
         if found is not None:
             return _coalesced(arguments, found)
         envelope = _start(call, opened, arguments, host, jobs)

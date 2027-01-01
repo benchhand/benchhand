@@ -51,10 +51,13 @@ class _Lease:
         return SimpleNamespace(result=lambda _timeout: outcome, uses=(), dispatched=True, cancel=lambda: None)
 
 
-def _kernel(outcomes: list[HookOutcome], sent: list[str], cancelled: bool = False) -> HostPartsKernel:
+def _kernel(
+    root: Path, outcomes: list[HookOutcome], sent: list[str], cancelled: bool = False
+) -> HostPartsKernel:
+    """A kernel over a stand-in host of the project folder ``root``."""
     lease = _Lease(outcomes, sent)
     host = SimpleNamespace(
-        project_root=Path("/project"),
+        project_root=root,
         open_inputs=lambda _report, _names: (),
         lease=lambda *_, **__: lease,
         record_uses=lambda *_: None,
@@ -79,8 +82,35 @@ def test_a_request_displaced_by_another_jobs_stop_is_sent_again_into_its_emptied
     (out_dir / "half" / "LMP-0001.3mf.part").write_bytes(b"half of a print file")
     sent: list[str] = []
 
-    outcome = _kernel([failed(first), ANSWERED], sent, cancelled).request("kernel-build123d", out_dir, {})
+    outcome = _kernel(tmp_path, [failed(first), ANSWERED], sent, cancelled).request(
+        "kernel-build123d", out_dir, {}
+    )
 
     found = outcome.failure if isinstance(outcome, HookOutcome) and outcome.failure is not None else outcome
     assert (len(sent), found) == (sends, answer)
     assert list(out_dir.iterdir()) == ([] if sends == 2 else [out_dir / "half"])
+
+
+@pytest.mark.parametrize("linked", ["out_dir", "above"])
+def test_a_displaced_request_whose_folder_is_now_a_link_is_never_sent_again_and_removes_nothing(
+    tmp_path: Path, linked: str
+) -> None:
+    """PR #1805 review r1 (P1): when the request's output folder, or a folder above it in the project, is replaced
+    by a link to another folder, as a move of the job's directory may leave, the displaced request isn't sent again
+    and nothing the link leads to is removed (at ed83b73ee the retry followed the link and emptied its target)."""
+    out_dir = tmp_path / "project" / "process" / "LMP-0001" / "4"
+    swapped = out_dir if linked == "out_dir" else out_dir.parent
+    elsewhere = tmp_path / "elsewhere"
+    sentinel = (elsewhere if linked == "out_dir" else elsewhere / "4") / "kept" / "sentinel"
+    sentinel.parent.mkdir(parents=True)
+    sentinel.write_bytes(b"the user's file")
+    swapped.parent.mkdir(parents=True)
+    swapped.symlink_to(elsewhere, target_is_directory=True)
+    sent: list[str] = []
+
+    outcome = _kernel(tmp_path / "project", [failed(DISPLACED), ANSWERED], sent).request(
+        "kernel-build123d", out_dir, {}
+    )
+
+    found = outcome.failure if isinstance(outcome, HookOutcome) else outcome
+    assert (len(sent), found, sentinel.read_bytes()) == (1, DISPLACED, b"the user's file")

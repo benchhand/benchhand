@@ -7,22 +7,25 @@
 A :class:`StageClock` times the stages of one build. ``stage`` is a context manager: it writes a ``start`` line to the
 job's log as the stage begins, and an ``end`` line with its seconds as it ends, however it ends, and keeps a
 :class:`StageTime` for the payload's ``stages``. ``add`` keeps a stage timed elsewhere, such as a part's own seconds,
-which the kernel provider reports. The build's top-level stages also set the job's progress: the fraction of them
+which the kernel provider reports, and writes only its ``end`` line, which carries its seconds: its start was never
+seen here. The build's top-level stages also set the job's progress: the fraction of them
 done and the one running.
 
 The log holds at most ``max_bytes``, the job's ``jobs.log_max_bytes``: a line that doesn't fit is not written, and the
-payload keeps every stage. A log that can't be written is left unwritten: timing never fails a build. Offsets and
+payload keeps every stage. The clock writes to a descriptor of the log the job service opened, which it owns and
+closes (``close``), never to the log's path again: a path replaced meanwhile, by a link or another file, is never
+written. A log that can't be written is left unwritten: timing never fails a build. Offsets and
 seconds are read on the monotonic clock, from the clock's start; each line also carries its wall time, in UTC with
 milliseconds."""
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from time import monotonic
 from typing import Any
 
@@ -38,8 +41,10 @@ BUILD_STAGES = (
     "export",
     "drawings",
     "finish",
+    "attach",
 )
-"""The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress."""
+"""The build's top-level stages, in the order it runs them: the fraction of them done is the job's progress, and the
+one running its message, ``attach`` the last (``model.build`` runs it after the build)."""
 MAX_STAGES = 10000
 """The most stages a payload lists, the contract's bound: a build past it keeps its first ones."""
 _DETAIL_MAX = 200
@@ -71,12 +76,13 @@ class StageTime:
 
 
 class StageClock:
-    """The stage times of one build, written to ``log`` (at most ``max_bytes`` in all) and reported as progress to
-    ``progress``; with neither, the times are only kept."""
+    """The stage times of one build, written to the open log descriptor ``log``, which the clock owns and ``close``
+    closes (at most ``max_bytes`` in all), and reported as progress to ``progress``; with neither, the times are
+    only kept."""
 
     def __init__(
         self,
-        log: Path | None = None,
+        log: int | None = None,
         *,
         max_bytes: int = 0,
         progress: Progress | None = None,
@@ -124,6 +130,14 @@ class StageClock:
         with self._lock:
             return tuple(self._times)
 
+    def close(self) -> None:
+        """Close the log's descriptor: nothing is written to it after. Safe to call again."""
+        with self._lock:
+            log, self._log = self._log, None
+        if log is not None:
+            with suppress(OSError):
+                os.close(log)
+
     def _report(self, message: str) -> None:
         if self._progress is None:
             return
@@ -138,9 +152,11 @@ class StageClock:
         on = "" if detail is None else f" {detail[:_DETAIL_MAX]}"
         line = f"{stamp} stage {name}{on} {what}\n".encode()
         with self._lock:
+            if self._log is None:
+                return
             if len(line) > self._left:
                 self._left = 0
                 return
             self._left -= len(line)
-            with suppress(OSError), open(self._log, "ab") as stream:  # timing never fails the build
-                stream.write(line)
+            with suppress(OSError):  # timing never fails the build
+                os.write(self._log, line)

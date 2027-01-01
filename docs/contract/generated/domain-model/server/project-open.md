@@ -36,7 +36,7 @@ The session's project: its folder, what set it and its id, all absent when no pr
 | `source` | `binding_source = option\|root\|working_directory\|project_open` | no |  |
 | `project_id` | `string` | no | The project id from benchhand.toml, a ULID; absent when no project is bound |
 | `read_only` | `boolean` | yes | Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) |
-| `builds` | `ProjectOpenBuild[1..1000]` | no | The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5); absent when it queued none |
+| `builds` | `ProjectOpenBuild[1..1000]` | no | The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5), at most 1,000; a version whose start was refused, as at the job service's capacity, or past the bound isn't named and stays queued for the next open; absent when none started |
 
 ### `ProjectOpenBuild`
 

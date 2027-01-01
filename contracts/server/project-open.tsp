@@ -17,7 +17,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `server/project-open.schema.json` 0.5.0 makes the builds an open starts by itself visible (owner's rc.11 walkthrough; bead `bhn-2folh`). Open step 5 queues a `model.build` job of each saved version that has neither a build nor a failed build (design-v8.7 §5 Open), and the agent saw none of them, so it built the same versions again. `ProjectOpenPayload` gains the optional `builds`, at most 1,000 `ProjectOpenBuild` rows, each the `version` and the `job_id` of the job that builds it, one this open started or a running one it follows; absent when the open queued none. The descriptor's description says so. Migration note: a consumer may ignore `builds`; an agent that wants a version built follows its job rather than call `model.build` again.
+        `server/project-open.schema.json` 0.5.0 makes the builds an open starts by itself visible (owner's rc.11 walkthrough; bead `bhn-2folh`). Open step 5 queues a `model.build` job of each saved version that has neither a build nor a failed build (design-v8.7 §5 Open), and the agent saw none of them, so it built the same versions again. `ProjectOpenPayload` gains the optional `builds`, at most 1,000 `ProjectOpenBuild` rows, each the `version` and the `job_id` of the job that builds it, one this open started or a running one it follows; absent when the open queued none. An open starts at most as many builds as `builds` names; a version past that, or whose start the job service refused, as at its capacity, isn't named and stays queued for the next open. The descriptor's description says so. Migration note: a consumer may ignore `builds`; an agent that wants a version built follows its job rather than call `model.build` again.
         """,
     },
     #{
@@ -96,7 +96,7 @@ model ProjectOpenPayload {
   /** Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) */
   read_only: boolean;
 
-  /** The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5); absent when it queued none */
+  /** The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5), at most 1,000; a version whose start was refused, as at the job service's capacity, or past the bound isn't named and stays queued for the next open; absent when none started */
   @minItems(1)
   @maxItems(1000)
   builds?: ProjectOpenBuild[];

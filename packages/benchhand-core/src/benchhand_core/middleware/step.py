@@ -322,6 +322,12 @@ class ToolReport:
         self.provider(use.name)
         self.uses.append(use)
 
+    def started_cold(self, use: ProviderUse) -> None:
+        """Report a provider whose process started for the call, ``use``, though no request the call sent reached
+        it, as a hook it doesn't declare: the call's ``warm`` counts it, and its provenance doesn't list it, since it
+        served nothing (spec 008, FR-003; bead bhn-qbxte)."""
+        self.uses.append(use)
+
     def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.

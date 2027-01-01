@@ -23,7 +23,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `model/build.schema.json` moves from 0.4.0 to 0.5.0 (owner's rc.11 walkthrough, where the time of a build goes; beads `bhn-u5t3d` and `bhn-2folh`). `BuildPayload` gains the optional `stages`, at most 10,000 `BuildStage` rows, one per timed stage in the order each ended: `stage` names it (the build's top-level `parts`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish` and `attach`; `kernel`, one kernel's `parts` request; `part`, one part's own seconds as its kernel provider reports them; `provider_start`, a provider process started for a request, its kernel import included; and `request`, one provider request), `detail` what it ran on, a provider, a part number or `<provider> <hook>`, `offset_s` the seconds from the build's start to the stage's, and `seconds` how long it took. The same stages are written to the job's log, one `start` and one `end` line each. The descriptor's description says that a `model.build` of a version and inputs a running build of this server already builds follows that job, with the info finding `build.coalesced`, rather than start another. Migration note: a consumer that reads `BuildPayload` may ignore `stages`.
+        `model/build.schema.json` moves from 0.4.0 to 0.5.0 (owner's rc.11 walkthrough, where the time of a build goes; beads `bhn-u5t3d` and `bhn-2folh`). `BuildPayload` gains the optional `stages`, at most 10,000 `BuildStage` rows, one per timed stage in the order each ended: `stage` names it (the build's top-level `parts`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish` and `attach`; `kernel`, one kernel's `parts` request; `part`, one part's own seconds as its kernel provider reports them; `provider_start`, a provider process started for a request, its kernel import included; and `request`, one provider request), `detail` what it ran on, a provider, a part number or `<provider> <hook>`, `offset_s` the seconds from the build's start to the stage's, and `seconds` how long it took. The same stages are written to the job's log: a top-level stage a `start` and an `end` line, and one timed elsewhere (`part`, `provider_start`, `request`) its `end` line alone, with its seconds. The descriptor's description says that a `model.build` of a version and inputs a running build of this server already builds follows that job, with the info finding `build.coalesced`, rather than start another. Migration note: a consumer that reads `BuildPayload` may ignore `stages`.
         """,
     },
     #{
@@ -114,7 +114,7 @@ model BuildPayload {
   /** Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped */
   attach?: BuildAttach;
 
-  /** Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages */
+  /** Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line */
   @maxItems(10000)
   stages?: BuildStage[];
 }

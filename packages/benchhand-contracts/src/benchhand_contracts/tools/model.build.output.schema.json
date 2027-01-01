@@ -1286,7 +1286,7 @@
           "$ref": "#/$defs/model.build.BuildAttach"
         },
         "stages": {
-          "description": "Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages",
+          "description": "Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line",
           "type": "array",
           "maxItems": 10000,
           "items": {

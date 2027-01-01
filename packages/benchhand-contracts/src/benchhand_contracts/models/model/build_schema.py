@@ -230,5 +230,5 @@ class BuildPayload(ContractModel):
     """
     stages: Annotated[list[BuildStage] | None, Field(max_length=10000)] = None
     """
-    Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages
+    Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line
     """

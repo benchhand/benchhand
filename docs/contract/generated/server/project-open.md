@@ -66,7 +66,7 @@ Type: object
 | `source` | [`binding_source`](#binding_source) | no |  |
 | `project_id` | string | no | The project id from benchhand.toml, a ULID; absent when no project is bound `pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"` |
 | `read_only` | boolean | yes | Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) |
-| `builds` | array of [`ProjectOpenBuild`](#projectopenbuild) | no | The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5); absent when it queued none `minItems: 1`, `maxItems: 1000` |
+| `builds` | array of [`ProjectOpenBuild`](#projectopenbuild) | no | The build job of each saved version with no build that this open started by itself, or a running one it follows (design-v8.7 §5 Open step 5), at most 1,000; a version whose start was refused, as at the job service's capacity, or past the bound isn't named and stays queued for the next open; absent when none started `minItems: 1`, `maxItems: 1000` |
 
 No other properties are allowed.
 

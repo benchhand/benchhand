@@ -58,7 +58,7 @@ Type: object
 | `parts` | array of [`BuildPartRow`](#buildpartrow) | yes | One row per requested part, at most 5,000 `minItems: 1`, `maxItems: 5000` |
 | `assembly` | [`BuildAssemblyState`](#buildassemblystate) | yes | The assembly request: built, reused from a stored assembly, or not_run when the build stopped before it |
 | `attach` | [`BuildAttach`](#buildattach) | no | Where a build of every part went once its job ended (design-v8.7 §5 Attach); absent for a build of some parts, a cancelled build, or an attach that stopped |
-| `stages` | array of [`BuildStage`](#buildstage) | no | Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages `maxItems: 10000` |
+| `stages` | array of [`BuildStage`](#buildstage) | no | Each timed stage of the build, in the order each ended, at most 10,000; the job's log holds the same stages, a top-level one as a start and an end line and one timed elsewhere as its end line `maxItems: 10000` |
 
 No other properties are allowed.
 
