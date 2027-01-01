@@ -1611,6 +1611,49 @@ def test_datum_c_whose_arrows_stand_outside_the_cap_s_extension_lines_is_unsuppo
     assert [(f.code, f.message) for f in refusal.value.findings] == UNSTOOD_C
 
 
+CROWDED_LINEAR = {
+    "id": "flute_height",
+    "operation": "plane_separation",
+    "features": ["flute_upper_ends", "cap_ceiling"],
+}
+"""A linear dimension no place takes at 1:5 either, whatever datum C's diameter does (review of PR #1819 r1, P1 2)."""
+
+
+INDEPENDENT = (
+    "drawing.layout_unplaced",
+    "dimension flute_height: no placement on its views passes the overlap lint",
+)
+
+
+def test_datum_c_s_unplaced_diameter_keeps_an_independent_layout_refusal_beside_it(
+    shapes: dict[str, Any],
+) -> None:
+    """The placer names every annotation it has no place for in one pass. At 1:5, turning datum C's added diameter
+    into the datum's drawing.unsupported keeps the unrelated unplaced linear dimension as drawing.layout_unplaced, so
+    the host reads a hard refusal, never a waivable all-unsupported one (review of PR #1819 r1, P1 2)."""
+    table = C_HEAD | {
+        "sheet": {"sizes": ["A2"], "scale": "1:5"},
+        "dimensions": [*C_HEAD["dimensions"], CROWDED_LINEAR],
+    }
+    with pytest.raises(DrawingRefused) as refusal:
+        _fitted(shapes, "LMP-0004", table)
+    assert [(f.code, f.message) for f in refusal.value.findings] == [*UNSTOOD_C, INDEPENDENT]
+
+
+def test_auto_keeps_an_independent_layout_refusal_beside_datum_c_s_unplaced_diameter(capped: Sheet) -> None:
+    """Auto refuses datum C as unsupported when no scale tried draws its diameter; an annotation the placer left
+    unplaced beside it at each scale keeps its drawing.layout_unplaced (review of PR #1819 r1, P1 2)."""
+    both = [
+        Finding(LAYOUT_UNPLACED, "dimension cap_diameter: no placement on its views passes the overlap lint"),
+        Finding(*INDEPENDENT),
+    ]
+    with pytest.raises(DrawingRefused) as refusal:
+        compose_module._refuse_unstood(
+            capped.model, {"1:5": None, "1:10": None}, [("1:5", both), ("1:10", both)]
+        )
+    assert [(f.code, f.message) for f in refusal.value.findings] == [*UNSTOOD_C, INDEPENDENT]
+
+
 def test_auto_refuses_datum_c_as_unsupported_only_when_no_scale_tried_can_draw_its_diameter(
     capped: Sheet,
 ) -> None:

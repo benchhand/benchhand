@@ -226,7 +226,7 @@ def _undrawn(value: str, drawn: Sequence[str]) -> str:
     return f"is {value}, which the sheet layer doesn't draw: it draws {', '.join(drawn)}"
 
 
-def _sheet_table(sheet: object, at: tuple[str | int, ...]) -> Iterator[Problem]:
+def sheet_table_problems(sheet: object, at: tuple[str | int, ...]) -> Iterator[Problem]:
     """An orientation or a sheet size of a ``[drawing.sheet]`` or ``default_sheet`` table that the drawing layer
     doesn't draw, with the values it draws, from its own tables (``benchhand_provider.sheet_support``; bead
     bhn-tokcz): the record's contract names more than the layer draws yet."""
@@ -262,7 +262,7 @@ def part_problems(document: Mapping[str, Any], added_notes: int = 0) -> list[Pro
     found = [*_cell("title", ("title",), document.get("title"))]
     found += _cell("finish", ("finish",), document.get("finish"))
     found += _scales(drawing)
-    found += _sheet_table(drawing.get("sheet"), ("drawing", "sheet"))
+    found += sheet_table_problems(drawing.get("sheet"), ("drawing", "sheet"))
     notes = drawing.get("notes")
     found += _notes(notes if isinstance(notes, list) else [], added_notes)
     return found
@@ -300,7 +300,7 @@ def settings_problems(document: Mapping[str, Any]) -> list[Problem]:
         return []
     found: list[Problem] = []
     sheet = drawing.get("default_sheet")
-    found.extend(_sheet_table(sheet, ("drawing", "default_sheet")))
+    found.extend(sheet_table_problems(sheet, ("drawing", "default_sheet")))
     if isinstance(sheet, Mapping) and isinstance(sheet.get("scale"), str):
         why = scale_problem(sheet["scale"])
         if why is not None:

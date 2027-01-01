@@ -223,19 +223,39 @@ def _refuse_unstood(
 
 
 def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> list[Finding]:
-    """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
-    placer's ``drawing.layout_unplaced`` ``findings`` name first, each later one naming a frame drawn with it: a view
-    may draw it, but no place takes it, such as where the arrows of a diameter across the outline don't stand between
-    its extension lines. Its datum is refused as one with no diameter is, never as an unplaced dimension (lead's D13
-    revised), with each frame that refers to it, and the placer's own reason it has no place. Empty for any other
-    refusal."""
+    """The placer's ``drawing.layout_unplaced`` ``findings`` with the group of the axis datum's added diameter
+    (``Annotations.added``), its own finding and each later one naming a frame drawn with it, turned into the
+    ``drawing.unsupported`` finding for the datum: a view may draw it, but no place takes it, such as where the arrows
+    of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with no
+    diameter is, never as an unplaced dimension (lead's D13 revised), with each frame that refers to it, and the
+    placer's own reason it has no place. Every other unplaced annotation the placer names keeps its own finding and
+    code (``layout.place`` names each one in one pass), so a hard layout refusal beside it stays one (review of PR
+    #1819 r1, P1 2). Empty when no group is such a diameter's, or for any other refusal."""
     if not findings or any(each.code != LAYOUT_UNPLACED for each in findings):
         return []
-    for datum, size in _axis_sizes(annotations):
-        head = f"dimension {size.id}:"
-        if size.id in annotations.added and findings[0].message.startswith(head):
-            return _unstood_findings(annotations, datum, findings[0].message[len(head) :].strip())
-    return []
+    heads = {
+        f"dimension {size.id}:": datum
+        for datum, size in _axis_sizes(annotations)
+        if size.id in annotations.added
+    }
+    found: list[Finding] = []
+    carried = False
+    skipping: str | None = None
+    for each in findings:
+        if (
+            skipping is not None
+            and each.message.startswith("tolerance ")
+            and each.message.endswith(f"drawn with {skipping}, which has no place")
+        ):
+            continue
+        skipping = None
+        head = next((head for head in heads if each.message.startswith(head)), None)
+        if head is None:
+            found.append(each)
+            continue
+        found.extend(_unstood_findings(annotations, heads[head], each.message[len(head) :].strip()))
+        carried, skipping = True, head[: -len(":")]
+    return found if carried else []
 
 
 def split(
