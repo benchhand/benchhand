@@ -81,6 +81,8 @@ AXIS_COSINE: Final = 1 - 1e-9
 """How near the bore's faces' axes must be to parallel, as a cosine."""
 ALONG_SINE: Final = 1e-9
 """How near a plane's normal must be to the axis for the plane to lie across it, as a sine."""
+FULL_TURN_TOLERANCE: Final = 1e-6
+"""How far short of a full turn, in radians, a tip's angular span may be and still wrap the whole axis."""
 FACING_COSINE: Final = features.NORMAL_COSINE
 """How near a bore witness's normal must be to pointing at the axis, as a cosine."""
 ANGLE_STEP: Final = 2 * math.pi / 128
@@ -515,10 +517,34 @@ def _groups(faces: Sequence[Any], members: Sequence[int]) -> tuple[frozenset[int
     return tuple(sorted((frozenset(each) for each in grouped.values()), key=min))
 
 
+def _partial(face: Any, index: int) -> None:
+    """``Unresolved`` when ``face``, a tip of a ribbed bore, wraps the whole way around its axis: a full cylinder, such
+    as a collar at the tips' radius, is no rib."""
+    from OCP.BRepTools import BRepTools  # noqa: PLC0415
+
+    u_low, u_high, _v_low, _v_high = BRepTools.UVBounds_s(face)
+    if u_high - u_low >= 2 * math.pi - FULL_TURN_TOLERANCE:
+        raise Unresolved(
+            f"the ribbed bore's tip face {index} wraps the whole way around its axis, so it is no rib"
+        )
+
+
+def _flanked(groups: Sequence[frozenset[int]], flanks: frozenset[int]) -> None:
+    """``Unresolved`` unless each of ``groups``, the ribs of a ribbed bore, holds a flank: a group of tips and lead-ins
+    alone shows no rib, so it can't be counted as one."""
+    for group in groups:
+        if not group & flanks:
+            raise Unresolved(
+                f"the ribbed bore's faces {', '.join(map(str, sorted(group)))} hold no flank, so they show no rib"
+            )
+
+
 def _rib_set(shape: Any, named: Mapping[str, Sequence[Mapping[str, Any]]], bore: Bore, first: Any) -> Ribs:
     """A ribbed bore's rib set past its tips, ``bore``'s faces, each part of it checked; ``Unresolved`` says why it
     doesn't hold."""
     faces = measure.faces_of(shape)
+    for index in bore.faces:
+        _partial(faces[index], index)
     seats = _named(shape, named[SEAT], "seats")
     seat_radius = _seat_radius(faces, seats, first, bore)
     if not _facing(named[SEAT], bore):
@@ -534,6 +560,7 @@ def _rib_set(shape: Any, named: Mapping[str, Sequence[Mapping[str, Any]]], bore:
     _flanks_adjoined(faces, flanks, _adjoined(faces, bore.faces, leads))
     members = sorted({*bore.faces, *flanks, *leads})
     groups = _groups(faces, members)
+    _flanked(groups, frozenset(flanks))
     span = _axial(_framed(measure.compound([faces[index] for index in members]), bore, IDENTITY, 0.0))
     sections = tuple(_section(faces, group, frozenset(flanks), bore) for group in groups)
     return Ribs(frozenset(bore.faces), groups, seat_radius, span, sections)
@@ -561,7 +588,8 @@ def ribbed_bore_of(shape: Any, feature: Mapping[str, Any]) -> Bore:
     radius, R_tip, that face it; its seats, cylinders on that axis of one radius, R_seat, over R_tip, that face it;
     its flanks, planes whose normal isn't along the axis, and its lead-ins, cones about it that face it and hold no
     apex, each sharing an edge with a tip or with a lead-in that does and lying wholly between R_tip and R_seat. Its
-    tips, flanks and lead-ins, the rib set, fall into exactly the ``ribs`` groups it states. ``Unresolved`` says why
+    tips, flanks and lead-ins, the rib set, fall into exactly the ``ribs`` groups it states, each holding a flank, and
+    no tip wraps the whole way around the axis, so a collar at R_tip is never counted as a rib. ``Unresolved`` says why
     it doesn't hold. The bore's radius is R_tip and its faces the rib set; seats are never mating faces."""
     ribs = feature.get("ribs")
     if not isinstance(ribs, int) or isinstance(ribs, bool) or ribs < 1:

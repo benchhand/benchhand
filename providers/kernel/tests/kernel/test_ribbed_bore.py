@@ -526,6 +526,8 @@ BAD = [
     ("seat named a flank", lambda: (_ring(), _ribbed([*_ribbed()["locator"]["patches"],
         {**_seat_patch(), "region": "flank"}])), "isn't a plane"),
     ("no seat", lambda: (_ring(), _ribbed([p for d in _angles() for p in _rib_patches(d)])), "names no seat"),
+    ("a rib without its flanks", lambda: (_ring(), _ribbed([_rib_patches(0.0)[0], *[p for d in _angles()[1:]
+        for p in _rib_patches(d)], _seat_patch()])), "hold no flank, so they show no rib"),
     ("no region", lambda: (_ring(), _ribbed([*_ribbed()["locator"]["patches"],
         {k: v for k, v in _seat_patch().items() if k != "region"}])), "names no region"),
 ]  # fmt: skip
