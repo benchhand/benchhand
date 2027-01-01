@@ -302,11 +302,12 @@ def refit(call: CallState, bound_bytes: int, store: ResultStore | None = None) -
     """Cut the call's envelope again, after the steps after the cut made it larger than ``bound_bytes``. A result
     never cut, such as a malformed one outbound validation repaired, is saved whole with every finding, none marked
     ``after_cut``, and cut to the bound less the reserve, or sent as its fallback. One already cut, or a fallback,
-    becomes the fallback over the same handle, whose first part now starts where the part it replaces started (the saved
-    whole's beginning for a cut part, the retrieved part's own start for a ``result.retrieve`` reply), so the findings
-    the part showed are retrieved, each once; the fallback shows the later findings that fit and counts the others,
-    which the saved whole doesn't hold; one the fallback doesn't show makes the saved whole lossy (``mark_lossy``), as a
-    stand-in does, so no digest it names is served whole. A refit that raises gives ``chain.result.cut_failed``."""
+    becomes the fallback over a new handle of the same saved whole, whose part starts where the part it replaces started
+    (the saved whole's beginning for a cut part, the retrieved part's own start for a ``result.retrieve`` reply of that
+    whole), so the findings the part showed are retrieved, each once; the fallback shows the later findings that fit
+    and counts the others, which the saved whole doesn't hold; one the fallback doesn't show makes the saved whole
+    lossy (``mark_lossy``), as a stand-in does, so no digest it names is served whole. A refit that raises gives
+    ``chain.result.cut_failed``."""
     before = call.envelope
     if before is None or not holds_findings(before.findings):
         return
@@ -367,15 +368,20 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     found = held.lookup(call.context, handle)
     saved: list[finding_schema.Finding] = []
     if isinstance(found, PartFound):
-        start = _part_start(call, held) or Cursor(metadata=(0, 0))
+        start = _part_start(call, held, handle) or Cursor(metadata=(0, 0))
         left = left_out_after(found.whole, start)
-        held.set_cursor(call.context, handle, start)
+        # A handle already issued keeps its cursor: a retry of the call that issued it gets that handle back, so
+        # rewriting it would rewind a continuation a caller already holds. The fallback gets its own part's handle.
+        issued = held.issue_part(call.context, handle, found.part, start)
+        if issued is None:
+            raise ValueError("the saved result has its most handles, so the fallback has none to name")
+        handle = issued
         saved = list(found.whole.findings[start.position :])
     else:  # no saved whole answers the handle, which says so: the counts are the part's own, and no code is named
         left = EnvelopeLeftOut(
             findings=_plus(truncated.left_out.findings, shown), payload_bytes=truncated.left_out.payload_bytes
         )
-    truncation = EnvelopeTruncation(left_out=left, handle=truncated.handle)
+    truncation = EnvelopeTruncation(left_out=left, handle=handle)
     sent = fallback(envelope, truncation, budget, later, left=saved)
     if len(later) > sum(bool(item.after_cut) for item in sent.findings):
         # a finding the chain added is in no part, so nothing of the result was served whole
@@ -383,18 +389,19 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     return sent
 
 
-def _part_start(call: CallState, store: ResultStore) -> Cursor | None:
-    """Where the part a ``result.retrieve`` call returned starts in its saved whole, for the fallback that replaces it:
-    the fallback shows none of the part's findings, so its handle starts again there and no finding is served twice
-    or skipped (bead bhn-f19yb). None for any other call, or when the handle it named is no longer held: the fallback
-    then starts at the saved whole's beginning, as a cut part's does."""
+def _part_start(call: CallState, store: ResultStore, handle: str) -> Cursor | None:
+    """Where the part a ``result.retrieve`` call returned starts in its saved whole, for the fallback over ``handle``
+    that replaces it: the fallback shows none of the part's findings, so its handle starts again there and no finding
+    is served twice or skipped (bead bhn-f19yb). None for any other call, when the handle it named is no longer held,
+    or when it names another saved whole than ``handle``, as when the cut saved the reply anew: the fallback then
+    starts at the saved whole's beginning, as a cut part's does."""
     from benchhand_core.envelope.bounded import RETRIEVE_TOOL  # noqa: PLC0415
     from benchhand_core.envelope.store import PartFound  # noqa: PLC0415
 
     if _tool_name(call) != RETRIEVE_TOOL or call.arguments is None:
         return None
     requested = call.arguments.get("handle")
-    if not isinstance(requested, str):
+    if not isinstance(requested, str) or not store.same_result(call.context, requested, handle):
         return None
     named = store.lookup(call.context, requested)
     return named.cursor if isinstance(named, PartFound) else None

@@ -329,6 +329,19 @@ class ResultStore:
         with self._lock:
             return self._lookup(context, handle)
 
+    def same_result(self, context: CallContext, handle: str, other: str) -> bool:
+        """Whether ``handle`` and ``other`` both name one saved result the call owns: parts of one whole, so a cursor
+        read from one places a part of the other."""
+        with self._lock:
+            first, second = self._entries.get(handle), self._entries.get(other)
+            return (
+                first is not None
+                and second is not None
+                and first.result is second.result
+                and _owns(first, context)
+                and _owns(second, context)
+            )
+
     def session_bytes(self, context: CallContext) -> int:
         """The bytes the call's session holds: its saved results and its markers at their fixed size."""
         with self._lock:

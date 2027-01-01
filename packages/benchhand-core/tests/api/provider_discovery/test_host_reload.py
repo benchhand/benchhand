@@ -149,8 +149,9 @@ def test_a_project_file_gone_for_a_moment_is_refused_and_the_host_keeps_reading_
 ) -> None:
     """Bead bhn-lpg45: a write of ``benchhand.toml`` displaces the file before it installs the new one, so another
     thread's check in that window finds none. The host used to load no project file, take that as its settings, and
-    never look for the file again, so every later call ran on, and stamped, settings without it. It refuses the
-    call that finds the file gone and keeps what it had, so the next call loads the file that is back."""
+    never look for the file again, so every later call ran on, and stamped, settings without it. It refuses each
+    call that finds the file gone and keeps what it had, telling the user to restore the file or restart the server,
+    so the next call loads the file that is back."""
     write_resident_synth(tmp_path)
     text = "# the project's settings\n"
     host = _host(tmp_path, site, project=text)
@@ -159,6 +160,7 @@ def test_a_project_file_gone_for_a_moment_is_refused_and_the_host_keeps_reading_
     try:
         project.rename(displaced)
         refused = host.check_inputs()
+        again = host.check_inputs()
         displaced.rename(project)
         project.write_text(text + "# saved again\n")
         taken = host.check_inputs()
@@ -167,6 +169,9 @@ def test_a_project_file_gone_for_a_moment_is_refused_and_the_host_keeps_reading_
         host.close()
     assert refused is not None and refused.code == CHANGED
     assert "is gone" in refused.message and "benchhand.toml" in refused.message
+    fix = (refused.detail or {}).get("fix", "")
+    assert "Restore" in fix and "restart the benchhand server" in fix
+    assert again is not None and again.code == CHANGED
     assert taken is None
     assert hashlib.sha256(project.read_bytes()).hexdigest() in held
 

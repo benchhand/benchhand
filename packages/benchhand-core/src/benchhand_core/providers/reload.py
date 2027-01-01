@@ -74,6 +74,13 @@ under the old launch to end: past it the call is refused, and the change stays q
 RESTART_ACTION = "Restart the benchhand server: the change applies when it restarts."
 """The finding's ``action`` for a limit change, which the running server keeps as it was started."""
 
+VANISHED_ACTION = (
+    "Restore the project's benchhand.toml, and the next call loads it, checks it and takes it when it is valid; or, "
+    "to run without it, restart the benchhand server."
+)
+"""The finding's ``action`` for a project ``benchhand.toml`` that is gone: the host keeps refusing until the file is
+back, so a deliberate deletion applies only when the server restarts."""
+
 
 def invalid_settings(
     loaded: LoadedConfig[BenchhandConfig], cli: Mapping[str, int] | None
@@ -90,14 +97,15 @@ def vanished_settings(
 ) -> ProviderFailure | None:
     """The refusal of a fresh load, ``loaded``, that read no file at a path of the project's ``benchhand.toml`` that
     ``held`` read. None when every such file was read again, whatever its bytes: a changed one is judged by the rest of
-    the reload. The user's file is left out, as it is optional."""
+    the reload. The user's file is left out, as it is optional. The host keeps its settings while the file is gone, so
+    the refusal says to restore it, or to restart the server to run without it."""
     now = {each.file for each in loaded.reads}
     if all(each.file in now for each in held.reads if each.in_project):
         return None
     return host_failure(
         MANIFEST_CHANGED,
         "the project's benchhand.toml is gone since the host validated it, so the call is refused",
-        detail={"fix": RELOAD_ACTION},
+        detail={"fix": VANISHED_ACTION},
     )
 
 
