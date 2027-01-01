@@ -4,7 +4,8 @@
 
 """``benchhand prime`` through the chain (bead bhn-ve3j8): the agent map with the project's stage, one topic, the
 list of topics and an unknown topic, each read from ``--json``, which is the one envelope of ``flow.guide`` the
-command calls, so the CLI and an MCP client read one source."""
+command calls, so the CLI and an MCP client read one source. The text of the map and the stage's guide, a stage of
+the project's own flow, and a stage guide that fails to load are read from the text."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from typing import Any
 import pytest
 from benchhand.cli import main
 from benchhand_core.flow.loader import shipped_source
+from benchhand_core.guide import service
 from benchhand_core.guide.topics import CROSS_TOPICS
 from benchhand_core.project.open import Opened, open_project
 
@@ -97,3 +99,49 @@ def test_prime_with_a_topic_and_list_is_a_usage_error(
 ) -> None:
     code, out = _run(["prime", "fits", "--list", "--project", str(project)], capsys)
     assert (code, out) == (USAGE, "")
+
+
+def test_prime_prints_the_map_then_the_stage_s_guide(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text holds both calls' results: the map, the stage line and the stage's topic, whole."""
+    stage = _stages()[0]
+    _, guide = _json(["prime", stage, "--project", str(project)], capsys)
+    code, out = _run(["prime", "--project", str(project)], capsys)
+    assert code == 0
+    assert out.startswith("# benchhand map")
+    assert f"The project is at the `{stage}` stage." in out
+    assert out.rstrip().endswith(guide["payload"]["text"].rstrip())
+
+
+def test_prime_at_a_stage_of_the_project_s_own_flow_names_it_and_the_guide_that_stands_in(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A stage the shipped flow doesn't hold is ``flow_stage``, never reported as the shipped stage whose guide is
+    printed."""
+    (project / "flow.toml").write_text(
+        '[[stages]]\nid = "prototype"\ntitle = "Prototype"\nphase = "make"\nguides = {}\noutputs = []\n',
+        encoding="utf-8",
+    )
+    with (project / "benchhand.toml").open("a", encoding="utf-8") as settings:
+        settings.write('\n[flow]\nstage = "prototype"\n')
+    _, answer = _json(["prime", "--project", str(project)], capsys)
+    payload = answer["payload"]
+    assert (payload["flow_stage"], payload["stage"]) == ("prototype", _stages()[0])
+    code, out = _run(["prime", "--project", str(project)], capsys)
+    assert code == 0
+    assert (
+        f"The project is at `prototype`, a stage of its own flow. The `{_stages()[0]}` guide stands in" in out
+    )
+
+
+def test_prime_whose_stage_guide_fails_exits_with_that_call_s_code(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A map with no stage guide after it is never a silent success: the second call's refusal prints, and its
+    exit code is the command's."""
+    monkeypatch.setattr(service, "topic_text", lambda _reader, _topic: None)
+    code, out = _run(["prime", "--project", str(project)], capsys)
+    assert code == 1
+    assert out.startswith("# benchhand map")
+    assert "guide.topic_unknown" in out

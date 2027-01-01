@@ -108,7 +108,8 @@ Type: object
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `overview` | string | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read `minLength: 1` |
-| `stage` | [`stage`](../record/common.md#stage) | no | The stage the open project is at, whose topic is that stage's guide. Absent with no project open |
+| `stage` | [`stage`](../record/common.md#stage) | no | The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open |
+| `flow_stage` | [`FlowName`](../project/flow.md#flowname) | no | For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise |
 | `topics` | array of [`GuideTopicEntry`](#guidetopicentry) | yes | Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics `minItems: 1` |
 
 No other properties are allowed.

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult
 
 from benchhand_core.project.checks.assembly_lint import assembly_lint_issues
@@ -17,6 +18,7 @@ from benchhand_core.project.checks.loaded import LoadedProject, load_project
 from benchhand_core.project.checks.operations import assembly_operations_issues, has_operations
 from benchhand_core.project.checks.order import ASSEMBLY_ORDER, assembly_order_results
 from benchhand_core.project.checks.references import references_issues
+from benchhand_core.project.checks.requirements import unbound_notes
 from benchhand_core.project.checks.schema import schema_issues
 from benchhand_core.project.checks.status import UNKNOWN, Issue, issue, result
 from benchhand_core.project.explorations import on_disk
@@ -55,6 +57,13 @@ def run_save_checks(project: LoadedProject) -> tuple[CheckResult, ...]:
     elif held:
         results.extend(assembly_order_results(project, [_excluded(ASSEMBLY_ORDER)]))
     return tuple(results)
+
+
+def save_notes(project: LoadedProject) -> list[Finding]:
+    """The advisory notes of a save over ``project``, ``info`` findings in no check's result: each requirement a
+    check could measure that has no ``verified_by`` (``requirement.unbound``)."""
+    requirements = project.requirements.model
+    return [] if requirements is None else unbound_notes(requirements)
 
 
 def _excluded(check: str) -> Issue:

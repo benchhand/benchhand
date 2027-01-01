@@ -18,7 +18,7 @@ Goal: Give each part whose strength or stiffness matters its load cases, and bin
 
 `model.build` solves each case, and each gives two pairs on `<PN>/<case>`:
 
-- `fea.strength` measures `safety_factor`. Bind a requirement with a `min` limit in `dimensionless`.
+- `fea.strength` measures `safety_factor` in the region it judges. It can fail a part whose region fails, but it never passes one: FEA reads no stress inside the excluded zones, so at best it is `unknown` with `fea.strength_regional`. A strength requirement bound to it stays uncredited, so tell the user.
 - `fea.stiffness` measures `displacement`. Bind a requirement with a `max` limit in a length.
 
 With no load case on any made part, a listed `fea.*` check stands on `project`, not applicable with `fea.no_load_case`. A case whose result still changes between the finest meshes is `unknown` with `fea.not_converged`, never a pass.

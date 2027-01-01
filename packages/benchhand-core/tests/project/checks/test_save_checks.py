@@ -199,9 +199,7 @@ def test_a_declared_check_on_a_requirement_with_no_quantity_is_no_mismatch(tmp_p
     assert save_checks(root)["references"].status.value == "pass"
 
 
-MASS_UNBOUND = '\n[REQ-101]\ntext = "The head is light"\npriority = "must"\nquantity = "mass"\n'
-MASS = MASS_UNBOUND + 'verified_by = [{ check = "mass_target", subject = "LMP-0004" }]\n'
-"""A mass requirement bound to the check that measures it, so no ``requirement.unbound`` warning joins its own."""
+MASS = '\n[REQ-101]\ntext = "The head is light"\npriority = "must"\nquantity = "mass"\n'
 
 
 def test_a_mass_requirement_without_a_limit_is_references_warn_no_limit(tmp_path: Path) -> None:
@@ -226,7 +224,7 @@ def test_a_mass_limit_in_kilograms_has_the_dimension_of_mass(tmp_path: Path) -> 
 
 
 ONE_SIDED = (
-    MASS_UNBOUND
+    MASS
     + 'limit = { min = 40, unit = "g" }\nverified_by = [{ check = "mass_target", subject = "LMP-0004" }]\n'
 )
 

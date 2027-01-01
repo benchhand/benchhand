@@ -8,19 +8,20 @@ session that reads no server instructions, as ``slopvac prime`` does for prose.
 The command runs ``flow.guide`` through the chain, on the project folder ``--project DIR`` names or the working
 directory, so it prints what an MCP client of that project reads, from the same source:
 
-- with no topic, the agent map (``overview``), then the topic of the stage the open project is at, which is that
-  stage's guide;
+- with no topic, the agent map (``overview``) and the stage the open project is at, then, from a second call, that
+  stage's topic, which is its guide: for a stage of the project's own flow that the shipped flow doesn't hold
+  (``flow_stage``), the shipped stage's topic that stands in. A second call that fails prints its own result and
+  gives its exit code, so a missing guide is never a silent success;
 - with a topic, that topic's text (``topic``), or the refusal ``guide.topic_unknown`` with exit 1;
 - with ``--list``, the topics the map lists, each with when to read it.
 
-``--json`` prints the one envelope of the call: the overview's, with its ``topics`` and ``stage``, for no topic and
-for ``--list``, else the topic's. The text holds the Markdown whole. The tool holds the work; the command only
-parses its arguments."""
+``--json`` prints one envelope: the overview's, with its ``topics``, ``stage`` and ``flow_stage``, for no topic and
+for ``--list``, with no second call and so no stage guide, else the topic's. The text holds the Markdown whole. The
+tool holds the work; the command only parses its arguments."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
 from typing import Annotated, Any
 
 import typer
@@ -57,20 +58,16 @@ def _topic(envelope: Envelope) -> str:
     return str(_payload(envelope).get("text", ""))
 
 
-def _primed(edge: Edge) -> Callable[[Envelope], str]:
-    """The text of the map, then of the open project's stage topic when the overview names a stage."""
-
-    def show(envelope: Envelope) -> str:
-        text = str(_payload(envelope).get("overview", "")).rstrip("\n") + "\n"
-        stage = _payload(envelope).get("stage")
-        if stage is None:
-            return text
-        guide = edge.call(TOOL, json.dumps({"topic": stage}).encode())
-        if guide.status is not EnvelopeStatus.ok:
-            return text
-        return f"{text}\n{_topic(guide)}"
-
-    return show
+def _map(envelope: Envelope) -> str:
+    """The map, then the stage the open project is at and the topic that is its guide."""
+    payload = _payload(envelope)
+    text = str(payload.get("overview", "")).rstrip("\n") + "\n"
+    stage, own = payload.get("stage"), payload.get("flow_stage")
+    if stage is None:
+        return text
+    if own is None:
+        return f"{text}\nThe project is at the `{stage}` stage. Its guide follows.\n"
+    return f"{text}\nThe project is at `{own}`, a stage of its own flow. The `{stage}` guide stands in, and follows.\n"
 
 
 def prime(  # noqa: PLR0913 - the context, the topic, then each option
@@ -94,11 +91,14 @@ def prime(  # noqa: PLR0913 - the context, the topic, then each option
         raise typer.BadParameter(_TOPIC_AND_LIST)
     arguments = _OVERVIEW if topic is None else {"topic": topic}
     envelope = edge.call(TOOL, json.dumps(arguments).encode())
-    if list_topics:
-        show = _listed
-    elif topic is not None:
-        show = _topic
-    else:
-        show = _primed(edge)
-    code = print_envelope(envelope, command="prime", as_json=json_output, home=edge.home, show=show)
+    if list_topics or topic is not None or json_output:
+        show = _listed if list_topics else _topic if topic is not None else _map
+        raise typer.Exit(
+            print_envelope(envelope, command="prime", as_json=json_output, home=edge.home, show=show)
+        )
+    code = print_envelope(envelope, command="prime", as_json=False, home=edge.home, show=_map)
+    stage = _payload(envelope).get("stage") if envelope.status is EnvelopeStatus.ok else None
+    if stage is not None:
+        guide = edge.call(TOOL, json.dumps({"topic": stage}).encode())
+        code = print_envelope(guide, command="prime", as_json=False, home=edge.home, show=_topic) or code
     raise typer.Exit(code)

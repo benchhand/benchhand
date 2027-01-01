@@ -49,7 +49,7 @@ Only the user's explicit approval accepts a decision, through `record.approve_de
 
 Translate the accepted choices into measurable, sourced requirements. Each requirement gets criteria that a check or a test can judge. A requirement with no `quantity`, `limit` and `verified_by` is not measured by any check: say so to the user, since the release asks for a waiver of its `requirements_met` pair.
 
-Bind each requirement a check measures with `verified_by`, or the save warns with `requirement.unbound`. These checks measure a quantity, on the subject shown, and the `requirements` topic says more:
+Bind a requirement with `verified_by` only to a check that covers what the requirement is about and its criterion. These checks measure a quantity, on the subject shown, each within the scope given, and the `requirements` topic says more:
 
 {{checks}}
 

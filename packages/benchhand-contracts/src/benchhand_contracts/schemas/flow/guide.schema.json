@@ -115,8 +115,12 @@
           "minLength": 1
         },
         "stage": {
-          "description": "The stage the open project is at, whose topic is that stage's guide. Absent with no project open",
+          "description": "The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open",
           "$ref": "../record/common.schema.json#/$defs/stage"
+        },
+        "flow_stage": {
+          "description": "For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise",
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
         },
         "topics": {
           "description": "Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics",

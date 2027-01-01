@@ -129,7 +129,8 @@ The agent map a request with overview gets: one short index of the flow and the 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `overview` | `string` | yes | The map's Markdown: the stages in order with the stages flow.advance may move to from each, one line for each tool family with its tools, where the examples are, how to show the user a version in the viewer, and how to page a large read |
-| `stage` | `stage` | no | The stage the open project is at, whose topic is that stage's guide. Absent with no project open |
+| `stage` | `stage` | no | The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open |
+| `flow_stage` | `FlowName` | no | For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise |
 | `topics` | `GuideTopicEntry[1..*]` | yes | Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics |
 
 ### `GuideTopicEntry`

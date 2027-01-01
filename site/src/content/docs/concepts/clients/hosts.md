@@ -43,9 +43,9 @@ Images are scaled down to stay under each host's output limits.
 
 The MCP server's `initialize` instructions tell the agent to call `flow.guide` and give it the agent map in brief.
 A host that doesn't load them, or a session that starts before the server is connected, can run `benchhand prime` in the project's folder instead.
-It prints what `flow.guide` serves: the agent map, then the guide of the stage the project is at.
+It prints what `flow.guide` serves: the agent map, then the guide of the stage the project is at, from a second call. When that call fails, the command prints its result and exits with its code.
 `benchhand prime <topic>` prints one topic, such as `requirements`, `fits` or `paging`, and `benchhand prime --list` lists them.
-`--json` gives the same as one envelope.
+`--json` prints one envelope, the overview's: the map, the topics and the project's stage, without the stage's guide. Run `benchhand prime <stage> --json` for that.
 
 ## Claude Code CLI
 

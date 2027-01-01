@@ -11,7 +11,7 @@ Goal: Read a reply that came back in part, and keep long work readable.
 ## A reply in part
 
 - A reply larger than the result bound comes back in part. It carries a `truncated` handle and a `result.retrieve` next action.
-- Call `result.retrieve` with that handle to read the next part, in the result's order, and go on while a part comes back with a handle of its own. A handle lasts until the server session ends. Never read the package source or the store's files instead.
+- Call `result.retrieve` with that handle to read the next part, in the result's order, and go on while a part comes back with a handle of its own. A handle lasts at most until the server session ends, and the server's bounded store can drop it sooner; then `result.retrieve` refuses with `envelope.handle_expired`, and you repeat the call that gave the handle. Never read the package source or the store's files instead.
 - Read only what the task needs: a `record.read` of one file, or `flow.guide` with `compact` once you have read a stage's steps, keeps a reply under the bound.
 
 ## Long work

@@ -203,7 +203,11 @@ class GuideOverviewPayload(ContractModel):
     """
     stage: common_schema.Stage | None = None
     """
-    The stage the open project is at, whose topic is that stage's guide. Absent with no project open
+    The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open
+    """
+    flow_stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise
     """
     topics: Annotated[list[GuideTopicEntry], Field(min_length=1)]
     """

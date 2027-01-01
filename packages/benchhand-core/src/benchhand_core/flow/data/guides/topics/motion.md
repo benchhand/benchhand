@@ -10,8 +10,8 @@ Goal: Check that each moving joint reaches its travel without a collision, and t
 
 ## Joint sweeps
 
-- Each revolute or prismatic joint of `assembly.toml` gives two `joint_sweep` pairs, on `<joint>/low` and `<joint>/high`: the build poses the joint at each end of its travel and checks the placed solids there. A fixed joint has no travel, so its pair is not applicable with `joint.fixed`.
-- A sweep checks the two ends, never the path between them: never claim that a joint moves freely all the way from its two ends alone.
+- Each revolute or prismatic joint of `assembly.toml` gives two `joint_sweep` pairs, on `<joint>/low` and `<joint>/high`: the build steps the joint from `nominal` to each end of its travel, every 1° or 1 mm and then the end, and checks the placed solids at each pose. A fixed joint has no travel, so its pair is not applicable with `joint.fixed`.
+- A side passes only when a clearance bound covers every interval between its poses. A side with an interval no bound covers is `unknown` with `sweep.clearance_unbounded` and carries no travel: never present it as free motion.
 - Bind a travel requirement to `joint_sweep` with a limit in `deg` for a revolute joint or `mm` for a prismatic one.
 
 ## Motion cases

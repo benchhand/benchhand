@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.8.0",
       note: """
-        `flow/guide.schema.json` 0.8.0 adds topics (bead `bhn-ve3j8`). `GuideRequest` gains `topic`, a lower-case name of at most 64 characters: every stage of the shipped flow, whose topic is its lead guide, and the cross-cutting topics, such as `requirements`, `fits` and `paging`. A request with a topic gets the new `GuideTopicPayload`, the topic's Markdown `text`, whatever it names besides `overview`; the service refuses a name that is no topic with `guide.topic_unknown`. `topic` holds no enum, because the topics are data in the guide files, as `role` holds none. `GuideOverviewPayload` gains the required `topics`, each a `GuideTopicEntry` with its `topic` and a `summary` of when to read it, so the map lists the topics and `benchhand prime --list` prints them from the same call, and an optional `stage`, the stage the open project is at, whose topic `benchhand prime` prints after the map. A consumer that validates an overview reply against 0.7.0's closed `GuideOverviewPayload` refuses the new `topics`, so the minor version goes up. Migration note: a consumer of the overview accepts `topics`.
+        `flow/guide.schema.json` 0.8.0 adds topics (bead `bhn-ve3j8`). `GuideRequest` gains `topic`, a lower-case name of at most 64 characters: every stage of the shipped flow, whose topic is its lead guide, and the cross-cutting topics, such as `requirements`, `fits` and `paging`. A request with a topic gets the new `GuideTopicPayload`, the topic's Markdown `text`, whatever it names besides `overview`; the service refuses a name that is no topic with `guide.topic_unknown`. `topic` holds no enum, because the topics are data in the guide files, as `role` holds none. `GuideOverviewPayload` gains the required `topics`, each a `GuideTopicEntry` with its `topic` and a `summary` of when to read it, so the map lists the topics and `benchhand prime --list` prints them from the same call, an optional `stage`, the shipped stage whose topic `benchhand prime` prints after the map, and an optional `flow_stage`, the stage of a project's own flow.toml that the shipped flow doesn't hold, where `stage` names the shipped stage whose guide stands in, as on `GuideProjectPayload`. A consumer that validates an overview reply against 0.7.0's closed `GuideOverviewPayload` refuses the new `topics`, so the minor version goes up. Migration note: a consumer of the overview accepts `topics`.
         """,
     },
     #{
@@ -144,8 +144,11 @@ model GuideOverviewPayload {
   @minLength(1)
   overview: string;
 
-  /** The stage the open project is at, whose topic is that stage's guide. Absent with no project open */
+  /** The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open */
   stage?: Records.Common.stage;
+
+  /** For a project whose own flow.toml is at a stage the shipped flow doesn't hold, such as prototype: that stage's id. stage then names the shipped stage whose guide stands in. Absent otherwise */
+  flow_stage?: global.Project.Flow.FlowName;
 
   /** Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics */
   @minItems(1)

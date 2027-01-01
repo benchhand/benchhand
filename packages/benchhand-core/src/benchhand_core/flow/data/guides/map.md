@@ -39,7 +39,7 @@ Read a topic before the task it names: call `flow.guide` with that `topic`, or r
 
 ## Checks that measure
 
-Bind a requirement a check measures with `verified_by`, a `{ check, subject }` pair: the `requirements` topic says how. These checks measure a quantity, on the subject shown:
+Bind a requirement with `verified_by`, a `{ check, subject }` pair, only to a check whose scope covers what the requirement is about and its criterion: the `requirements` topic says how. These checks measure a quantity, on the subject shown, within the scope given:
 
 {{checks}}
 

@@ -219,7 +219,7 @@ export interface GuideOverviewPayload {
    */
   overview: string;
   /**
-   * The stage the open project is at, whose topic is that stage's guide. Absent with no project open
+   * The shipped stage whose topic is the open project's guide: the stage the project is at, or, with flow_stage, the shipped stage whose guide stands in. Absent with no project open
    */
   stage?:
     | "ground"
@@ -235,6 +235,10 @@ export interface GuideOverviewPayload {
     | "reconcile"
     | "design_freeze"
     | "release";
+  /**
+   * A stage id or rule-list name
+   */
+  flow_stage?: string;
   /**
    * Every topic, in the order the map lists them: the stages in flow order, then the cross-cutting topics
    *

@@ -64,6 +64,7 @@ direction: right
     shape: sql_table
     "overview": "string" { constraint: "req" }
     "stage": "stage"
+    "flow_stage": "FlowName"
     "topics": "GuideTopicEntry[1..*]" { constraint: "req" }
   }
   "flow_guide__GuideTopicEntry": {

@@ -131,7 +131,7 @@ from benchhand_core.project.admission import admit
 from benchhand_core.project.branch_update import step8
 from benchhand_core.project.capture import PROJECT_FILES_CAP, Captured, Widened, capture, linked_project_file
 from benchhand_core.project.checks.loaded import load_project
-from benchhand_core.project.checks.run import run_save_checks
+from benchhand_core.project.checks.run import run_save_checks, save_notes
 from benchhand_core.project.drafts import captured_project_id, draft_captured
 from benchhand_core.project.entities import Unrepresentable, is_project_file, project_view
 from benchhand_core.project.explorations import (
@@ -847,7 +847,8 @@ class _Save:
     def _judged(
         self, source: _Source
     ) -> tuple[dict[str, ResolvedMachine], list[Finding], tuple[CheckResult, ...]]:
-        """The machines the project uses and the save checks, both over the captured project files. A captured link
+        """The machines the project uses and the save checks, both over the captured project files, with the
+        machines' findings and the save's advisory notes. A captured link
         among them, or at ``explorations`` or a folder of it, is a link there too, so the checks never read through
         it. Each sketch a round names is judged from its captured blob, its size read before any byte and one at a
         time, so no sketch enters the view."""
@@ -867,7 +868,9 @@ class _Save:
                     machines[process] = resolved
                 else:
                     findings.extend(resolved)
-            checks = run_save_checks(load_project(root, judge))
+            loaded = load_project(root, judge)
+            checks = run_save_checks(loaded)
+            findings.extend(save_notes(loaded))
         return machines, findings, checks
 
     def _sketches(self, source: _Source) -> SketchJudge:

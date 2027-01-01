@@ -281,12 +281,17 @@ def _guide(request: GuideRequest, source: FlowStateSource, reader: GuideReader) 
 
 
 def _overview(source: FlowStateSource, reader: GuideReader) -> Envelope:
-    """The agent map, the topics, and the stage the open project is at, whose topic is its guide."""
+    """The agent map, the topics, and the shipped stage whose topic is the open project's guide, with the project's
+    own stage as ``flow_stage`` when the shipped flow doesn't hold it."""
     text = overview(reader)
     topics = [GuideTopicEntry(topic=each.topic, summary=each.summary) for each in topic_list(reader)]
     state = source.read()
-    stage = state.stage if isinstance(state, FlowState) else None
-    return _ok(GuideOverviewPayload(overview=text, stage=stage, topics=topics), (), ())
+    if not isinstance(state, FlowState):
+        return _ok(GuideOverviewPayload(overview=text, topics=topics), (), ())
+    payload = GuideOverviewPayload(
+        overview=text, stage=state.stage, flow_stage=state.flow_stage, topics=topics
+    )
+    return _ok(payload, (), ())
 
 
 def _topic(topic: str, reader: GuideReader) -> Envelope:
