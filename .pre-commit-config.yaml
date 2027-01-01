@@ -59,6 +59,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^((packages|providers)/.*\.py|sgconfig\.yml|rules/|rule-tests/|\.github/.*\.ya?ml$)
+      # No document cites docs/contract/flow.md by line number: the line goes stale when the contract gains or loses a
+      # line. The capability catalogue and the capability specs check their own pointers (heading anchors resolve,
+      # line pointers are refused); this covers the rest, the docs and the SpecKit specs. A text rule, so a hook, not a test.
+      - id: flow-line-citations
+        name: no line citation of docs/contract/flow.md
+        entry: contract/flow\.md:[0-9]
+        language: pygrep
+        files: ^(docs|specs)/.*\.(md|yaml)$
+        exclude: ^docs/contract/flow\.md$|/generated/
       - id: lychee
         name: lychee (links of the generated contract pages, offline)
         entry: task lint-links

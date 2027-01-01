@@ -27,6 +27,7 @@ from benchhand_provider.conformance import (
     EXIT_FAILED,
     EXIT_INCOMPLETE,
     EXIT_PASSED,
+    Report,
     Timers,
     load_inputs,
     run_conformance,
@@ -35,6 +36,7 @@ from benchhand_provider.conformance import expect as kit_expect
 from benchhand_provider.conformance import messages as kit_messages
 from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
+from benchhand_provider.conformance.runner import CaseResult
 from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -66,7 +68,11 @@ Results = dict[str, dict[str, str]]
 
 
 def _results(printed: str) -> Results:
-    return {entry["name"]: entry for entry in json.loads(printed)}
+    """The report by case name. A case reported twice is an error: indexing would keep only the last row."""
+    rows = json.loads(printed)
+    names = [entry["name"] for entry in rows]
+    assert len(names) == len(set(names)), f"a case is reported more than once: {names}"
+    return {entry["name"]: entry for entry in rows}
 
 
 def _kit(
@@ -108,6 +114,7 @@ def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
     status, results, _ = full_run
     assert status == EXIT_PASSED == 0, results
     assert _statuses(results) == {case.name: "pass" for case in CASES}
+    assert results["write-scope"]["status"] == "unknown"  # the one row that is not a case, reported once
 
 
 def test_the_cases_run_in_the_order_their_groups_join() -> None:
@@ -164,6 +171,37 @@ def test_a_run_without_a_manifest_or_inputs_is_incomplete_and_exits_2(
     assert _statuses(results) == {"initialize": "incomplete", "cancel": "incomplete"}
     assert "no --manifest given" in _said(results, "initialize")
     assert "no `slow` input given for cli/run" in _said(results, "cancel")
+
+
+def test_the_default_report_is_text_with_the_counts_and_the_write_scope_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--format`` defaults to text, and JSON is a separate serializer: a fixed mixed report, no provider run."""
+    report = Report(
+        results=[
+            CaseResult("initialize", "negotiated 1", "pass"),
+            CaseResult("call", "cli/run failed", "fail", "provider-timeout: no answer\nwithin the grace"),
+            CaseResult("cancel", "no `slow` input given", "incomplete"),
+            CaseResult("coverage", "no manifest", "incomplete"),
+            CaseResult("crash", "not a provider on stdio", "not-applicable"),
+        ]
+    )
+    monkeypatch.setattr(command, "run_conformance", lambda *_args, **_kwargs: report)
+    status = command.main(["conformance", "--", "provider"])
+    assert status == EXIT_FAILED
+    assert capsys.readouterr().out.splitlines() == [
+        "PASS           initialize: negotiated 1",
+        "FAIL           call: cli/run failed",
+        "               provider-timeout: no answer",
+        "               within the grace",
+        "INCOMPLETE     cancel: no `slow` input given",
+        "INCOMPLETE     coverage: no manifest",
+        "NOT-APPLICABLE crash: not a provider on stdio",
+        "UNKNOWN        write-scope: a hook writes only in its own outDir (protocol section 4)",
+        "               watched only in the project root and the TMPDIR each session gets; writes to the "
+        "provider's package directory, HOME or any other path are unchecked",
+        "1 passed, 1 failed, 2 incomplete, 1 not applicable",
+    ]
 
 
 def test_a_command_that_does_not_start_leaves_the_run_incomplete_and_exits_2(

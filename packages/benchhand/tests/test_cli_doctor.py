@@ -136,31 +136,50 @@ def test_a_host_with_uv_and_no_project_passes_and_exits_0(
     assert err == "doctor: pass\n"
 
 
+def _text_block(check: dict[str, Any]) -> str:
+    """The block the text layout gives a check of the envelope: its heading, then each labelled field on a line."""
+    kind = "required" if check["required"] else "optional"
+    lines = [f"{check['status']} {check['id']} ({kind}): {check['title']}"]
+    if check.get("reason"):
+        lines.append(f"  reason: {check['reason']}")
+    lines.extend(f"  {fact['name']}: {fact['value']}" for fact in check.get("facts", []))
+    if check.get("fix"):
+        lines.append(f"  fix: {check['fix']}")
+    return "\n".join(lines)
+
+
 def test_the_text_shows_the_same_checks_statuses_and_fixes_as_the_json(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FR-026: ``doctor`` and ``doctor --json`` give one report. Each check of the envelope is in the text, with its
-    status, its reason, its facts and its fix; the text layout itself is no contract, so nothing here pins a wording
-    the envelope doesn't hold."""
+    """FR-026: ``doctor`` and ``doctor --json`` give one report. Every check of the envelope is a block of the text,
+    whole and in order, with its status, reason, labelled facts and labelled fix. The text layout itself is no
+    contract beyond those labels; the checks named below are pinned apart from the envelope, so a check that
+    vanishes from both outputs, or a fact or a label renamed in both, still fails."""
     _install_uv(machine)
     _code, out, _err = _run(["doctor", "--json"], capsys)
     checks = json.loads(out)["payload"]["checks"]
     code, text, err = _run(["doctor"], capsys)
     assert code == 0
     assert err == "doctor: pass\n"
-    assert {check["status"] for check in checks} >= {"pass", "skip", "warn"}
-    for check in checks:
-        kind = "required" if check["required"] else "optional"
-        [block] = re.findall(
-            rf"^{check['status']} {re.escape(check['id'])} \({kind}\): .*(?:\n {{2}}.*)*", text, re.MULTILINE
+
+    blocks = [
+        match.group(0)
+        for match in re.finditer(
+            r"^(?:pass|fail|warn|skip) \S+ \((?:required|optional)\): .*(?:\n {2}.*)*", text, re.M
         )
-        assert check["title"] in block.splitlines()[0]
-        for wanted in (
-            check.get("reason"),
-            check.get("fix"),
-            *(str(f["value"]) for f in check.get("facts", [])),
-        ):
-            assert wanted is None or wanted in block
+    ]
+    assert blocks == [_text_block(check) for check in checks]
+
+    assert "pass uv (required): uv\n  version: 0.9.7\n" in text
+    assert (
+        "skip fea.solver (required): FEA solver\n  reason: No project is open, so no profile enables FEA.\n"
+        in text
+    )
+    assert "  fix: Run benchhand setup to download a supported FreeCAD.\n" in text
+    by_id = _checks({"checks": checks})
+    assert (by_id["uv"]["status"], by_id["uv"]["facts"]) == ("pass", [{"name": "version", "value": "0.9.7"}])
+    assert (by_id["fea.solver"]["status"], by_id["fea.solver"]["required"]) == ("skip", True)
+    assert by_id["freecad"]["fix"] == "Run benchhand setup to download a supported FreeCAD."
     assert "Upgrade benchhand" not in text
 
 
