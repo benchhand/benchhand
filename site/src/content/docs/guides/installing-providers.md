@@ -107,13 +107,21 @@ A manifest can declare commands for the `benchhand` CLI. The built-in `freecad` 
 ```toml
 [[cli]]
 name = "probe"
-summary = "Check the FreeCAD in use: its version, its Python and its modules."
+summary = "Check the FreeCAD in use: its version, its Python, the modules the document export imports and a document round trip."
 ```
 
 Each is mounted as `benchhand <provider> <name>` and runs through the provider, so this one runs, in a project folder, as:
 
 ```sh
 benchhand freecad probe
+```
+
+Every provider has a `probe`. It starts the provider and answers with what the provider needs, what it found for each need, and whether the provider can run: `ready`, `missing` or `unknown`, with a named finding for each reason. It never says `ready` for a need that is missing or that nothing checked.
+
+`benchhand providers` lists the providers the project selects, or every provider found with `--all`. Each line has the provider's state and its commands, and a state that isn't `ready` says why and what to do. It starts no provider, so it can't see more than the provider's environment and what its manifest names. A provider that says `unknown` there is checked by its `probe`.
+
+```sh
+benchhand providers --all
 ```
 
 ## When a provider fails

@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/provider/listing.schema.json",
+  "title": "benchhand providers arguments, provisional",
+  "description": "Provisional: the arguments of provider.list, which benchhand providers runs. all lists every provider found, those the project doesn't select included; false, the default, lists the selected ones. The payload is ProviderListing",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "all": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "examples": [
+    {},
+    {
+      "all": true
+    }
+  ],
+  "$defs": {
+    "ProviderListing": {
+      "description": "The payload of provider.list: the providers in the order discovery lists them, those the project selects first",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "all",
+        "providers"
+      ],
+      "properties": {
+        "all": {
+          "description": "Whether the listing holds every provider found, not only the selected ones",
+          "type": "boolean"
+        },
+        "providers": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/ProviderEntry"
+          }
+        }
+      },
+      "examples": [
+        {
+          "all": false,
+          "providers": [
+            {
+              "name": "solver-calculix",
+              "version": "0.1.0",
+              "source": "builtin",
+              "selected": true,
+              "state": "ready",
+              "kinds": [
+                "solver",
+                "cli"
+              ],
+              "commands": [
+                {
+                  "name": "probe",
+                  "summary": "Check that gmsh and ccx are there in a version this provider accepts, and report both.",
+                  "access": "read"
+                }
+              ]
+            },
+            {
+              "name": "freecad",
+              "version": "0.0.0",
+              "source": "builtin",
+              "selected": true,
+              "state": "missing",
+              "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
+              "fix": "Run benchhand setup to download a supported FreeCAD.",
+              "kinds": [
+                "cli",
+                "cad-app"
+              ],
+              "commands": [
+                {
+                  "name": "probe",
+                  "summary": "Check the FreeCAD in use: its version, its Python, its modules and a document round trip.",
+                  "access": "read"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "all": true,
+          "providers": []
+        }
+      ]
+    },
+    "ProviderEntry": {
+      "description": "One provider: where it was found, whether the project selects it, its state and what it offers. reason and fix say why the state isn't ready and what resolves it, and are there for every state but ready",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "source",
+        "selected",
+        "state",
+        "kinds",
+        "commands"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "manifest.schema.json#/$defs/ProviderName"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source": {
+          "$ref": "#/$defs/ProviderSource"
+        },
+        "selected": {
+          "description": "Whether the project selects the provider, so that its subcommands are mounted and its hooks run",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/ProviderState"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "kinds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "protocol.schema.json#/$defs/HookKind"
+          }
+        },
+        "commands": {
+          "description": "The provider's `cli` entries, run as `benchhand <name> <command>` once the project selects it",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/ProviderCommand"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "missing",
+              "unknown"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    },
+    "ProviderState": {
+      "description": "ready: the provider's environment is built and what its manifest names is met. missing: a prerequisite isn't there. unknown: nothing showed either, and starting the provider would",
+      "enum": [
+        "ready",
+        "missing",
+        "unknown"
+      ]
+    },
+    "ProviderSource": {
+      "description": "Where discovery found the provider",
+      "enum": [
+        "builtin",
+        "settings",
+        "entry-point"
+      ]
+    },
+    "ProviderCommand": {
+      "description": "One `cli` entry of a provider",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "access"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "protocol.schema.json#/$defs/CliCommandName"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "access": {
+          "enum": [
+            "read",
+            "admin"
+          ]
+        }
+      }
+    }
+  }
+}

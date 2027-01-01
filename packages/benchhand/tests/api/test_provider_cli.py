@@ -1405,7 +1405,16 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
 
 ECHO_DIR = PACKAGES / "benchhand-provider" / "examples" / "echo"
 """The reference provider: the only built-in provider until the Phase 4 providers exist."""
-BUILTIN_CLI = [("freecad", "probe", "read"), ("solver-calculix", "probe", "read")]
+BUILTIN_CLI = [
+    (provider, "probe", "read")
+    for provider in (
+        "dynamics-mujoco",
+        "freecad",
+        "sheet-flatmat",
+        "solver-calculix",
+        "topopt-scikit",
+    )
+]
 """Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
 that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
 STAND_IN_CLI = [("echo", "probe", "read")]

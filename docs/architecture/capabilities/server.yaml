@@ -544,6 +544,38 @@ cli:
     source:
       kind: code
       ref: packages/benchhand/src/benchhand/cli/gc.py#gc
+  - name: providers
+    descriptor: provider.list
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/providers.py#providers
+    phase: 4
+    access: admin
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/providers.py#providers
+    note: Lists the providers the project selects, or with --all every
+      provider found, each with its state (ready, missing or unknown),
+      why it isn't ready and its subcommands. It starts no provider, so
+      the state is what can be known without one; the provider's probe
+      starts it and checks it (beads bhn-sdf1k, bhn-3ed7c).
+  - name: completion
+    capability: cli-app
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/completion.py#completion
+    phase: 4
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/completion.py#completion
+    note: Prints the bash, zsh or fish completion script on standard
+      output, for a package or a dotfiles repository; --install-completion
+      and --show-completion act on the current shell only (bead
+      bhn-z2pxg).
   - name: replay
     capability: cli-app
     status: built

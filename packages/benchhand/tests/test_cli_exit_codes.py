@@ -168,6 +168,15 @@ SWEEP = [
     (["gc"], [], REFUSED, "error project.not_found"),
     (["gc"], ["--no-such-option"], USAGE, "No such option"),
     (["gc"], ["a"], USAGE, "unexpected extra argument"),
+    # `providers` lists what the working directory's project selects, and starts no provider.
+    (["providers"], [], OK, "commands: probe"),
+    (["providers"], ["--all"], OK, "freecad"),
+    (["providers"], ["--no-such-option"], USAGE, "No such option"),
+    (["providers"], ["a"], USAGE, "unexpected extra argument"),
+    # `completion` prints a script for one of three shells.
+    (["completion"], ["bash"], OK, "_benchhand_completion"),
+    (["completion"], [], USAGE, "Missing argument"),
+    (["completion"], ["powershell"], USAGE, "Invalid value"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
     # Claude Code with no option registers the working directory, which its benchhand.toml marks.

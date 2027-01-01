@@ -10,6 +10,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts import violations
+from benchhand_contracts.schema_ids import contract_id
 from benchhand_provider.conformance import load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_solver_calculix.notice import NOTICE
@@ -17,6 +19,7 @@ from conftest import COMMAND, MANIFEST, pinned_record, provider_kit, put_install
 from lock import LOCK, exported_lock
 
 Folders = tuple[Path, Path, Path]
+REPORT = contract_id("provider/probe.schema.json")
 APPLICABLE_CASES = [
     "schema-refusals",
     "request-examples",
@@ -52,77 +55,95 @@ def test_the_provider_passes_the_cases_of_the_kit_that_need_no_solve_input() -> 
     assert report.exit_code == 0
 
 
-def test_probe_with_both_stand_ins_on_path_is_unknown_because_the_versions_are_self_reported(
+def _needs(output: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {need["name"]: need for need in output["needs"]}
+
+
+def _shown(tmp_path: Path, place: Path) -> str:
+    """``place`` as a report shows it: the kit's home folder is ``tmp_path``, and a location under it is ``~/...``."""
+    return "~/" + str(place.relative_to(tmp_path))
+
+
+def test_probe_with_both_stand_ins_on_path_is_ready_and_says_what_it_found(
     tmp_path: Path, folders: Folders
 ) -> None:
-    """The stand-ins print their banner whatever they are asked, as a program that isn't the tool would."""
+    """The stand-ins print their banner whatever they are asked, as a program that isn't the tool would: the verdict
+    is ``ready`` because both ran and reported a version the provider accepts, and the report names each version and
+    where it is, and is of the contract."""
     path, root, _ = folders
     put_tools(path)
     result = _cli(provider_kit(tmp_path, path, root), "probe")
-    assert result["coverage"]["status"] == "unknown"
-    assert result["coverage"]["reason"].startswith(
-        "fea.solver_unverified: gmsh 5.0.0 and CalculiX 2.24 report"
-    )
     output = result["output"]
-    assert output["verified"] is False
-    assert {name: tool["reportedVersion"] for name, tool in output["tools"].items()} == {
-        "gmsh": "5.0.0",
-        "ccx": "2.24",
+    assert violations(REPORT, output) == []
+    assert result["coverage"] == {"status": "pass"}
+    assert (output["provider"], output["verdict"], output["findings"]) == ("solver-calculix", "ready", [])
+    assert {name: (need["state"], need["version"]) for name, need in _needs(output).items()} == {
+        "gmsh": ("found", "5.0.0"),
+        "ccx": ("found", "2.24"),
     }
-    assert {tool["versionSource"] for tool in output["tools"].values()} == {"self-reported"}
-    assert output["tools"]["gmsh"]["sha256"] == hashlib.sha256((path / "gmsh").read_bytes()).hexdigest()
-    assert output["tools"]["gmsh"]["place"] == "path"
-    assert output["tools"]["gmsh"]["path"] == str(path / "gmsh")
+    assert _needs(output)["gmsh"]["location"] == _shown(tmp_path, path / "gmsh")
     assert len(output["environmentKey"]) == 64
-    assert output["missing"] == {}
 
 
-def test_probe_with_a_freecad_install_reports_its_tools_and_where_they_came_from(
+def test_probe_with_a_freecad_install_reports_its_tools_and_where_they_are(
     tmp_path: Path, folders: Folders
 ) -> None:
     path, root, _ = folders
     bin_folder = put_install(root)
     output = _cli(provider_kit(tmp_path, path, root), "probe")["output"]
-    assert {
-        name: (tool["reportedVersion"], tool["place"], tool["path"]) for name, tool in output["tools"].items()
-    } == {
-        "gmsh": ("4.15.0", "freecad", str(bin_folder / "gmsh")),
-        "ccx": ("2.23", "freecad", str(bin_folder / "ccx")),
+    assert {name: (need["version"], need["location"]) for name, need in _needs(output).items()} == {
+        "gmsh": ("4.15.0", _shown(tmp_path, bin_folder / "gmsh")),
+        "ccx": ("2.23", _shown(tmp_path, bin_folder / "ccx")),
     }
-    assert output["missing"] == {}
+    assert output["verdict"] == "ready"
 
 
-def test_probe_takes_the_tools_on_path_over_an_unpinned_install_and_names_why_it_skipped_it(
-    tmp_path: Path, folders: Folders
-) -> None:
+def test_probe_takes_the_tools_on_path_over_an_unpinned_install(tmp_path: Path, folders: Folders) -> None:
     path, root, _ = folders
     put_tools(path)
     put_install(root, record=pinned_record() | {"version": "1.2.0"})
+    output = _cli(provider_kit(tmp_path, path, root), "probe")["output"]
+    assert {name: need["location"] for name, need in _needs(output).items()} == {
+        "gmsh": _shown(tmp_path, path / "gmsh"),
+        "ccx": _shown(tmp_path, path / "ccx"),
+    }
+
+
+def test_probe_with_no_tool_is_missing_names_each_and_never_passes(tmp_path: Path, folders: Folders) -> None:
+    path, root, _ = folders
     result = _cli(provider_kit(tmp_path, path, root), "probe")
     output = result["output"]
-    assert {name: tool["place"] for name, tool in output["tools"].items()} == {"gmsh": "path", "ccx": "path"}
-    reason = "it is FreeCAD 1.2.0, and the tools are taken only from FreeCAD 1.1.4"
-    assert output["skippedInstalls"] == [{"folder": str(root / "1.1.4"), "reason": reason}]
-    assert result["coverage"]["reason"].endswith(f"(skipped the FreeCAD install {root / '1.1.4'}: {reason})")
+    assert violations(REPORT, output) == []
+    assert result["coverage"]["status"] == "fail"
+    assert output["verdict"] == "missing"
+    assert {name: need["state"] for name, need in _needs(output).items()} == {
+        "gmsh": "missing",
+        "ccx": "missing",
+    }
+    assert {finding["code"] for finding in output["findings"]} == {"fea.solver_missing"}
+    assert "environmentKey" not in output
 
 
-def test_probe_names_the_tool_at_an_unlisted_version_and_is_unknown_with_no_key(
+def test_probe_names_the_tool_at_an_unlisted_version_as_missing_with_no_key_and_the_install_it_skipped(
     tmp_path: Path, folders: Folders
 ) -> None:
     path, root, _ = folders
     put_tools(path, ccx="\n  This is Version 2.21\n")
+    put_install(root, record=pinned_record() | {"version": "1.2.0"})
     result = _cli(provider_kit(tmp_path, path, root), "probe")
-    assert result["coverage"] == {
-        "status": "unknown",
-        "reason": "fea.solver_missing: the CalculiX on PATH is version 2.21, and the provider accepts 2.24, 2.23",
+    output = result["output"]
+    assert result["coverage"]["status"] == "fail"
+    assert {name: need["state"] for name, need in _needs(output).items()} == {
+        "gmsh": "found",
+        "ccx": "missing",
     }
-    assert "environmentKey" not in result["output"]
-    assert result["output"]["missing"] == {
-        "ccx": {
-            "code": "fea.solver_missing",
-            "reason": "the CalculiX on PATH is version 2.21, and the provider accepts 2.24, 2.23",
-        }
-    }
+    (finding,) = output["findings"]
+    assert finding["code"] == "fea.solver_missing"
+    assert finding["message"].startswith(
+        "the CalculiX on PATH is version 2.21, and the provider accepts 2.24, 2.23"
+    )
+    assert f"skipped the FreeCAD install {root / '1.1.4'}" in finding["message"]
+    assert "environmentKey" not in output
 
 
 def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publishes_their_source(
@@ -130,7 +151,7 @@ def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publish
 ) -> None:
     path, root, _ = folders
     result = _cli(provider_kit(tmp_path, path, root), "probe")
-    notice = result["output"]["notice"]
+    notice = result["output"]["notice"]  # the notice is there whatever the tools are
     assert notice == NOTICE
     for part in ("gmsh", "CalculiX", "GPL-2.0", "https://gmsh.info/src/", "https://www.dhondt.de/"):
         assert part in notice

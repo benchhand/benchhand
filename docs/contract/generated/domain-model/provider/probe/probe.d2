@@ -1,0 +1,38 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_probe": {
+  class: aggregate
+  label: "probe"
+  "provider_probe": {
+    class: document
+    label: "probe  «document»"
+    shape: sql_table
+    "provider": "ProviderName" { constraint: "req" }
+    "verdict": "ProbeVerdict = ready|missing|unknown" { constraint: "req" }
+    "needs": "ProbeNeed[1..64]" { constraint: "req" }
+    "findings": "ProbeFinding[0..64]" { constraint: "req" }
+    "environmentKey": "string"
+    "notice": "string"
+  }
+  "provider_probe__ProbeNeed": {
+    class: owned
+    label: "ProbeNeed  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "state": "ProbeNeedState = found|missing|unverified" { constraint: "req" }
+    "version": "string"
+    "location": "string"
+  }
+  "provider_probe__ProbeFinding": {
+    class: owned
+    label: "ProbeFinding  «type»"
+    shape: sql_table
+    "code": "string" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "fix": "string"
+  }
+}
+
+"aggregate__provider_probe"."provider_probe"."needs" -> "aggregate__provider_probe"."provider_probe__ProbeNeed": "needs [1..64]" { class: composition }
+"aggregate__provider_probe"."provider_probe"."findings" -> "aggregate__provider_probe"."provider_probe__ProbeFinding": "findings [0..64]" { class: composition }

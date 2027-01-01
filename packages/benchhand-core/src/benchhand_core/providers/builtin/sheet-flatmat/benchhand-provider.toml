@@ -10,7 +10,7 @@
 name = "sheet-flatmat"
 version = "1.1.0"
 summary = "Unfolds a sheet-metal part with flatmat 0.2.1 into a DXF and a bend table."
-kinds = ["cad-app"]
+kinds = ["cad-app", "cli"]
 command = ["python", "-m", "benchhand_flatmat"]
 
 [protocol]
@@ -20,6 +20,10 @@ max = 1
 [[hooks]]
 kind = "cad-app"
 id = "unfold"
+
+[[hooks]]
+kind = "cli"
+id = "run"
 
 [environment]
 kind = "uv"
@@ -34,3 +38,8 @@ sha256 = "4a143a8caa22096a39d9af0975733631c8c24802c52d122b6d15619c9146c500"
 freecad = false
 chromium = false
 network = false
+
+[[cli]]
+name = "probe"
+summary = "Check flatmat, ezdxf and shapely, and that flatmat writes a flat pattern as a DXF that reads back."
+access = "read"

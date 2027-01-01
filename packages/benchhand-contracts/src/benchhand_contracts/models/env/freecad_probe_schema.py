@@ -5,14 +5,17 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated
+
 from pydantic import ConfigDict, Field
+
 from benchhand_contracts.base import ContractModel
+
 from . import doctor_schema
 
 
 class FreecadProbeVerdict(Enum):
     """
-    supported: a supported version that exited cleanly and imported Part, TechDraw and Assembly. deprecated: the same, for a deprecated version. unsupported: a listed version with a failed or missing import or a non-zero exit. unknown: an unlisted, candidate or unreadable version that --allow-unsupported let run, whatever its imports and exit, so no check that depends on FreeCAD may pass (FR-009, FR-057)
+    supported: a supported version that exited cleanly, imported Part, TechDraw, Assembly, JointObject and UtilsAssembly, and passed a document round trip. deprecated: the same, for a deprecated version. unsupported: a listed version with a failed or missing import, a failed round trip or a non-zero exit. unknown: an unlisted, candidate or unreadable version that --allow-unsupported let run, whatever its imports and exit, so no check that depends on FreeCAD may pass (FR-009, FR-057)
     """
 
     supported = "supported"
@@ -45,7 +48,7 @@ class FreecadLookupSource(Enum):
 
 class FreecadProbeReport(ContractModel):
     """
-    Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD, a removed version among them, gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit and the modules Part, TechDraw and Assembly reported and imported, with no other module failed. An unlisted selection is always unknown (FR-009, FR-057). version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing
+    Provisional: the FreeCAD probe's report (spec 015, FR-036 to FR-039, FR-057; ADR-0005) on the FreeCAD the lookup selected, run headless. An absent or refused FreeCAD, a removed version among them, gets no report: the lookup's refusal is the answer (ruling D3). verdict says whether this FreeCAD can be used: supported and deprecated need a listed version of that status, a clean exit, the Python version, the modules Part, TechDraw, Assembly, JointObject and UtilsAssembly imported, with no other module failed, and a document round trip that passed. An unlisted selection is always unknown (FR-009, FR-057). version_status says only what the list holds for the version. facts and fix are env/doctor's, so doctor and the probe say the same thing
     """
 
     model_config = ConfigDict(
@@ -64,9 +67,17 @@ class FreecadProbeReport(ContractModel):
     The version FreeCADCmd reported; absent when it reported none
     """
     version_status: FreecadListedStatus
+    python: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The version of the Python FreeCAD runs its scripts with, as it reports it, such as 3.11.13. Absent when the job gave no report
+    """
     modules: dict[str, bool] | None = None
     """
-    Whether each module of the probe's base cases imported, by name: Part, TechDraw and Assembly (FR-039). A module the job didn't report is false, so a supported or deprecated verdict needs all three keys. Absent when the job gave no report
+    Whether each module the probe checked imported, by name: Part, TechDraw and Assembly, the base cases (FR-039), and JointObject and UtilsAssembly, which the document export imports. A module the job didn't report is false, so a supported or deprecated verdict needs all five keys. Absent when the job gave no report
+    """
+    round_trip: bool | None = None
+    """
+    Whether a document of the kind the document export writes was saved, closed, opened again and read back with what it held. Absent when no job ran
     """
     facts: list[doctor_schema.DoctorFact]
     """

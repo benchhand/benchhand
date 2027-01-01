@@ -96,7 +96,7 @@ The re-measure's section 4 named these. Each is settled here, with what was done
 | `providers.shutdown_timeout_s`, `request_queue_length` | Wired: the connection reads them from the host's deadline policy. |
 | `providers.warm_pool_size`, `build_queue_keys` | Wired: the host makes the warm-up with them. |
 | `freecad.version_read_timeout_s` | Wired: the lookup's version read and the install's check, which is the same `--version` read, take it in force. |
-| `freecad.probe_timeout_s` | Not read: it bounds the provider's module-import probe, which isn't built (`benchhand freecad probe` reports `unknown`). It is wired when that probe is. |
+| `freecad.probe_timeout_s` | Not read: `benchhand freecad probe` is built (bead `bhn-3ed7c`), and its one FreeCAD job ends at the host's deadline for `cli/run`. The host doesn't hand this limit to the provider yet. |
 | `kernel.build_workers`, `kernel.source_max_files`, `kernel.source_max_bytes` | Wired through the limits in force, which a build job keeps from the call that started it: `part_stages` takes the workers and the budget from them when it is given none. |
 | `kernel.diff_time_budget_s`, `kernel.diff_reply_headroom_s` | Retired by this bead (`model.diff` wasn't built), and wired again by M4.4 (bead `bhn-hdcaj.4`): `model.diff` takes both from the limits in force for the call. |
 

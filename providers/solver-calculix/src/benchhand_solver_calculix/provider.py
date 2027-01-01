@@ -9,11 +9,12 @@ What this provider does so far:
 
 - It finds gmsh and ccx, in the pinned FreeCAD install that ``benchhand setup`` manages or on ``PATH``, and accepts only the
   versions of ``catalogue`` (``locate``). It keys its environment over both binaries' bytes and versions (``key``).
-- Its ``probe`` entry reports both versions, the environment key and the GPL notice. It is never ``pass`` yet: a
-  version is what a program prints about itself, and nothing has asked either tool to mesh or solve. With both tools
-  there in an accepted version it is ``unknown`` with ``fea.solver_unverified``, and it says each version is
-  self-reported. With a tool missing or refused it is ``unknown`` with ``fea.solver_missing`` or, for a version read
-  that passed its bound, ``fea.timeout``.
+- Its ``probe`` entry answers with a ``ProviderProbeReport`` (``provider/probe``): a need for each tool, with the
+  version it printed about itself and where it is, the environment key and the GPL notice. It is ``ready`` with both
+  tools found and running in a version this provider accepts, which is what the lookup shows and all the probe
+  starts: a version is what a program prints about itself, so the report says each ran, and a solve is the hook's
+  work. A tool with no usable candidate is ``missing`` with ``fea.solver_missing``, and one whose version read
+  passed its bound is ``unverified`` with ``fea.timeout``, so the verdict is ``unknown``.
 - Its ``solver/solve`` hook solves one load case on a mesh that ``solver/mesh`` wrote, at one size, with ccx
   (``solving``): one linear static step, the held groups fixed, each force a uniform traction over its group's faces,
   the triangles of the mesh's physical surface of its id (``deck``), and the displacements, the von Mises stresses,
@@ -53,6 +54,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts.models.provider.probe_schema import ProbeFinding, ProbeNeed
 from benchhand_provider import (
     CliRunParams,
     Context,
@@ -65,15 +67,16 @@ from benchhand_provider import (
     ProviderOptions,
     contract,
 )
+from benchhand_provider import probe as reporting
 
 from benchhand_solver_calculix import __version__
-from benchhand_solver_calculix.catalogue import CCX, GMSH, Tool
+from benchhand_solver_calculix.catalogue import CCX, GMSH, TOOLS, Tool
 from benchhand_solver_calculix.deck import DeckError
 from benchhand_solver_calculix.destinations import Folders, Place, entry, place
 from benchhand_solver_calculix.faces import read_features
 from benchhand_solver_calculix.inputs import InputError, read_regular, read_step
 from benchhand_solver_calculix.key import environment_key
-from benchhand_solver_calculix.locate import Found, Located, locate
+from benchhand_solver_calculix.locate import MISSING_CODE, Found, Located, locate
 from benchhand_solver_calculix.meshing import Gmsh, Meshed, Refused, as_json, mesh
 from benchhand_solver_calculix.notice import NOTICE
 from benchhand_solver_calculix.render import RenderError, Says, render_captioned
@@ -83,6 +86,7 @@ from benchhand_solver_calculix.solving import solve as solve_problem
 
 NAME = "solver-calculix"
 PROBE = "probe"
+FIX = "Run benchhand setup to install FreeCAD, which carries gmsh and ccx, or put both on PATH."
 SOLVE_INPUT = "SolverSolveInput"
 SOLVE_OUTPUT = "SolverSolveOutput"
 SOLVED = (
@@ -123,37 +127,36 @@ def _located(environ: Mapping[str, str], out_dir: str, ctx: Context) -> Located:
     return locate(environ, Path(out_dir), check=ctx.raise_if_cancelled)
 
 
-def report(located: Located) -> dict[str, Any]:
-    """What ``probe`` says: each tool found with its version, the sha256 of its bytes and where it came from, each
-    one missing with why, each FreeCAD install folder skipped with why, the environment key when both are there,
-    and the notice."""
-    tools = {
-        found.tool.name: {
-            "reportedVersion": found.version,
-            "versionSource": "self-reported",
-            "sha256": found.sha256,
-            "place": found.place.value,
-            "path": str(found.executable),
-        }
-        for found in located.found
-    }
-    body: dict[str, Any] = {
-        "tools": tools,
-        "missing": {item.tool.name: {"code": item.code, "reason": item.reason} for item in located.missing},
-        "skippedInstalls": [{"folder": str(item.folder), "reason": item.reason} for item in located.skipped],
-        "verified": False,
-        "notice": NOTICE,
-    }
-    if located.ready:
-        body["environmentKey"] = environment_key(located)
-    return body
+def report(located: Located) -> HookResultBase:
+    """What ``probe`` answers: a ``ProviderProbeReport`` with a need for each tool. A tool the lookup found is
+    ``found`` with the version it printed about itself and where it is; one with no usable candidate is ``missing``,
+    and one whose version read ran past its bound is ``unverified``, each with the finding the lookup names. The
+    verdict is ``ready`` with both tools found, so it says that each ran and reported a version this provider
+    accepts; a ``solve`` is the hook's work, and the probe starts none. The environment key is there whenever both
+    tools are, and the notice always."""
+    needs: list[ProbeNeed] = [
+        reporting.found(each.tool.name, version=each.version, location=reporting.shown(each.executable))
+        for each in located.found
+    ]
+    findings: list[ProbeFinding] = []
+    for each in located.missing:
+        missing = each.code == MISSING_CODE
+        needs.append(reporting.missing(each.tool.name) if missing else reporting.unverified(each.tool.name))
+        findings.append(reporting.named(each.code, each.reason + located.skip_note(), FIX))
+    needs.sort(key=lambda need: [tool.name for tool in TOOLS].index(need.name))
+    return reporting.probe_result(
+        NAME,
+        needs,
+        findings,
+        environment_key=environment_key(located) if located.ready else None,
+        notice=NOTICE,
+    )
 
 
 @provider.cli(PROBE)
 def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
-    located = _located(os.environ, params.out_dir, ctx)
-    output = report(located)
-    return _unknown(located.reason() if not located.ready else located.unverified(), output)
+    reporting.no_arguments(params)
+    return report(_located(os.environ, params.out_dir, ctx))
 
 
 def _invalid(message: str) -> ProtocolError:

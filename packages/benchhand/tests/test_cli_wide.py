@@ -183,6 +183,10 @@ class Row(NamedTuple):
     """Whether the command serves until Ctrl-C, which the run gives it as soon as it serves."""
     uv_cache: bool = False
     """Whether the command builds an environment with uv, whose cache the run keeps on the host's."""
+    no_uv: bool = False
+    """Whether the run has no ``uv`` on its ``PATH``: a command that would build a heavy environment (a CAD kernel, an
+    optimiser) stops at the missing tool with the host's own error, and builds nothing. The provider's own tests run
+    the probe in the real environment."""
 
 
 USER_FILE = "config/benchhand/benchhand.toml"
@@ -283,6 +287,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
     # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
     ("gc",): (Row(tool="gc.collect", audit="project"),),
+    ("providers",): (Row(tool="provider.list", audit="project"),),
+    ("completion",): (Row(("bash",), audit=None),),
     # The read-only commands a v8 project keeps: each runs its MCP tool on the project it binds and writes nothing
     # but the project's audit entry.
     ("versions",): (Row(tool="version.list", audit="project"),),
@@ -298,6 +304,14 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("solver-calculix", "probe"): (
         Row(tool="provider.cli", code=1, audit="project", writes=("cache/benchhand/*",), uv_cache=True),
     ),
+    # The other providers' probes build a heavy environment (a CAD kernel, an optimiser), so these rows run with no
+    # `uv`: the host stops at the missing tool, builds nothing and says so (exit 2). Each provider's own tests run its
+    # probe in its real environment.
+    ("dynamics-mujoco", "probe"): (Row(tool="provider.cli", code=2, audit="project", no_uv=True),),
+    ("sheet-flatmat", "probe"): (Row(tool="provider.cli", code=2, audit="project", no_uv=True),),
+    ("topopt-scikit", "probe"): (Row(tool="provider.cli", code=2, audit="project", no_uv=True),),
+    ("kernel-build123d", "probe"): (Row(tool="provider.cli", code=2, audit="project", no_uv=True),),
+    ("kernel-cadquery", "probe"): (Row(tool="provider.cli", code=2, audit="project", no_uv=True),),
     # The world's project has no machine in use, so `machine.show` refuses with `machine.missing`, exit 1.
     ("machine", "show"): (
         Row(tool="machine.show", code=1, audit="project"),
@@ -695,7 +709,7 @@ class TestWriteAllowlist:
         if row is None:
             _rows(path)
             return
-        _controlled_path(tmp_path, monkeypatch)
+        _controlled_path(tmp_path, monkeypatch, uv=not row.no_uv)
         if row.uv_cache:
             for name in ("UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR"):
                 if (found := host_tool_caches.get(name)) is not None:
@@ -772,6 +786,8 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
+    ("providers",): JsonResult("ok", (), ("all", "providers")),
+    ("completion",): None,  # prints a shell script: it takes no --json
     ("versions",): JsonResult("ok", (), ("previous", "versions")),
     ("diff",): JsonResult("ok", (), ("bump", "changes", "from", "machines", "reasons", "to")),
     ("machine", "list"): JsonResult("ok", (), ("in_use", "library", "project", "uncalibrated")),
@@ -779,6 +795,11 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("verify",): JsonResult("error", ("verify.version_unknown",), ()),
     ("freecad", "probe"): JsonResult("ok", ("provider.external_missing",), ()),
     ("solver-calculix", "probe"): JsonResult("ok", (), ("artifacts", "coverage", "output")),
+    ("dynamics-mujoco", "probe"): JsonResult("error", ("infra.provider.environment_failed",), ()),
+    ("sheet-flatmat", "probe"): JsonResult("error", ("infra.provider.environment_failed",), ()),
+    ("topopt-scikit", "probe"): JsonResult("error", ("infra.provider.environment_failed",), ()),
+    ("kernel-build123d", "probe"): JsonResult("error", ("infra.provider.environment_failed",), ()),
+    ("kernel-cadquery", "probe"): JsonResult("error", ("infra.provider.environment_failed",), ()),
 }
 """Each command's first row's ``--json`` result, by its words (bhn-axlq1). A command with no entry fails the
 collection of ``TestEachCommandResult``."""
@@ -824,7 +845,7 @@ class TestEachCommandResult:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         row = _rows(path)[0]
-        _controlled_path(tmp_path, monkeypatch)
+        _controlled_path(tmp_path, monkeypatch, uv=not row.no_uv)
         for needed, fixture in (
             (row.one_step, "one_step_setup"),
             (row.stdin, "served_empty"),
@@ -1024,7 +1045,7 @@ def _host_folders(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _controlled_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, with_host_tools: bool = True, uv: bool = True
 ) -> Path:
     """Make the ``PATH`` a folder of the test's own: the host's ``uv`` and ``git`` linked into it, unless
     ``with_host_tools`` is false, and nothing else, so no FreeCAD on the host's ``PATH`` is found, nor one in
@@ -1035,7 +1056,7 @@ def _controlled_path(
     host_path = os.environ["PATH"]
     monkeypatch.setenv("PATH", str(tools))
     if with_host_tools:
-        for name in ("uv", "git"):
+        for name in ("uv", "git") if uv else ("git",):
             if (found := shutil.which(name, path=host_path)) is not None:
                 (tools / name).symlink_to(found)
     return tools

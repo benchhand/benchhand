@@ -30,6 +30,16 @@ FREECAD_ENVIRONMENT_VARIABLE = "BENCHHAND_FREECAD_ENVIRONMENT"
 environment. The provider's command reads it: it puts the folder's ``site/`` on its Python path, because FreeCAD 1.1.4
 starts its Python without reading ``PYTHONPATH``, and passes the folder to ``main``, which runs its jobs in it."""
 
+FREECAD_PLACE_VARIABLE = "BENCHHAND_FREECAD_PLACE"
+"""The variable the host sets, when the selection has one, to the place of the lookup order that found the FreeCAD
+(``environment``, ``managed``, ``path``, ``macos-app`` or ``appimage``), so the probe reports it without a second
+lookup (spec 015, FR-057)."""
+
+FREECAD_STATUS_VARIABLE = "BENCHHAND_FREECAD_STATUS"
+"""The variable the host sets, when the selection has one, to the status of the FreeCAD's version on the supported
+list (``supported``, ``deprecated`` or ``unlisted``). The provider only reports it: the host applies the downgrade of
+an unlisted one (``calls.under_selection``)."""
+
 LISTED_STATUSES = frozenset({"supported", "deprecated"})
 
 

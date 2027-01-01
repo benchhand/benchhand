@@ -129,6 +129,8 @@ from benchhand_core.providers.environments.entry import (
 )
 from benchhand_core.providers.environments.freecad import (
     FREECAD_ENVIRONMENT_VARIABLE,
+    FREECAD_PLACE_VARIABLE,
+    FREECAD_STATUS_VARIABLE,
     FREECAD_VARIABLE,
     FreeCADInterpreter,
     FreeCADNotFound,
@@ -520,6 +522,25 @@ class ProviderHost:
             version = selected.version or "of an unknown version"
             return f"the FreeCAD found, {version}, is {selected.status or 'unlisted'}, not a supported one"
         return None
+
+    def freecad_selection(self) -> FreeCADInterpreter | FreeCADNotFound:
+        """The FreeCAD the locator selects now, or why it finds none, asked as a launch asks it: the real locator runs
+        a bounded ``freecadcmd --version`` probe, and this starts no provider and downloads nothing."""
+        return self._freecad.find()
+
+    def environment_ready(self, name: str) -> bool | None:
+        """Whether a finished environment of the runnable provider ``name``'s key is in the cache now, from its
+        manifest and lock as ``preflight`` reads them. Builds, installs and starts nothing. None when that can't be told:
+        the provider isn't runnable, builds no environment here, has no lock, the host has no builder, or the key
+        doesn't resolve."""
+        cache = self.environment_cache
+        if cache is None:
+            return None
+        try:
+            key = self.preflight(name).key
+        except ProviderFailure:
+            return None
+        return locate_environment(key, (), cache=cache).found is not None
 
     def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None:
         """Keep the providers the call ``call_id`` used, for the provenance step to stamp (FR-066)."""
@@ -938,6 +959,10 @@ def _freecad_launch(provider: DiscoveredProvider, preparation: _Preparation) -> 
         return provider_failure(EXTERNAL_MISSING, found.reason, detail={"fix": found.fix})
     interpreter = str(found.path)
     variables = {FREECAD_VARIABLE: interpreter}
+    if found.place is not None:
+        variables[FREECAD_PLACE_VARIABLE] = found.place
+    if found.status is not None:
+        variables[FREECAD_STATUS_VARIABLE] = found.status
     built = _freecad_built(provider, preparation, found)
     if isinstance(built, ProviderFailure):
         return built
