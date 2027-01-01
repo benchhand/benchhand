@@ -6,13 +6,17 @@
 (the owner's rc.11 walkthrough, observer pass 6).
 
 - bhn-q0dy6: findings were marked accepted as open without the owner, and others had no disposition, and the release
-  was prepared all the same. It is refused now with ``release.findings_open``, naming each, until every finding has
-  a disposition and each accepted risk names the user's acceptance.
+  was prepared all the same. ``release.approve`` refuses it now with ``release.findings_open``, naming each finding
+  with no disposition the user accepted, and ``release.prepare`` shows the same as a warning beside the gate view.
+  PR #1820's review named the holes: a proposed disposition, an unrelated accepted decision, a conflicting answer and
+  a proposed supersession each cleared a finding.
 - bhn-i7kb7: the stage stayed at ``concept`` through the release. A prepare before the ``release`` stage warns with
   ``project.stage_behind`` and names ``flow.advance``.
 
 The decisions are written through ``record.write_decision`` and approved through ``record.approve_decision``, then
-saved and built on the stand-in kernel. About 5 s a build."""
+saved and built on the stand-in kernel, once: the one build carries every case, the owner's confirmation of one
+disposition the positive control. Each branch of the check is a committed-tree case in
+``release/test_release_findings.py``, with no build."""
 
 from __future__ import annotations
 
@@ -54,18 +58,50 @@ def _decision(server: Server, title: str, **lists: Any) -> dict[str, Any]:
     )
 
 
+def _approve(server: Server, written: dict[str, Any], quote: str) -> None:
+    _ok(
+        server,
+        "record.approve_decision",
+        {
+            "op_id": new_ulid(),
+            "id": written["payload"]["decision"],
+            "decision_sha256": written["payload"]["decision_sha256"],
+            "status": "accepted",
+            "by": "The owner",
+            "channel": "chat",
+            "quote": quote,
+        },
+    )
+
+
 def _review(server: Server) -> None:
-    """DR-001, the mechanical review with three findings, and DR-002, the dispositions the walkthrough's agent wrote:
-    one resolved, one accepted as a risk without asking, and one left out."""
-    _decision(server, "Mechanical review", findings=["M0100-01", "M0100-02", "M0100-03"])
+    """DR-001, the mechanical review with six findings, DR-002, a second review that a proposed DR-003 supersedes,
+    and the dispositions: M-01 accepted as a risk by the owner, the positive control; M-02 resolved and M-03
+    declined in proposed decisions; M-04 a proposed risk beside an unrelated decision the owner accepted; M-05
+    resolved with the owner and accepted as a risk without; M-06 left out; M-07 in the superseded review."""
+    _decision(server, "Mechanical review", findings=["M-01", "M-02", "M-03", "M-04", "M-05", "M-06"])
+    _decision(server, "Second review", findings=["M-07"])
+    _decision(server, "Drop the second review", supersedes=["DR-002"])
+    risk = _decision(
+        server, "Accept the grip risk", dispositions=[{"finding": "M-01", "disposition": "accepted_risk"}]
+    )
+    _approve(server, risk, "Yes, accept the grip risk until the printed test")
     _decision(
         server,
-        "Dispositions of the mechanical review",
+        "Dispositions the agent wrote",
         dispositions=[
-            {"finding": "M0100-01", "disposition": "accepted_risk"},
-            {"finding": "M0100-02", "disposition": "resolved"},
+            {"finding": "M-02", "disposition": "resolved"},
+            {"finding": "M-03", "disposition": "declined"},
+            {"finding": "M-04", "disposition": "accepted_risk"},
+            {"finding": "M-05", "disposition": "accepted_risk"},
         ],
     )
+    unrelated = _decision(server, "Use PETG for the shade")
+    _approve(server, unrelated, "Yes, PETG")
+    fixed = _decision(
+        server, "The wall is fixed", dispositions=[{"finding": "M-05", "disposition": "resolved"}]
+    )
+    _approve(server, fixed, "Yes, the wall is fixed in this version")
 
 
 def _built(tmp_path: Path, project: World) -> str:
@@ -78,7 +114,7 @@ def _codes(answer: dict[str, Any]) -> list[str]:
     return [each["code"] for each in answer.get("findings", [])]
 
 
-def test_a_finding_with_no_disposition_or_an_acceptance_without_the_user_refuses_the_release(
+def test_a_finding_without_an_answer_the_user_accepted_shows_on_prepare_and_refuses_the_approval(
     tmp_path: Path,
 ) -> None:
     project = world(tmp_path, lamp=True)
@@ -88,51 +124,30 @@ def test_a_finding_with_no_disposition_or_an_acceptance_without_the_user_refuses
 
     with _served(tmp_path, project) as server:
         prepared = server.call("release.prepare", {"version": version})
-
-    assert (prepared["status"], _codes(prepared)) == ("refused", [FINDINGS_OPEN]), prepared
-    message = prepared["findings"][0]["message"]
-    assert "M0100-03 (DR-001) has no disposition" in message
-    assert "M0100-01 (DR-001) is accepted as a risk in DR-002, which the user hasn't accepted" in message
-    assert "M0100-02" not in message
-    assert [action["tool"] for action in prepared["next_actions"]] == ["release.prepare"]
-
-
-def test_every_finding_answered_and_the_risk_accepted_by_the_user_lets_the_release_be_prepared(
-    tmp_path: Path,
-) -> None:
-    project = world(tmp_path, lamp=True)
-    with _served(tmp_path, project) as server:
-        _review(server)
-        accepted = _decision(
-            server,
-            "Accept the grip risk until a printed test",
-            dispositions=[{"finding": "M0100-01", "disposition": "accepted_risk"}],
-        )
-        _decision(
-            server,
-            "Decline the third finding",
-            dispositions=[{"finding": "M0100-03", "disposition": "declined"}],
-        )
-        _ok(
-            server,
-            "record.approve_decision",
+        approved = server.call(
+            "release.approve",
             {
-                "op_id": new_ulid(),
-                "id": accepted["payload"]["decision"],
-                "decision_sha256": accepted["payload"]["decision_sha256"],
-                "status": "accepted",
+                "version": version,
+                "view_sha256": prepared["payload"]["view_sha256"],
                 "by": "The owner",
                 "channel": "chat",
-                "quote": "Yes, accept the grip risk until the printed test",
+                "quote": "Release it",
+                "waivers": [],
             },
         )
-    version = _built(tmp_path, project)
-
-    with _served(tmp_path, project) as server:
-        prepared = server.call("release.prepare", {"version": version})
 
     assert prepared["status"] == "ok", prepared
-    assert FINDINGS_OPEN not in _codes(prepared)
+    [shown] = [each for each in prepared["findings"] if each["code"] == FINDINGS_OPEN]
+    assert shown["severity"] == "warning"
+    assert (approved["status"], _codes(approved)) == ("refused", [FINDINGS_OPEN]), approved
+    for message in (shown["message"], approved["findings"][0]["message"]):
+        assert "M-01" not in message  # the owner confirmed that exact disposition
+        assert "M-02 (DR-001) is resolved in DR-005, which the user hasn't accepted" in message
+        assert "M-03 (DR-001) is declined in DR-005, which the user hasn't accepted" in message
+        assert "M-04 (DR-001) is accepted as a risk in DR-005, which the user hasn't accepted" in message
+        assert "M-05 (DR-001) has dispositions that differ" in message
+        assert "M-06 (DR-001) has no disposition" in message
+        assert "M-07 (DR-002) has no disposition" in message
     # bhn-i7kb7: the lamp is still at its first stage, so the release is ahead of the flow record.
     [behind] = [each for each in prepared["findings"] if each["code"] == STAGE_BEHIND]
     assert behind["severity"] == "warning"

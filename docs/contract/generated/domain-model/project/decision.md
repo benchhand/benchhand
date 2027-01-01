@@ -35,13 +35,12 @@ Relationships in diagram 1:
 
 ### `ProjectDisposition`
 
-A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `finding` | `ProjectFindingId` | yes |  |
 | `disposition` | `ProjectDispositionKind = resolved\|declined\|accepted_risk` | yes |  |
-| `decision` | `ProjectDecisionId` | no | For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one |
 
 ### `ProjectDecisionApproval`
 

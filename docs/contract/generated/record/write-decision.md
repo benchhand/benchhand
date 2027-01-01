@@ -22,7 +22,7 @@ Type: object
 | `supersedes` | array of [`ProjectDecisionId`](../project/decision.md#projectdecisionid) | no | The decisions it supersedes `maxItems: 100`, `uniqueItems: true` |
 | `affects` | array of [`ProjectDecisionAffects`](../project/decision.md#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow `maxItems: 100`, `uniqueItems: true` |
 | `findings` | array of [`ProjectFindingId`](../project/decision.md#projectfindingid) | no | The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them `maxItems: 100`, `uniqueItems: true` |
-| `dispositions` | array of [`ProjectDisposition`](../project/decision.md#projectdisposition) | no | The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance `maxItems: 100` |
+| `dispositions` | array of [`ProjectDisposition`](../project/decision.md#projectdisposition) | no | The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision `maxItems: 100` |
 | `slug` | string | no | The file name's slug, lowercase letters and digits joined by - `maxLength: 100`, `pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"` |
 
 No other properties are allowed.

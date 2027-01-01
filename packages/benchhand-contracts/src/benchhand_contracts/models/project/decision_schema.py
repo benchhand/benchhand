@@ -71,7 +71,7 @@ class ProjectApprovalChannel(Enum):
 
 class ProjectDisposition(ContractModel):
     """
-    A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+    A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
     """
 
     model_config = ConfigDict(
@@ -83,10 +83,6 @@ class ProjectDisposition(ContractModel):
     The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters
     """
     disposition: ProjectDispositionKind
-    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
-    """
-    For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one
-    """
 
 
 class ProjectDecisionApproval(ContractModel):

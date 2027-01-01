@@ -13,6 +13,10 @@ export interface VersionRestoreInput {
    * A ULID you make now for each new call; a retry with the same op_id returns the first reply
    */
   op_id: string;
+  /**
+   * True only when the user asks to remove the files the version never managed, because it was saved before their path was source; without it the restore keeps them and names them in restore.paths_kept
+   */
+  remove_newly_managed?: boolean;
 }
 /**
  * What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted

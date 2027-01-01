@@ -54,7 +54,7 @@ export interface RecordWriteDecisionArguments {
    */
   findings?: string[];
   /**
-   * The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance
+   * The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision
    *
    * @maxItems 100
    */
@@ -65,7 +65,7 @@ export interface RecordWriteDecisionArguments {
   slug?: string;
 }
 /**
- * A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+ * A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
  */
 export interface ProjectDisposition {
   /**
@@ -76,10 +76,6 @@ export interface ProjectDisposition {
    * How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
    */
   disposition: "resolved" | "declined" | "accepted_risk";
-  /**
-   * A decision id, DR- and three digits
-   */
-  decision?: string;
 }
 /**
  * What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)

@@ -107,7 +107,7 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     dispositions: Annotated[list[decision_schema.ProjectDisposition] | None, Field(max_length=100)] = None
     """
-    The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance
+    The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision
     """
     slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
     """

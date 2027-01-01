@@ -16,13 +16,16 @@ lists a link as nothing (the capture keeps a link it takes as its target text, n
 folder that is never source (``.benchhand/``, ``exports/``), no hidden folder (``.git``, ``.venv`` and other caches),
 no ``node_modules`` or ``__pycache__``, no nested repository and no folder a git ignore rule hides; a file an ignore
 rule hides is left out on purpose, so it isn't named either. A folder the operating system won't list is skipped.
-It looks at :data:`SCAN_ENTRIES_CAP` entries at most, and a warning of a walk that stopped there says so."""
+It reads :data:`SCAN_ENTRIES_CAP` folder entries at most, counting each as it is read, so a folder of any size is
+never listed whole; a walk that stopped there warns that its look is incomplete, whether or not it found a
+document before it stopped."""
 
 from __future__ import annotations
 
 import os
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path, PurePosixPath
 
 import pygit2
@@ -75,21 +78,25 @@ class _Walk:
     held: Collection[str]
     found: list[str] = field(default_factory=list)
     seen: int = 0
-
-    @property
-    def stopped(self) -> bool:
-        return self.seen >= SCAN_ENTRIES_CAP
+    stopped: bool = False
 
     def scan(self, fd: int, base: str) -> None:
+        """Look at the folder ``fd`` at ``base``: at most the entries left of the cap are read, one past them
+        tells that the folder holds more, and only what was read is sorted."""
+        budget = SCAN_ENTRIES_CAP - self.seen
+        if budget <= 0:
+            self.stopped = True
+            return
         try:
             with os.scandir(fd) as listed:
-                children = sorted(listed, key=lambda entry: entry.name)
+                read = list(islice(listed, budget + 1))
         except OSError:
             return
-        for child in children:
-            if self.stopped:
-                return
-            self.seen += 1
+        if len(read) > budget:
+            self.stopped = True
+            read = read[:budget]
+        self.seen += len(read)
+        for child in sorted(read, key=lambda entry: entry.name):
             path = f"{base}{child.name}"
             if child.is_symlink() or is_junk(PurePosixPath(path)):
                 continue
@@ -144,9 +151,22 @@ def left_out_documents(
                 os.close(top)
     except (OSError, Unreadable):
         return None
-    if not walk.found:
-        return None
-    return _warning(walk.found, stopped=walk.stopped)
+    if walk.found:
+        return _warning(walk.found, stopped=walk.stopped)
+    return _incomplete() if walk.stopped else None
+
+
+def _incomplete() -> Finding:
+    message = (
+        f"the look for documents below the project folder that are in no version stopped after "
+        f"{SCAN_ENTRIES_CAP:,} entries before it found one, so the folders past them aren't checked. A version keeps "
+        "the project files, lib/, assets/, docs/, explorations/ and the [source] extra globs"
+    )
+    action = (
+        "Check the project folder for documents outside those paths yourself; move each one you want kept under "
+        "docs/, or add a glob for it to [source] extra in benchhand.toml"
+    )
+    return warning(DOCUMENTS_LEFT_OUT, ".", message, action=action)
 
 
 def _warning(found: list[str], *, stopped: bool) -> Finding:

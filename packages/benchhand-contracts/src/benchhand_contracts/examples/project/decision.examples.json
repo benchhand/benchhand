@@ -29,8 +29,7 @@
             },
             {
               "finding": "M0100-01",
-              "disposition": "accepted_risk",
-              "decision": "DR-008"
+              "disposition": "accepted_risk"
             }
           ]
         }
@@ -97,8 +96,7 @@
               },
               {
                 "finding": "M0100-01",
-                "disposition": "accepted_risk",
-                "decision": "DR-008"
+                "disposition": "accepted_risk"
               }
             ]
           }
@@ -123,8 +121,7 @@
               },
               {
                 "finding": "M0100-01",
-                "disposition": "accepted_risk",
-                "decision": "DR-008"
+                "disposition": "accepted_risk"
               }
             ],
             "x-conformance-unknown": true
@@ -150,8 +147,7 @@
               },
               {
                 "finding": "M0100-01",
-                "disposition": "accepted_risk",
-                "decision": "DR-008"
+                "disposition": "accepted_risk"
               }
             ]
           }

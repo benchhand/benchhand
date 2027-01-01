@@ -72,7 +72,7 @@
       }
     },
     "dispositions": {
-      "description": "The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance",
+      "description": "The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision",
       "type": "array",
       "maxItems": 100,
       "items": {
@@ -193,7 +193,7 @@
       ]
     },
     "project.decision.ProjectDisposition": {
-      "description": "A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names",
+      "description": "A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -206,10 +206,6 @@
         },
         "disposition": {
           "$ref": "#/$defs/project.decision.ProjectDispositionKind"
-        },
-        "decision": {
-          "description": "For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one",
-          "$ref": "#/$defs/project.decision.ProjectDecisionId"
         }
       }
     },

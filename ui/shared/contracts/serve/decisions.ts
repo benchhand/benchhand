@@ -105,7 +105,7 @@ export interface DecisionFile {
   approval?: ProjectDecisionApproval;
 }
 /**
- * A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+ * A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
  *
  * This interface was referenced by `DecisionFile`'s JSON-Schema
  * via the `definition` "ProjectDisposition".
@@ -125,10 +125,6 @@ export interface ProjectDisposition {
    * via the `definition` "ProjectDispositionKind".
    */
   disposition: "resolved" | "declined" | "accepted_risk";
-  /**
-   * A decision id, DR- and three digits
-   */
-  decision?: string;
 }
 /**
  * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]

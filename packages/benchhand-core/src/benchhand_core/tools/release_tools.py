@@ -15,7 +15,10 @@ whole may be approved, else ``release.view_unserved``. ``release.compose`` write
 step, and an unsigned tag is ``ok`` with the warning ``release.unsigned``. Each runs at any flow stage: no release check reads the stage or a
 flow condition (design-v8.7 §5 Flow graph, O3). A ``release.prepare`` at a stage before the flow's ``release`` stage
 is ``ok`` with the warning ``project.stage_behind`` and a ``flow.advance`` next action, since the flow record is
-behind the work (:mod:`~benchhand_core.project.stage_behind`; bead bhn-i7kb7). A refusal of the release, such as ``release.stale``,
+behind the work (:mod:`~benchhand_core.project.stage_behind`; bead bhn-i7kb7). A version whose decisions record a
+reviewer finding with no disposition the user accepted is ``ok`` too, with the gate view and the warning
+``release.findings_open``, so its checks stay readable as evidence; ``release.approve`` refuses it with the same code
+(:mod:`~benchhand_core.release.findings`; bead bhn-q0dy6). A refusal of the release, such as ``release.stale``,
 ``release.blocked`` or ``waiver.on_fail``, is ``refused`` with the next step; a record that can't be read, a busy
 lock or a failed sync is ``error``. A compose that an ENOSPC, an EIO or a failed sync stopped is ``error`` with the
 payload ``ReleaseComposeStopped``, whose ``publication`` says whether the release tag is in place: ``published``, ``not_published``, or ``unknown`` when libgit2 couldn't read it. ``release.withdraw`` deletes a pending release
@@ -27,6 +30,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource
 from benchhand_contracts.models.release.approve_schema import ReleaseApproveArguments
@@ -148,10 +152,15 @@ def release_prepare_body(configured_by: str | None = None) -> ToolBody:
         if isinstance(prepared, Finding):
             return _failed([prepared], "release.prepare")
         payload = _prepared(prepared, _approver(opened, configured_by))
+        findings: list[Finding] = []
+        actions: list[EnvelopeNextAction] = []
+        if prepared.unanswered is not None:  # release.approve refuses it; the view stays readable as evidence
+            findings.append(prepared.unanswered.model_copy(update={"severity": Severity.warning}))
         behind = stage_behind(opened.folder, opened.stage, RELEASE, "a release's gate view and its approval")
-        if behind is None:
-            return _ok(payload)
-        return _ok(payload, [behind.finding], [behind.action])
+        if behind is not None:
+            findings.append(behind.finding)
+            actions.append(behind.action)
+        return _ok(payload, findings, actions)
 
     return body
 

@@ -58,8 +58,7 @@ Example:
     },
     {
       "finding": "M0100-01",
-      "disposition": "accepted_risk",
-      "decision": "DR-008"
+      "disposition": "accepted_risk"
     }
   ]
 }
@@ -77,7 +76,7 @@ Constraints: `maxLength: 40`, `pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$"`
 
 ### `ProjectDisposition`
 
-A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names
+A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
 
 Type: object
 
@@ -85,7 +84,6 @@ Type: object
 |---|---|---|---|
 | `finding` | [`ProjectFindingId`](#projectfindingid) | yes |  |
 | `disposition` | [`ProjectDispositionKind`](#projectdispositionkind) | yes |  |
-| `decision` | [`ProjectDecisionId`](#projectdecisionid) | no | For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one |
 
 No other properties are allowed.
 

@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `version/restore.schema.json` version `0.3.0` adds the optional `remove_newly_managed` (bead `bhn-lnuka`). A save now captures `docs/**`, so a restore of a version saved before that, or under a `benchhand.toml` whose globs didn't make a path source, no longer removes the live files it never held: it keeps each, and names them in the warning `restore.paths_kept`. `remove_newly_managed: true`, which the user asks for, removes them as before. The change is additive, so the minor version goes up. Migration note: none; a call without it keeps those files, where 0.2.2 removed them.
+        """,
+    },
+    #{
       version: "0.2.2",
       note: """
         `version/restore.schema.json` version `0.2.2` changes only what the descriptor says (the owner's decision of 2026-12-24; bead `bhn-y0fx9`): a restore that stopped with its write plan kept is finished by the tool `write.replay`, which an agent may now call in either direction, as well as by `benchhand replay --resume` or `benchhand replay --abort`, and the description names the tool where it said that only the user finished it, with direction resume, and abort only when the user asked to go back or a resume is refused. The shape is unchanged. Migration note: none.
@@ -49,7 +55,7 @@ namespace Version.Restore;
 const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
   name: "version.restore",
   title: "Restore a saved version",
-  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree until write.replay finishes it: call it with direction resume, and with abort only when the user asked to go back or a resume is refused, as its description says. benchhand replay --resume and --abort do the same from the command line. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
+  description: "Puts the open project's files back as a saved version holds them. First it takes a draft of every file it will change, so nothing in the folder is lost, then it writes each file through a write plan: a file an editor changed meanwhile gives write.conflict and keeps its bytes, and the plan's intent stays, which blocks every benchhand write in this worktree until write.replay finishes it: call it with direction resume, and with abort only when the user asked to go back or a resume is refused, as its description says. benchhand replay --resume and --abort do the same from the command line. A file the version never managed, because it was saved before benchhand captured its path, such as docs/ before 0.3.0, or under a benchhand.toml that didn't make it source, stays, and the warning restore.paths_kept names it; remove_newly_managed: true, only when the user asks, removes it. Git's HEAD, the branch and the index are never touched. op_id is a ULID you make now for each new call: a retry with the same op_id returns the first reply and changes nothing, and one made more than 30 days ago with no stored reply is op.expired. The payload's direction is resume when the files reached the version, and abort when a replay went back to the draft, which is an error with restore.aborted. A version this project hasn't saved is restore.version_unknown, and an interrupted write plan, this op_id's included, is write.interrupted, each with nothing changed. Takes the project lock.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -67,7 +73,7 @@ const versionRestoreTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.restore (design-v8.7 §5 Restore; bead bhn-gp6tx.12). The root carries the versionRestoreTool descriptor, whose idempotency key field is op_id, and the payload is VersionRestorePayload. The example's op_id only shows the form: its time is long past, so a call takes a ULID made now */
 @summary("benchhand version.restore arguments, provisional")
 @id("${ID_PREFIX}version/restore.schema.json")
-@extension("x-version", "0.2.2")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionRestoreTool)
 @extension("x-tool-payload", VersionRestorePayload)
@@ -78,6 +84,9 @@ model VersionRestoreInput {
 
   /** A ULID you make now for each new call; a retry with the same op_id returns the first reply */
   op_id: Version.Save.OperationId;
+
+  /** True only when the user asks to remove the files the version never managed, because it was saved before their path was source; without it the restore keeps them and names them in restore.paths_kept */
+  remove_newly_managed?: boolean;
 }
 
 /** What version.restore returns once its plan finished, as the restore stored it: direction, resume when the project's files reached the version and abort when a replay went back, to, the commit the plan ended at, and version, the saved version to's own manifest names, or null after an abort, when to is the draft taken before the restore. An abort is the envelope's error, with restore.aborted */

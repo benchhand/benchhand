@@ -3,21 +3,26 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The findings check of ``release.prepare`` (bead bhn-q0dy6): every reviewer finding a version's decisions record
-has a disposition, and each accepted risk has the user's acceptance.
+has one disposition, and the user accepted the decision that holds it.
 
 The critique records each reviewer finding's id in a decision's ``findings``, and the reconcile each finding's
 disposition in a decision's ``dispositions`` (``project/decision`` 0.4.0). The check reads the decisions of the
 version's tree, the ones the release ships, each with its status as a reader takes it
-(:func:`~benchhand_core.project.decisions.read_status`): an approval that is missing or stale reads as ``proposed``.
-A decision that reads ``rejected``, or that a decision not rejected names in ``supersedes``, records nothing.
+(:func:`~benchhand_core.project.decisions.read_status`): an approval that is missing or stale reads as ``proposed``,
+and an approval's digest covers the decision's ``dispositions``, so it is bound to each one it holds. A decision that
+reads ``rejected``, or that a decision reading ``accepted`` names in ``supersedes``, records nothing: a proposed
+supersession removes nothing.
 
-- A finding is answered by a ``resolved`` or ``declined`` disposition of any decision that records.
-- An ``accepted_risk`` counts only with the user's acceptance: its own decision reads ``accepted``, so the user's
-  words are in its ``[approval]``, or its ``decision`` names a decision that records and reads ``accepted``.
+- A finding is answered only by a disposition, ``resolved``, ``declined`` or ``accepted_risk``, whose own decision
+  reads ``accepted``: the user's words are in its ``[approval]``. A proposed disposition answers nothing, and no
+  other decision's acceptance stands in for it.
+- Two dispositions of one finding that differ, in any decisions that record, leave it open, whichever of them the
+  user accepted: the user's answer is ambiguous until one is superseded or removed.
 
-:func:`open_findings` gives ``release.findings_open`` listing each finding with no disposition and each accepted risk
-without the user, or None. A decision file that doesn't load and holds ``findings`` or ``dispositions`` is listed
-too, since what it records can't be read; one that holds neither is none of this check's business."""
+:func:`open_findings` gives ``release.findings_open`` listing each finding that isn't answered, or None. A decision
+file that doesn't load and holds ``findings`` or ``dispositions`` is listed too, since what it records can't be
+read; one that holds neither is none of this check's business. The approval records the user's attestation as
+``record.approve_decision`` takes it; it is not a security control (ADR-0026 decision 1)."""
 
 from __future__ import annotations
 
@@ -41,6 +46,7 @@ FINDINGS_OPEN = "release.findings_open"
 LISTED_MAX = 20
 """The most open findings the refusal names; it counts the rest."""
 _ACCEPTED = "accepted"
+_SAID = {"resolved": "resolved", "declined": "declined", "accepted_risk": "accepted as a risk"}
 _RECORDED_KEYS = ("findings", "dispositions")
 
 
@@ -101,40 +107,40 @@ def _read(tree: pygit2.Tree) -> _Read:
 
 
 def _recording(decisions: Sequence[_Decision]) -> dict[str, _Decision]:
-    """The decisions that record, by id: not rejected, and named in no ``supersedes`` of one not rejected."""
+    """The decisions that record, by id: not rejected, and named in no ``supersedes`` of an accepted one."""
     standing = [each for each in decisions if each.status != "rejected"]
-    superseded = {old for each in standing for old in each.supersedes}
+    superseded = {old for each in standing if each.status == _ACCEPTED for old in each.supersedes}
     return {each.identifier: each for each in standing if each.identifier not in superseded}
 
 
-def _accepted(own: _Decision, disposition: Mapping[str, Any], recording: Mapping[str, _Decision]) -> bool:
-    if own.status == _ACCEPTED:
-        return True
-    named = recording.get(str(disposition.get("decision", "")))
-    return named is not None and named.status == _ACCEPTED
+def _held(given: Sequence[tuple[_Decision, str]]) -> str:
+    return ", ".join(f"{_SAID[kind]} in {own.identifier}" for own, kind in given)
+
+
+def _problem(finding: str, where: str, given: Sequence[tuple[_Decision, str]]) -> str | None:
+    """What keeps ``finding`` open with the dispositions ``given``, or None when the user accepted its one answer."""
+    if not given:
+        return f"{finding}{where} has no disposition"
+    if len({kind for _, kind in given}) > 1:
+        return f"{finding}{where} has dispositions that differ: {_held(given)}"
+    if any(own.status == _ACCEPTED for own, _ in given):
+        return None
+    return f"{finding}{where} is {_held(given)}, which the user hasn't accepted"
 
 
 def _problems(recording: Mapping[str, _Decision]) -> list[str]:
     recorded: dict[str, str] = {}
-    answers: dict[str, list[tuple[_Decision, Mapping[str, Any]]]] = defaultdict(list)
-    for decision in recording.values():
+    answers: dict[str, list[tuple[_Decision, str]]] = defaultdict(list)
+    for decision in sorted(recording.values(), key=lambda each: each.identifier):
         for finding in decision.findings:
             recorded.setdefault(finding, decision.identifier)
         for disposition in decision.dispositions:
-            answers[str(disposition["finding"])].append((decision, disposition))
+            answers[str(disposition["finding"])].append((decision, str(disposition["disposition"])))
     problems: list[str] = []
     for finding in sorted(recorded.keys() | answers.keys()):
-        given = answers.get(finding, [])
         where = f" ({recorded[finding]})" if finding in recorded else ""
-        if not given:
-            problems.append(f"{finding}{where} has no disposition")
-            continue
-        if any(
-            item["disposition"] != "accepted_risk" or _accepted(own, item, recording) for own, item in given
-        ):
-            continue
-        held = ", ".join(sorted({own.identifier for own, _ in given}))
-        problems.append(f"{finding}{where} is accepted as a risk in {held}, which the user hasn't accepted")
+        if (problem := _problem(finding, where, answers.get(finding, []))) is not None:
+            problems.append(problem)
     return problems
 
 
@@ -153,8 +159,9 @@ def open_findings(tree: pygit2.Tree, version: str) -> Finding | None:
         f"{'is' if len(problems) == 1 else 'are'} open: {shown}{more}"
     )
     action = (
-        "Record a disposition for each finding with record.write_decision (dispositions: resolved, declined or "
-        "accepted_risk). For an accepted risk, ask the user first, record their answer with "
-        "record.approve_decision, then save and build the version again"
+        "release.approve refuses this version until then. Record one disposition for each finding with record.write_decision (dispositions: resolved, declined or "
+        "accepted_risk), and supersede a decision whose disposition differs. Show the user each decision that "
+        "holds one with record.read, ask them, and record their answer with record.approve_decision, then save "
+        "and build the version again"
     )
     return error(FINDINGS_OPEN, DECISIONS_DIR, message[:4000], subject=version, action=action)

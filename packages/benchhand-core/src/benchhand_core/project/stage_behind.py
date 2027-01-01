@@ -10,12 +10,16 @@ each one needed a restart. A settings edit that changes no provider launch, ``[f
 the next call with no restart (bead bhn-krsec).
 
 :func:`stage_behind` gives the ``project.stage_behind`` warning of a call whose work is the ``target`` stage's while
-the project's stage comes before it in the flow, with the next stage to move to. The call runs all the same: every
-flow condition only warns, and saves, builds and releases run at any stage. A flow that doesn't load, or that has no
-stage ``target``, gives no warning, as does a stage the flow doesn't list."""
+the project's stage comes before it in the flow, with the next stage to move to. *Before* follows the flow's
+transitions, not the order its stages are declared in: ``target`` is reachable from the stage along them, and the
+stage isn't reachable back from ``target``, so a stage in a loop with it is never behind it. The next stage is the
+first move of a shortest such path, one ``flow.advance`` accepts. The call runs all the same: every flow condition
+only warns, and saves, builds and releases run at any stage. A flow that doesn't load, or that has no stage
+``target``, gives no warning, as does a stage the flow doesn't list or one no transition leads from to ``target``."""
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,11 +57,10 @@ def stage_behind(folder: Path, stage: str | None, target: str, work: str) -> Beh
     current = stage if stage is not None else (stages[0] if stages else None)
     if current not in stages or target not in stages:
         return None
-    here, there = stages.index(current), stages.index(target)
-    if here >= there:
+    path = _path(loaded, current, target)
+    if path is None or _path(loaded, target, current) is not None:
         return None
-    following = _next(loaded, current, stages)
-    steps = there - here
+    following, steps = path[0], len(path)
     message = (
         f"The project's stage is {current}, and {work} is the work of {target}, "
         f"{steps} stage{'' if steps == 1 else 's'} on: the flow record is behind the work. "
@@ -75,11 +78,26 @@ def stage_behind(folder: Path, stage: str | None, target: str, work: str) -> Beh
     return Behind(finding, EnvelopeNextAction(tool="flow.advance", reason=reason, needs_user=False))
 
 
-def _next(loaded: LoadedFlow, current: str, stages: list[str]) -> str:
-    """The stage a move out of ``current`` leads to that comes next in the flow's order."""
-    later = [
-        edge.to
-        for edge in loaded.flow.transitions or ()
-        if edge.from_ == current and edge.to in stages and stages.index(edge.to) > stages.index(current)
-    ]
-    return min(later, key=stages.index) if later else stages[stages.index(current) + 1]
+def _path(loaded: LoadedFlow, source: str, goal: str) -> list[str] | None:
+    """The stages of a shortest path of transitions from ``source`` to ``goal``, ``source`` left out, the flow's
+    first transition first on a tie; None when none leads there or the two are one stage."""
+    if source == goal:
+        return None
+    edges = [(edge.from_, edge.to) for edge in loaded.flow.transitions or ()]
+    came: dict[str, str] = {source: source}
+    queue = deque([source])
+    while queue and goal not in came:
+        here = queue.popleft()
+        for end in (end for start, end in edges if start == here and end not in came):
+            came[end] = here
+            queue.append(end)
+    return _unwound(came, source, goal) if goal in came else None
+
+
+def _unwound(came: dict[str, str], source: str, goal: str) -> list[str]:
+    """The path to ``goal`` that ``came``, each stage's predecessor on a shortest path, records, ``source`` left
+    out."""
+    path = [goal]
+    while came[path[-1]] != source:
+        path.append(came[path[-1]])
+    return path[::-1]

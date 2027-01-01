@@ -33,7 +33,7 @@ Types of other contracts, drawn as stubs: [`project/decision`](../project/decisi
 | `supersedes` | `ProjectDecisionId[0..100]` | no | The decisions it supersedes |
 | `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow |
 | `findings` | `ProjectFindingId[0..100]` | no | The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them |
-| `dispositions` | `ProjectDisposition[0..100]` | no | The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance |
+| `dispositions` | `ProjectDisposition[0..100]` | no | The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision |
 | `slug` | `string` | no | The file name's slug, lowercase letters and digits joined by - |
 
 ### `RecordWriteDecisionPayload`

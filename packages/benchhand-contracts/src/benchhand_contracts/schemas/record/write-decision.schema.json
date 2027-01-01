@@ -68,7 +68,7 @@
       }
     },
     "dispositions": {
-      "description": "The disposition of each finding it answers, as the reconcile writes them: an accepted_risk counts only once the user accepts this decision, or names the accepted decision that holds their acceptance",
+      "description": "The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision",
       "type": "array",
       "maxItems": 100,
       "items": {

@@ -24,7 +24,6 @@ direction: right
     shape: sql_table
     "finding": "ProjectFindingId" { constraint: "req" }
     "disposition": "ProjectDispositionKind = resolved|declined|accepted_risk" { constraint: "req" }
-    "decision": "ProjectDecisionId"
   }
   "project_decision__ProjectDecisionApproval": {
     class: owned

@@ -35,7 +35,7 @@ Each file below links to the reference page that lists its fields.
 | `lib/` | Shared Python files. Every part's build stages them beside its model. A version keeps them. |
 | `assets/` | Files such as fonts and images. A version keeps them, but a part's build stages none by default: a model opens one only through a `[build.inputs]` entry of `benchhand.toml`, bound to one of its parameters in the `[inputs]` table of its `part.toml`. |
 | `rules/<name>.cel.toml` | The project's own rule lists. |
-| `docs/` | The project's documents: guides, test reports, pictures and spreadsheets. A version keeps them. |
+| `docs/` | The project's documents: guides, test reports, pictures and spreadsheets. A version keeps them, and a release ships them in its zip unless `[source] no_redistribute` names them. |
 
 A version keeps only these paths and the globs of `[source] extra` in `benchhand.toml`.
 Put a document you want kept under `docs/`, or add a glob for its folder, such as `extra = ["notes/**"]`.

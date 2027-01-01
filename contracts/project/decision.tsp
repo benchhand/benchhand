@@ -20,7 +20,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `project/decision.schema.json` 0.4.0 adds two optional lists, the critique's findings and the reconcile's dispositions, so a release can tell a finding that no disposition answers (bead `bhn-q0dy6`). `findings` names the reviewer findings a decision records, by the ids the reviewer gave them (`ProjectFindingId`: a letter or digit, then letters, digits, `.`, `_` or `-`, at most 40 characters), at most 100 and each once. `dispositions` holds at most 100 `ProjectDisposition` tables: `finding`, the id it answers; `disposition`, `resolved`, `declined` or `accepted_risk`; and, for an accepted risk, the optional `decision`, the accepted decision that holds the user's acceptance when it isn't this one. The decision digest an approval binds covers both lists, as it covers `affects`. That an accepted risk counts only with the user's approval, of this decision or of the one it names, is the reader's rule (`release.prepare`), not the schema's. Both are optional, so a decision of 0.3.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds either list. Migration note: none for an upgrade.
+        `project/decision.schema.json` 0.4.0 adds two optional lists, the critique's findings and the reconcile's dispositions, so a release can tell a finding that no disposition answers (bead `bhn-q0dy6`). `findings` names the reviewer findings a decision records, by the ids the reviewer gave them (`ProjectFindingId`: a letter or digit, then letters, digits, `.`, `_` or `-`, at most 40 characters), at most 100 and each once. `dispositions` holds at most 100 `ProjectDisposition` tables: `finding`, the id it answers, and `disposition`, `resolved`, `declined` or `accepted_risk`. The decision digest an approval binds covers both lists, as it covers `affects`, so the user's approval of a decision is bound to each disposition it holds. That a disposition counts only once its own decision reads `accepted`, and that two dispositions of one finding that differ leave it open, is the reader's rule (`release.prepare`), not the schema's. Both are optional, so a decision of 0.3.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds either list. Migration note: none for an upgrade.
         """,
     },
     #{
@@ -92,13 +92,10 @@ model DecisionFile {
 @maxLength(40)
 scalar ProjectFindingId extends string;
 
-/** A disposition of one finding: resolved, declined, or accepted_risk, which counts only with the user's acceptance: this decision accepted with their approval, or the accepted decision it names */
+/** A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it */
 model ProjectDisposition {
   finding: ProjectFindingId;
   disposition: ProjectDispositionKind;
-
-  /** For accepted_risk: the accepted decision that holds the user's acceptance, when it isn't this one */
-  decision?: ProjectDecisionId;
 }
 
 /** How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk) */
@@ -198,7 +195,7 @@ union ProjectApprovalChannel {
     dispositions: #[
       #{ finding: "M0100-02", disposition: "resolved" },
       #{ finding: "M0100-03", disposition: "declined" },
-      #{ finding: "M0100-01", disposition: "accepted_risk", decision: "DR-008" }
+      #{ finding: "M0100-01", disposition: "accepted_risk" }
     ],
   }
 );
