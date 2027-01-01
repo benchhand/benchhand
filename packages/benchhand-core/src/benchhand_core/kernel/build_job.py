@@ -2335,7 +2335,7 @@ def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[Planned
         return ()
     job, pinned = built.job, built.pinned
     product = (pinned.settings.model, _materials_of(pinned))
-    built.sheets = plan_sheets(record, pinned.interfaces, product, (job.tag, job.committed))
+    built.sheets = plan_sheets(record, pinned.interfaces, product, (job.version, job.committed))
     return built.sheets.outputs
 
 

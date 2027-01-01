@@ -281,7 +281,7 @@ def test_an_attached_bracket_sheet_build_holds_both_sheets_as_pdf_a_with_their_p
     assert rows["drawings/BRK-0001.pdf"]["producer"] == rows["report/report.json"]["producer"]
 
 
-def test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_the_version_s_tag_and_date(
+def test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_the_version_s_semver_and_date(
     bracket: tuple[World, str, pygit2.Oid], attached: tuple[BuildDone, Drawing, Attached]
 ) -> None:
     project, version, commit = bracket
@@ -301,7 +301,7 @@ def test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_th
         )
         assert Path(request.features.path) == done.job.folder / "sheets" / pn / "features.json"
         block = request.title_block
-        assert (block.revision, block.material) == (f"v{version}", "PETG")
+        assert (block.revision, block.material) == (version, "PETG")
         assert block.date == datetime.datetime.fromtimestamp(date, datetime.UTC).date().isoformat()
         table = request.drawing.model_dump(mode="json", by_alias=True, exclude_none=True)
         assert table["sheet"] == {"sizes": ["A4", "A3"], "orientation": "landscape", "scale": "2:1"}
@@ -561,7 +561,7 @@ def test_a_sheet_of_another_revision_is_never_painted_or_credited(tmp_path: Path
     def stale(request: KernelDrawSheetInput) -> KernelSheet:
         sheet = drawn(
             request.model_copy(
-                update={"title_block": request.title_block.model_copy(update={"revision": "v9.9.9"})}
+                update={"title_block": request.title_block.model_copy(update={"revision": "9.9.9"})}
             )
         )
         return KernelSheet("kernel-build123d", sheet=sheet)
@@ -1182,8 +1182,27 @@ def test_a_drawing_change_is_a_patch_and_the_next_build_draws_the_new_sheet_with
     asked = {request.pn: request for _, request in kernel.drawings}
     notes = asked["BRK-0001"].drawing.model_dump(mode="json", by_alias=True, exclude_none=True)["notes"]
     assert [each["text"] for each in notes] == ["Remove all burrs; edges per ISO 13715."]
-    assert asked["BRK-0001"].title_block.revision == "v0.1.1"
+    assert asked["BRK-0001"].title_block.revision == "0.1.1"
     assert _sheets(done)["BRK-0001"] == ("pass", None)
+
+
+def test_a_long_tag_prefix_never_reaches_the_title_block_whose_revision_is_the_semver(tmp_path: Path) -> None:
+    """bhn-fej7q: a second project in a repository takes a tag prefix, fixed after its first save, and a prefix such
+    as ``lamp-fdm-full-v`` made the tag name overflow the Rev. cell, so every sheet was refused."""
+    project = _project(tmp_path)
+    config = project.folder / "benchhand.toml"
+    config.write_text(config.read_text() + '\n[git]\ntag_prefix = "lamp-fdm-full-v"\n')
+    saved_version = saved(project.save("a prefixed project"))
+
+    done, kernel = _build(project, saved_version.version)
+
+    assert saved_version.tag == "lamp-fdm-full-v0.1.0"
+    assert saved_version.version == "0.1.0"
+    assert {request.pn: request.title_block.revision for _, request in kernel.drawings} == {
+        "BRK-0001": "0.1.0",
+        "BRK-0002": "0.1.0",
+    }
+    assert _sheets(done) == {"BRK-0001": ("pass", None), "BRK-0002": ("pass", None)}
 
 
 def _imported(project: World, pn: str = "BRK-0001") -> None:

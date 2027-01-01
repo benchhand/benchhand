@@ -22,7 +22,7 @@ Bead bhn-hdcaj.12. Design-v8.7 §§2, 10 (Part sheets) and §14 (M4.12). ADR-002
   - It names the STEP the build published at `step/<PN>.step`.
   - It sends a copy of the part's verified `features.json`, written to the new folder `sheets/<PN>/`. The provider's `outDir` is `sheets/<PN>/out`.
   - It sends the pinned `[drawing]` table and `benchhand.toml`'s defaults.
-  - The title block carries the part's title, material name and finish. The revision is the version's tag name, `<pfx><semver>`, and the date is the version commit's committer date in UTC (`Job.tag`, `Job.committed`).
+  - The title block carries the part's title, material name and finish. The revision is the version's semver, such as `0.1.0` (never its tag name, `<pfx><semver>`, whose prefix can overflow the Rev. cell), and the date is the version commit's committer date in UTC (`Job.version`, `Job.committed`).
 
   A sheet is never cached. A `[drawing]` change leaves the part's key as it is (M3.9), so the part is reused and the sheet is drawn from the new table.
 - **The reply** (`sheet_of`, and `kernel/replies.py`). A refused sheet answers coverage `fail` with its findings in `values`. `answer_inspect` now carries those findings as a refusal. Before, it read them as `kernel.reply_invalid` with no finding that names why. A drawn sheet is taken as the reply's JSON, only with coverage `pass`. The returned sheet must be of the part, revision and date asked for, else `kernel.reply_invalid`.
@@ -47,7 +47,7 @@ Unless a row names another file, the tests are in `packages/benchhand-core/tests
 | Acceptance | Test |
 |---|---|
 | An attached `bracket-sheet` build holds both PDFs, PDF/A-3a and PDF/UA-1, each with `sheet.json` equal to its painted list | `test_an_attached_bracket_sheet_build_holds_both_sheets_as_pdf_a_with_their_painted_lists_attached` |
-| The request names the published STEP, the copied features, the table and the version's tag and date | `test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_the_version_s_tag_and_date` |
+| The request names the published STEP, the copied features, the table and the version's semver and date | `test_each_sheet_is_asked_for_from_the_part_s_published_step_its_table_and_the_version_s_semver_and_date` |
 | Two clean runs give identical sheet bytes | `test_two_clean_builds_give_the_same_sheet_bytes` |
 | Nothing touches the network during the render | `test_the_painter_renders_a_sheet_with_no_network` (every socket refuses, in process) |
 | A mismeasured text, a missing glyph, a Typst warning and the A4-only sheet each give `drawing.sheet: fail` with the code, `output.missing`, a `build-failed` ref whose log names the code, and no `builds/<V>` | `test_a_refused_sheet_fails_its_check_leaves_its_pdf_missing_and_the_build_is_recorded_as_failed` (4 cases) |

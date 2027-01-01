@@ -3153,7 +3153,7 @@ The title block fields that come from the version and the part (design-v8.7 §10
 | `title` | `KernelLabel` | yes |  |
 | `material` | `KernelLabel` | yes | The material's name |
 | `finish` | `KernelLabel` | no | The part's finish; omitted, the field is blank and the sheet is refused with title.placeholder |
-| `revision` | `string` | yes | The version name, \<prefix>\<semver> |
+| `revision` | `string` | yes | The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell |
 | `date` | `string` | yes | The version commit's committer date in UTC |
 
 ### `KernelSheetFit`

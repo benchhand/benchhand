@@ -48,7 +48,7 @@ import secrets
 import shutil
 import socket
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -169,8 +169,6 @@ class Job:
     machines: Mapping[str, str] = field(default_factory=dict)
     """The sha256 of each machine snapshot of the version, by process, as its manifest's ``machines`` lists them: the
     bytes a build reads a process's machine from must be these, else it reads no machine."""
-    tag: str = ""
-    """The version's tag name, ``<pfx><semver>``: the revision a part sheet's title block reads (design-v8.7 §10)."""
     committed: str = ""
     """The version commit's committer date in UTC, ``YYYY-MM-DD``: the date a part sheet's title block reads, so every
     build of one version draws the same sheet (design-v8.7 §10 Title block)."""
@@ -224,7 +222,7 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
     tag = _version_tag(repo, opened, version)
     if isinstance(tag, Finding):
         return tag
-    commit, folder, name = tag
+    commit, folder, _ = tag
     manifest = read_manifest(repo, commit, folder)
     if manifest is None or manifest.project_id != opened.project_id or manifest.project != folder:
         return _version_unknown(version, "its commit holds no manifest of this project a named save writes")
@@ -239,8 +237,7 @@ def open_job(opened: Opened, version: str, *, job_id: str | None = None) -> Job 
             folders = _create_job_folder(opened.folder, job_id)
         except _Refused as stopped:
             return stopped.finding
-    job = _stage(folders, repo, (commit, folder), manifest, opened)
-    return job if isinstance(job, Finding) else replace(job, tag=name)
+    return _stage(folders, repo, (commit, folder), manifest, opened)
 
 
 def _stage(

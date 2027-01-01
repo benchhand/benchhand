@@ -5760,7 +5760,7 @@
           "$ref": "#/$defs/KernelLabel"
         },
         "revision": {
-          "description": "The version name, <prefix><semver>",
+          "description": "The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell",
           "type": "string",
           "minLength": 1,
           "maxLength": 32

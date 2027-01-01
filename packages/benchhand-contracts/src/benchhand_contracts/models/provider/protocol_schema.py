@@ -1422,7 +1422,7 @@ class KernelSheetTitle(ContractModel):
     """
     revision: Annotated[str, Field(max_length=32, min_length=1)]
     """
-    The version name, <prefix><semver>
+    The version's semver, such as 0.1.0: never its tag name, whose prefix would overflow the Rev. cell
     """
     date: Annotated[str, Field(pattern="^[0-9]{4}-[0-9]{2}-[0-9]{2}$")]
     """
