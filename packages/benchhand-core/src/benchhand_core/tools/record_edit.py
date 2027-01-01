@@ -274,12 +274,12 @@ def _refusals(opened: Opened, store: Store, write: OnePathWrite) -> list[Finding
     save reads beside it."""
     if (refusal := _admitted(opened, store)) is not None:
         return [refusal]
-    if (refusal := _prefix(opened, store, write)) is not None:
+    if (refusal := _prefix_overlap(opened, store, write)) is not None:
         return [refusal]
     return _with_project(opened.folder, write.path, write.goal)
 
 
-def _prefix(opened: Opened, store: Store, write: OnePathWrite) -> Finding | None:
+def _prefix_overlap(opened: Opened, store: Store, write: OnePathWrite) -> Finding | None:
     """For a ``benchhand.toml`` whose edit changes ``[git] tag_prefix``, the refusal of the new prefix
     (:func:`~benchhand_core.project.prefix_check.prefix_refusal`): an invalid one, or one that overlaps another
     project's tags, so the save's own refusal comes before anything is committed. An edit that leaves the prefix
