@@ -61,6 +61,12 @@ __all__ = [
     "NOT_RUN",
     "REPLY_INCONSISTENT",
     "UNPLACED",
+    "INSERTION_BLOCKED",
+    "INSERTION_CHECK",
+    "INSERTION_INCONSISTENT",
+    "INSERTION_NOT_RUN",
+    "INSERTION_UNASSESSED",
+    "INSERTION_UNBOUNDED",
     "Access",
     "Asked",
     "Doubt",
@@ -88,6 +94,16 @@ _TRAVEL_TOLERANCE: Final = 1e-6
 which the kernel echoes."""
 
 
+INSERTION_CHECK: Final = "assembly.insertion_access"
+"""The check of a part's own insertion path (:mod:`benchhand_core.checks.insertion`), which judges its reaches here
+with its own codes: a reach whose ``travels`` is set, or a request made with ``insertion``."""
+INSERTION_BLOCKED: Final = "insertion.blocked"
+INSERTION_UNBOUNDED: Final = "insertion.clearance_unbounded"
+INSERTION_UNASSESSED: Final = "insertion.unassessed"
+INSERTION_NOT_RUN: Final = "insertion.not_run"
+INSERTION_INCONSISTENT: Final = "insertion.reply_inconsistent"
+
+
 @dataclass(frozen=True)
 class Reach:
     """One tool access of one step in its state: the instance paths of the operated ``base``, of ``unit``, what moves
@@ -103,6 +119,8 @@ class Reach:
     approach: tuple[float, float, float]
     reach_mm: float
     envelope_pn: str
+    travels: bool = False
+    """Whether the unit travels with the envelope, a part's own insertion path: no occurrence of it is an obstacle."""
 
 
 @dataclass(frozen=True)
@@ -144,22 +162,51 @@ def _paths(reach: Reach) -> tuple[str, ...]:
     return (reach.base, reach.receiving, *reach.unit, *reach.in_place)
 
 
-def _checked(reach: Reach, placed: Mapping[str, Instance], geometry: Mapping[str, Any]) -> Doubt | Reach:
+def _checked(
+    reach: Reach, placed: Mapping[str, Instance], geometry: Mapping[str, Any], insertion: bool
+) -> Doubt | Reach:
     """``reach``, or the doubt of an occurrence the scene doesn't place, one with no verified geometry, or an envelope
     part with none."""
     absent = sorted({path for path in _paths(reach) if path not in placed})
     if absent:
-        return Doubt(reach.tool, UNPLACED, f"the scene places no occurrence {absent[0]}")
+        return Doubt(
+            reach.tool,
+            INSERTION_UNASSESSED if insertion else UNPLACED,
+            f"the scene places no occurrence {absent[0]}",
+        )
     bare = sorted({placed[path].pn for path in _paths(reach) if placed[path].pn not in geometry})
     if bare:
-        return Doubt(reach.tool, UNPLACED, f"{bare[0]} has no verified geometry in this build")
+        return Doubt(
+            reach.tool,
+            INSERTION_UNASSESSED if insertion else UNPLACED,
+            f"{bare[0]} has no verified geometry in this build",
+        )
     if reach.envelope_pn not in geometry:
         why = f"the envelope part {reach.envelope_pn} has no verified geometry in this build"
-        return Doubt(reach.tool, ENVELOPE_MISSING, why)
+        return Doubt(reach.tool, INSERTION_UNASSESSED if insertion else ENVELOPE_MISSING, why)
     return reach
 
 
-def ask(steps: Sequence[StepReach], instances: Sequence[Instance], geometry: Mapping[str, Any]) -> Asked:
+def _row(ident: str, each: Reach) -> dict[str, Any]:
+    row = {
+        "id": ident,
+        "base": each.base,
+        "unit": list(each.unit),
+        "in_place": list(each.in_place),
+        "receiving": each.receiving,
+        "approach": list(each.approach),
+        "reach_mm": each.reach_mm,
+        "envelope": {"pn": each.envelope_pn},
+    }
+    return {**row, "unit_travels": True} if each.travels else row
+
+
+def ask(
+    steps: Sequence[StepReach],
+    instances: Sequence[Instance],
+    geometry: Mapping[str, Any],
+    insertion: bool = False,
+) -> Asked:
     """The kernel's ``tool_reach`` request for ``steps`` over the scene's ``instances`` at nominal, each placed in the
     world frame, and the verified ``geometry`` of each built part by part number (``PartGeometry`` values or their
     JSON). A reach the scene can't place is a doubt, and the request holds only the rest; it is None when none is
@@ -170,7 +217,7 @@ def ask(steps: Sequence[StepReach], instances: Sequence[Instance], geometry: Map
     for step in steps:
         accesses: list[Access] = []
         for number, access in enumerate(step.accesses):
-            found = _checked(access, placed, geometry) if isinstance(access, Reach) else access
+            found = _checked(access, placed, geometry, insertion) if isinstance(access, Reach) else access
             accesses.append(found)
             if isinstance(found, Reach):
                 ids[_label(step.step, number)] = found
@@ -186,19 +233,7 @@ def ask(steps: Sequence[StepReach], instances: Sequence[Instance], geometry: Map
             {"occurrence": name, "pn": placed[name].pn, "placement": list(placed[name].placement)}
             for name in names
         ],
-        "reaches": [
-            {
-                "id": ident,
-                "base": each.base,
-                "unit": list(each.unit),
-                "in_place": list(each.in_place),
-                "receiving": each.receiving,
-                "approach": list(each.approach),
-                "reach_mm": each.reach_mm,
-                "envelope": {"pn": each.envelope_pn},
-            }
-            for ident, each in ids.items()
-        ],
+        "reaches": [_row(ident, each) for ident, each in ids.items()],
     }
     return Asked(request, tuple(asked), ids)
 
@@ -247,12 +282,14 @@ def _contradiction(reach: Reach, subject: KernelReachSubject, placed: Mapping[st
     return None
 
 
-def _entry(reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Instance]) -> _Entry:
+def _entry(
+    reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Instance], insertion: bool
+) -> _Entry:
     problem = _contradiction(reach, subject, placed)
     if problem is not None:
         return _unknown(
             reach.tool,
-            REPLY_INCONSISTENT,
+            INSERTION_INCONSISTENT if insertion else REPLY_INCONSISTENT,
             f"the kernel's reply contradicts the request, so nothing is credited: {problem}",
             problem=problem,
         )
@@ -267,11 +304,12 @@ def _entry(reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Insta
             f"(clear to {_mm(subject.measured)})"
         )
         detail = {"obstacle": found.obstacle, "travel_mm": found.pose, "clear_mm": subject.measured}
+        code = INSERTION_BLOCKED if insertion else COLLISION
         return _Entry(
             CheckResultStatus.fail,
-            COLLISION,
+            code,
             line,
-            {**base, "status": "fail", "reason": COLLISION, **detail, "overlap_mm3": found.overlap_mm3},
+            {**base, "status": "fail", "reason": code, **detail, "overlap_mm3": found.overlap_mm3},
         )
     spent = subject.reason == "reach.budget_exceeded"
     why = (
@@ -281,7 +319,7 @@ def _entry(reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Insta
     )
     return _unknown(
         reach.tool,
-        CLEARANCE_UNBOUNDED,
+        INSERTION_UNBOUNDED if insertion else CLEARANCE_UNBOUNDED,
         why,
         reach_mm=reach.reach_mm,
         samples=subject.samples,
@@ -290,7 +328,10 @@ def _entry(reach: Reach, subject: KernelReachSubject, placed: Mapping[str, Insta
 
 
 def _obstacles(reach: Reach) -> set[str]:
-    """What the envelope may not meet: everything in place, and past the engaged pose the operated unit too."""
+    """What the envelope may not meet: everything in place, and past the engaged pose the operated unit too, unless
+    the unit travels with the envelope."""
+    if reach.travels:
+        return set(reach.in_place) - set(reach.unit)
     return set(reach.in_place) | set(reach.unit)
 
 
@@ -302,28 +343,36 @@ def _subjects(output: KernelToolReachOutput) -> dict[str, KernelReachSubject | N
     return found
 
 
+def _not_run(asked: Asked, why: str, insertion: bool) -> dict[str, _Entry]:
+    """Each reach's entry while the kernel gave no reply: ``reach.not_run``, or ``insertion.not_run``."""
+    code = INSERTION_NOT_RUN if insertion else NOT_RUN
+    return {ident: _unknown(each.tool, code, why) for ident, each in asked.ids.items()}
+
+
 def _entries(
-    asked: Asked, output: KernelToolReachOutput | None, why: str, placed: Mapping[str, Instance]
+    asked: Asked,
+    output: KernelToolReachOutput | None,
+    why: str,
+    placed: Mapping[str, Instance],
+    insertion: bool,
 ) -> dict[str, _Entry]:
     """Each reach's entry by id: from the reply's subject, or ``reach.not_run`` while there is none."""
     if output is None:
-        return {ident: _unknown(each.tool, NOT_RUN, why) for ident, each in asked.ids.items()}
+        return _not_run(asked, why, insertion)
+    code = INSERTION_INCONSISTENT if insertion else REPLY_INCONSISTENT
     subjects = _subjects(output)
     if not subjects.keys() <= asked.ids.keys():
         extra = sorted(subjects.keys() - asked.ids.keys())[0]
         text = f"the kernel's reply answers {extra!r}, which no reach of the request is"
-        return {
-            ident: _unknown(each.tool, REPLY_INCONSISTENT, text, problem=text)
-            for ident, each in asked.ids.items()
-        }
+        return {ident: _unknown(each.tool, code, text, problem=text) for ident, each in asked.ids.items()}
     found: dict[str, _Entry] = {}
     for ident, reach in asked.ids.items():
         if ident not in subjects:
-            found[ident] = _unknown(reach.tool, REPLY_INCONSISTENT, "the kernel's reply has no result for it")
+            found[ident] = _unknown(reach.tool, code, "the kernel's reply has no result for it")
         elif subjects[ident] is None:
-            found[ident] = _unknown(reach.tool, REPLY_INCONSISTENT, "the kernel's reply answers it twice")
+            found[ident] = _unknown(reach.tool, code, "the kernel's reply answers it twice")
         else:
-            found[ident] = _entry(reach, subjects[ident], placed)  # type: ignore[arg-type]
+            found[ident] = _entry(reach, subjects[ident], placed, insertion)  # type: ignore[arg-type]
     return found
 
 
@@ -331,7 +380,7 @@ def _doubt(access: Doubt) -> _Entry:
     return _unknown(access.tool, access.code, access.why)
 
 
-def _step_result(step: StepReach, entries: Mapping[str, _Entry]) -> CheckResult:
+def _step_result(step: StepReach, entries: Mapping[str, _Entry], insertion: bool) -> CheckResult:
     rows = [
         entries[_label(step.step, number)] if isinstance(access, Reach) else _doubt(access)
         for number, access in enumerate(step.accesses)
@@ -340,7 +389,7 @@ def _step_result(step: StepReach, entries: Mapping[str, _Entry]) -> CheckResult:
     open_ = [each for each in rows if each.status is CheckResultStatus.unknown]
     report = {"accesses": [each.report for each in rows]}
     if failed:
-        status, code = CheckResultStatus.fail, COLLISION
+        status, code = CheckResultStatus.fail, INSERTION_BLOCKED if insertion else COLLISION
         message = f"{step.step}: {'; '.join(each.line for each in failed)}"
     elif open_:
         status, code = CheckResultStatus.unknown, open_[0].code
@@ -350,7 +399,7 @@ def _step_result(step: StepReach, entries: Mapping[str, _Entry]) -> CheckResult:
         message = f"{step.step}: {'; '.join(each.line for each in rows)}"
     return CheckResult(
         milestone=CheckResultMilestone.build,
-        check=CHECK,
+        check=INSERTION_CHECK if insertion else CHECK,
         subject=step.step,
         status=status,
         reason=code,
@@ -363,17 +412,18 @@ def reach_results(
     asked: Asked,
     reply: tuple[KernelToolReachOutput | None, str],
     instances: Sequence[Instance],
+    insertion: bool = False,
 ) -> list[CheckResult]:
     """One result per step of ``asked``, in its order. ``reply`` is the kernel's validated output, or None and why
     there is none (a request that wasn't sent, a cancel, a call that gave no usable reply): each reach asked is then
     ``reach.not_run``. A doubt keeps its own code either way."""
     output, why = reply
     placed = {each.path: each for each in instances}
-    entries = _entries(asked, output, why, placed)
-    return [_step_result(step, entries) for step in asked.steps]
+    entries = _entries(asked, output, why, placed, insertion)
+    return [_step_result(step, entries, insertion) for step in asked.steps]
 
 
-def not_run(steps: Iterable[StepReach], why: str) -> list[CheckResult]:
+def not_run(steps: Iterable[StepReach], why: str, insertion: bool = False) -> list[CheckResult]:
     """Each step ``unknown``, its reaches ``reach.not_run`` and its doubts as they were, for a build that couldn't ask the
     kernel: ``why`` says which."""
     asked = Asked(
@@ -386,4 +436,4 @@ def not_run(steps: Iterable[StepReach], why: str) -> list[CheckResult]:
             if isinstance(access, Reach)
         },
     )
-    return reach_results(asked, (None, why), ())
+    return reach_results(asked, (None, why), (), insertion)

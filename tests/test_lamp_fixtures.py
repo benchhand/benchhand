@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import csv
+import tomllib
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -552,19 +553,63 @@ def test_each_heat_set_fit_states_the_reference_s_hole_limits_and_if_005_s_sourc
     assert "fit" not in interfaces["IF-006"]
 
 
+def _steps_of(text: str) -> tuple[str, list[dict[str, Any]]]:
+    """An assembly.toml's tables before its steps, as text, and its steps."""
+    head = text[: text.index("[[operation]]")]
+    return head[: head.rindex("\n\n") + 2], tomllib.loads(text)["operation"]
+
+
 def test_lamp_fdm_full_is_lamp_fdm_sheets_with_lamp_fdm_steps_assembly_and_save_checks() -> None:
-    """M5.6's integrated lamp (bead bhn-dvcjf.6): the sheets fixture with the steps fixture's `assembly.toml`, and a
-    flow whose save lists the steps fixture's checks and whose build and release lists are the sheets fixture's."""
+    """M5.6's integrated lamp (bead bhn-dvcjf.6): the sheets fixture with the steps fixture's occurrences and joints,
+    and a flow whose save lists the steps fixture's checks and whose build and release lists are the sheets
+    fixture's, the build's with ``assembly.insertion_access`` added. Its steps are the steps fixture's in the order
+    each part can be inserted in (bead bhn-i1lhf): the head is a bench unit of arm_sub, its bushing and insert
+    heat-set on the bench, and the unit is placed onto the upper link. lamp-fdm-steps keeps the order that presses
+    the bushing in behind the clevis cheek, the public case that fails assembly.insertion_access."""
     sheets, steps, full = files_of(SHEETS_LAMP), files_of("lamp-fdm-steps"), files_of("lamp-fdm-full")
 
     assert sorted(full) == sorted(sheets)
     assert sorted(name for name in full if full[name] != sheets[name]) == ["assembly.toml", "flow.toml"]
-    assert full["assembly.toml"] == steps["assembly.toml"]
+    (full_head, full_steps), (steps_head, steps_steps) = (
+        _steps_of(full["assembly.toml"].decode()),
+        _steps_of(steps["assembly.toml"].decode()),
+    )
+    assert full_head == steps_head
+    assert [each["id"] for each in steps_steps] == [
+        "heat_set_base_bushing",
+        "place_head",
+        "heat_set_head_bushing",
+        "heat_set_socket_insert",
+    ]
+    assert [each["id"] for each in full_steps] == [
+        "heat_set_base_bushing",
+        "bench_head",
+        "heat_set_head_bushing",
+        "heat_set_socket_insert",
+        "place_head",
+    ]
+    unit = {"sub_build": "arm_sub"}
+    bench = {"id": "bench_head", "kind": "bench", "part": "LMP-0004", **unit}
+    assert {key: value for key, value in full_steps[1].items() if key != "instructions"} == bench
+    by_id = {each["id"]: each for each in steps_steps}
+    assert full_steps[0] == by_id["heat_set_base_bushing"]
+    assert full_steps[2] == {**by_id["heat_set_head_bushing"], **unit}
+    assert full_steps[3] == {**by_id["heat_set_socket_insert"], **unit}
+    placed = {key: value for key, value in full_steps[4].items() if key != "instructions"}
+    assert placed == {
+        **{key: value for key, value in by_id["place_head"].items() if key != "instructions"},
+        "part": "arm_sub",
+    }
     flows = {
         lamp: document(load.load_flow(FIXTURES / lamp))
         for lamp in (SHEETS_LAMP, "lamp-fdm-steps", "lamp-fdm-full")
     }
-    assert flows["lamp-fdm-full"] == {**flows[SHEETS_LAMP], "save": flows["lamp-fdm-steps"]["save"]}
+    build = {"checks": [*flows[SHEETS_LAMP]["build"]["checks"], "assembly.insertion_access"]}
+    assert flows["lamp-fdm-full"] == {
+        **flows[SHEETS_LAMP],
+        "save": flows["lamp-fdm-steps"]["save"],
+        "build": {**flows[SHEETS_LAMP]["build"], **build},
+    }
     assert (FIXTURES / "lamp-fdm-full" / "MAPPING.md").read_bytes() == (
         FIXTURES / SHEETS_LAMP / "MAPPING.md"
     ).read_bytes()

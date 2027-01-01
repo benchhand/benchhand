@@ -41,6 +41,13 @@ of its unit, one install after another, such as a unit built on the bench whose 
 A tool's reach is no fact the contract holds (``assembly.tsp``), so a save judges none: a build's
 ``assembly.tool_reach`` does (``checks/reach.py``, M6.7b), from this module's :func:`sequenced` walk.
 
+No geometry is judged here. A pass says which parts are in place at each step, in its build, and that the sequence
+puts each one in place once, into a receiver already there, before anything closes over it; it never says the part
+can get there. ``access_plan`` names the obstacles of each part's path, but nothing here sweeps them: a build's
+``assembly.insertion_access`` does, in the kernel (``checks/insertion.py``, bead bhn-i1lhf), from the same walk.
+``lamp-fdm-steps`` passes here and fails that check: its bushing goes in after the head is seated, from the side the
+clevis cheek covers.
+
 Never a pass on what isn't judged. Every result is ``unknown``, with a named reason, when the sequence can't be
 read as a whole (``order.steps_unread``: a step that breaks its kind's rules, or an ``operation`` that isn't an
 array of tables), when the steps pass the admission check (``assembly.too_large``), when the assembly or a part

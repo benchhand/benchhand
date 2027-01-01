@@ -30,12 +30,13 @@ ALL_FEATURES = (
     "integer-parameters",
     "step-import",
     "reach-engagement",
+    "reach-insertion",
     "fit-diameter",
 )
 """Every feature benchhand's host offers (protocol section 3), so a case's host is the real one: a provider that lists
 ``rich-unfold`` gets the richer ``cad-app/unfold`` input it negotiated, one that lists ``integer-parameters`` a
 ``kernel/build`` part's integer parameter, one that lists ``step-import`` a part imported as STEP, one that lists
-``reach-engagement`` a ``tool_reach`` request, and one that lists ``fit-diameter`` may add a fitted feature's
+``reach-engagement`` a ``tool_reach`` request, one that lists ``reach-insertion`` a reach whose unit travels, and one that lists ``fit-diameter`` may add a fitted feature's
 diameter to a sheet."""
 PROPOSED_LIMIT = framing.DEFAULT_MAX_MESSAGE_BYTES
 SMALLEST_LIMIT = 65536

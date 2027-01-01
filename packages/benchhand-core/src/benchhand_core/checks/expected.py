@@ -27,7 +27,8 @@ number (design-v8.7 §10), and with none, one a list names stands on :data:`PROJ
 (C-10). ``mount`` is expanded per fixed joint that declares a mount, on the joint's id; a
 joint without one has no pair (design-v8.7 §2, O28). ``motion.hold`` is expanded per held joint of each motion case,
 on ``<case>/<joint>`` (design-v8.8 M6.9a). ``assembly.tool_reach`` is expanded per assembly step with ``tool_access``,
-on the step's id (design-v8.8 M6.7b). A list may still add one the record doesn't make applicable, and then it
+on the step's id (design-v8.8 M6.7b), and ``assembly.insertion_access`` per step whose kind installs a part, on the step's
+id (bead bhn-i1lhf). A list may still add one the record doesn't make applicable, and then it
 stands on :data:`PROJECT`; so does a listed ``joint_sweep`` or ``mount`` of a record with no joint, or no mount. With
 no result the pair is ``unknown`` with ``check.not_built``, or with ``check.excluded`` when its list leaves it
 out. A subject the record names twice, such as two load cases of one part with one id, is ambiguous: it gives one
@@ -55,6 +56,7 @@ from benchhand_contracts.models.project.part_schema import PartFile, PartSupply
 
 from benchhand_core.checks import features, fits, interference
 from benchhand_core.kernel.scene import SceneRefusedError, build_scene
+from benchhand_core.record.rules.steps.model import INSTALLING
 
 __all__ = [
     "CORE",
@@ -80,6 +82,7 @@ __all__ = [
     "load_case_subject",
     "names",
     "part_of",
+    "insertion_subjects",
     "reach_subjects",
     "sweep_subject",
     "made_parts",
@@ -392,6 +395,17 @@ def _reach_subjects(record: Record) -> list[str]:
     return reach_subjects(record.assembly)
 
 
+def insertion_subjects(assembly: AssemblyFile | None) -> list[str]:
+    """The id of each assembly step whose kind installs a part, in the order of the sequence. A step id given twice
+    gives its subject twice, which the expected set marks ambiguous."""
+    steps = (assembly.operation or []) if assembly is not None else []
+    return [step.id for step in steps if step.kind.value in INSTALLING]
+
+
+def _insertion_subjects(record: Record) -> list[str]:
+    return insertion_subjects(record.assembly)
+
+
 @dataclass(frozen=True)
 class Deferred:
     """A check the design declares and a later bead builds. ``applies`` says whether the loaded record makes it
@@ -423,6 +437,7 @@ DEFERRED: tuple[Deferred, ...] = (
     Deferred("fea.stiffness", subjects=_load_case_subjects, inapplicable=_fea_inapplicable),
     Deferred("motion.hold", subjects=_hold_subjects),
     Deferred("assembly.tool_reach", subjects=_reach_subjects),
+    Deferred("assembly.insertion_access", subjects=_insertion_subjects),
     Deferred("save_checks", _RELEASE, _every_build),
     Deferred("build_checks", _RELEASE, _every_build),
     Deferred("requirements_met", _RELEASE, _every_build),

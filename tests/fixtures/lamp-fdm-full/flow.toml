@@ -1,5 +1,5 @@
-# lamp-fdm's lists, with lamp-fdm-steps' two assembly checks in the save's (M4.8) and lamp-fdm-sheets'
-# drawing.limit_source in the build's (M4.15).
+# lamp-fdm's lists, with lamp-fdm-steps' two assembly checks in the save's (M4.8), lamp-fdm-sheets'
+# drawing.limit_source in the build's (M4.15), and the build's sweep of each step's inserted part (bead bhn-i1lhf).
 [save]
 checks = ["schema", "references", "assembly_lint", "assembly_order", "assembly_operations"]
 
@@ -16,6 +16,7 @@ checks = [
   "joint_sweep",
   "fea.*",
   "cad.document",
+  "assembly.insertion_access",
 ]
 
 [release]

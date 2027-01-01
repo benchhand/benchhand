@@ -211,6 +211,7 @@ from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
 
 from benchhand_core.checks import features, motion
+from benchhand_core.checks import insertion as inserting
 from benchhand_core.checks import interference as interfering
 from benchhand_core.checks import mount as mounting
 from benchhand_core.checks import reach as reaching
@@ -220,6 +221,7 @@ from benchhand_core.checks.expected import (
     ExpectedSet,
     Record,
     expected_set,
+    insertion_subjects,
     made_parts,
     reach_subjects,
 )
@@ -328,7 +330,7 @@ from benchhand_core.kernel.process_stage import (
     resolved_snapshots,
     run_stage,
 )
-from benchhand_core.kernel.reach_stage import REACH_OUT, ReachKernel
+from benchhand_core.kernel.reach_stage import INSERTION_OUT, REACH_OUT, ReachKernel
 from benchhand_core.kernel.reuse import (
     RECORD_ROLE,
     PartReuse,
@@ -381,6 +383,7 @@ from benchhand_core.project.assembly import (
     assembly_sources,
     is_assembly_file,
 )
+from benchhand_core.project.checks.insertion_plan import insertion_plan
 from benchhand_core.project.checks.loaded import RECORD_MISSING, LoadedProject, absent_file, load_project
 from benchhand_core.project.checks.reach_plan import reach_plan
 from benchhand_core.project.faults import fault_point
@@ -625,6 +628,9 @@ class _Rows:
     """The part numbers whose verified geometry each ``kernel/inspect`` request the build sent carried, by the check
     it answers: the joint sweep's, the mount distances' and the tool reach's, the envelope part's among them. The
     late recheck withdraws that check's results when it finds a file of one of them lost (:func:`_inspected_files`)."""
+    bounds: dict[str, Any] = field(default_factory=dict)
+    """Each built part's bounds in its model frame, by part number, as its verified build record gives them: how far
+    ``assembly.insertion_access`` sweeps a part (:func:`_insertions`)."""
 
     @property
     def document_credited(self) -> bool:
@@ -1261,6 +1267,8 @@ def _analysis_inputs(pn: str, files: Mapping[str, VerifiedArtifact], built: _Row
         try:
             metrics = json.loads(record.data).get("metrics") or {}
             diagonal = diagonal_of(metrics.get("bounds_mm"))
+            if diagonal is not None:
+                built.bounds[pn] = metrics["bounds_mm"]
         except (ValueError, AttributeError, TypeError):
             diagonal = None
     built.analysis[pn] = (files.get(STEP_ROLE), files.get("features"), diagonal)
@@ -1879,6 +1887,10 @@ def _swept(
     if _to_run(ran, reaching.CHECK):
         expected = ran
         results.extend(_reaches(kernel, built, call, ran))
+    ran = expected.built(inserting.CHECK)
+    if _to_run(ran, inserting.CHECK):
+        expected = ran
+        results.extend(_insertions(kernel, built, call, ran))
     return expected, results
 
 
@@ -2291,24 +2303,70 @@ def _reaches(kernel: ReachKernel, built: _Rows, call: BuildCall, expected: Expec
     return reaching.reach_results(asked, why, instances)
 
 
+def _insertions(
+    kernel: ReachKernel, built: _Rows, call: BuildCall, expected: ExpectedSet
+) -> list[CheckResult]:
+    """One ``assembly.insertion_access`` result for each step the set expects it of, in its order
+    (:mod:`benchhand_core.checks.insertion`): one ``tool_reach`` request, in its own ``insertion/`` folder, that sweeps
+    each inserted part along its step's direction over the scene the assembly was built from, with each step's state
+    from the record the build pinned. A step the plan doesn't give is ``insertion.not_run``, as every step is while
+    there is no built assembly, a cancel came first, the request breaks its contract or the call gives no usable
+    reply."""
+    plan = insertion_plan(built.pinned)
+    given = {} if isinstance(plan, str) else {each.step: each for each in plan}
+    gap = plan if isinstance(plan, str) else "the project's steps give it no insertion to sweep"
+    declared = set(insertion_subjects(built.pinned.assembly.model))
+    steps = [
+        given.get(pair.subject)
+        or reaching.StepReach(pair.subject, (reaching.Doubt("its part", inserting.NOT_RUN, gap),))
+        for pair in expected.to_dispatch
+        if pair.check == inserting.CHECK and pair.subject in declared
+    ]
+    if not steps:
+        return []
+    if built.assembly != "built" or built.scene is None:
+        return reaching.not_run(
+            steps,
+            "the build has no assembly built from every part, so it has no scene to sweep in",
+            insertion=True,
+        )
+    if call.cancelled():
+        return reaching.not_run(steps, "the build was cancelled before its insertion paths", insertion=True)
+    instances = built.scene.instances
+    steps = inserting.with_travel(steps, instances, built.bounds)
+    geometry = {pn: _geometry_row(pn, files) for pn, files in built.geometry.items()}
+    asked = reaching.ask(steps, instances, geometry, insertion=True)
+    if asked.request is None:
+        return reaching.reach_results(
+            asked, (None, "no insertion of it can be swept"), instances, insertion=True
+        )
+    why = _reach_sent(kernel, built, asked, (INSERTION_OUT, inserting.CHECK, "insertion path"))
+    return reaching.reach_results(asked, why, instances, insertion=True)
+
+
 def _reach_sent(
-    kernel: ReachKernel, built: _Rows, asked: reaching.Asked
+    kernel: ReachKernel,
+    built: _Rows,
+    asked: reaching.Asked,
+    where: tuple[str, str, str] = (REACH_OUT, reaching.CHECK, "tool reach"),
 ) -> tuple[KernelToolReachOutput | None, str]:
-    """The kernel's output for ``asked``'s request, or None and why there is none."""
+    """The kernel's output for ``asked``'s request, or None and why there is none. ``where`` is the request's folder
+    in the job directory, the check it answers and what the reply gives."""
+    out, check, noun = where
     try:
         request = KernelToolReachInput.model_validate(asked.request)
     except ValidationError as refusal:
         first = refusal.errors()[0]
-        where = ".".join(str(part) for part in first["loc"])
-        return None, f"its request breaks the kernel's contract at {where}: {first['msg']}"
-    folder = make_new_job_folder(built.job, REACH_OUT)
+        at = ".".join(str(part) for part in first["loc"])
+        return None, f"its request breaks the kernel's contract at {at}: {first['msg']}"
+    folder = make_new_job_folder(built.job, out)
     if isinstance(folder, Finding):
         return None, folder.message
-    built.inspected[reaching.CHECK] = frozenset(each.pn for each in request.geometry)
-    reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / REACH_OUT, request)
+    built.inspected[check] = frozenset(each.pn for each in request.geometry)
+    reply = kernel.reach(assembling_kernel(built.kernels), built.job.folder / out, request)
     if reply.output is None:
         found = reply.finding.message if reply.finding is not None else "no output"
-        return None, f"{reply.provider} gave no tool reach: {found}"
+        return None, f"{reply.provider} gave no {noun}: {found}"
     built.served.add(reply.provider)
     return reply.output, ""
 

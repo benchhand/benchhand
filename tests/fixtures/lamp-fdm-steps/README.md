@@ -14,4 +14,11 @@ its reason. `assembly_order` passes the product and three of the steps, and `pla
 reason, since no step is known to hold the head. Each step carries `instructions`, which the build guide prints
 (M4.10).
 
+That order can't be assembled, though `assembly_order` passes it, since it judges which parts are in place and no
+geometry (bead bhn-i1lhf). The head's bushing goes in along 0 -1 0, from the side the upper link's clevis cheek covers
+once the head is seated, and the cheek's 5 mm bore doesn't pass the bushing's 9.5 mm head. A build that lists
+`assembly.insertion_access` fails `heat_set_head_bushing` with `insertion.blocked`, naming the upper link. The
+fixture keeps the order as that public case. `lamp-fdm-full` has the order that can be assembled: the head is a bench
+unit of `arm_sub`, its bushing and insert heat-set on the bench, then placed onto the upper link.
+
 `lamp-fdm-steps-raw` holds the same steps without the place, the negative case.

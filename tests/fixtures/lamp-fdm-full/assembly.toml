@@ -68,10 +68,12 @@ nominal = 0
 range = [0, 0]
 
 # The three heat-set steps of reference/examples/lamp-arm/hw/assembly.yaml:177-197 in a sequence the order rules
-# accept (design-v8.7 §14, M4.8 [C-56]). The main build's base is LMP-0001, the first part the steps name, and
-# LMP-0003 is existing, in place from the start. One place of the head LMP-0004 onto it, at IF-006, installs the
-# only other product part; a sub-build per printed part would take more steps. The head pin and rings that hold the
-# head aren't in this fixture, so retained_by is an open fact.
+# accept (design-v8.7 §14, M4.8 [C-56]) and each part can be inserted in (assembly.insertion_access, bead bhn-i1lhf).
+# The main build's base is LMP-0001, the first part its steps name, and LMP-0003 is existing, in place from the start.
+# The head's bushing goes in from +Y, the side the upper link's clevis cheek covers once the head is seated, and the
+# cheek's 5 mm bore doesn't pass its 9.5 mm head. So the head is a bench unit of arm_sub: its bushing and lampholder
+# insert are heat-set on the bench, and then one place of the unit onto LMP-0003, at IF-006, installs it. The head pin
+# and rings that hold the head aren't in this fixture, so retained_by is an open fact.
 [[operation]]
 id = "heat_set_base_bushing"
 kind = "heat_set"
@@ -83,15 +85,11 @@ acceptance = { kind = "flush", features = ["top_end", "boss_top_face"] }
 instructions = ["Press the bushing in with the iron at the insert's temperature until it sits flush"]
 
 [[operation]]
-id = "place_head"
-kind = "place"
+id = "bench_head"
+kind = "bench"
 part = "LMP-0004"
-into = "LMP-0003"
-interface = "IF-006"
-direction = [0, 0, -1]
-acceptance = { kind = "engaged", features = ["knuckle_seating_face"] }
-retained_by = { status = "unknown", reason = "the head pin and rings that hold the head on the upper link aren't in lamp-fdm" }
-instructions = ["Set the head's knuckle into the upper link's clevis and hold it there"]
+sub_build = "arm_sub"
+instructions = ["Lay the head on the bench, knuckle up, to take its bushing and insert before it goes on the arm"]
 
 [[operation]]
 id = "heat_set_head_bushing"
@@ -100,6 +98,7 @@ part = "LMP-0009"
 into = "LMP-0004"
 interface = "IF-003"
 direction = [0, -1, 0]
+sub_build = "arm_sub"
 acceptance = { kind = "seated", features = ["head_underside", "counterbore_floor"] }
 instructions = ["Press the bushing into the head's counterbore with the iron until its head is seated"]
 
@@ -110,5 +109,17 @@ part = "LMP-0010"
 into = "LMP-0004"
 interface = "IF-005"
 direction = [0, 0, 1]
+sub_build = "arm_sub"
 acceptance = { kind = "flush", features = ["installed_end", "socket_boss_face"] }
 instructions = ["Press the lampholder insert into the socket boss with the iron until it sits flush"]
+
+[[operation]]
+id = "place_head"
+kind = "place"
+part = "arm_sub"
+into = "LMP-0003"
+interface = "IF-006"
+direction = [0, 0, -1]
+acceptance = { kind = "engaged", features = ["knuckle_seating_face"] }
+retained_by = { status = "unknown", reason = "the head pin and rings that hold the head on the upper link aren't in lamp-fdm" }
+instructions = ["Set the head, with its bushing and insert, into the upper link's clevis and hold it there"]

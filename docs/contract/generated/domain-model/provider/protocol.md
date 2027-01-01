@@ -2573,6 +2573,7 @@ One tool access of a step, in the step's state. `base` is the operated part: the
 | `approach` | `number[3]` | yes | The direction the tool travels along to the engaged pose, in `receiving`'s model frame, of any length but 0 |
 | `reach_mm` | `number` | yes | How far the envelope is backed out along `approach` from the engaged pose, in mm: the tool access's `reach` |
 | `envelope` | `KernelReachEnvelope` | yes |  |
+| `unit_travels` | `boolean` | no | `true` for a part's own insertion path (provider protocol 2.36.0): the envelope is the geometry of an occurrence of `unit`, and the whole unit travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply. The obstacles are `in_place` alone. A provider lists the feature `reach-insertion` to be sent a reach that sets it. Absent, `false` |
 
 ### `KernelReachEnvelope` «union»
 

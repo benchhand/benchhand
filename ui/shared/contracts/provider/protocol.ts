@@ -2671,6 +2671,10 @@ export interface KernelReach {
    */
   reach_mm: number;
   envelope: KernelReachEnvelope;
+  /**
+   * `true` for a part's own insertion path (provider protocol 2.36.0): the envelope is the geometry of an occurrence of `unit`, and the whole unit travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply. The obstacles are `in_place` alone. A provider lists the feature `reach-insertion` to be sent a reach that sets it. Absent, `false`
+   */
+  unit_travels?: boolean;
 }
 /**
  * An envelope from a sourced STEP file, read from its verified bytes as a part's STEP is

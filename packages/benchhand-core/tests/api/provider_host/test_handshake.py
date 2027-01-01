@@ -197,6 +197,7 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
                 "integer-parameters",
                 "step-import",
                 "reach-engagement",
+                "reach-insertion",
                 "fit-diameter",
             ],
         },

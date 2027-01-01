@@ -18,6 +18,10 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
   request names the base and the unit apart: the envelope rides
   on the base alone. Reaches whose obstacles are the same occurrences share one obstacle set; an occurrence is placed
   and boxed once for the whole request (``sweep.Scene``).
+- **A part's own path.** A reach with ``unit_travels`` (schema 2.36.0, bead bhn-i1lhf) is the insertion path of the
+  part itself: its envelope is the geometry of an occurrence of ``unit``, and the whole unit travels with it, so no
+  occurrence of the unit is an obstacle at any pose, and the engagement band doesn't apply. Its obstacles are
+  ``in_place`` less the unit; a reach with none is clear over its whole travel.
 - **Backing out.** The envelope travels from the engaged pose against ``approach`` for ``reach_mm``: a prismatic
   motion whose every point moves 1 mm per mm. The walk is M3.11's (``sweep.Side``): a sample at the engaged pose and
   every 1 mm from it, the end itself last, each with the exact overlap of the envelope and each obstacle whose box it
@@ -327,6 +331,14 @@ def _whole(intervals: Sequence[Mapping[str, Any]], travel: float) -> bool:
     return [(each["from"], each["to"], each["status"]) for each in intervals] == [(0.0, travel, "clear")]
 
 
+def _obstacle_key(reach: KernelReach) -> frozenset[str]:
+    """What the reach's envelope may not meet: ``in_place`` and the unit, or for a part's own insertion path, whose
+    unit travels with the envelope, ``in_place`` less the unit."""
+    if reach.unit_travels:
+        return frozenset(reach.in_place) - frozenset(reach.unit)
+    return frozenset(reach.in_place) | frozenset(reach.unit)
+
+
 @dataclass
 class _Request:
     """What the reaches of one request share: the scene, the collision model, the obstacle sets and the budget."""
@@ -340,7 +352,7 @@ class _Request:
     def obstacles(self, reach: KernelReach) -> tuple[str, ...]:
         """The obstacle set of the reach's state, made once for every reach whose obstacles are the same: each
         obstacle placed and boxed."""
-        key = frozenset(reach.in_place) | frozenset(reach.unit)
+        key = _obstacle_key(reach)
         if key not in self.obstacle_sets:
             paths = tuple(sorted(key))
             for path in paths:
@@ -357,7 +369,7 @@ class _Request:
         pairs = [sweep.Pair(path, other) for other in self.obstacles(reach)]
         model = Backout(reach.id, path, engaged, direction)
         run = sweep.Run(self.scene, model, joint, frozenset({path}), pairs, self.fcl)
-        side = ReachSide(run, self.budget, frozenset(reach.unit))
+        side = ReachSide(run, self.budget, frozenset() if reach.unit_travels else frozenset(reach.unit))
         found, exhausted = Tally(), False
         try:
             side.walk(found)

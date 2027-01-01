@@ -138,6 +138,21 @@ def steps(*items: dict[str, Any]) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------- the lamp [C-56]
 
 
+def test_lamp_fdm_full_orders_its_head_as_a_bench_unit_and_passes_all_but_the_open_retainer() -> None:
+    """Bead bhn-i1lhf: the head's bushing and insert are heat-set in arm_sub's sub-build, before the unit is placed
+    onto the upper link, so the bushing never goes in behind the clevis cheek. The order rules accept it as they do
+    lamp-fdm-steps': only place_head's open retained_by is unknown."""
+    results = [each for each in check_project(FIXTURES / "lamp-fdm-full") if each.check == "assembly_order"]
+    assert [(each.subject, each.status.value) for each in results] == [
+        ("heat_set_base_bushing", "pass"),
+        ("bench_head", "pass"),
+        ("heat_set_head_bushing", "pass"),
+        ("heat_set_socket_insert", "pass"),
+        ("place_head", "unknown"),
+        (PRODUCT, "pass"),
+    ]
+
+
 def test_lamp_fdm_steps_passes_its_product_and_leaves_its_open_retainer_unknown() -> None:
     """Each step gets one result and the product one more. place_head's retained_by is an open fact: it completes
     the field (FR-017), but no step is known to hold the head, so the place can't pass, and its reason is the

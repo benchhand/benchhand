@@ -71,6 +71,9 @@ STEP_IMPORT = "step-import"
 REACH_ENGAGEMENT = "reach-engagement"
 """The feature this provider lists: its ``tool_reach`` holds the operated part and its unit as obstacles past the
 engagement tolerance, and no deeper than it within it (schema 2.26.0), so a host sends it a tool reach."""
+REACH_INSERTION = "reach-insertion"
+"""The feature this provider lists: its ``tool_reach`` reads a reach's ``unit_travels`` (schema 2.36.0), so a host
+sends it a part's own insertion path (bead bhn-i1lhf)."""
 OPTIONAL_FEATURES: tuple[str, ...] = (
     "progress",
     "artifacts",
@@ -79,6 +82,7 @@ OPTIONAL_FEATURES: tuple[str, ...] = (
     INTEGER_PARAMETERS,
     STEP_IMPORT,
     REACH_ENGAGEMENT,
+    REACH_INSERTION,
     FIT_DIAMETER,
 )
 """The features this provider lists, all optional. ``fit-diameter``: its sheet adds the diameter of a fitted feature
@@ -218,7 +222,8 @@ def make_provider(kernel: KernelIdentity) -> Provider:
     ``int`` (provider protocol schema 2.9.0), so a host sends it a part with one (bead bhn-ni4ib.43), and
     ``step-import``: it builds a part whose ``modelFormat`` is ``step`` from its STEP file (schema 2.24.0), so a host
     sends it a part imported as STEP (bead bhn-jathi), and ``reach-engagement``: its ``tool_reach`` has schema
-    2.26.0's meaning, so a host sends it a tool reach (bead bhn-bn3w.9.21)."""
+    2.26.0's meaning, so a host sends it a tool reach (bead bhn-bn3w.9.21), and ``reach-insertion``: it reads a reach's
+    ``unit_travels`` (schema 2.36.0), so a host sends it a part's own insertion path (bead bhn-i1lhf)."""
     provider = Provider(
         provider_name(kernel),
         __version__,
