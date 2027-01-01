@@ -128,7 +128,7 @@ from benchhand_core.kernel.process_stage import PRINT_KERNEL
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
-from benchhand_core.project.job import FileIdentity, Job, publish_own_in_job
+from benchhand_core.project.job import Job, StagedOutput, commit_in_job, discard_in_job, stage_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -149,9 +149,11 @@ __all__ = [
     "Placement",
     "PartReuse",
     "Reused",
+    "Staged",
     "StoredWith",
     "analysis_unpinned",
     "bound_key",
+    "discard_staged",
     "evicted",
     "header_refusal",
     "image_roles",
@@ -166,6 +168,7 @@ __all__ = [
     "publish",
     "reused_paths",
     "source_changed",
+    "stage_reused",
     "stored",
 ]
 
@@ -298,9 +301,6 @@ class Reused:
     process: PartCacheProcess | None = None
     process_sha256: str | None = None
     """The sha256 of the entry's ``process.json`` the lookup verified, which ``process`` was read from."""
-    own: Mapping[str, FileIdentity] = field(default_factory=dict)
-    """The identity of each file the publication made, by role: a refused reuse removes only these
-    (``project.job.withdraw_in_job``), never a file another writer put in their place."""
 
 
 def _inputs(
@@ -606,25 +606,61 @@ def placement(job: Job, request: KernelPartRequest, hit: Hit) -> Placement | Non
     return Placement(request.pn, hit.entry.key, tuple(planned), hit.process, process_sha256)
 
 
-def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
-    """Publish the files of ``placed`` below the job directory, those of a kernel role below ``out_dir``: exactly the
-    bytes the lookup hashed, each create-only. The finding of a write the job's folder refused."""
+@dataclass(frozen=True)
+class Staged:
+    """The files of a placement staged below the job directory, each under a private name beside its destination and
+    none published yet: :func:`publish` publishes them, :func:`discard_staged` removes them."""
+
+    placed: Placement
+    out_dir: Path
+    files: tuple[tuple[str, StagedOutput], ...]
+
+
+def stage_reused(job: Job, out_dir: Path, placed: Placement) -> Staged | Finding:
+    """Stage the files of ``placed`` beside their destinations below the job directory, those of a kernel role below
+    ``out_dir``: exactly the bytes the lookup hashed, synced, and nothing published, so a refused reuse only removes
+    files of its own (:func:`discard_staged`). The finding of a write the job's folder refused, with what was staged
+    removed."""
+    files: list[tuple[str, StagedOutput]] = []
+    for role, relative, data in placed.rows:
+        staged = stage_in_job(job, relative, data)
+        if isinstance(staged, Finding):
+            discard_staged(job, Staged(placed, out_dir, tuple(files)))
+            return staged
+        files.append((role, staged))
+    return Staged(placed, out_dir, tuple(files))
+
+
+def publish(job: Job, staged: Staged) -> Reused | Finding:
+    """Publish the files ``staged`` holds at their destinations, each create-only. The finding of a write the job's
+    folder refused or a destination already taken, with the files not yet published removed."""
+    placed = staged.placed
     files: dict[str, VerifiedArtifact] = {}
     paths: dict[str, str] = {}
-    own: dict[str, FileIdentity] = {}
-    for role, relative, data in placed.rows:
+    for at, ((role, each), (_role, relative, data)) in enumerate(zip(staged.files, placed.rows, strict=True)):
         try:
-            published = publish_own_in_job(job, relative, data)
+            refused = commit_in_job(job, each)
         except FileExistsError:
             message = f"{relative} already holds a file, so {placed.pn}'s reused output isn't written over it"
-            return error("build.path_refused", relative, message, subject=placed.pn)
-        if isinstance(published, Finding):
-            return published
-        name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
+            refused = error("build.path_refused", relative, message, subject=placed.pn)
+        if refused is not None:
+            discard_staged(job, Staged(placed, staged.out_dir, staged.files[at + 1 :]))
+            return refused
+        name = (
+            (job.folder / relative).relative_to(staged.out_dir).as_posix()
+            if role in _DESTINATIONS
+            else relative
+        )
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-        own[role] = published
-    return Reused(placed.key, files, paths, placed.process, placed.process_sha256, own)
+    return Reused(placed.key, files, paths, placed.process, placed.process_sha256)
+
+
+def discard_staged(job: Job, staged: Staged) -> list[Finding]:
+    """Remove the files ``staged`` holds by their private names, touching nothing at their destinations, so a file
+    another writer put there stays (ADR-0026). The finding of each folder the job refused; an ``OSError`` of a
+    removal is raised, never taken as done."""
+    return [refused for _role, each in staged.files if (refused := discard_in_job(job, each)) is not None]
 
 
 def source_changed(

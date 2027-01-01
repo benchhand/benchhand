@@ -161,8 +161,18 @@ class HostLink:
         return None
 
     def send(self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> KernelReply:
-        if (refused := self._host.check_inputs()) is not None:  # take a change before the kernel is chosen
+        """Send one kernel call, admitted by the host (``ProviderHost.admit``) before the kernel is chosen and for the
+        whole call: the choice, the inputs it opens and the lease all read one launch of each provider, as no launch
+        change is adopted until the call ends (PR #1804 review r1)."""
+        try:
+            with self._host.admit():
+                return self._admitted(call, hook_id, out_dir, input_value)
+        except ProviderFailure as refused:  # the admission's refusal: a changed file, or a change held back
             return KernelReply(failed(refused), "")
+
+    def _admitted(
+        self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]
+    ) -> KernelReply:
         name = self._chosen()
         if name is None:
             return KernelReply(missing_hook(KERNEL, hook_id), "")

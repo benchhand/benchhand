@@ -756,14 +756,14 @@ def test_a_hit_refused_as_it_is_published_credits_none_of_its_cached_solves(
         stream.write('\n[occurrence.second]\npn = "BEAM-0002"\nrole = "product"\nat = [0, 40, 0]\n')
     two = saved(project.save("a second beam")).version
     reused_keys: list[dict[str, Any]] = []
-    real_publish = build_job.publish
+    real_stage = build_job.stage_reused
 
     def refused(job: Any, out_dir: Path, placed: Any) -> Any:
         if placed.pn != "BEAM-0001":
-            return real_publish(job, out_dir, placed)
+            return real_stage(job, out_dir, placed)
         return build_job.error("build.path_refused", "parts", "refused", subject=placed.pn)
 
-    monkeypatch.setattr(build_job, "publish", refused)
+    monkeypatch.setattr(build_job, "stage_reused", refused)
     real_solver_ran = build_job._solver_ran
 
     def solver_ran(built: Any, reports: Any) -> None:

@@ -37,6 +37,7 @@ from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project import job as job_module
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import DiscoveredProvider, discover
@@ -656,70 +657,167 @@ def test_a_lock_changed_after_the_last_check_before_a_hit_is_published_commits_n
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path, str], None]
 ) -> None:
     """Over 1 s: as above. PR-justified: PR #1771 review r2 (P1.2), design-v8.7 §9 Reuse. The exporter's lock changes
-    as LMP-0001's verified entry is being published, after every check the old code made: with another valid lock
+    as LMP-0001's verified entry is being staged, after every check the old code made: with another valid lock
     and manifest, or with other lock bytes alone. The publication commits only once the locks its key names are
-    checked again, so no reused row is committed and the published files are taken back. The gate is the publish
-    call itself, so no timing decides it. The old code committed the reused row."""
-    real_publish = build_job.publish
+    checked again, so no reused row is committed and nothing staged is published. The gate is the staging call
+    itself, so no timing decides it. The old code committed the reused row."""
+    real_stage = build_job.stage_reused
     changed: list[str] = []
 
-    def publish_after_a_change(job: Any, out_dir: Path, placed: Any) -> Any:
+    def stage_after_a_change(job: Any, out_dir: Path, placed: Any) -> Any:
         if placed.pn == "LMP-0001" and not changed:
             change(tmp_path, "kernel-build123d")
             changed.append(placed.pn)
-        return real_publish(job, out_dir, placed)
+        return real_stage(job, out_dir, placed)
 
-    monkeypatch.setattr(build_job, "publish", publish_after_a_change)
+    monkeypatch.setattr(build_job, "stage_reused", stage_after_a_change)
     _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
 
-    assert changed == ["LMP-0001"], changed  # the second build hit, and the change landed as it published
+    assert changed == ["LMP-0001"], changed  # the second build hit, and the change landed as it staged
     assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
     assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
-    assert not list((rebuilt.job.folder / "print").glob("LMP-0001*")), (
-        "the reused print files were taken back"
-    )
+    assert not _files_of(rebuilt.job.folder / "print", "LMP-0001"), "nothing staged stays or is published"
     named = {each.subject for each in rebuilt.findings if each.code == "kernel.reuse_unkeyed"}
     assert "kernel-build123d" in named, rebuilt.findings
 
 
+def _files_of(folder: Path, pn: str) -> list[str]:
+    """The names in ``folder`` that hold ``pn``, private staging names included."""
+    return sorted(name for name in os.listdir(folder) if pn in name) if folder.is_dir() else []
+
+
+class _Crash(BaseException):
+    """The process dying at a namespace change, stood in for by an exception no handler of the build takes."""
+
+
+class _CrashingOs:
+    """The ``os`` module of ``project.job``, which dies (:class:`_Crash`) just after the first ``rename`` or
+    ``unlink`` of the name ``at`` once it is set: the rollback's first namespace change at another writer's save."""
+
+    def __init__(self) -> None:
+        self.at: str | None = None
+        self.crashed: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+    def _gate(self, path: Any) -> None:
+        if self.at is not None and not self.crashed and os.path.basename(str(path)) == self.at:
+            self.crashed.append(str(path))
+            raise _Crash(path)
+
+    def rename(self, src: Any, *args: Any, **kwargs: Any) -> None:
+        os.rename(src, *args, **kwargs)
+        self._gate(src)
+
+    def unlink(self, path: Any, *args: Any, **kwargs: Any) -> None:
+        os.unlink(path, *args, **kwargs)
+        self._gate(path)
+
+
+def _at_the_commit_check(monkeypatch: pytest.MonkeyPatch, pn: str, then: Callable[[Path], None]) -> None:
+    """Run ``then`` with the path of ``pn``'s first print file each time its hit's publication checks its locks at
+    the commit, in ``_publish_hit``, with the lock check itself still run: the gate is that call, not a timing."""
+    real = build_job._stale_lock
+
+    def checked(name: Any, document: Any, built: Any) -> bool:
+        caller = sys._getframe(1)
+        hit = caller.f_locals.get("hit")
+        if caller.f_code.co_name == "_publish_hit" and hit is not None and hit.pn == pn:
+            then(
+                next(
+                    built.job.folder / rel
+                    for _role, rel, _data in hit.placed.rows
+                    if rel.startswith("print/")
+                )
+            )
+        return real(name, document, built)
+
+    monkeypatch.setattr(build_job, "_stale_lock", checked)
+
+
 @pytest.mark.usefixtures("wheels")
-def test_a_refused_hit_takes_back_only_its_own_files_never_one_another_writer_put_in_their_place(
+def test_a_refused_hit_never_moves_a_file_another_writer_saved_at_its_destination_even_if_it_dies(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Over 1 s: as above. PR-justified: PR #1771 review r3 (P1), ADR-0026 lost data. LMP-0001's verified entry is
-    published; then, before the publication commits, another writer atomically replaces one of its print files with
-    other bytes, and the exporter's lock changes bytes under its manifest. The commit's lock check refuses the hit:
-    no reused row is committed, the other published files are taken back, and the replacement keeps its bytes. The
-    gate is the publish call's return, so no timing decides it. The fix2 code unlinked every published path, the
-    replacement included."""
-    real_publish = build_job.publish
-    replaced: list[tuple[Path, bytes]] = []
+    """Over 1 s: as above. PR-justified: PR #1804 review r1 (P1), ADR-0026 lost data. As LMP-0001's verified entry
+    is about to commit, another writer atomically saves its own file at one of the entry's print destinations and the
+    exporter's lock changes bytes under its manifest, so the commit's lock check refuses the hit. The process would
+    die just after the rollback's first namespace change at the saved path; the rollback makes none, touching only
+    private staging names, so the build ends with the hit refused and the save at its path with its bytes. The r0
+    code first renamed the destination aside to a ``.withdrawn`` name, and a death there left the save off its
+    path."""
+    crashing = _CrashingOs()
+    saved_at: list[tuple[Path, bytes]] = []
 
-    def publish_then_replace(job: Any, out_dir: Path, placed: Any) -> Any:
-        published = real_publish(job, out_dir, placed)
-        if placed.pn == "LMP-0001" and not replaced and not isinstance(published, Finding):
-            target = next(
-                job.folder / relative
-                for relative in published.paths.values()
-                if relative.startswith("print/")
-            )
-            other = b"another writer's bytes\n"
-            aside = target.with_name(target.name + ".theirs")
-            aside.write_bytes(other)
-            os.replace(aside, target)  # a new file at the path, as an editor's save makes it
-            _lock_only(tmp_path, "kernel-build123d")
-            replaced.append((target, other))
-        return published
+    def save_then_relock(target: Path) -> None:
+        if saved_at:
+            return
+        other = b"another writer's bytes\n"
+        aside = target.with_name(target.name + ".theirs")
+        aside.write_bytes(other)
+        os.replace(aside, target)  # a new file at the path, as an editor's save makes it
+        _lock_only(tmp_path, "kernel-build123d")
+        saved_at.append((target, other))
+        crashing.at = target.name
 
-    monkeypatch.setattr(build_job, "publish", publish_then_replace)
+    _at_the_commit_check(monkeypatch, "LMP-0001", save_then_relock)
+    monkeypatch.setattr(job_module, "os", crashing)
     _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
 
-    (target, other), *_ = replaced
+    (target, other), *_ = saved_at
+    assert not crashing.crashed, crashing.crashed  # no rollback step moved or removed the saved path
     assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
-    assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
-    assert target.read_bytes() == other  # the replacement survives
-    left = sorted(each.name for each in (rebuilt.job.folder / "print").glob("LMP-0001*"))
-    assert left == [target.name], left  # the files the publication made are taken back
+    assert target.read_bytes() == other  # the save is at its own path
+    assert _files_of(target.parent, "LMP-0001") == [target.name]  # nothing staged stays or is published
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_refused_hit_keeps_a_save_an_open_writer_makes_at_its_destination_as_it_rolls_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: as above. PR-justified: PR #1804 review r1 (P1), ADR-0026 lost data. As LMP-0001's verified entry
+    is about to commit, an editor opens the file at one of its print destinations and the exporter's lock changes
+    bytes under its manifest, so the commit refuses the hit. The editor saves through its open file at the last
+    moment: after the r0 rollback's ownership check read the file, else once the build ends. Its bytes are at the
+    path, and the entry's other files are neither published nor left behind. The r0 code opened the editor's file
+    as its own, found its bytes its own, and unlinked it after the save."""
+    opened: list[tuple[Path, int]] = []
+    saved = b"the editor's save\n"
+
+    def open_then_relock(target: Path) -> None:
+        if not opened:
+            opened.append((target, os.open(target, os.O_RDWR | os.O_CREAT, 0o644)))
+            _lock_only(tmp_path, "kernel-build123d")
+
+    def save() -> None:
+        _target, fd = opened[0]
+        if fd >= 0:
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, saved, 0)
+            os.close(fd)
+            opened[0] = (_target, -1)
+
+    real_is_own = getattr(job_module, "_is_own", None)
+    if real_is_own is not None:  # the r0 ownership check: the editor saves just after it read the file
+
+        def is_own_then_save(folder: int, name: str, own: Any) -> bool:
+            found = real_is_own(folder, name, own)
+            if opened and name.startswith(
+                f".{opened[0][0].name}."
+            ):  # the destination, moved aside to be checked
+                save()
+            return found
+
+        monkeypatch.setattr(job_module, "_is_own", is_own_then_save)
+    _at_the_commit_check(monkeypatch, "LMP-0001", open_then_relock)
+    _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
+    save()
+
+    (target, _fd), *_ = opened
+    assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
+    assert target.read_bytes() == saved  # the save is at its path
+    assert _files_of(target.parent, "LMP-0001") == [target.name]  # nothing of the entry stays or is published
 
 
 def _entries_of(root: Path, pn: str) -> list[Path]:
@@ -834,3 +932,63 @@ def test_a_part_cached_under_one_passthrough_value_is_a_miss_after_a_restart_wit
     assert _sources(overridden).get("LMP-0001") != "reused", _sources(overridden)
     named = {each.subject for each in overridden.findings if each.code == "kernel.reuse_unkeyed"}
     assert "kernel-cadquery" in named, overridden.findings
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_part_cached_before_a_live_passthrough_edit_is_a_miss_in_the_next_build_on_the_same_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds environments with ``uv`` and runs two builds through one real host. PR-justified: PR #1804
+    review r1 (tests), design-v8.7 §9 Reuse. A build stores LMP-0001 under the kernels' launch with ``[providers]
+    env_passthrough`` naming ``BH_CALIBRATION``; then the setting also names ``BH_LOT``, an edit the host takes live,
+    which changes how each kernel starts. The next build on the same host misses: its key records the new launch
+    digests, never the ones the entry was stored under. The restart case above can't see a live cache that kept
+    the old launch."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    locks = _entry_locks(tmp_path / "wheels")
+    monkeypatch.setenv("BH_CALIBRATION", "a")
+    monkeypatch.setenv("BH_LOT", "7")
+    host = _host(
+        tmp_path,
+        project.folder,
+        EnvironmentBuilder(uv, tmp_path / "cache"),
+        monkeypatch,
+        None,
+        locks=locks,
+        entry=True,
+        reload=True,
+        settings='env_passthrough = ["BH_CALIBRATION"]\n',
+    )
+    settings = tmp_path / "user" / "benchhand.toml"
+    builds: list[BuildDone] = []
+    try:
+        for edit in (False, True):
+            if edit:
+                settings.write_text(
+                    settings.read_text().replace('["BH_CALIBRATION"]', '["BH_CALIBRATION", "BH_LOT"]')
+                )
+                assert host.check_inputs() is None  # taken live: no admitted work runs
+            report = _report(tmp_path, project.folder)
+            try:
+                assert warm_runnable(host, report) is not None
+                assert host.wait_warm(120)
+                builds.append(_build(project, version, host, report, ("LMP-0001",)))
+            finally:
+                report.freeze()
+        live = dict(host.launch_digests())
+    finally:
+        host.close()
+    primed, changed = builds
+
+    assert _sources(primed).get("LMP-0001") == "built", _sources(primed)
+    assert _sources(changed).get("LMP-0001") == "built", _sources(changed)  # a miss, on the same host
+    first, second = (
+        next(each["key_document"] for each in _receipt_parts(done) if each["pn"] == "LMP-0001")
+        for done in (primed, changed)
+    )
+    assert first["launches"] != second["launches"], first["launches"]
+    assert second["launches"] == {name: live[name] for name in second["launches"]}  # the new launch, recorded

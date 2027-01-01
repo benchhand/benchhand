@@ -393,6 +393,7 @@ def test_an_edit_that_changes_a_limit_and_a_launch_is_refused_whole_and_queues_n
         _bump(tmp_path)
         settings.write_text(held + "\n[providers]\nhook_timeout_s = 7\n")
         refused = host.check_inputs()
+        refused_queued = host.queued()
         refused_launch = host.launch_digests()["synth"]
         settings.write_text(held)
         taken = host.check_inputs()
@@ -402,6 +403,65 @@ def test_an_edit_that_changes_a_limit_and_a_launch_is_refused_whole_and_queues_n
     assert refused is not None and refused.code == "infra.provider.manifest_changed", refused
     assert "providers.hook_timeout_s" in refused.message, refused.message
     assert "applies when the benchhand server restarts" in refused.message, refused.message
+    assert not refused_queued  # nothing of the refused edit waits at the barrier
     assert refused_launch == launch
     assert taken is None
     assert taken_launch != launch
+
+
+def test_a_refused_save_after_a_queued_launch_change_drops_the_change_so_it_is_never_adopted(
+    tmp_path: Path, site: Path, pids: Any
+) -> None:
+    """PR #1804 review r1 (P2): while a lease runs a build, a valid manifest edit A is queued; then a settings save
+    B that changes a limit is refused. B superseded A on disk, so the refusal drops A: nothing is queued, and once the
+    build ends and the lease is released the host still holds the launch it had, and keeps the running provider.
+    The r0 code left A queued, and the lease's release adopted it, under settings the host had refused."""
+    folder = write_resident_synth(tmp_path)
+    host = _host(tmp_path, site)
+    settings = tmp_path / "project" / "benchhand.toml"
+    try:
+        lease, _ = lease_resident(host, pids, "synth")
+        launch = host.launch_digests()["synth"]
+        held = hold_a_build(lease, folder)
+        _bump(tmp_path)
+        assert host.check_inputs() is None and host.queued()  # A waits for the running build
+        kept = settings.read_text() if settings.exists() else ""
+        settings.write_text(kept + "\n[providers]\nhook_timeout_s = 7\n")
+        refused = host.check_inputs()
+        queued = host.queued()
+        (folder / "release" / "held").touch()
+        held.result(WAIT_SECONDS)
+        lease.release()
+        after = host.launch_digests()["synth"]
+    finally:
+        host.close()
+    assert refused is not None and "providers.hook_timeout_s" in refused.message, refused
+    assert not queued
+    assert after == launch  # A was never adopted
+
+
+def test_a_reload_the_host_closes_under_queues_and_adopts_nothing(tmp_path: Path, site: Path) -> None:
+    """PR #1804 review r1 (P2): a valid manifest edit is being loaded when the host closes. Nothing of it is queued
+    or adopted after the close: a closed host starts no provider again. The r0 code checked the close only when it
+    adopted, so the load queued the change on the closed host."""
+    write_resident_synth(tmp_path)
+    hosts: list[ProviderHost] = []
+
+    def load_then_close() -> Any:
+        loaded = load(tmp_path)
+        hosts[0].close()
+        return loaded
+
+    host = host_of(tmp_path, site, listed(MANIFEST), "", reload=load_then_close)
+    hosts.append(host)
+    try:
+        launch = host.launch_digests()["synth"]
+        with host.admit():  # admitted work, so the change would be queued rather than adopted at once
+            _bump(tmp_path)
+            host.check_inputs()
+            queued = host.queued()
+        after = host.launch_digests()["synth"]
+    finally:
+        host.close()
+    assert not queued
+    assert after == launch

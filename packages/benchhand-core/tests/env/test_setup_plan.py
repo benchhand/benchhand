@@ -1070,10 +1070,10 @@ def test_environment_step_an_edit_after_the_plan_fails_the_step_before_any_warm_
     )
     source = environment_source(live)
     context = SetupContext(machine.root.resolve(), machine.home)
-    (planned,) = source.plan(context)
+    ((planned, launch),) = source.plan_bound(context)
 
     edit(live)
-    outcome = source.run(planned, context)
+    outcome = source.run_bound(planned, context, launch)
     live.host.close()
 
     assert outcome == StepFailed(CHANGED, RESTART_FIX)
@@ -1097,8 +1097,8 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
         return ended
 
     source = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache)
-    (planned,) = source.plan(context)
-    outcome = source.run(planned, context)
+    ((planned, launch),) = source.plan_bound(context)
+    outcome = source.run_bound(planned, context, launch)
     live.host.close()
 
     assert outcome == StepFailed(CHANGED, RESTART_FIX)
@@ -1139,8 +1139,8 @@ def test_environment_step_a_lock_changed_during_the_warm_up_is_never_reported_do
         return ended
 
     source = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache)
-    (planned,) = source.plan(context)
-    outcome = source.run(planned, context)
+    ((planned, launch),) = source.plan_bound(context)
+    outcome = source.run_bound(planned, context, launch)
 
     assert outcome == StepFailed("infra.provider.environment_failed", LOCK_SETUP_FIX)
     assert live.warmer.state("beta").availability == "ready"  # the opened bytes did build
@@ -1237,7 +1237,7 @@ def test_environment_step_an_edit_during_another_providers_warm_up_starts_no_bui
     running = live.warmer.start(dataclasses.replace(discovery, providers=alpha))
     context = SetupContext(machine.root.resolve(), machine.home)
     source = environment_source(live)
-    (planned,) = source.plan(context)
+    ((planned, launch),) = source.plan_bound(context)
     fake_uv.set(FAKE_UV_SLOW="")
     start = live.warmer.start
 
@@ -1248,7 +1248,7 @@ def test_environment_step_an_edit_during_another_providers_warm_up_starts_no_bui
         return started
 
     monkeypatch.setattr(live.warmer, "start", start_then_edit)
-    outcome = source.run(planned, context)
+    outcome = source.run_bound(planned, context, launch)
     live.host.close()
 
     assert running.ended.is_set()
@@ -1270,8 +1270,8 @@ def test_environment_step_an_edit_during_a_warm_up_that_timed_out_fails_with_man
         return False
 
     source = ProviderEnvironmentSource(live.host, edit_then_time_out, live.cache)
-    (planned,) = source.plan(context)
-    outcome = source.run(planned, context)
+    ((planned, launch),) = source.plan_bound(context)
+    outcome = source.run_bound(planned, context, launch)
     live.host.close()
 
     assert outcome == StepFailed(CHANGED, RESTART_FIX)

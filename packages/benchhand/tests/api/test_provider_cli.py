@@ -593,6 +593,35 @@ def test_body_a_manifest_changed_after_discovery_is_refused_before_negotiation_a
     assert stamped_providers(result) == []
 
 
+def test_body_checks_the_entry_s_access_and_leases_its_provider_inside_one_admission(
+    tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1804 review r1 (P2): the body checks the entry's access on the provider it then leases, under one admission
+    of the host held from before the check to the call's end, so no launch change is adopted between the launch it
+    checked and the one it runs. The r0 code read the provider for the check outside any admission, between the
+    admission that opened its inputs and the lease's own."""
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    host = where.host()
+    hosts.append(host)
+    held: dict[str, object] = {}
+    real_provider, real_lease = host.provider, host.lease
+
+    def provider(name: str) -> Any:
+        held.setdefault("check", host._held())  # noqa: SLF001 - the admission the running context holds
+        return real_provider(name)
+
+    def lease(name: str, **kwargs: Any) -> Any:
+        held.setdefault("lease", host._held())  # noqa: SLF001 - as above
+        return real_lease(name, **kwargs)
+
+    monkeypatch.setattr(host, "provider", provider)
+    monkeypatch.setattr(host, "lease", lease)
+    result = run(where, host)
+    assert result.status is EnvelopeStatus.ok, [(f.code, f.message) for f in result.findings]
+    assert held["check"] is not None
+    assert held["check"] is held["lease"]
+
+
 def test_body_a_manifest_changed_after_discovery_gives_a_finding_whose_action_says_to_call_again(
     tmp_path: Path, hosts: list[ProviderHost], monkeypatch: pytest.MonkeyPatch
 ) -> None:

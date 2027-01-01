@@ -828,14 +828,14 @@ def test_an_entry_changed_after_its_lookup_publishes_the_bytes_the_lookup_verifi
     key = _rows(_warm(project, version))["LMP-0004"]["key"]
     stored = _cache(project) / key / "outputs" / "part.glb"
     good = stored.read_bytes()
-    publish = build_job.publish
+    stage = build_job.stage_reused
 
     def changed_first(*args: Any) -> Any:
         if args[2].pn == "LMP-0004":  # after its lookup verified the entry
             stored.write_bytes(b"X" * len(good))
-        return publish(*args)
+        return stage(*args)
 
-    monkeypatch.setattr(build_job, "publish", changed_first)
+    monkeypatch.setattr(build_job, "stage_reused", changed_first)
     try:
         done, kernel = _build(project, version)
     finally:

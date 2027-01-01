@@ -10,15 +10,17 @@ from __future__ import annotations
 
 import hashlib
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from api.host_support import call_report
 from api.wheel_support import FakeUv, lock_for
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck
+from benchhand_contracts.models.env.setup_schema import SetupInput
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.env.providers import ProviderEnvironmentCheck, ProviderEnvironmentSource, warm_provider
 from benchhand_core.env.setup import SetupContext, SetupPlanner, StepFailed
@@ -343,7 +345,7 @@ def test_setup_never_plans_or_reports_done_a_launch_a_queued_change_replaces(
     warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
     try:
         source = ProviderEnvironmentSource(live.host, warm, live.cache)
-        (step,) = source.plan(context)  # nothing is built yet
+        ((step, launch),) = source.plan_bound(context)  # nothing is built yet
         with _running_build(live.host):
 
             def warm_then_edit(name: str, wait_s: float) -> bool:
@@ -352,7 +354,9 @@ def test_setup_never_plans_or_reports_done_a_launch_a_queued_change_replaces(
                 assert live.host.check_inputs() is None and live.host.queued()
                 return ended
 
-            outcome = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache).run(step, context)
+            outcome = ProviderEnvironmentSource(live.host, warm_then_edit, live.cache).run_bound(
+                step, context, launch
+            )
             assert live.warmer.state("beta", live.host.launch_digests()["beta"]).availability == "ready"
             with pytest.raises(ProviderFailure) as refused:
                 source.plan(context)
@@ -361,3 +365,59 @@ def test_setup_never_plans_or_reports_done_a_launch_a_queued_change_replaces(
     assert isinstance(outcome, StepFailed), outcome
     assert outcome.code == "infra.provider.manifest_changed"
     assert refused.value.code == "infra.provider.manifest_changed"
+
+
+def _evidence_then(live: Session, at: int, edit: Callable[[], None]) -> None:
+    """Run ``edit`` just before the ``at``-th admission of the host's evidence, counted from one: a change made
+    after the call that ran before it and before the host admits this one."""
+    real = live.host.evidence
+    calls: list[int] = []
+
+    @contextmanager
+    def evidence() -> Iterator[Any]:
+        calls.append(len(calls) + 1)
+        if len(calls) == at:
+            edit()
+        with real() as view:
+            yield view
+
+    live.host.evidence = evidence  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    "edit_before", [2, 3], ids=["after the preview", "between the apply's plan and the step's admission"]
+)
+def test_setup_never_builds_or_reports_done_a_launch_the_user_did_not_consent_to(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit_before: int
+) -> None:
+    """PR #1804 review r1 (P1): the user previews setup with beta's environment missing, then a valid edit pins
+    beta another lock at another path. The step's id and destination stay, so only its launch changed. Applied
+    with the preview's digest, setup builds nothing for the new lock and reports no step done: an edit after the
+    preview changes the plan digest, which binds the launch, and an edit between the apply's plan and the step's
+    admission fails the step, whose admitted launch is no longer the planned one. The r0 code bound only the
+    step's shown fields, and built and reported done the new lock under the old consent."""
+    live, lock = _live(tmp_path, wheels, fake_uv)
+    home = tmp_path / "home"
+    root = home / "projects" / "lamp"
+    root.mkdir(parents=True)
+    warm = warm_provider(live.host.discover, lambda only: live.warmer.start(only), live.host.check_inputs)
+    planner = SetupPlanner([ProviderEnvironmentSource(live.host, warm, live.cache)], home)
+    _evidence_then(live, edit_before, lambda: _pin(live, lock + "# another lock\n", "lock-b.txt"))
+    try:
+        reviewed = planner.plan(root)
+        assert [step.id for step in reviewed.result.steps] == ["provider.environment.beta"]
+        applied = planner.call(
+            root, SetupInput(apply=True, plan_sha256=reviewed.result.plan_sha256, consent=True)
+        )
+        adopted = live.host.check_inputs() is None and (live.user / "beta" / "lock-b.txt").exists()
+    finally:
+        live.host.close()
+    assert adopted  # the host took the edit live
+    assert "done" not in {step.state.value for step in applied.result.steps}, applied.result.steps
+    assert live.requested == [] and fake_uv.commands() == []  # nothing was built, for either lock
+    if edit_before == 2:
+        assert applied.refusal == "setup.plan_changed"
+    else:
+        assert applied.refusal is None
+        (step,) = applied.result.steps
+        assert step.state.value == "failed" and step.fix is not None and "setup again" in step.fix

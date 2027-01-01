@@ -66,7 +66,7 @@ from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.inputs import InputFile
 from benchhand_core.providers.inspection import Inspection, ProviderInspection
-from benchhand_core.providers.reload import is_pending
+from benchhand_core.providers.reload import change_pending, is_pending
 
 __all__ = [
     "ENVIRONMENT_STEP_PREFIX",
@@ -111,6 +111,10 @@ class ProviderEvidence(ProviderView, Protocol):
 
     def input_files(self) -> tuple[InputFile, ...]:
         """Each settings and manifest file of the snapshot, with its root, path and the digest it validated."""
+        ...
+
+    def launch(self, name: str) -> str | None:
+        """The launch digest of the runnable provider ``name`` in the snapshot, or None when it isn't runnable."""
         ...
 
 
@@ -734,6 +738,11 @@ class ProviderEnvironmentSource:
         self._wait_s = wait_s
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
+        return [step for step, _launch in self.plan_bound(context)]
+
+    def plan_bound(self, context: SetupContext) -> Sequence[tuple[SetupStep, str | None]]:
+        """The plan, each step bound to the launch digest of its provider in the snapshot it was planned on, which
+        the plan digest binds, so consent covers that launch and no other (``setup.BoundSource``)."""
         with self._host.evidence() as view:
             if (failure := view.check_inputs()) is not None:
                 raise failure
@@ -742,7 +751,7 @@ class ProviderEnvironmentSource:
                 raise failure
         return steps
 
-    def _planned(self, view: ProviderView, context: SetupContext) -> list[SetupStep]:
+    def _planned(self, view: ProviderEvidence, context: SetupContext) -> list[tuple[SetupStep, str | None]]:
         inspection = view.inspect()
         segments = provider_id_segments(provider_names(inspection))
         steps = []
@@ -758,7 +767,7 @@ class ProviderEnvironmentSource:
                 continue
             if state.availability in _FINISHED and view.check_locks((entry.name,)) is None:
                 continue  # a finished environment counts only while its lock holds the bytes it was built from
-            steps.append(self._step(entry, segments[entry.name], context))
+            steps.append((self._step(entry, segments[entry.name], context), view.launch(entry.name)))
         return steps
 
     def _step(self, entry: ProviderInspection, segment: str, context: SetupContext) -> SetupStep:
@@ -775,16 +784,28 @@ class ProviderEnvironmentSource:
         )
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
+        """A step run with no plan's binding: refused, as no launch was consented to (``run_bound``)."""
+        return self.run_bound(step, context, None)
+
+    def run_bound(self, step: SetupStep, context: SetupContext, bound: str | None) -> StepOutcome:
+        """Run ``step``, planned for the provider launch ``bound``: refused with ``reload.change_pending``, warming
+        nothing, when the step's provider starts from another launch in the snapshot the step is admitted with, as a
+        valid change adopted since the plan replaced the launch the user consented to (PR #1804 review r1)."""
         # the step's warm-up is nested in the admission, so no launch change lands until the step has reported
         with self._host.evidence() as view:
-            return self._ran(step, context, view)
+            return self._ran(step, context, (view, bound))
 
-    def _ran(self, step: SetupStep, context: SetupContext, view: ProviderView) -> StepOutcome:
+    def _ran(
+        self, step: SetupStep, context: SetupContext, admitted: tuple[ProviderEvidence, str | None]
+    ) -> StepOutcome:
+        view, bound = admitted
         if (failure := view.check_inputs()) is not None:
             return StepFailed(failure.code, _setup_fix(failure))
         name = self._runnable(step, view)
         if name is None:
             return StepFailed(_ENVIRONMENT_FAILED, _REPLAN_FIX)
+        if bound is None or view.launch(name) != bound:  # the launch the plan was consented to was replaced
+            return StepFailed(change_pending((name,)).code, _REPLAN_FIX)
         if (failure := view.check_locks((name,))) is not None:
             return StepFailed(failure.code, _LOCK_SETUP_FIX)
         warmed = self._warm(name, self._wait_s)

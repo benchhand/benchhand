@@ -253,6 +253,10 @@ class HostEvidence:
         """The settings and manifest files of the snapshot, with the digests its discovery validated."""
         return self.host.input_files(snapshot=self.snapshot)
 
+    def launch(self, name: str) -> str | None:
+        """The launch digest of the runnable provider ``name`` in the snapshot, or None when it isn't runnable."""
+        return self.snapshot.launch(name)
+
 
 def _changed_launches(held: Mapping[str, str], found: Mapping[str, str]) -> set[str]:
     """The providers whose launch digest differs between ``held`` and ``found``, either side's alone included."""
@@ -977,9 +981,36 @@ class ProviderHost:
 
     def _reload_now(self, reload: Reload) -> ProviderFailure | None:
         """Load the settings with ``reload``, run discovery on them and, when they validate, adopt them at once if
-        they change no launch, else queue them for the admission barrier; the caller holds ``_reloading``."""
+        they change no launch, else queue them for the admission barrier; the caller holds ``_reloading``. A load
+        that doesn't validate is refused and drops a queued change: the files on disk have moved past it, so it is
+        never adopted (PR #1804 review r1). A closed host adopts and queues nothing."""
         held = self._current()
-        loaded = reload()
+        validated = self._validated(held, reload())
+        if isinstance(validated, ProviderFailure):
+            with self._lock:
+                self._drop_pending()
+            return validated
+        loaded, found = validated
+        new = self._snapshot_of(loaded, found, held.generation + 1)
+        with self._lock:
+            current = self._snapshot
+            assert current is not None  # ``_current`` made it
+            if self._closed:
+                return None
+            if dict(new.launches) == dict(current.launches):  # live: no provider starts otherwise
+                self._adopt(replace(new, generation=current.generation + 1))
+                self._drop_pending()  # a queued change this one reverts
+                return None
+            self._pending = new
+            retired = self._adopt_pending() if self._admitted == 0 else []
+        self._stop(retired)
+        return None
+
+    def _validated(
+        self, held: HostSnapshot, loaded: LoadedConfig[BenchhandConfig]
+    ) -> tuple[LoadedConfig[BenchhandConfig], Discovery] | ProviderFailure:
+        """``loaded`` and its discovery, or the refusal of settings that don't validate, change a limit, or give a
+        discovery that doesn't validate against ``held``'s."""
         if (invalid := invalid_settings(loaded, self._cli_limits)) is not None:
             return invalid
         limits = resolve_limits(loaded.layers, self._cli_limits)
@@ -990,19 +1021,12 @@ class ProviderHost:
         found = discover(loaded, builtin_root=self._builtin_root, roots=self._roots)
         if (invalid := invalid_discovery(held.discovery, found)) is not None:
             return invalid
-        new = self._snapshot_of(loaded, found, held.generation + 1)
-        with self._lock:
-            current = self._snapshot
-            assert current is not None  # ``_current`` made it
-            if dict(new.launches) == dict(current.launches):  # live: no provider starts otherwise
-                self._adopt(replace(new, generation=current.generation + 1))
-                self._pending = None  # a queued change this one reverts
-                self._barrier.notify_all()
-                return None
-            self._pending = new
-            retired = self._adopt_pending() if self._admitted == 0 else []
-        self._stop(retired)
-        return None
+        return loaded, found
+
+    def _drop_pending(self) -> None:
+        """Drop the queued launch change and wake the callers the barrier holds back. The caller holds the lock."""
+        self._pending = None
+        self._barrier.notify_all()
 
     def _adopt(self, new: HostSnapshot) -> None:
         """Hold ``new`` as the session's snapshot, and give its deadline policy to every managed provider in the same

@@ -177,7 +177,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -339,6 +339,7 @@ from benchhand_core.kernel.reuse import (
     Reused,
     StoredWith,
     analysis_unpinned,
+    discard_staged,
     evicted,
     header_refusal,
     image_roles,
@@ -351,6 +352,7 @@ from benchhand_core.kernel.reuse import (
     producer_of,
     publish,
     source_changed,
+    stage_reused,
     stored,
 )
 from benchhand_core.kernel.scene import Built, scene_of
@@ -400,7 +402,6 @@ from benchhand_core.project.job import (
     open_job_folder,
     publish_in_job,
     replace_in_job,
-    withdraw_in_job,
     write_receipt,
 )
 from benchhand_core.project.load import (
@@ -1570,36 +1571,29 @@ def _hit_of(request: KernelPartRequest, document: PartKeyDocument, built: _Rows)
     return placement(built.job, request, found)
 
 
-def _publish_hit(stage: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> None:
+def _publish_hit(at: tuple[KernelName, Path], hit: _Hit, built: _Rows) -> None:
     """Publish the files of ``hit`` and record its part reused, or fail it with the finding of a write the job's
-    folder refused."""
-    name, out_dir = stage
-    published = publish(built.job, out_dir, hit.placed)
-    if isinstance(published, Finding):
-        built.fail(hit.pn, published.code, published.message)
+    folder refused. Its files are staged under private names first, and published only once the locks its key names
+    are read again and still hold: a refused hit removes only its staged files, never a file at a destination, so
+    another writer's save there stays where it is (ADR-0026)."""
+    name, out_dir = at
+    staged = stage_reused(built.job, out_dir, hit.placed)
+    if isinstance(staged, Finding):
+        built.fail(hit.pn, staged.code, staged.message)
         return
     if _stale_lock(name, hit.document, built):  # the commit: its key's locks still hold, read now
-        _unpublish(built.job, published)
-        message = (
-            f"{hit.pn}'s part-cache entry isn't reused: a lock its key names changed as it was published"
-        )
+        built.findings.extend(discard_staged(built.job, staged))
+        message = f"{hit.pn}'s part-cache entry isn't reused: a lock its key names changed as it was staged"
         built.fail(hit.pn, SOURCE_CHANGED, message)
+        return
+    published = publish(built.job, staged)
+    if isinstance(published, Finding):
+        built.fail(hit.pn, published.code, published.message)
         return
     _record_reused(hit.pn, (name, out_dir, published), hit.document, built)
     solves = built.found_solves.pop(hit.pn, None)
     if solves is not None and built.rows.get(hit.pn, {}).get("state") == "reused":  # credited as it commits
         built.cached[hit.pn] = solves
-
-
-def _unpublish(job: Job, published: Reused) -> None:
-    """Remove the files a refused reuse published below the job directory, create-only moments before: each only
-    while it is the very file the publication made, with its bytes (``withdraw_in_job``), so a file another writer
-    put in its place or rewrote meanwhile stays."""
-    for role, relative in published.paths.items():
-        own = published.own.get(role)
-        if own is not None:
-            with suppress(OSError):
-                withdraw_in_job(job, relative, own)
 
 
 def _record_reused(
