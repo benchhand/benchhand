@@ -148,6 +148,7 @@ class ProviderLease:
     _started: bool = False
     _released: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    _ended: Callable[[], None] | None = None
 
     @property
     def identity(self) -> ProcessIdentity | None:
@@ -241,13 +242,21 @@ class ProviderLease:
         call.add_done_callback(lambda: owner.request_ends(process))
         return call
 
+    def on_release(self, ended: Callable[[], None]) -> None:
+        """Call ``ended`` once, after the lease's release: the host ends the lease's admission there."""
+        self._ended = ended
+
     def release(self) -> None:
         with self._lock:
             if self._released:
                 return
             self._released = True
-        if self._owner is not None and self._process is not None:
-            self._owner.lease_ends(self._process)
+        try:
+            if self._owner is not None and self._process is not None:
+                self._owner.lease_ends(self._process)
+        finally:
+            if self._ended is not None:
+                self._ended()
 
     def __enter__(self) -> ProviderLease:
         return self
@@ -502,7 +511,7 @@ class ManagedProvider:
 
     def adopt_policy(self, policy: DeadlinePolicy) -> None:
         """Take ``policy`` as the deadline policy of the provider's scheduler: each call from now on reads its
-        deadline from it, and a process started from now on its initialize and shutdown timers (bead bhn-krsec)."""
+        deadline from it, and a process started from now on its initialize and shutdown timers and queue length."""
         self._deadlines.policy = policy
 
     def close(self) -> None:

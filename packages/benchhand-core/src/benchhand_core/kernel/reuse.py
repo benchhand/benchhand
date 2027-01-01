@@ -71,7 +71,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
@@ -97,6 +97,7 @@ from benchhand_core.kernel.keys import (
     EnvironmentKeys,
     InputCheck,
     LockCheck,
+    ProviderLaunches,
     Runtime,
     eligible,
     lock_unkeyed,
@@ -127,7 +128,7 @@ from benchhand_core.kernel.process_stage import PRINT_KERNEL
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.plugin import ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
-from benchhand_core.project.job import Job, publish_in_job
+from benchhand_core.project.job import FileIdentity, Job, publish_own_in_job
 from benchhand_core.project.store import Store
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -228,12 +229,16 @@ class PartReuse:
     locks: LockCheck | None = None
     """The host's lock check, asked before a keyed part is looked up (:meth:`stale_lock`); None for an accessor that
     serves none."""
+    launches: Mapping[str, str] = field(default_factory=dict)
+    """The launch digest of each runnable provider, read once as the build begins inside its admission
+    (``ProviderHost.admit``), which adopts no launch change until the build ends: every key the build gives holds
+    the digests of the providers it names, so a stored entry is reused only under the launch that made it."""
 
     def inputs_changed(self, kernel: KernelName) -> Finding | None:
         """The error of the refusal ``infra.provider.manifest_changed`` when a settings or manifest file the host
-        read changed since the build began, as a sent stage of ``kernel`` gets it from the host, else None. Preflight
-        checks the inputs once, at the build's start, so without this an edit made while an earlier stage ran would
-        let a later one reuse under the key given before it (bead bhn-fy5lh)."""
+        read changed since the build began and no longer validates, as a sent stage of ``kernel`` gets it from the
+        host, else None. A valid change is taken live or queued until the build ends (``ProviderHost.admit``), so
+        it keeps the build's launches (bead bhn-fy5lh, bhn-krsec)."""
         changed = None if self.inputs is None else self.inputs.check_inputs()
         return None if changed is None else failure_finding(changed, provider_of(kernel), "kernel", "build")
 
@@ -241,7 +246,8 @@ class PartReuse:
         """The ``kernel.reuse_unkeyed`` of ``provider`` when its lock no longer holds the bytes the key the build
         holds for it was resolved from, read now (``LockCheck``), else None. Preflight keys from the lock bytes a
         warm-up opened, and a hit is credited before any stage is sent, so without this a part would be reused under
-        the key of a lock its build would now refuse (bead bhn-qmn20)."""
+        the key of a lock its build would now refuse (bead bhn-qmn20). It is asked again as each reuse and each
+        store commits (bead bhn-krsec)."""
         refused = None if self.locks is None else self.locks.check_locks((provider,))
         return None if refused is None else lock_unkeyed(provider, refused)
 
@@ -261,7 +267,7 @@ class PartReuse:
             self.benchhand_version,
             (self.solver, self.exporter),
             (self.plugins.get(request.pn), self.planned),
-            self.images,
+            (self.images, self.launches),
         )
         try:
             keyed = selected_key_document(source, request, given)
@@ -292,6 +298,9 @@ class Reused:
     process: PartCacheProcess | None = None
     process_sha256: str | None = None
     """The sha256 of the entry's ``process.json`` the lookup verified, which ``process`` was read from."""
+    own: Mapping[str, FileIdentity] = field(default_factory=dict)
+    """The identity of each file the publication made, by role: a refused reuse removes only these
+    (``project.job.withdraw_in_job``), never a file another writer put in their place."""
 
 
 def _inputs(
@@ -299,10 +308,11 @@ def _inputs(
     benchhand_version: str,
     providers: tuple[str | None, Runtime | None],
     process: tuple[ProcessPlugin | None, Sequence[PlannedOutput]] = (None, ()),
-    images: bool = False,
+    drawn: tuple[bool, Mapping[str, str]] = (False, {}),
 ) -> KeyInputs:
     solver, exporter = providers
     plugin, planned = process
+    images, launches = drawn
     return KeyInputs(
         runtime=found,
         benchhand_version=benchhand_version,
@@ -312,6 +322,7 @@ def _inputs(
         sheet=None,
         exporter=exporter,
         images=images,
+        launches=launches,
     )
 
 
@@ -324,10 +335,11 @@ def part_reuse(
 ) -> tuple[PartReuse | None, list[Finding]]:
     """The build's reuse over the kernels it sends stages to, and ``kernel.reuse_unkeyed`` for each provider whose
     runtime has no key; None when the build reuses nothing at all: no repository store, no accessor or no core
-    version. The accessor is asked once per provider."""
+    version. The accessor is asked once per provider, and its launch digests once (``ProviderLaunches``)."""
     runtimes: dict[KernelName, Runtime] = {}
     environments: dict[KernelName, Preflight] = {}
     findings: list[Finding] = []
+    launches = dict(keys.launch_digests()) if isinstance(keys, ProviderLaunches) else {}
     for kernel in sorted(kernels, key=lambda each: each.value):
         name = provider_of(kernel)
         answer = _preflight(keys, name)
@@ -347,7 +359,17 @@ def part_reuse(
         return None, findings
     inputs = keys if isinstance(keys, InputCheck) else None
     locks = keys if isinstance(keys, LockCheck) else None
-    return PartReuse(cache, runtimes, version, environments, solver, inputs=inputs, locks=locks), findings
+    reuse = PartReuse(
+        cache,
+        runtimes,
+        version,
+        environments,
+        solver,
+        inputs=inputs,
+        locks=locks,
+        launches=launches,
+    )
+    return reuse, findings
 
 
 def _preflight(keys: EnvironmentKeys | None, name: str) -> Preflight | None:
@@ -589,9 +611,10 @@ def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
     bytes the lookup hashed, each create-only. The finding of a write the job's folder refused."""
     files: dict[str, VerifiedArtifact] = {}
     paths: dict[str, str] = {}
+    own: dict[str, FileIdentity] = {}
     for role, relative, data in placed.rows:
         try:
-            published = publish_in_job(job, relative, data)
+            published = publish_own_in_job(job, relative, data)
         except FileExistsError:
             message = f"{relative} already holds a file, so {placed.pn}'s reused output isn't written over it"
             return error("build.path_refused", relative, message, subject=placed.pn)
@@ -600,7 +623,8 @@ def publish(job: Job, out_dir: Path, placed: Placement) -> Reused | Finding:
         name = (job.folder / relative).relative_to(out_dir).as_posix() if role in _DESTINATIONS else relative
         files[role] = VerifiedArtifact(name, _MEDIA, role, len(data), hashlib.sha256(data).hexdigest(), data)
         paths[role] = relative
-    return Reused(placed.key, files, paths, placed.process, placed.process_sha256)
+        own[role] = published
+    return Reused(placed.key, files, paths, placed.process, placed.process_sha256, own)
 
 
 def source_changed(
@@ -621,12 +645,14 @@ def source_changed(
     return warning(SOURCE_CHANGED, f"parts/{request.pn}", message, subject=request.pn)
 
 
-def stored(
+def stored(  # noqa: PLR0913 - the cache, the entry's four parts and the commit check, each named
     cache: PartCache,
     document: PartKeyDocument,
     files: Mapping[str, VerifiedArtifact],
     made_by: tuple[str, str],
     also: StoredWith | None = None,
+    *,
+    commit: Callable[[], bool] | None = None,
 ) -> Finding | None:
     """Store a built part's verified kernel outputs ``files``, by role, as the entry of ``document``'s key, made by
     the version commit and job ``made_by``, with what ``also`` holds: the solver report of each of its load cases
@@ -644,7 +670,7 @@ def stored(
         document, outputs, record.data, True, True, *made_by, analyses=also.analyses, process=also.process
     )
     try:
-        outcome = store(cache, result).outcome
+        outcome = store(cache, result, commit=commit).outcome
     except (OSError, StorageBusyError, ValueError) as failure:
         message = (
             f"{document.pn} built, but its part-cache entry couldn't be stored ({type(failure).__name__}), "
@@ -799,6 +825,7 @@ def bound_key(
         sheet=recorded.sheet,
         exporter=exporter,
         images=bool(image_roles(recorded)),
+        launches=dict(recorded.launches or {}),
     )
     try:
         document = key_document(source, request, given, digests=digests)

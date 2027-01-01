@@ -31,7 +31,7 @@ from benchhand_core.providers.environments.warmer import WarmStart
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.providers.inspection import ProviderInspection
 from benchhand_core.providers.residency import ProviderUse
-from benchhand_core.providers.startup_warm import runnable_environments
+from benchhand_core.providers.startup_warm import opened_runnable, runnable_environments
 
 __all__ = ["env_warm_body"]
 
@@ -40,24 +40,29 @@ def env_warm_body(host: ProviderHost) -> ToolBody:
     """The body of ``env.warm`` over the run's provider host."""
 
     def body(call: CallState) -> Envelope:
-        runnable = runnable_environments(host)
         try:
-            opened = host.open_inputs(call.report, [each.name for each in runnable])
-            start = host.warm(opened)
+            with host.admit():  # the warm-up, its uses and its report are of one launch of each provider
+                return _warmed(host, call)
         except ProviderFailure as failure:
             finding = failure_finding(failure, HOST_SUBJECT)
             return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
-        covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
-        uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
-        for use in uses:
-            call.report.provider(use.name)
-        host.record_uses(call.context.call_id, uses)
-        payload = _report(runnable_environments(host), start).model_dump(
-            mode="json", by_alias=True, exclude_none=True
-        )
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, provider_uses=uses))
 
     return body
+
+
+def _warmed(host: ProviderHost, call: CallState) -> Envelope:
+    """Start or reuse the warm-up and report it, inside the call's admission. Raises ``ProviderFailure``."""
+    runnable, opened = opened_runnable(host, call.report)
+    start = host.warm(opened)
+    covered = [each for each in runnable if each.warm_gap is None and each.name in start.providers]
+    uses = [ProviderUse(each.name, each.version, None, False) for each in covered]
+    for use in uses:
+        call.report.provider(use.name)
+    host.record_uses(call.context.call_id, uses)
+    payload = _report(runnable_environments(host), start).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+    return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, provider_uses=uses))
 
 
 def _report(environments: list[ProviderInspection], start: WarmStart) -> WarmReport:

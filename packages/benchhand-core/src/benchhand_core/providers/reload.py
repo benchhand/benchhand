@@ -2,55 +2,73 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What a provider host's live reload decides from a fresh load of its settings (bead bhn-krsec; spec 010, FR-066;
-ADR-0026).
+"""What a provider host's live reload decides from a fresh load of its settings and a fresh discovery (bead
+bhn-krsec; spec 010, FR-004, FR-019, FR-066; ADR-0026).
 
 The host keeps the exact bytes of every settings and manifest file discovery validated. When one of them differs,
-or its path leads to another file, a host given a reload loads the settings again (``ProviderHost.check_inputs``).
-This module judges the result:
+or its path leads to another file, the host loads the settings again and runs discovery again
+(``ProviderHost.check_inputs``). This module judges the result:
 
-- ``invalid_settings``: the refusal of a load that no longer validates, naming the file and the error. The host
-  keeps what it had, and the next call tries again, so the server works again once the file is fixed.
-- ``launch_change``: the refusal of a change to how some provider is launched, naming the changed file and the
-  providers, which applies when the benchhand server restarts (live adoption of it is bead bhn-6esof).
-- ``launch_settings_change``: the same refusal for ``benchhand.toml``, naming the file and the setting that changed.
+- ``invalid_settings`` and ``invalid_discovery``: the refusal of a load or a discovery that no longer validates,
+  naming the file and the error. The host keeps what it had, and the next call tries again, so the server is usable
+  again once the file is fixed.
+- ``restart_names``: the running providers whose launch digest changed (``snapshot.launch_digest``), which the
+  host stops when it adopts the change and starts again at their next lease. Every other setting but a limit
+  applies live.
 - ``limit_change``: the refusal of a changed limit, naming it: the server binding and the build read every limit
   when the server starts, so it applies when the server restarts (PR #1784 review r1).
 
-What counts as a launch change: a byte of a provider manifest discovery read, or the file its path leads to, and in
-``benchhand.toml`` the provider locations and selection (``[providers] manifests`` and ``select``) and
-``[providers] env_passthrough``. A lock is checked against its manifest's sha256 by its build, as before. Every
-registered limit, the host's timers and bounds included, applies when the server restarts too. What stays live is
-what each call reads afresh: ``[git]``, ``[project]`` and the checks, which the tools read from the project's file
-at each call, and the ``[providers] timeouts`` overrides, which the host reads at each call's deadline. The host
-takes them at the next call with no server restart and no provider restart.
+Which setting is which (``restart_names``):
+
+- Restart the provider: anything in its manifest, as parsed (its command or entry point, its environment and lock
+  with the lock's sha256, its protocol range, hooks, kind, version and residency, all fixed when its process starts
+  and negotiates), its manifest moving to another file or source, and ``[providers] env_passthrough``, the
+  environment it is started with, which restarts every provider. A provider that is no longer runnable, unlisted or
+  unselected, is stopped. A manifest edit that parses the same, such as a comment, is live.
+- Live, with no restart: ``[providers] timeouts``, taken in the same step as the new snapshot, so a call admitted
+  after it reads the new deadlines; hook deadlines apply from the next call. ``[providers] manifests`` and
+  ``select`` are live for the providers they leave as they were.
+- Restart the server: every registered limit, the ``providers.*``, ``kernel.*``, ``freecad.*``, ``chain.*`` and
+  ``server.*`` ones alike. The server binding, the build, the builder and the warm pool read them when the server
+  starts, so an edit of one is refused with ``limit_change`` and the host keeps what it had (PR #1784 review r1).
+- Not the host's: every other table, such as ``[project]``, ``[git]``, ``[flow]`` and ``[checks]``, is read by its
+  tool from the file at the call.
+
+A launch change goes through the host's admission barrier (``ProviderHost.admit``). The host queues the validated
+snapshot, admits no new build, lease or warm-up under the old launch, and adopts the change once the work it
+admitted before has ended, nested leases, cache writes and solver credit included. A caller held back longer than
+``RELOAD_WAIT_SECONDS`` is refused with ``held_back``, and the queued change is still adopted when the running
+work ends. No build, lease or warm-up spans two launches.
+
+A doctor or setup run judges one snapshot taken inside one admission (``ProviderHost.evidence``). A change taken or
+queued while it runs supersedes what it judged: ``change_pending`` says so, and ``is_pending`` tells it from a
+refusal, so the run reports that a change is pending rather than pass on the launch the change replaces.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping
 from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.providers.diagnostics import ProviderFailure, host_failure
-from benchhand_core.providers.inputs import MANIFEST_CHANGED
+from benchhand_core.providers.inputs import MANIFEST_CHANGED, RELOAD_ACTION
 
 if TYPE_CHECKING:
     from benchhand_contracts import Finding
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
     from benchhand_core.config.load import LoadedConfig
+    from benchhand_core.providers.discovery import Discovery
 
 RELOAD_WAIT_SECONDS = 60.0
-"""How long a call waits for another call's reload of the changed settings before it is refused."""
+"""How long the admission barrier holds a caller back while a queued launch change waits for the work admitted
+under the old launch to end: past it the call is refused, and the change stays queued."""
 
-LAUNCH_ACTION = "Restart the benchhand server: the change applies when it restarts."
-"""The finding's ``action`` for a launch change, which the running server keeps as it was started."""
-
-LAUNCH_KEYS = ("manifests", "select", "env_passthrough")
-"""The keys of ``[providers]`` that set how a provider is launched."""
+RESTART_ACTION = "Restart the benchhand server: the change applies when it restarts."
+"""The finding's ``action`` for a limit change, which the running server keeps as it was started."""
 
 
 def invalid_settings(
@@ -60,35 +78,86 @@ def invalid_settings(
     refused value or a limit out of range, whose fallback value would hide it. None when it resolves cleanly."""
     limits = resolve_limits(loaded.layers, cli)
     found = [*loaded.unusable, *(each for each in (*loaded.findings, *limits.findings) if _error(each))]
-    if not found:
-        return None
-    finding = found[0]
-    file = finding.path or finding.host_path or finding.subject or "a benchhand.toml"
-    fix = f"Fix {file}, then call again: the next call loads it again."
+    return None if not found else _invalid(found[0], "a benchhand.toml")
+
+
+def invalid_discovery(held: Discovery, found: Discovery) -> ProviderFailure | None:
+    """The refusal of a fresh discovery that reports an error the session's didn't, such as a manifest that no
+    longer parses or a selection of a provider that isn't there. None when it reports no new error."""
+    new = next((each for each in found.findings if _error(each) and each not in held.findings), None)
+    return None if new is None else _invalid(new, "a provider manifest")
+
+
+def restart_names(held: Mapping[str, str], found: Mapping[str, str]) -> frozenset[str]:
+    """The runnable providers of ``held``, launch digests by name (``HostSnapshot.launches``), that must be stopped
+    so that their next lease starts them under ``found``: each whose launch digest changed, and each that is no
+    longer runnable (see the module)."""
+    return frozenset(name for name, digest in held.items() if found.get(name) != digest)
+
+
+def launch_changed(name: str) -> ProviderFailure:
+    """The refusal of a lease or a warm-up whose call opened the inputs of another launch of ``name`` than the host
+    holds now: the host adopted a change to how ``name`` starts between the call's opening of its files and its
+    admission, so the call's bytes aren't the ones the host holds."""
     return host_failure(
         MANIFEST_CHANGED,
-        f"{file} changed and no longer validates ({finding.code}: {finding.message}), so the call is refused and "
-        "the server keeps the settings it had",
-        detail={"fix": fix if finding.action is None else f"{finding.action} {fix}"},
+        f"the host adopted a change to how {name} starts while the call opened its files, so the call is refused",
+        detail={"fix": RELOAD_ACTION},
     )
 
 
-def launch_settings_change(
-    held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]
-) -> ProviderFailure | None:
-    """The refusal of ``loaded`` when it launches providers otherwise than ``held``: other provider locations or
-    selection, or another ``[providers] env_passthrough``. It names the file whose own ``[providers]`` key changed
-    and that key, never the providers the host runs now, which a new location or selection doesn't name."""
-    if held.providers == loaded.providers and _passthrough(held) == _passthrough(loaded):
-        return None
-    before = {str(each.file): _launch_keys(each.values) for each in held.layers}
-    for layer in loaded.layers:
-        now = _launch_keys(layer.values)
-        was = before.get(str(layer.file), {})
-        changed = [key for key in LAUNCH_KEYS if now.get(key) != was.get(key)]
-        if changed:
-            return _settings_launch_change(str(layer.file), changed[0])
-    return _settings_launch_change(changed_settings_file(held, loaded), "the provider locations")
+def held_back(names: Collection[str], seconds: float) -> ProviderFailure:
+    """The refusal of a call the admission barrier held back for ``seconds``: a change to how ``names`` start is
+    queued, and work admitted under their old launch still runs. The queued change is adopted once that work ends."""
+    listed = ", ".join(sorted(names)) or "a provider"
+    verb = "starts" if len(names) <= 1 else "start"
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"the settings changed how {listed} {verb}, and work admitted under the old launch still runs after "
+        f"{seconds:g} s, so the call is refused: the change applies when the running build ends",
+        detail={"fix": "Call again when the running build ends: the change applies then."},
+    )
+
+
+PENDING = "pending"
+"""The ``detail`` key ``change_pending`` sets, which ``is_pending`` reads."""
+
+
+def change_pending(names: Collection[str]) -> ProviderFailure:
+    """The refusal of a doctor or setup result that a change taken or queued while it ran superseded: a change to how
+    ``names`` start, or, with none, to a setting no provider starts with. The result judged the snapshot the change
+    replaces, so it is no pass; run again once the running work ends, when the change applies."""
+    listed = ", ".join(sorted(names))
+    what = f"how {listed} {'starts' if len(names) == 1 else 'start'}" if names else "the providers' settings"
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"a change to {what} is pending: it was taken or queued while the call ran, so the call's results judged "
+        "the launch it replaces",
+        detail={
+            "fix": "Run the call again once the running build ends: the change applies then.",
+            PENDING: True,
+        },
+    )
+
+
+def is_pending(failure: ProviderFailure) -> bool:
+    """Whether ``failure`` is ``change_pending``'s, a superseded result rather than a file that was refused."""
+    return bool((failure.detail or {}).get(PENDING))
+
+
+def reload_unfinished(seconds: float) -> ProviderFailure:
+    """The refusal of a call that waited ``seconds`` for another call's load of the changed settings and gave up:
+    nothing of it is queued yet."""
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"another call is loading the changed settings and didn't finish within {seconds:g} s, so the call is "
+        "refused",
+        detail={"fix": "Retry after the build finishes."},
+    )
+
+
+def _error(finding: Finding) -> bool:
+    return finding.severity is Severity.error
 
 
 def limit_change(held: ResolvedLimits, loaded: ResolvedLimits, fallback: str) -> ProviderFailure | None:
@@ -105,7 +174,7 @@ def limit_change(held: ResolvedLimits, loaded: ResolvedLimits, fallback: str) ->
         MANIFEST_CHANGED,
         f"{file} changed {name}, which the benchhand server reads when it starts, so the call is refused; "
         "the change applies when the benchhand server restarts",
-        detail={"fix": LAUNCH_ACTION},
+        detail={"fix": RESTART_ACTION},
     )
 
 
@@ -118,52 +187,18 @@ def changed_settings_file(held: LoadedConfig[BenchhandConfig], loaded: LoadedCon
     return next((str(each.file) for each in held.reads), "a benchhand.toml")
 
 
-def launch_change(file: str, providers: Sequence[str]) -> ProviderFailure:
-    """The refusal of a change in ``file`` to how ``providers`` are launched: the running server keeps them as they
-    were started, and the change applies when it restarts."""
-    names = ", ".join(sorted(providers)) or "the providers"
-    return host_failure(
-        MANIFEST_CHANGED,
-        f"{file} changed how {names} {'is' if len(providers) == 1 else 'are'} launched, so the call is refused; the "
-        "change applies when the benchhand server restarts",
-        detail={"fix": LAUNCH_ACTION},
-    )
-
-
-def reload_unfinished(seconds: float) -> ProviderFailure:
-    """The refusal of a call that waited ``seconds`` for another call's reload of the settings and gave up."""
-    return host_failure(
-        MANIFEST_CHANGED,
-        f"another call is loading the changed settings and didn't finish within {seconds:g} s, so the call is "
-        "refused",
-        detail={"fix": "Call again once the running calls end."},
-    )
-
-
-def _settings_launch_change(file: str, key: str) -> ProviderFailure:
-    setting = key if key.startswith("the ") else f"[providers] {key}"
-    return host_failure(
-        MANIFEST_CHANGED,
-        f"{file} changed {setting}, which sets how providers are launched, so the call is refused; the change "
-        "applies when the benchhand server restarts",
-        detail={"fix": LAUNCH_ACTION},
-    )
-
-
-def _launch_keys(values: Mapping[str, object]) -> dict[str, object]:
-    table = values.get("providers")
-    return {key: table.get(key) for key in LAUNCH_KEYS} if isinstance(table, Mapping) else {}
-
-
 def _value(limits: ResolvedLimits, name: str) -> int | None:
     held = limits.values.get(name)
     return None if held is None else held.value
 
 
-def _passthrough(loaded: LoadedConfig[BenchhandConfig]) -> list[str] | None:
-    settings = loaded.config.providers
-    return None if settings is None else settings.env_passthrough
-
-
-def _error(finding: Finding) -> bool:
-    return finding.severity is Severity.error
+def _invalid(finding: Finding, fallback: str) -> ProviderFailure:
+    """The refusal of a changed file that fails validation with ``finding``, naming the file and the error."""
+    file = finding.path or finding.host_path or finding.subject or fallback
+    fix = f"Fix {file}, then call again: the next call loads it again."
+    return host_failure(
+        MANIFEST_CHANGED,
+        f"{file} changed and no longer validates ({finding.code}: {finding.message}), so the call is refused and "
+        "the providers keep the settings they had",
+        detail={"fix": fix if finding.action is None else f"{finding.action} {fix}"},
+    )

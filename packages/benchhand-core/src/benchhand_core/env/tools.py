@@ -22,7 +22,12 @@ read the manifests through the host's inspection, so the body reports each manif
 the root the host places it in (``provider`` for an installed one) with the digest of the bytes discovery
 validated: a change to a manifest changes the stamp. Once a settings or manifest file no longer holds the bytes
 discovery read, a later call of the same session, whose provider checks fail with ``infra.provider.manifest_changed``,
-carries no stamp. This opens no provider input for a lease and starts nothing.
+carries no stamp. The checks and the stamp read one snapshot of the host, taken inside one admission
+(``ProviderHost.evidence``): the host adopts no change to how a provider starts while they run, so every check reads
+one launch of each provider. Once every check ran, the input check runs again: a refused admission, a file that no
+longer validates, or a change taken or queued meanwhile, a declaration edit of an unselected provider included,
+turns each provider check that would pass into its refusal, ``unknown`` for a pending change, and leaves the call
+unstamped (bead bhn-6esof). This opens no provider input for a lease and starts nothing.
 
 The provider checks are those of the run's provider host, which the edge gives (``providers``), or, for a server
 bound after start, of the host its ``hosts`` gives for the call's project, with the names of the CLI's core commands
@@ -39,7 +44,6 @@ import hashlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
-from typing import Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
@@ -53,25 +57,28 @@ from benchhand_core.harness.check import HostsCheck
 from benchhand_core.harness.hosts import HostPlaces
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
-from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.inputs import InputFile
-from benchhand_core.providers.inspection import Inspection
 
 from .checks import CheckSource, ConfigCheck, phase3_sources
-from .doctor import DoctorService
+from .doctor import DoctorService, fold_status
 from .findings import doctor_findings
 from .freecad_check import FreeCADCheck
-from .providers import Places, ProviderView, provider_checks, provider_names
+from .providers import (
+    EvidenceHost,
+    Places,
+    ProviderEvidence,
+    ProviderView,
+    provider_checks,
+    provider_names,
+    superseded_checks,
+)
 
 __all__ = ["VERDICT_OF_STATUS", "DoctorProviders", "env_doctor_body"]
 
 
-class DoctorProviders(ProviderView, Protocol):
-    """What the doctor reads of the run's provider host: its inspection and input check, and the files it read."""
-
-    def input_files(self, providers: Sequence[str] | None = None) -> tuple[InputFile, ...]:
-        """Each settings and manifest file the host read, with its root, path and the digest it validated."""
-        ...
+DoctorProviders = EvidenceHost
+"""What the doctor reads of the run's provider host: one admission with the snapshot it holds then
+(``ProviderHost.evidence``), whose inspection, input and lock checks and files every check and the stamp read."""
 
 
 VERDICT_OF_STATUS = {
@@ -109,28 +116,19 @@ def _report_reads(call: CallState, root: Path, reads: dict[str, bytes]) -> None:
             call.report.unstampable = "a file the doctor read was removed after it was read"
 
 
-def _report_manifests(
-    call: CallState, host: DoctorProviders | None, watched: _Watched | None, config: Sequence[ConfigRead]
-) -> None:
-    """Report each manifest ``host`` read, under its root with the digest discovery validated (FR-058). The
-    settings files are the run's own report (``report_config``), the files ``config`` names. A refused one is kept
-    as the report's refusal; one gone since its read leaves the call unstampable. So does a settings or manifest
-    file that no longer holds the bytes discovery read, whether a provider check of the call (``watched``) or the
-    input check run here found it: nothing is registered then, since discovery's digest is no longer that of the
-    bytes the checks judged. So does a settings file the host holds with other bytes than the run's report names,
-    as once the host took the server's own write of ``benchhand.toml`` (bead bhn-9v7xw): the provider checks judged
-    the host's bytes, and the stamp would name the run's."""
-    if host is None:
-        return
-    if (watched is not None and watched.changed) or host.check_inputs() is not None:
-        call.report.unstampable = (
-            "a provider manifest or settings file changed since the host discovered the providers"
-        )
-        return
-    if not _same_settings(host, config):
+def _report_manifests(call: CallState, evidence: ProviderEvidence, config: Sequence[ConfigRead]) -> None:
+    """Report each manifest of the snapshot the doctor's checks judged (``evidence``), under its root with the digest
+    discovery validated (FR-058). The caller stamps only once the last input check passed, so those digests are the
+    bytes on disk and the host still holds that snapshot. The settings files are the run's own report
+    (``report_config``), the files ``config`` names. A refused one is kept as the report's refusal; one gone since
+    its read leaves the call unstampable. So does a settings file the snapshot holds with other bytes than the run's
+    report names, as once the host took the server's own write of ``benchhand.toml`` (bead bhn-9v7xw): the provider
+    checks judged the host's bytes, and the stamp would name the run's."""
+    files = evidence.input_files()
+    if not _same_settings(files, config):
         call.report.unstampable = "the provider host holds other settings files than the ones this run loaded"
         return
-    for file in host.input_files():
+    for file in files:
         if file.kind != "manifest":
             continue
         try:
@@ -141,30 +139,28 @@ def _report_manifests(
             call.report.unstampable = "a provider manifest the doctor read was removed after it was read"
 
 
-def _same_settings(host: DoctorProviders, config: Sequence[ConfigRead]) -> bool:
-    """Whether each settings file ``host`` read is one of ``config``, at the same resolved path with the same
-    digest."""
+def _same_settings(files: Sequence[InputFile], config: Sequence[ConfigRead]) -> bool:
+    """Whether each settings file of the host's ``files`` is one of ``config``, at the same resolved path with the
+    same digest."""
     loaded = {(read.resolved, read.sha256) for read in config}
-    return all((file.real, file.sha256) in loaded for file in host.input_files() if file.kind == "settings")
+    return all((file.real, file.sha256) in loaded for file in files if file.kind == "settings")
 
 
-class _Watched:
-    """``host`` as one call's provider checks read it, keeping whether its input check refused any of them."""
-
-    def __init__(self, host: ProviderView) -> None:
-        self._host = host
-        self.changed = False
-
-    def inspect(self) -> Inspection:
-        return self._host.inspect()
-
-    def check_inputs(self) -> ProviderFailure | None:
-        failure = self._host.check_inputs()
-        self.changed = self.changed or failure is not None
-        return failure
-
-    def check_locks(self, names: Collection[str]) -> ProviderFailure | None:
-        return self._host.check_locks(names)
+def _settled(
+    call: CallState, report: DoctorReport, evidence: ProviderEvidence, checked: tuple[set[str], Places]
+) -> DoctorReport:
+    """``report`` as the last input check leaves it, run once every check has: while the host still holds the
+    snapshot the checks judged, with its files' bytes, it stands. Else a refused admission, a changed file that no
+    longer validates, or a change taken or queued since the snapshot (``reload.change_pending``) turns each provider
+    check of ``checked`` that would pass into the refusal's (``superseded_checks``), and the call is left
+    unstamped: the checks judged a launch the files on disk no longer give (bead bhn-6esof)."""
+    failure = evidence.check_inputs()
+    if failure is None:
+        return report
+    ids, places = checked
+    call.report.unstampable = "the provider host has changed settings or manifests the doctor didn't check"
+    checks = superseded_checks(report.checks, ids, failure, places)
+    return report.model_copy(update={"checks": checks, "status": fold_status(checks)})
 
 
 def _providers(
@@ -203,13 +199,19 @@ def env_doctor_body(
     project and was bound by ``project.open`` has no start host, and its doctor still checks the providers."""
 
     def body(call: CallState) -> Envelope:
+        host = _host_of(call, providers, hosts)
+        if host is None:
+            return _run(call, None)
+        # take a change first, so the checks enumerate the launches they judge
+        with host.evidence() as evidence:
+            return _run(call, evidence)
+
+    def _run(call: CallState, evidence: ProviderEvidence | None) -> Envelope:
         arguments = _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
         places = Places(call.context.project_root, inputs.home)
-        host = _host_of(call, providers, hosts)
-        watched = None if host is None else _Watched(host)
-        provider_sources, names = _providers(watched, reserved, places)
+        provider_sources, names = _providers(evidence, reserved, places)
         # a project bound after start: its binding's own load, the findings and the files its limits came from
         config = ConfigCheck(
             in_force.findings(inputs.config_findings),
@@ -236,7 +238,10 @@ def env_doctor_body(
         report = service.run()
         if call.context.project_root is not None:
             _report_reads(call, call.context.project_root, reads)
-        _report_manifests(call, host, watched, in_force.reads(inputs.config_files))
+        if evidence is not None:
+            report = _settled(call, report, evidence, ({each.id for each in provider_sources}, places))
+            if call.report.unstampable is None:
+                _report_manifests(call, evidence, in_force.reads(inputs.config_files))
         lead = config.lead
         return _envelope(report, {config.id: lead} if lead is not None else {})
 

@@ -30,6 +30,7 @@ from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_contracts import validation
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
+from benchhand_core.env import doctor as doctor_service
 from benchhand_core.freecad import host as freecad_host
 from benchhand_core.freecad.host import Host
 from benchhand_core.middleware import findings as codes
@@ -604,12 +605,12 @@ def test_doctor_stamp_changes_with_a_manifests_version(
     assert before != after
 
 
-def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
+def test_a_second_doctor_call_after_a_manifest_changed_checks_and_stamps_the_new_manifest(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """FR-058: discovery runs once per session, so after a listed manifest's version changed, a second doctor call on
-    the same edge reads new bytes that discovery never validated. Its provider check reports the change, and the call
-    carries no stamp rather than credit the old manifest's digest."""
+    """FR-058, bead bhn-krsec: after a listed manifest's version changed, a second doctor call on the same edge loads
+    the changed manifest again and validates it, so its provider check passes on the new bytes and the stamp
+    credits the new manifest's digest, never the old one's."""
     (user_config_dir / CONFIG_FILE).write_text(
         '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
     )
@@ -624,14 +625,85 @@ def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
     finally:
         edge.providers.close()
 
+    manifest = user_config_dir / "listed" / "benchhand-provider.toml"
     assert first.provenance is not None
-    assert "listed/benchhand-provider.toml" in [item.path for item in first.provenance.inputs]
-    assert second.provenance is None
-    assert codes.PROVENANCE_NOT_STAMPED in [finding.code for finding in second.findings]
+    assert second.provenance is not None
+    digests = {item.path: item.sha256 for item in second.provenance.inputs}
+    assert digests["listed/benchhand-provider.toml"] == _sha(manifest.read_bytes())
     assert second.payload is not None
-    check = _checks(second.payload)["provider.manifest.listed"]
-    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
-    assert (check["status"], facts["code"]) == ("fail", "infra.provider.manifest_changed")
+    assert _checks(second.payload)["provider.manifest.listed"]["status"] == "pass"
+
+
+def test_a_doctor_call_after_a_provider_was_listed_checks_that_provider(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1771 review r1 (P1): the doctor takes a settings change before it chooses its checks, so a provider the
+    user's file lists after the host discovered its providers gets its checks in the next call. The old code chose
+    the checks from the discovery before the change and left the new provider out.
+
+    Over 1 s: two doctor calls through the edge. PR-justified: the one run of the doctor's choice of checks after a
+    live reload, and the nightly run is too late for a doctor that leaves a listed provider unchecked."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    _manifests(tmp_path, user_config_dir)
+    second = user_config_dir / "second" / "benchhand-provider.toml"
+    second.parent.mkdir(parents=True)
+    second.write_text(manifest_text("second"), encoding="utf-8")
+    edge = make_edge(["doctor"])
+    assert edge.providers is not None
+    try:
+        first = edge.call("env.doctor", b"{}")
+        (user_config_dir / CONFIG_FILE).write_text(
+            '[providers]\nmanifests = ["listed/benchhand-provider.toml", "second/benchhand-provider.toml"]\n'
+        )
+        again = edge.call("env.doctor", b"{}")
+    finally:
+        edge.providers.close()
+
+    assert first.payload is not None and again.payload is not None
+    assert "provider.manifest.second" not in _checks(first.payload)
+    assert _checks(again.payload)["provider.manifest.second"]["status"] == "pass"
+
+
+def test_a_manifest_edited_after_the_doctors_checks_is_never_stamped_as_checked(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1771 review r1 (P1): a valid manifest edit that lands after the doctor's checks ran and before it stamps
+    the call is taken by the host, but the checks judged the earlier bytes: the check reads ``unknown``, a change is
+    pending, and the call is left unstamped (bead bhn-6esof). The old code stamped the new manifest's digest, which no
+    check judged. The edit is made at the
+    end of the checks, so no timing decides it."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    _installed, listed = _manifests(tmp_path, user_config_dir)
+    checked = _sha(listed.read_bytes())
+    real_run = doctor_service.DoctorService.run
+
+    def run_then_edit(self: Any) -> Any:
+        report = real_run(self)
+        _manifests(tmp_path, user_config_dir, "1.2.4")
+        return report
+
+    monkeypatch.setattr(doctor_service.DoctorService, "run", run_then_edit)
+    edge = make_edge(["doctor"])
+    assert edge.providers is not None
+    try:
+        envelope = edge.call("env.doctor", b"{}")
+    finally:
+        edge.providers.close()
+
+    edited = _sha(listed.read_bytes())
+    assert edited != checked
+    assert envelope.payload is not None
+    check = _checks(envelope.payload)["provider.manifest.listed"]
+    facts = {f["name"]: f["value"] for f in check["facts"]}
+    assert check["status"] == "unknown"  # the checks judged the earlier bytes, which the edit superseded
+    assert facts["code"] == "infra.provider.manifest_changed"
+    assert envelope.provenance is None  # the old code stamped the edited digest
 
 
 def test_a_collision_message_names_no_losing_absolute_pin(

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import site
 import sys
@@ -24,9 +25,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.config.load import ConfigPaths, load_config
 from benchhand_core.freecad.lock import UNPUBLISHED_SHA256
 from benchhand_core.freecad.workspace import InstalledProvider
+from benchhand_core.kernel import build_job, part_cache
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.fea_stage import HostSolver
 from benchhand_core.kernel.process_stage import Processes
@@ -129,7 +132,8 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
     lock: str | None = None,
     locks: dict[str, str] | None = None,
     entry: bool = False,
-    reload: Callable[[], Any] | None = None,
+    reload: bool = False,
+    settings: str = "",
 ) -> ProviderHost:
     """The host of both kernel providers, each a ``uv`` provider whose lock pins ``synthpkg`` and, at the unpublished
     placeholder, ``benchhand-kernel``, at the manifest its installed distribution ships. ``mode`` is the fixture
@@ -137,7 +141,9 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
     such as with one that pins the wheelhouse's ``benchhand-kernel`` wheel by its sha256. ``locks`` gives each kernel
     its own lock instead, and ``entry`` launches each as ``python -m benchhand_kernel``, the pinned wheel's entry
     point, so the host keys it (bead bhn-3wzdq): the locks then pin a ``benchhand-kernel`` wheel with its own
-    ``__main__`` (``_entry_locks``) and ``mode`` is the wheel's. ``reload`` is the host's load of changed settings."""
+    ``__main__`` (``_entry_locks``) and ``mode`` is the wheel's. With ``reload`` the host loads the settings again,
+    as it first did, when a file changed, and takes a valid change (bead bhn-krsec). ``settings`` is more of the
+    user's ``[providers]`` table, such as an ``env_passthrough``."""
     wrapper = _wrapper(tmp_path)
     manifests: dict[str, Path] = {}
     for name in KERNELS:
@@ -159,7 +165,7 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
 
     monkeypatch.setattr("benchhand_core.freecad.workspace.installed_manifest", installed)
     (tmp_path / "user" / "benchhand.toml").write_text(
-        listed(*(f"{name}/benchhand-provider.toml" for name in KERNELS))
+        listed(*(f"{name}/benchhand-provider.toml" for name in KERNELS)) + settings
     )
     for name in ("site", "builtin", "home"):
         (tmp_path / name).mkdir(exist_ok=True)
@@ -177,7 +183,7 @@ def _host(  # noqa: PLR0913 - the fixture's folders, builder and patcher, then t
         input_roots=roots,
         builder=builder,
         warmer=warmer,
-        reload=reload,
+        reload=(lambda: load_config(_paths(tmp_path))) if reload else None,
     )
 
 
@@ -268,12 +274,24 @@ def _build(  # noqa: PLR0913 - the project, version, host and report, then the p
     parts: tuple[str, ...] | None,
     cancelled: Callable[[], bool] = lambda: False,
 ) -> BuildDone:
+    done = _attempt(project, version, host, report, parts, cancelled)
+    assert isinstance(done, BuildDone), done
+    return done
+
+
+def _attempt(  # noqa: PLR0913 - as ``_build``
+    project: World,
+    version: str,
+    host: ProviderHost,
+    report: ToolReport,
+    parts: tuple[str, ...] | None,
+    cancelled: Callable[[], bool] = lambda: False,
+) -> BuildDone | Finding:
+    """``_build``, or the finding that refused the build before any part was asked, such as its admission's."""
     kernel = HostKernel(host, report, lambda: False)
     processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
     call = BuildCall(version, new_ulid(), parts=parts, cancelled=cancelled, processes=processes)
-    done = build_version(project.open(), kernel, call, host, HostSolver(kernel))
-    assert isinstance(done, BuildDone), done
-    return done
+    return build_version(project.open(), kernel, call, host, HostSolver(kernel))
 
 
 @pytest.mark.usefixtures("wheels")
@@ -437,9 +455,10 @@ def test_after_the_start_warm_up_a_manifest_edited_in_place_refuses_a_cached_par
 ) -> None:
     """Over 1 s: it builds an environment with ``uv`` and runs three builds through two real hosts. PR-justified: PR
     #1376 review (P0), spec 010 FR-066. The start warm-up (``warm_runnable``) gives a fresh host a warmer whose
-    preflight answers from the inputs read at the start. Once a provider manifest is edited in place, a build must
-    refuse with ``infra.provider.manifest_changed``, as a sent stage would; a part-only build whose parts all hit the
-    cache sends no stage, so unless the key is refused it credits the part as reused.
+    preflight answers from the inputs read at the start. Once a provider manifest is edited in place, on a host
+    that reloads nothing, a build must refuse with ``infra.provider.manifest_changed``, as a sent stage would; a
+    part-only build whose parts all hit the cache sends no stage, so unless the key is refused it credits the part as
+    reused. The build's admission refuses it now (bead bhn-krsec), before any part is asked.
 
     The kernels launch as ``python -m benchhand_kernel`` of a pinned ``benchhand-kernel`` wheel that holds that module
     (``entry``): PR #1379 keys a runtime only for that launch. They once ran a wrapper script file
@@ -477,18 +496,14 @@ def test_after_the_start_warm_up_a_manifest_edited_in_place_refuses_a_cached_par
                 "a", encoding="utf-8"
             ) as manifest:
                 manifest.write("# edited in place\n")
-        edited = _build(project, version, host, report, ("LMP-0001",))
+        edited = _attempt(project, version, host, report, ("LMP-0001",))
     finally:
         host.close()
         report.freeze()
 
     assert [each["source"] for each in _receipt_parts(hit)] == ["reused"], _receipt_parts(hit)
-    assert edited.failed
-    assert [row["state"] for row in edited.rows] == ["failed"], edited.rows
-    receipt = edited.job.folder / "receipt.json"
-    assert not receipt.exists() or all(each["source"] != "reused" for each in _receipt_parts(edited))
-    codes = {each.code for each in (*edited.errors, *edited.findings)}
-    assert "infra.provider.manifest_changed" in codes, codes
+    assert isinstance(edited, Finding), edited  # refused before any part: nothing is credited
+    assert edited.code == "infra.provider.manifest_changed", edited
 
 
 @pytest.mark.usefixtures("wheels")
@@ -548,15 +563,24 @@ def test_a_manifest_edited_between_the_stages_of_a_part_only_build_refuses_the_l
     assert refused == {"LMP-0001"}, edited.errors
 
 
-@pytest.mark.usefixtures("wheels")
-def test_a_manifest_saved_while_the_host_reloads_a_settings_edit_refuses_a_cached_part_only_build(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Over 1 s: it builds an environment with ``uv`` and runs three builds through two real hosts. PR-justified: PR
-    #1784 review r1 (P1), spec 010 FR-066. A settings edit after the build's preflight makes the stage's input check
-    load the settings again; a manifest saved while that load runs must refuse the cached part, which sends no stage
-    that would catch it, else the part is credited as reused under inputs the host no longer holds. The reload checked
-    the manifests before it loaded the settings, so the save escaped the check."""
+def _relock(tmp_path: Path, name: str) -> None:
+    """Give the provider ``name`` another valid lock: the same pins with a note, and a manifest that names its
+    sha256, a change the host takes live (bead bhn-krsec) and that changes how the provider starts."""
+    folder = tmp_path / "user" / name
+    lock = folder / LOCK_PATH
+    old = lock.read_text()
+    new = old + "# another lock of the same pins\n"
+    manifest = folder / "benchhand-provider.toml"
+    manifest.write_text(manifest.read_text().replace(sha(old.encode()), sha(new.encode())))
+    lock.write_text(new)
+
+
+def _seeded_and_rebuilt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cancelled: Callable[[], bool]
+) -> tuple[BuildDone, BuildDone]:
+    """A build of the lamp that stores every part, then, on a host that takes a valid edit live, a build of
+    LMP-0001 alone, a cadquery part whose print files build123d exports, with ``cancelled`` asked before its
+    stage."""
     uv = shutil.which("uv")
     assert uv is not None, "the build tests need uv"
     (tmp_path / "w").mkdir()
@@ -564,58 +588,249 @@ def test_a_manifest_saved_while_the_host_reloads_a_settings_edit_refuses_a_cache
     version = saved(project.save("the lamp")).version
     locks = _entry_locks(tmp_path / "wheels")
     builder = EnvironmentBuilder(uv, tmp_path / "cache")
-    manifest = tmp_path / "user" / "kernel-cadquery" / "benchhand-provider.toml"
-    saves: list[str] = []
-
-    def reload_while_the_manifest_is_saved() -> Any:
-        if not saves:
-            saves.append("manifest")
-            manifest.write_text(manifest.read_text() + "# saved during the reload\n", encoding="utf-8")
-        return load_config(_paths(tmp_path))
-
-    def started() -> tuple[ProviderHost, ToolReport]:
+    builds: list[BuildDone] = []
+    for parts, hook in ((None, lambda: False), (("LMP-0001",), cancelled)):
         host = _host(
-            tmp_path,
-            project.folder,
-            builder,
-            monkeypatch,
-            None,
-            locks=locks,
-            entry=True,
-            reload=reload_while_the_manifest_is_saved,
+            tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True, reload=True
         )
         report = _report(tmp_path, project.folder)
-        assert warm_runnable(host, report) is not None
-        assert host.wait_warm(120)
-        return host, report
-
-    host, report = started()
-    try:
-        seeded = _build(project, version, host, report, None)
-    finally:
-        host.close()
-        report.freeze()
+        try:
+            assert warm_runnable(host, report) is not None
+            assert host.wait_warm(120)
+            builds.append(_build(project, version, host, report, parts, hook))
+        finally:
+            host.close()
+            report.freeze()
+    seeded, rebuilt = builds
     assert not seeded.failed, seeded.errors
+    document = next(each["key_document"] for each in _receipt_parts(seeded) if each["pn"] == "LMP-0001")
+    assert document.get("exporter", {}).get("provider") == "kernel-build123d", (
+        document
+    )  # the print files' key
+    return seeded, rebuilt
 
-    def edit_the_settings() -> bool:  # asked once the preflight checked the inputs
-        settings = tmp_path / "user" / "benchhand.toml"
-        if "# a live edit" not in settings.read_text(encoding="utf-8"):
-            settings.write_text(settings.read_text(encoding="utf-8") + "\n# a live edit\n", encoding="utf-8")
+
+def _sources(done: BuildDone) -> dict[str, str]:
+    receipt = done.job.folder / "receipt.json"
+    return {each["pn"]: each["source"] for each in _receipt_parts(done)} if receipt.exists() else {}
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_print_exporter_relocked_after_the_preflight_reuses_no_part_whose_key_names_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds environments with ``uv`` and runs two builds through two real hosts. PR-justified: PR
+    #1771 review r1 (P1), design-v8.7 §9 Reuse. The build's keys are given at its start, before any preflight. The
+    print exporter, build123d, gets another valid lock and manifest once the preflight ran, before LMP-0001's
+    cadquery stage: the host takes the edit live, so its input check passes and the new lock holds its sha256. The
+    part's key names the exporter's launch the build began with, so its print files aren't reused. The old code
+    checked only the stage's kernel and the lock's bytes, and reused them."""
+    asked: list[str] = []
+
+    def relock_before_the_stage() -> bool:
+        if not asked:
+            _relock(tmp_path, "kernel-build123d")
+        asked.append("stage")
         return False
 
-    host, report = started()
+    _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, relock_before_the_stage)
+
+    assert asked, "the hook ran before the stage"
+    assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
+    assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}
+    named = {
+        each.subject for each in (*rebuilt.errors, *rebuilt.findings) if each.code == "kernel.reuse_unkeyed"
+    }
+    assert "kernel-build123d" in named, rebuilt.findings
+
+
+def _lock_only(tmp_path: Path, name: str) -> None:
+    """Change the bytes of the lock of ``name`` and nothing else: its manifest still names the old sha256."""
+    lock = tmp_path / "user" / name / LOCK_PATH
+    lock.write_text(lock.read_text() + "# changed under its manifest\n")
+
+
+@pytest.mark.usefixtures("wheels")
+@pytest.mark.parametrize("change", [_relock, _lock_only], ids=["relocked", "lock-bytes-only"])
+def test_a_lock_changed_after_the_last_check_before_a_hit_is_published_commits_no_reused_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path, str], None]
+) -> None:
+    """Over 1 s: as above. PR-justified: PR #1771 review r2 (P1.2), design-v8.7 §9 Reuse. The exporter's lock changes
+    as LMP-0001's verified entry is being published, after every check the old code made: with another valid lock
+    and manifest, or with other lock bytes alone. The publication commits only once the locks its key names are
+    checked again, so no reused row is committed and the published files are taken back. The gate is the publish
+    call itself, so no timing decides it. The old code committed the reused row."""
+    real_publish = build_job.publish
+    changed: list[str] = []
+
+    def publish_after_a_change(job: Any, out_dir: Path, placed: Any) -> Any:
+        if placed.pn == "LMP-0001" and not changed:
+            change(tmp_path, "kernel-build123d")
+            changed.append(placed.pn)
+        return real_publish(job, out_dir, placed)
+
+    monkeypatch.setattr(build_job, "publish", publish_after_a_change)
+    _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
+
+    assert changed == ["LMP-0001"], changed  # the second build hit, and the change landed as it published
+    assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
+    assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
+    assert not list((rebuilt.job.folder / "print").glob("LMP-0001*")), (
+        "the reused print files were taken back"
+    )
+    named = {each.subject for each in rebuilt.findings if each.code == "kernel.reuse_unkeyed"}
+    assert "kernel-build123d" in named, rebuilt.findings
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_refused_hit_takes_back_only_its_own_files_never_one_another_writer_put_in_their_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: as above. PR-justified: PR #1771 review r3 (P1), ADR-0026 lost data. LMP-0001's verified entry is
+    published; then, before the publication commits, another writer atomically replaces one of its print files with
+    other bytes, and the exporter's lock changes bytes under its manifest. The commit's lock check refuses the hit:
+    no reused row is committed, the other published files are taken back, and the replacement keeps its bytes. The
+    gate is the publish call's return, so no timing decides it. The fix2 code unlinked every published path, the
+    replacement included."""
+    real_publish = build_job.publish
+    replaced: list[tuple[Path, bytes]] = []
+
+    def publish_then_replace(job: Any, out_dir: Path, placed: Any) -> Any:
+        published = real_publish(job, out_dir, placed)
+        if placed.pn == "LMP-0001" and not replaced and not isinstance(published, Finding):
+            target = next(
+                job.folder / relative
+                for relative in published.paths.values()
+                if relative.startswith("print/")
+            )
+            other = b"another writer's bytes\n"
+            aside = target.with_name(target.name + ".theirs")
+            aside.write_bytes(other)
+            os.replace(aside, target)  # a new file at the path, as an editor's save makes it
+            _lock_only(tmp_path, "kernel-build123d")
+            replaced.append((target, other))
+        return published
+
+    monkeypatch.setattr(build_job, "publish", publish_then_replace)
+    _seeded, rebuilt = _seeded_and_rebuilt(tmp_path, monkeypatch, lambda: False)
+
+    (target, other), *_ = replaced
+    assert "LMP-0001" not in {row["pn"] for row in rebuilt.rows if row["state"] == "reused"}, rebuilt.rows
+    assert _sources(rebuilt).get("LMP-0001") != "reused", _sources(rebuilt)
+    assert target.read_bytes() == other  # the replacement survives
+    left = sorted(each.name for each in (rebuilt.job.folder / "print").glob("LMP-0001*"))
+    assert left == [target.name], left  # the files the publication made are taken back
+
+
+def _entries_of(root: Path, pn: str) -> list[Path]:
+    """The part-cache entries below ``root`` that hold ``pn``."""
+    return [
+        each for each in root.rglob("part-cache/*/entry.json") if json.loads(each.read_text())["pn"] == pn
+    ]
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_lock_changed_after_an_entry_is_written_aside_commits_no_cache_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds environments with ``uv`` and runs one build through a real host. PR-justified: PR #1771
+    review r2 (P1.2), design-v8.7 §9 Part cache. The first part's entry is written aside, after every check the old
+    code made, and then the lock of both kernels changes bytes under its manifest. The store commits the entry only once
+    the locks its key names are checked again, under the store lock: nothing is placed under the key and the
+    receipt row names none. The gate is the entry's write, so no timing decides it. The old code placed the
+    entry."""
+    real_write = part_cache._write_entry
+    changed: list[str] = []
+
+    def write_then_change(folder: int, temporary: Path, entry: Any, result: Any) -> None:
+        real_write(folder, temporary, entry, result)
+        if not changed:
+            for name in KERNELS:
+                _lock_only(tmp_path, name)
+            changed.append(entry.pn)
+
+    monkeypatch.setattr(part_cache, "_write_entry", write_then_change)
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    host = _host(
+        tmp_path,
+        project.folder,
+        EnvironmentBuilder(uv, tmp_path / "cache"),
+        monkeypatch,
+        None,
+        locks=_entry_locks(tmp_path / "wheels"),
+        entry=True,
+    )
+    report = _report(tmp_path, project.folder)
     try:
-        hit = _build(project, version, host, report, ("LMP-0001",))  # the cached part, before any edit
-        edited = _build(project, version, host, report, ("LMP-0001",), edit_the_settings)
+        assert warm_runnable(host, report) is not None
+        assert host.wait_warm(120)
+        done = _build(project, version, host, report, None)
     finally:
         host.close()
         report.freeze()
 
-    assert [each["source"] for each in _receipt_parts(hit)] == ["reused"], _receipt_parts(hit)
-    assert saves == ["manifest"]
-    assert edited.failed
-    assert [row["state"] for row in edited.rows] == ["failed"], edited.rows
-    receipt = edited.job.folder / "receipt.json"
-    assert not receipt.exists() or all(each["source"] != "reused" for each in _receipt_parts(edited))
-    codes = {each.code for each in (*edited.errors, *edited.findings)}
-    assert "infra.provider.manifest_changed" in codes, codes
+    (pn,) = changed
+    assert not _entries_of(tmp_path, pn)  # the entry written aside was never placed
+    rows = [each for each in _receipt_parts(done) if each["pn"] == pn]
+    assert rows, "the receipt names the part"  # so the next line judges a row, not an empty list
+    assert all("key" not in row for row in rows), rows
+
+
+@pytest.mark.usefixtures("wheels")
+def test_a_part_cached_under_one_passthrough_value_is_a_miss_after_a_restart_with_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over 1 s: it builds environments with ``uv`` and runs three builds through three real hosts, each a server's
+    restart. PR-justified: PR #1771 review r2 (P1.1), design-v8.7 §9 Reuse. ``[providers] env_passthrough`` hands
+    the kernels ``BH_CALIBRATION``, whose value a provider's output may depend on. A part built under one value and
+    the same lock is never reused under another: the key holds each provider's launch digest, which covers a digest
+    of the values passed, never the values. An ``env_passthrough`` that hands the kernels ``PYTHONPATH`` gets no
+    pinned-wheel credit at all. The old code keyed neither, and reused the part in both."""
+    uv = shutil.which("uv")
+    assert uv is not None, "the build tests need uv"
+    (tmp_path / "w").mkdir()
+    project: World = world(tmp_path / "w", lamp=True)
+    version = saved(project.save("the lamp")).version
+    locks = _entry_locks(tmp_path / "wheels")
+    builder = EnvironmentBuilder(uv, tmp_path / "cache")
+    calibrated = 'env_passthrough = ["BH_CALIBRATION"]\n'
+    runs = (
+        ("a", calibrated, None),
+        ("b", calibrated, None),
+        ("b", 'env_passthrough = ["PYTHONPATH"]\n', "/x"),
+    )
+    builds: list[BuildDone] = []
+    for value, settings, path in runs:
+        monkeypatch.setenv("BH_CALIBRATION", value)
+        if path is not None:
+            monkeypatch.setenv("PYTHONPATH", path)
+        host = _host(
+            tmp_path, project.folder, builder, monkeypatch, None, locks=locks, entry=True, settings=settings
+        )
+        report = _report(tmp_path, project.folder)
+        try:
+            assert warm_runnable(host, report) is not None
+            assert host.wait_warm(120)
+            builds.append(_build(project, version, host, report, ("LMP-0001",)))
+        finally:
+            host.close()
+            report.freeze()
+    primed, changed, overridden = builds
+
+    assert _sources(primed).get("LMP-0001") == "built", _sources(primed)
+    assert _sources(changed).get("LMP-0001") == "built", _sources(
+        changed
+    )  # a miss: B never reuses A's output
+    first, second = (
+        next(each["key_document"] for each in _receipt_parts(done) if each["pn"] == "LMP-0001")
+        for done in (primed, changed)
+    )
+    assert first["launches"] != second["launches"], first["launches"]
+    assert "BH_CALIBRATION" not in json.dumps(second) and '"a"' not in json.dumps(second["launches"])
+    assert _sources(overridden).get("LMP-0001") != "reused", _sources(overridden)
+    named = {each.subject for each in overridden.findings if each.code == "kernel.reuse_unkeyed"}
+    assert "kernel-cadquery" in named, overridden.findings

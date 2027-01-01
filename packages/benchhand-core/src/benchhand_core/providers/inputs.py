@@ -16,11 +16,13 @@ link. Two providers that pin one lock each keep their own lock file in the opene
 The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
 reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
 and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
-settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
-and so is one that is gone and a configured settings or manifest path that leads to another file now, such as a
-switched link (``target_changed``): the content and identity of each file discovery read. A file that appears at a
-path discovery found empty isn't one of its inputs: the server keeps what discovery found, and a restart picks the new
-file up (owner decision 2026-12-20, bead bhn-tiz66). A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap.
+settings or manifest file whose bytes differ from the ones the host validated is refused with
+``infra.provider.manifest_changed``, and so is one that is gone and a configured settings or manifest path that leads
+to another file now, such as a switched link (``target_changed``): the content and identity of each file discovery
+read. The host runs these checks before it opens anything, and a host with a reload first loads a changed file again
+and takes it when it validates (``ProviderHost.check_inputs``, bead bhn-krsec). A file that appears at a path
+discovery found empty isn't one of its inputs and starts no reload: the host picks it up at the next reload a change
+to a file it read starts (bead bhn-tiz66). A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap.
 The lock's bytes are judged against its sha256 by the build (FR-076), which runs before any ``uv`` command.
 
 ``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
@@ -50,13 +52,15 @@ if TYPE_CHECKING:
     from benchhand_core.config.load import ConfigRead
     from benchhand_core.middleware.step import InputHandle, ToolReport
     from benchhand_core.providers.discovery import DiscoveredProvider, ManifestRead
+    from benchhand_core.providers.snapshot import HostSnapshot
 
 MANIFEST_CHANGED = "manifest-changed"
-"""The refusal of a settings or manifest file whose bytes differ from the ones discovery validated:
-``infra.provider.manifest_changed``. A restart picks up the change."""
-RESTART_ACTION = "Restart the benchhand server to pick up the change."
-"""The finding's ``action`` for ``infra.provider.manifest_changed``: the server keeps what discovery read until a
-restart."""
+"""The refusal of a call over a settings or manifest file that differs from the one the host validated:
+``infra.provider.manifest_changed``. A host with a reload takes a valid change at the next call
+(``ProviderHost.check_inputs``, bead bhn-krsec), so this refuses a file that changed as a call opened it, one that
+no longer validates, or a change to how a provider starts that the admission barrier still holds back."""
+RELOAD_ACTION = "Call again: the next call loads the changed file, checks it and takes it when it is valid."
+"""The finding's ``action`` for a file that changed since the host validated it."""
 INPUTS_UNOPENED = "inputs-unopened"
 """The refusal of a lease whose call didn't open the provider's settings and manifest files through the step
 interface: ``infra.provider.inputs_unopened``."""
@@ -178,6 +182,9 @@ class OpenedInputs:
     report: ToolReport | None = field(default=None, compare=False, repr=False)
     """The report of the call that opened them. A lease takes them only with that same report: bytes of an earlier
     call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
+    snapshot: HostSnapshot | None = field(default=None, compare=False, repr=False)
+    """The host's snapshot the bytes were checked against (``ProviderHost.open_inputs``): a lease and a warm-up
+    take the provider from it, and only while the host still holds the same launch of it."""
 
     def get(self, file: InputFile) -> bytes | None:
         return self.data.get(file.real)
@@ -194,8 +201,8 @@ class OpenedInputs:
 def _changed(file: InputFile, why: str) -> ProviderFailure:
     return host_failure(
         MANIFEST_CHANGED,
-        f"{file.subject} {why} since discovery read it, so the call is refused; restart to pick up the change",
-        detail={"fix": RESTART_ACTION},
+        f"{file.subject} {why} since the host validated it, so the call is refused",
+        detail={"fix": RELOAD_ACTION},
     )
 
 
@@ -253,24 +260,48 @@ def _open_one(report: ToolReport, file: InputFile, within: Path | None) -> bytes
     return data
 
 
-def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
+def open_inputs(
+    report: ToolReport, files: Iterable[InputFile], kept: dict[Path, bytes] | None = None
+) -> OpenedInputs:
     """Open each of ``files`` through ``report``, each once and to its end, and keep its bytes with the file.
+    ``kept`` holds the bytes an earlier call of the same admitted work opened through ``report``
+    (``ProviderHost.admit``): a settings or manifest file whose kept bytes hash to its sha256, and a lock kept, is
+    taken from there and not opened again, and each file opened is added to it.
     Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file that is gone or
     whose bytes differ from the discovery's, and ``provider-environment-failed`` for a lock that carries a refusal,
     which is never opened, one that can't be read, or one over ``MAX_INPUT_BYTES``. A file outside every root
     raises the opener's ``InputOutsideRoots``. The files opened before a failure stay reported."""
     files = list(files)
     opened: dict[Path, bytes] = {}
-    kept: list[InputFile] = []
+    chosen: list[InputFile] = []
     for file in files:
-        if any(each.real == file.real and each.owner == file.owner for each in kept):
+        if any(each.real == file.real and each.owner == file.owner for each in chosen):
             continue
         if file.refusal is not None:  # of every owner, though the path is read once
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
         if file.real not in opened:  # one read of a path, though each owner keeps its file
-            opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
-        kept.append(file)
-    return OpenedInputs(opened, tuple(kept), report)
+            opened[file.real] = _bytes_of(report, file, files, kept)
+        chosen.append(file)
+    return OpenedInputs(opened, tuple(chosen), report)
+
+
+def _bytes_of(
+    report: ToolReport, file: InputFile, files: list[InputFile], kept: dict[Path, bytes] | None
+) -> bytes:
+    """The bytes of ``file``: those ``kept`` holds for it, else opened through ``report`` and added to ``kept``."""
+    held = None if kept is None else _kept(kept, file)
+    data = held if held is not None else _open_one(report, file, _narrowest(files, file.real))
+    if kept is not None:
+        kept[file.real] = data
+    return data
+
+
+def _kept(kept: dict[Path, bytes], file: InputFile) -> bytes | None:
+    """The bytes of ``file`` an earlier call of the same work opened, when they are the ones it was chosen by."""
+    data = kept.get(file.real)
+    if data is None or (file.kind != "lock" and hashlib.sha256(data).hexdigest() != file.sha256):
+        return None
+    return data
 
 
 def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:
@@ -287,9 +318,8 @@ def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure |
         if now != target:
             return host_failure(
                 MANIFEST_CHANGED,
-                f"{subject} leads to another file than the one discovery read, so the call is refused; "
-                "restart to pick up the change",
-                detail={"fix": RESTART_ACTION},
+                f"{subject} leads to another file than the one the host validated, so the call is refused",
+                detail={"fix": RELOAD_ACTION},
             )
     return None
 

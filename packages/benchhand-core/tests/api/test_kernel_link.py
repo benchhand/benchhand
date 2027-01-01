@@ -259,6 +259,9 @@ class _Host:
     def provider(self, name: str) -> object:
         return object()
 
+    def check_inputs(self) -> None:
+        return None
+
     def open_inputs(self, report: object, names: list[str]) -> object:
         return object()
 

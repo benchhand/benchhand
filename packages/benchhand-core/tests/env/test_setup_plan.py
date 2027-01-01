@@ -1021,8 +1021,8 @@ def test_environment_step_fails_with_a_fix_that_names_the_provider_and_others_st
 
 CHANGED = "infra.provider.manifest_changed"
 RESTART_FIX = (
-    "Fix a changed file that no longer validates, or restart benchhand to pick up a change to how a provider is "
-    "launched, then run benchhand setup again."
+    "Fix the file the finding names, let the running calls end, or restart"
+    " benchhand for a changed limit, then run benchhand setup again."
 )
 
 
@@ -1108,8 +1108,8 @@ def test_environment_step_an_edit_during_the_warm_up_is_never_reported_done(
 # --- PR #1572 r1 P0: a lock changed during the warm-up is never credited, and the next preview plans the build -----
 
 LOCK_SETUP_FIX = (
-    "Restore the lock the provider's manifest names, or restart benchhand to pick up the changed lock, then run "
-    "benchhand setup again."
+    "Restore the lock the provider's manifest names, or update the lock's sha256 in the manifest to the new lock's "
+    "digest, then run benchhand setup again."
 )
 LOCK_EDITS = pytest.mark.parametrize(
     "edit",

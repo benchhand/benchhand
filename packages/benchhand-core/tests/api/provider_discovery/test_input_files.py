@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import os
 import threading
 from pathlib import Path
@@ -167,7 +168,7 @@ def test_input_files_lists_a_manifest_that_was_read_and_refused_as_invalid_toml(
     with pytest.raises(ProviderFailure) as refused:
         host.open_inputs(report_of(tmp_path, site), ["alpha"])
     assert refused.value.message.startswith(
-        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since discovery read it"
+        "the provider manifest providers.manifests broken/benchhand-provider.toml changed since the host validated it"
     )
 
 
@@ -218,8 +219,7 @@ def test_input_files_a_manifest_changed_on_disk_after_discovery_is_refused_and_t
         host.open_inputs(report_of(tmp_path, site), ["beta"])
     assert refused.value.code == "infra.provider.manifest_changed"
     assert refused.value.message == (
-        "the manifest of beta changed since discovery read it, so the call is refused; "
-        "restart to pick up the change"
+        "the manifest of beta changed since the host validated it, so the call is refused"
     )
 
 
@@ -233,7 +233,7 @@ def test_input_files_a_settings_file_changed_on_disk_after_discovery_is_refused(
     with pytest.raises(ProviderFailure) as refused:
         host.open_inputs(report_of(tmp_path, site), ["alpha"])
     assert refused.value.code == "infra.provider.manifest_changed"
-    assert refused.value.message.startswith("a benchhand.toml changed since discovery read it")
+    assert refused.value.message.startswith("a benchhand.toml changed since the host validated it")
 
 
 @pytest.mark.parametrize(
@@ -265,12 +265,13 @@ def test_a_limit_edit_is_refused_naming_the_limit_and_applies_when_the_server_re
 
 
 @pytest.mark.usefixtures("nothing_runs")
-def test_a_manifest_saved_while_the_host_reloads_changed_settings_is_refused(
+def test_a_manifest_saved_while_the_host_reloads_changed_settings_is_the_one_the_host_holds(
     tmp_path: Path, site: Path
 ) -> None:
     """PR #1784 review r1 (P1): the reload checked the manifests before it loaded the settings, so a manifest saved
-    during the load escaped the check and the call was credited. The manifests are checked against the loaded
-    settings before the host takes them."""
+    during the load escaped the check and the call was credited under bytes nobody validated. Bead bhn-6esof: the
+    reload runs discovery after the load, so the saved manifest is the one it validates and the host holds, never
+    the bytes from before the save."""
     manifest = tmp_path / "user" / "beta" / "benchhand-provider.toml"
 
     def reload_while_the_manifest_is_saved() -> Any:
@@ -283,10 +284,17 @@ def test_a_manifest_saved_while_the_host_reloads_changed_settings_is_refused(
     project = tmp_path / "project" / "benchhand.toml"
     project.write_text(project.read_text() + "\n# edited\n")
 
-    refused = host.check_inputs()
+    before = _manifest_digest(host, manifest)
 
-    assert refused is not None and refused.code == "infra.provider.manifest_changed"
-    assert str(manifest) in refused.message and "beta" in refused.message, refused.message
+    assert host.check_inputs() is None
+
+    saved = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    assert saved != before
+    assert _manifest_digest(host, manifest) == saved
+
+
+def _manifest_digest(host: ProviderHost, manifest: Path) -> str:
+    return next(each.sha256 for each in host.input_files() if each.real == manifest.resolve())
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
