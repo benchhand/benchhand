@@ -14,13 +14,15 @@ finds what the export would find. It reports, in the result's ``output``:
 - ``roundTrip``, ``{"ok": bool, "detail": str}``: a document of the kind the export writes (a stamped ``Meta``, a
   group, an ``App::Part`` that holds a ``Part::Feature`` with a box) is saved to a file in the job's own folder,
   closed, opened again and read back, and the box's volume and the names, types and labels of its objects are
-  compared. The file is removed with the job's scratch folder.
+  compared: the volume must be finite and within the tolerance, the solid must still be in its ``App::Part`` and the
+  ``App::Part`` in its group. The file is removed with the job's scratch folder.
 
 The result is always ``pass`` coverage: it only carries facts, and the provider turns them into the verdict.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import platform
 import sys
@@ -119,9 +121,11 @@ def compare(document: Any) -> str | None:
             return f"{LABELS[key]!r} came back as {found.TypeId}, not {type_id}"
     if by_label[LABELS["solid"]] not in by_label[LABELS["part"]].Group:
         return "the solid is no longer in its App::Part"
+    if by_label[LABELS["part"]] not in by_label[LABELS["group"]].Group:
+        return "the App::Part is no longer in its group"
     volume = by_label[LABELS["solid"]].Shape.Volume
     wanted = BOX[0] * BOX[1] * BOX[2]
-    if abs(volume - wanted) > TOLERANCE * wanted:
+    if not math.isfinite(volume) or abs(volume - wanted) > TOLERANCE * wanted:
         return f"the solid's volume came back as {volume}, not {wanted}"
     return None
 

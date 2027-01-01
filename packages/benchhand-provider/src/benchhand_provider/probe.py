@@ -15,7 +15,8 @@ sets it. The verdict follows the needs, so a report can't pass with a need that 
 
 The result's coverage is the verdict's: ``pass`` for ``ready``, ``fail`` for ``missing``, ``unknown`` otherwise, with
 the first finding's message as the reason. :func:`python_module` reads one importable module and its distribution's
-version, which is what most providers need first.
+version, which is what most providers need first. A version is what the distribution records: no probe here compares
+it with the provider's lock, so a found module says it imports and which version it is, not that it is the pinned one.
 """
 
 from __future__ import annotations
@@ -132,8 +133,11 @@ def no_arguments(params: CliRunParams) -> None:
 
 def python_module(import_name: str, distribution: str | None = None) -> ProbeNeed:
     """The need ``python-module:<import_name>``: found with the version of ``distribution`` (default ``import_name``)
-    when the module imports, missing when it doesn't. The import runs the module's own start-up code, so a module that
-    fails there for any reason counts as missing: the provider couldn't use it either."""
+    when the module imports and the distribution records its version, missing when it doesn't import, and
+    ``unverified`` when it imports with no distribution metadata, since nothing then says which version runs. The
+    import runs the module's own start-up code, so a module that fails there for any reason counts as missing: the
+    provider couldn't use it either. The version is recorded, never compared with the provider's lock: a found need
+    says the module imports and which version it is, not that it is the pinned one (PR #1816 review r1)."""
     name = f"{MODULE_NEED}{import_name}"
     try:
         importlib.import_module(import_name)
@@ -142,8 +146,24 @@ def python_module(import_name: str, distribution: str | None = None) -> ProbeNee
     try:
         version = importlib.metadata.version(distribution or import_name)
     except importlib.metadata.PackageNotFoundError:
-        version = None
+        return unverified(name)
     return found(name, version=version)
+
+
+def module_finding(prefix: str, need: ProbeNeed, fix: str | None = None) -> ProbeFinding:
+    """The finding of a ``python-module:`` need that isn't ``found``: ``<prefix>.<module>_missing`` for one that
+    doesn't import, ``<prefix>.<module>_unversioned`` for one that imports with no distribution metadata."""
+    module = need.name.removeprefix(MODULE_NEED)
+    short = module.replace("-", "_").lower()
+    if need.state is ProbeNeedState.unverified:
+        return named(
+            f"{prefix}.{short}_unversioned",
+            f"{module} imports in this provider's environment, but no installed distribution records its version.",
+            fix,
+        )
+    return named(
+        f"{prefix}.{short}_missing", f"{module} isn't importable in this provider's environment.", fix
+    )
 
 
 def shown(path: Path | str) -> str:
@@ -163,6 +183,7 @@ __all__ = [
     "MODULE_NEED",
     "found",
     "missing",
+    "module_finding",
     "named",
     "no_arguments",
     "probe_result",

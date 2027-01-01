@@ -111,12 +111,17 @@ def test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_
         pytest.skip("needs FREECAD_VERSION, or a freecadcmd that reports a version the list pins")
     bundled = bundled_tools(version)
     managed = Host.current().managed_root  # before _user moves HOME
+    home = Path.home()  # the home the provider's ~ stands for, before _user moves HOME
     _user(tmp_path, monkeypatch, managed)
     seen = {need["name"]: need for need in _probe(capsys)["payload"]["output"]["needs"]}
     assert {name: need["version"] for name, need in seen.items()} == {
         "gmsh": bundled["gmsh"],
         "ccx": bundled["ccx"],
     }
-    # A location under the home folder is shown with ~, so it is resolved against the managed root's own home here.
-    assert all(need["location"].endswith(f"/{name}") for name, need in seen.items())
-    assert all("/bin/" in need["location"] for need in seen.values())
+    # A location under the home folder is shown with ~: resolved against that home, each tool is the file of its
+    # name inside the managed install, never a PATH candidate that happens to sit in a bin folder.
+    located = {
+        name: Path(need["location"].replace("~", str(home), 1)).resolve() for name, need in seen.items()
+    }
+    assert all(path.name == name for name, path in located.items())
+    assert all(path.is_relative_to(managed.resolve()) for path in located.values()), located

@@ -3,13 +3,10 @@
 
 from __future__ import annotations
 
+from benchhand_contracts.base import ContractModel
+from pydantic import ConfigDict, Field
 from enum import Enum
 from typing import Annotated
-
-from pydantic import ConfigDict, Field
-
-from benchhand_contracts.base import ContractModel
-
 from . import protocol_schema
 
 
@@ -28,10 +25,9 @@ class ProviderListInput(ContractModel):
 
 class ProviderState(Enum):
     """
-    ready: the provider's environment is built and what its manifest names is met. missing: a prerequisite isn't there. unknown: nothing showed either, and starting the provider would
+    missing: a prerequisite isn't there. unknown: nothing a listing reads showed more, and the provider's probe, which starts it, would
     """
 
-    ready = "ready"
     missing = "missing"
     unknown = "unknown"
 
@@ -70,7 +66,7 @@ class ProviderCommand(ContractModel):
 
 class ProviderEntry(ContractModel):
     """
-    One provider: where it was found, whether the project selects it, its state and what it offers. reason and fix say why the state isn't ready and what resolves it, and are there for every state but ready
+    One provider: where it was found, whether the project selects it, its state and what it offers. reason says why the state is what it is, and fix what resolves it when something does. unmounted says why its commands aren't reachable, and is there exactly when mounted is false
     """
 
     model_config = ConfigDict(
@@ -88,12 +84,20 @@ class ProviderEntry(ContractModel):
     Whether the project selects the provider, so that its subcommands are mounted and its hooks run
     """
     state: ProviderState
-    reason: Annotated[str | None, Field(max_length=1024, min_length=1)] = None
+    reason: Annotated[str, Field(max_length=1024, min_length=1)]
     fix: Annotated[str | None, Field(max_length=1024, min_length=1)] = None
     kinds: Annotated[list[protocol_schema.HookKind], Field(max_length=16)]
+    mounted: bool
+    """
+    Whether `benchhand <name> <command>` reaches the commands: the project selects the provider, its manifest isn't refused, it declares commands and no core command takes its name
+    """
+    unmounted: Annotated[str | None, Field(max_length=1024, min_length=1)] = None
+    """
+    Why the commands aren't reachable, when mounted is false
+    """
     commands: Annotated[list[ProviderCommand], Field(max_length=32)]
     """
-    The provider's `cli` entries, run as `benchhand <name> <command>` once the project selects it
+    The provider's `cli` entries, as its manifest declares them; run as `benchhand <name> <command>` when mounted
     """
 
 

@@ -39,13 +39,7 @@ def checked() -> tuple[list[ProbeNeed], list[ProbeFinding]]:
     """The needs of this provider, each with what the probe found, and the findings of those it didn't."""
     needs = [reporting.python_module(name, distribution) for name, distribution in LIBRARIES]
     findings = [
-        reporting.named(
-            f"topopt.{need.name.removeprefix(reporting.MODULE_NEED)}_missing",
-            f"{need.name.removeprefix(reporting.MODULE_NEED)} isn't importable in this provider's environment.",
-            FIX,
-        )
-        for need in needs
-        if need.state.value != "found"
+        reporting.module_finding("topopt", need, FIX) for need in needs if need.state.value != "found"
     ]
     if findings:
         return [*needs, reporting.missing(RUN_NEED)], findings

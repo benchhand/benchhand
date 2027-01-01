@@ -19,7 +19,14 @@ from typing import Any
 import pytest
 from benchhand_cad_app_freecad import probe as probe_module
 from benchhand_cad_app_freecad.hooks.probe_job import MODULES
-from benchhand_cad_app_freecad.probe import NO_ENVIRONMENT, PLACE_VARIABLE, STATUS_VARIABLE, probe
+from benchhand_cad_app_freecad.probe import (
+    NO_ENVIRONMENT,
+    PLACE_VARIABLE,
+    STATUS_VARIABLE,
+    VERSION_VARIABLE,
+    probe,
+)
+from benchhand_cad_app_freecad.runner import JobEnded
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, HookResultBase, Status
@@ -39,6 +46,7 @@ SELECTION = {
     "FREECADCMD": "/opt/freecad/bin/freecadcmd",
     PLACE_VARIABLE: "path",
     STATUS_VARIABLE: "supported",
+    VERSION_VARIABLE: "1.1.4",
 }
 
 
@@ -57,16 +65,18 @@ def failed() -> JobResult:
     return JobResult.model_validate({"run_id": RUN_ID, "status": "failed", "finding": finding})
 
 
-def run(
+def run(  # noqa: PLR0913 - the job, its selection, whether there is an environment and how the job exits
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     job: JobResult,
     environ: dict[str, str] | None = None,
     *,
     environment: bool = True,
+    exit_code: int | None = 0,
 ) -> HookResultBase:
-    """The probe's answer when the job gives ``job`` under ``environ``'s selection."""
-    monkeypatch.setattr(probe_module, "run_job", lambda *_args: job)
+    """The probe's answer when the job gives ``job`` and its ``freecadcmd`` ends with ``exit_code`` (None: it didn't
+    exit on its own) under ``environ``'s selection."""
+    monkeypatch.setattr(probe_module, "run_job_to_exit", lambda *_args: JobEnded(job, exit_code))
     params = CliRunParams.model_validate(
         {"projectRoot": str(tmp_path), "outDir": str(tmp_path), "input": {"command": "probe", "args": []}}
     )
@@ -205,3 +215,55 @@ def test_the_location_under_the_home_folder_is_shown_as_a_tilde(
     report = report_of(run(monkeypatch, tmp_path, ok(GOOD), SELECTION | {"FREECADCMD": executable}))
 
     assert {"name": "location", "value": "~/.local/bin/freecadcmd"} in report["facts"]
+
+
+def read_back(*, volume: float = 6000.0, part_in_group: bool = True) -> Any:
+    """A document as the round trip reads it back, with the stand-in objects ``compare`` looks at."""
+    from types import SimpleNamespace  # noqa: PLC0415 - only this helper builds stand-ins
+
+    from benchhand_cad_app_freecad.hooks.probe_job import LABELS, META  # noqa: PLC0415
+
+    solid = SimpleNamespace(
+        Label=LABELS["solid"], TypeId="Part::Feature", Shape=SimpleNamespace(Volume=volume)
+    )
+    part = SimpleNamespace(Label=LABELS["part"], TypeId="App::Part", Group=[solid])
+    group = SimpleNamespace(
+        Label=LABELS["group"], TypeId="App::DocumentObjectGroup", Group=[part] if part_in_group else []
+    )
+    return SimpleNamespace(Meta=dict(META), Objects=[group, part, solid])
+
+
+@pytest.mark.parametrize(
+    ("document", "detail"),
+    [
+        (read_back(volume=float("nan")), "volume came back as nan"),
+        (read_back(volume=float("inf")), "volume came back as inf"),
+        (read_back(part_in_group=False), "no longer in its group"),
+    ],
+    ids=["nan-volume", "infinite-volume", "part-out-of-its-group"],
+)
+def test_a_read_back_document_with_no_finite_volume_or_a_detached_part_fails_the_round_trip(
+    document: Any, detail: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """PR #1816 review r1, P1: ``NaN`` compares false with every bound, and the outer group must still hold the part.
+    The job's ``compare`` names the problem, and the report turns it into an unsupported round trip."""
+    from benchhand_cad_app_freecad.hooks.probe_job import compare  # noqa: PLC0415
+
+    problem = compare(document)
+    assert problem is not None and detail in problem
+    answer = run(monkeypatch, tmp_path, ok(GOOD | {"roundTrip": {"ok": False, "detail": problem}}))
+    report = report_of(answer)
+    facts = {fact["name"]: fact["value"] for fact in report["facts"]}
+
+    assert (answer.coverage.status, report["verdict"], report["round_trip"]) == (
+        Status.fail,
+        "unsupported",
+        False,
+    )
+    assert detail in facts["round_trip"]
+
+
+def test_the_document_as_it_was_saved_reads_back_clean() -> None:
+    from benchhand_cad_app_freecad.hooks.probe_job import compare  # noqa: PLC0415
+
+    assert compare(read_back()) is None

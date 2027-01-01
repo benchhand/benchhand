@@ -57,11 +57,14 @@ Example:
       "version": "0.1.0",
       "source": "builtin",
       "selected": true,
-      "state": "ready",
+      "state": "unknown",
+      "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+      "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
       "kinds": [
         "solver",
         "cli"
       ],
+      "mounted": true,
       "commands": [
         {
           "name": "probe",
@@ -76,16 +79,47 @@ Example:
       "source": "builtin",
       "selected": true,
       "state": "missing",
-      "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
-      "fix": "Run benchhand setup to download a supported FreeCAD.",
+      "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+      "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
       "kinds": [
         "cli",
         "cad-app"
       ],
+      "mounted": true,
       "commands": [
         {
           "name": "probe",
           "summary": "Check the FreeCAD in use: its version, its Python, its modules and a document round trip.",
+          "access": "read"
+        }
+      ]
+    }
+  ]
+}
+```
+
+Example:
+
+```json
+{
+  "all": true,
+  "providers": [
+    {
+      "name": "topopt-scikit",
+      "version": "0.1.0",
+      "source": "builtin",
+      "selected": false,
+      "state": "unknown",
+      "reason": "the project doesn't select it, so nothing of it was looked at",
+      "kinds": [
+        "solver",
+        "cli"
+      ],
+      "mounted": false,
+      "unmounted": "the project doesn't select it, so its commands aren't mounted",
+      "commands": [
+        {
+          "name": "probe",
           "access": "read"
         }
       ]
@@ -105,7 +139,7 @@ Example:
 
 ### `ProviderEntry`
 
-One provider: where it was found, whether the project selects it, its state and what it offers. reason and fix say why the state isn't ready and what resolves it, and are there for every state but ready
+One provider: where it was found, whether the project selects it, its state and what it offers. reason says why the state is what it is, and fix what resolves it when something does. unmounted says why its commands aren't reachable, and is there exactly when mounted is false
 
 Type: object
 
@@ -116,10 +150,12 @@ Type: object
 | `source` | [`ProviderSource`](#providersource) | yes |  |
 | `selected` | boolean | yes | Whether the project selects the provider, so that its subcommands are mounted and its hooks run |
 | `state` | [`ProviderState`](#providerstate) | yes |  |
-| `reason` | string | no | `minLength: 1`, `maxLength: 1024` |
+| `reason` | string | yes | `minLength: 1`, `maxLength: 1024` |
 | `fix` | string | no | `minLength: 1`, `maxLength: 1024` |
 | `kinds` | array of [`HookKind`](protocol.md#hookkind) | yes | `maxItems: 16` |
-| `commands` | array of [`ProviderCommand`](#providercommand) | yes | The provider's `cli` entries, run as `benchhand <name> <command>` once the project selects it `maxItems: 32` |
+| `mounted` | boolean | yes | Whether `benchhand <name> <command>` reaches the commands: the project selects the provider, its manifest isn't refused, it declares commands and no core command takes its name |
+| `unmounted` | string | no | Why the commands aren't reachable, when mounted is false `minLength: 1`, `maxLength: 1024` |
+| `commands` | array of [`ProviderCommand`](#providercommand) | yes | The provider's `cli` entries, as its manifest declares them; run as `benchhand <name> <command>` when mounted `maxItems: 32` |
 
 No other properties are allowed.
 
@@ -129,30 +165,34 @@ Condition:
 {
   "if": {
     "required": [
-      "state"
+      "mounted"
     ],
     "properties": {
-      "state": {
-        "enum": [
-          "missing",
-          "unknown"
-        ]
+      "mounted": {
+        "const": false
       }
     }
   },
   "then": {
     "required": [
-      "reason"
+      "unmounted"
     ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "unmounted"
+      ]
+    }
   }
 }
 ```
 
 ### `ProviderState`
 
-ready: the provider's environment is built and what its manifest names is met. missing: a prerequisite isn't there. unknown: nothing showed either, and starting the provider would
+missing: a prerequisite isn't there. unknown: nothing a listing reads showed more, and the provider's probe, which starts it, would
 
-Type: one of `"ready"`, `"missing"`, `"unknown"`
+Type: one of `"missing"`, `"unknown"`
 
 ### `ProviderSource`
 

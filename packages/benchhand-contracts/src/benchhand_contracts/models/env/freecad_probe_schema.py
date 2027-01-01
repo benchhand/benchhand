@@ -5,11 +5,8 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated
-
 from pydantic import ConfigDict, Field
-
 from benchhand_contracts.base import ContractModel
-
 from . import doctor_schema
 
 

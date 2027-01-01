@@ -152,7 +152,8 @@ def test_probe_gives_the_gpl_notice_naming_both_tools_and_where_upstream_publish
     path, root, _ = folders
     result = _cli(provider_kit(tmp_path, path, root), "probe")
     notice = result["output"]["notice"]  # the notice is there whatever the tools are
-    assert notice == NOTICE
+    assert notice.startswith(NOTICE)
+    assert notice.endswith("neither tool was asked to mesh or solve.")  # a version is all a found tool showed
     for part in ("gmsh", "CalculiX", "GPL-2.0", "https://gmsh.info/src/", "https://www.dhondt.de/"):
         assert part in notice
 

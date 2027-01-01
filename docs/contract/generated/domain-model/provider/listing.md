@@ -36,7 +36,7 @@ The payload of provider.list: the providers in the order discovery lists them, t
 
 ### `ProviderEntry`
 
-One provider: where it was found, whether the project selects it, its state and what it offers. reason and fix say why the state isn't ready and what resolves it, and are there for every state but ready
+One provider: where it was found, whether the project selects it, its state and what it offers. reason says why the state is what it is, and fix what resolves it when something does. unmounted says why its commands aren't reachable, and is there exactly when mounted is false
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -44,11 +44,13 @@ One provider: where it was found, whether the project selects it, its state and 
 | `version` | `string` | yes |  |
 | `source` | `ProviderSource = builtin\|settings\|entry-point` | yes |  |
 | `selected` | `boolean` | yes | Whether the project selects the provider, so that its subcommands are mounted and its hooks run |
-| `state` | `ProviderState = ready\|missing\|unknown` | yes |  |
-| `reason` | `string` | no |  |
+| `state` | `ProviderState = missing\|unknown` | yes |  |
+| `reason` | `string` | yes |  |
 | `fix` | `string` | no |  |
 | `kinds` | `HookKind[0..16]` | yes |  |
-| `commands` | `ProviderCommand[0..32]` | yes | The provider's `cli` entries, run as `benchhand <name> <command>` once the project selects it |
+| `mounted` | `boolean` | yes | Whether `benchhand <name> <command>` reaches the commands: the project selects the provider, its manifest isn't refused, it declares commands and no core command takes its name |
+| `unmounted` | `string` | no | Why the commands aren't reachable, when mounted is false |
+| `commands` | `ProviderCommand[0..32]` | yes | The provider's `cli` entries, as its manifest declares them; run as `benchhand <name> <command>` when mounted |
 
 ### `ProviderCommand`
 
@@ -66,5 +68,5 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `ProviderState` | `ready`, `missing`, `unknown` | ready: the provider's environment is built and what its manifest names is met. missing: a prerequisite isn't there. unknown: nothing showed either, and starting the provider would |
+| `ProviderState` | `missing`, `unknown` | missing: a prerequisite isn't there. unknown: nothing a listing reads showed more, and the provider's probe, which starts it, would |
 | `ProviderSource` | `builtin`, `settings`, `entry-point` | Where discovery found the provider |

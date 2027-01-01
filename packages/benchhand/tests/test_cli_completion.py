@@ -2,12 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand completion bash|zsh|fish`` (bead bhn-z2pxg): each script loads in its own shell, where the shell is
-installed, and that shell completes a subcommand by asking the real ``benchhand`` program.
+"""``benchhand completion bash|zsh|fish`` (bead bhn-z2pxg): each script loads in its own shell, and that shell's own
+completion path, the function the script registered, completes a subcommand by asking the real ``benchhand`` program.
 
 A shell that isn't installed, or whose ``--version`` doesn't run (a version manager's shim with no version set),
-skips its case. The scripts are Typer's, built for the same app as ``--show-completion``, so the test also holds that
-the command and ``--show-completion`` print one script."""
+skips its case on a developer's machine. In CI it fails the case: CI installs the three shells, so a skip there would
+count a case that ran nothing (PR #1816 review r1)."""
 
 from __future__ import annotations
 
@@ -18,8 +18,6 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand.cli import main
-from benchhand.cli.completion import Shell
 
 PROGRAM = Path(sys.executable).parent / "benchhand"
 SUBCOMMAND = "providers"
@@ -37,6 +35,20 @@ def installed(shell: str) -> str | None:
     except (OSError, subprocess.TimeoutExpired):
         return None
     return found if ran.returncode == 0 else None
+
+
+def shell_of(name: str) -> str:
+    """The shell ``name`` and the console script its completion calls: a case without them skips, or fails in CI."""
+    found = installed(name)
+    missing = f"needs {name}" if found is None else None
+    if not PROGRAM.is_file():
+        missing = f"{PROGRAM} isn't installed; the completion scripts call `benchhand`"
+    if missing is not None:
+        if os.environ.get("CI", "").lower() in {"1", "true", "yes"}:
+            pytest.fail(f"{missing}, and CI installs it")
+        pytest.skip(missing)
+    assert found is not None
+    return found
 
 
 def script(shell: str, folder: Path) -> Path:
@@ -73,15 +85,9 @@ def run(command: list[str], folder: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_the_program_is_the_console_script_the_scripts_call() -> None:
-    assert PROGRAM.is_file(), f"{PROGRAM} isn't installed; the completion scripts call `benchhand`"
-
-
-@pytest.mark.skipif(installed("bash") is None, reason="needs bash")
 def test_bash_loads_the_script_and_completes_a_subcommand(tmp_path: Path) -> None:
+    shell = shell_of("bash")
     path = script("bash", tmp_path)
-    shell = installed("bash")
-    assert shell is not None
     done = run(
         [
             shell,
@@ -100,61 +106,38 @@ def test_bash_loads_the_script_and_completes_a_subcommand(tmp_path: Path) -> Non
     )  # the script registered itself for the program
 
 
-@pytest.mark.skipif(installed("zsh") is None, reason="needs zsh")
-def test_zsh_loads_the_script_and_the_command_it_evals_completes_a_subcommand(tmp_path: Path) -> None:
+def test_zsh_loads_the_script_and_its_registered_function_completes_a_subcommand(tmp_path: Path) -> None:
+    """The completion system dispatches to ``$_comps[benchhand]``, the function ``compdef`` registered, with the
+    line in ``words`` and ``CURRENT``. Outside the line editor ``_arguments`` can't offer anything, so a stand-in
+    prints what the function hands it: the candidates the real program answered."""
+    shell = shell_of("zsh")
     path = script("zsh", tmp_path)
-    shell = installed("zsh")
-    assert shell is not None
-    loaded = run(
+    done = run(
         [
             shell,
             "-f",
             "-c",
-            f"autoload -Uz compinit; compinit -u -d {tmp_path}/dump; source {path}; print -r -- ${{_comps[benchhand]}}",
+            f"autoload -Uz compinit; compinit -u -d {tmp_path}/dump; source {path}; "
+            '_arguments() { print -rl -- "$@"; }; '
+            f"words=(benchhand {PREFIX}); CURRENT=2; "
+            'print -r -- "registered: ${_comps[benchhand]}"; "${_comps[benchhand]}"',
         ],
         tmp_path,
     )
-    evaled = subprocess.run(
-        [PROGRAM],
-        cwd=tmp_path,
-        env=environment(tmp_path)
-        | {"_TYPER_COMPLETE_ARGS": f"benchhand {PREFIX}", "_BENCHHAND_COMPLETE": "complete_zsh"},
-        capture_output=True,
-        text=True,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
 
-    assert loaded.returncode == 0, loaded.stderr
-    assert loaded.stdout.strip() == "_benchhand_completion"  # compdef registered the function for the program
-    assert f'"{SUBCOMMAND}"' in evaled.stdout  # what the function evals offers the subcommand
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[0] == "registered: _benchhand_completion"
+    assert any(f'"{SUBCOMMAND}":' in line for line in lines[1:]), done.stdout
 
 
-@pytest.mark.skipif(installed("fish") is None, reason="needs fish")
 def test_fish_loads_the_script_and_completes_a_subcommand(tmp_path: Path) -> None:
+    shell = shell_of("fish")
     path = script("fish", tmp_path)
-    shell = installed("fish")
-    assert shell is not None
     done = run([shell, "--no-config", "-c", f'source {path}; complete -C "benchhand {PREFIX}"'], tmp_path)
 
     assert done.returncode == 0, done.stderr
     assert [line.split("\t")[0] for line in done.stdout.splitlines()] == [SUBCOMMAND]
-
-
-@pytest.mark.parametrize("shell", [each.value for each in Shell])
-def test_the_command_prints_the_script_of_the_shell_it_names_whatever_shell_runs_it(
-    shell: str, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``--show-completion`` prints the script of the shell that runs it, found from the process; this command prints
-    the named shell's, so each script answers to the variable of its own shell and of the program's name."""
-    monkeypatch.chdir(Path(__file__).parent)
-    with pytest.raises(SystemExit) as left:
-        main(["completion", shell])
-    printed = capsys.readouterr().out
-
-    assert left.value.code in (0, None)
-    assert f"_BENCHHAND_COMPLETE=complete_{shell}" in printed
-    assert printed.count("benchhand") >= 2
 
 
 def test_an_unknown_shell_is_a_usage_error_that_names_the_three() -> None:

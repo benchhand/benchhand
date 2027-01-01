@@ -25,10 +25,12 @@ direction: right
     "version": "string" { constraint: "req" }
     "source": "ProviderSource = builtin|settings|entry-point" { constraint: "req" }
     "selected": "boolean" { constraint: "req" }
-    "state": "ProviderState = ready|missing|unknown" { constraint: "req" }
-    "reason": "string"
+    "state": "ProviderState = missing|unknown" { constraint: "req" }
+    "reason": "string" { constraint: "req" }
     "fix": "string"
     "kinds": "HookKind[0..16]" { constraint: "req" }
+    "mounted": "boolean" { constraint: "req" }
+    "unmounted": "string"
     "commands": "ProviderCommand[0..32]" { constraint: "req" }
   }
   "provider_listing__ProviderCommand": {

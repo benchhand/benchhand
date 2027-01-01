@@ -1405,18 +1405,6 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
 
 ECHO_DIR = PACKAGES / "benchhand-provider" / "examples" / "echo"
 """The reference provider: the only built-in provider until the Phase 4 providers exist."""
-BUILTIN_CLI = [
-    (provider, "probe", "read")
-    for provider in (
-        "dynamics-mujoco",
-        "freecad",
-        "sheet-flatmat",
-        "solver-calculix",
-        "topopt-scikit",
-    )
-]
-"""Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
-that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
 STAND_IN_CLI = [("echo", "probe", "read")]
 """The ``cli`` entries of the reference provider, which the acceptance tests install as the built-in provider so
 that a built-in command runs without a FreeCAD (``as_builtin``)."""
@@ -1557,13 +1545,18 @@ def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusa
     assert envelope["provenance"]["providers"] == []
 
 
-def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider() -> None:
-    found = [
-        (manifest.name, entry.name, entry.access.value)
-        for manifest in map(load_manifest, builtin_manifests())
-        for entry in (manifest.cli or [])
-    ]
-    assert sorted(found) == sorted(BUILTIN_CLI)
+def test_acceptance_every_built_in_provider_declares_a_read_only_probe() -> None:
+    """The inventory is the shipped manifests, not a list kept here (PR #1816 review r1): it isn't empty, and each
+    built-in provider declares a ``probe`` whose access is ``read``, whatever other entries it declares.
+    ``test_cli_providers_list.py`` holds that the listing names each of them."""
+    manifests = [load_manifest(path) for path in builtin_manifests()]
+    probes = {
+        manifest.name: [entry.access.value for entry in (manifest.cli or []) if entry.name == "probe"]
+        for manifest in manifests
+    }
+
+    assert "freecad" in probes and len(probes) == len(manifests)
+    assert probes == dict.fromkeys(probes, ["read"])
 
 
 def record_files(project: Path) -> dict[str, str]:

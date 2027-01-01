@@ -168,9 +168,15 @@ SWEEP = [
     (["gc"], [], REFUSED, "error project.not_found"),
     (["gc"], ["--no-such-option"], USAGE, "No such option"),
     (["gc"], ["a"], USAGE, "unexpected extra argument"),
-    # `providers` lists what the working directory's project selects, and starts no provider.
-    (["providers"], [], OK, "commands: probe"),
-    (["providers"], ["--all"], OK, "freecad"),
+    # `providers` lists what the working directory's project selects, and starts no provider: the envelope is ok, with
+    # the listing's payload; `test_cli_providers_list.py` checks the listing itself.
+    (
+        ["providers"],
+        ["--json"],
+        OK,
+        '{"status": "ok", "warm": true, "warm_reason": "no provider ran", "payload": {"all": false,',
+    ),
+    (["providers"], ["--all", "--json"], OK, '"payload": {"all": true, "providers": [{"name": '),
     (["providers"], ["--no-such-option"], USAGE, "No such option"),
     (["providers"], ["a"], USAGE, "unexpected extra argument"),
     # `completion` prints a script for one of three shells.

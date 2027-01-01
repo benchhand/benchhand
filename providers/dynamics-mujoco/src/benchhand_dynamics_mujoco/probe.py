@@ -43,6 +43,8 @@ def stepped() -> ProbeNeed:
 def checked() -> tuple[list[ProbeNeed], list[ProbeFinding]]:
     """The needs of this provider, each with what the probe found, and the findings of those it didn't."""
     library = reporting.python_module("mujoco", "mujoco-core")
+    if library.state.value == "unverified":
+        return [library, reporting.missing(STEP_NEED)], [reporting.module_finding("dynamics", library, FIX)]
     if library.state.value != "found":
         finding = reporting.named(
             "dynamics.mujoco_missing",

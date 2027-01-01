@@ -1013,7 +1013,7 @@
       "descriptor": {
         "name": "provider.list",
         "title": "List the providers",
-        "description": "Lists the providers the project selects, or with all every provider found, each with its state, ready, missing or unknown, and its subcommands. The state is what can be known without starting a provider: ready needs its environment built and what its manifest names met, missing needs a prerequisite that isn't there, and unknown says that nothing showed either. It starts no provider, builds nothing and changes no record file, sealed output, release or flow state. `benchhand <provider> probe` starts the provider and checks it",
+        "description": "Lists the providers the project selects, or with all every provider found, each with its state, missing or unknown, and its subcommands, and whether they are mounted. The state is what can be read without running a program: missing needs a prerequisite that isn't there, and unknown says why nothing showed more. It starts no provider, runs no program, builds nothing and changes no record file, sealed output, release or flow state. `benchhand <provider> probe` starts the provider and checks it",
         "access": "admin",
         "stage_gate_class": "none",
         "execution_mode": "sync",

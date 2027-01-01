@@ -17,6 +17,7 @@ request's ``outDir``, which the host removes.
 from __future__ import annotations
 
 import importlib.metadata
+import math
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -86,13 +87,14 @@ def _lib3mf() -> ProbeNeed:
 
 
 def _round_trip(kernel: KernelIdentity, out_dir: Path) -> ProbeNeed:
-    """Build a box, export it as STEP and read it back: found when the volume comes back, else missing."""
+    """Build a box, export it as STEP and read it back: found when a finite volume within the tolerance comes back,
+    else missing; a ``NaN`` compares false with every bound, so it is refused by name."""
     try:
         with tempfile.TemporaryDirectory(dir=out_dir) as folder:
             volume = _box_volume(kernel.name, Path(folder) / "box.step")
     except Exception:  # noqa: BLE001 - whatever the kernel raises, it can't build a part
         return reporting.missing(ROUND_TRIP)
-    if abs(volume - VOLUME) > TOLERANCE * VOLUME:
+    if not math.isfinite(volume) or abs(volume - VOLUME) > TOLERANCE * VOLUME:
         return reporting.missing(ROUND_TRIP)
     return reporting.found(ROUND_TRIP)
 
@@ -118,9 +120,6 @@ def _finding(module: str, need: ProbeNeed) -> ProbeFinding:
             f"{module} could not build a box, export it as STEP and read it back with its volume.",
             "Rebuild the provider's environment: run benchhand doctor --warm.",
         )
-    short = need.name.removeprefix(MODULE_NEED).replace("-", "_")
-    return reporting.named(
-        f"kernel.{short.lower()}_missing",
-        f"{need.name.removeprefix(MODULE_NEED)} isn't importable in this provider's environment.",
-        "Rebuild the provider's environment: run benchhand doctor --warm.",
+    return reporting.module_finding(
+        "kernel", need, "Rebuild the provider's environment: run benchhand doctor --warm."
     )

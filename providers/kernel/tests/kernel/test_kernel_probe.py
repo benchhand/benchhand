@@ -10,6 +10,7 @@ kernel builds, exports and reads back. A need that isn't importable is ``missing
 from __future__ import annotations
 
 import importlib
+import math
 from pathlib import Path
 from typing import Any
 
@@ -66,10 +67,12 @@ def test_a_kernel_that_cant_import_its_ocp_is_missing_and_named(
     assert [finding["code"] for finding in report["findings"]] == ["kernel.ocp_missing"]
 
 
-def test_a_box_that_comes_back_with_another_volume_is_a_failed_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("volume", [1.0, math.nan, math.inf])
+def test_a_box_that_comes_back_with_another_or_no_finite_volume_is_a_failed_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, volume: float
 ) -> None:
-    monkeypatch.setattr(kernel_probe, "_box_volume", lambda _name, _target: 1.0)
+    """A ``NaN`` compares false with every bound, so a readback that gives one must still fail (PR #1816 review r1)."""
+    monkeypatch.setattr(kernel_probe, "_box_volume", lambda _name, _target: volume)
     report = report_of(tmp_path)
 
     assert report["verdict"] == "missing"

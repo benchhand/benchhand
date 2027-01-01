@@ -78,7 +78,7 @@ from benchhand_solver_calculix.inputs import InputError, read_regular, read_step
 from benchhand_solver_calculix.key import environment_key
 from benchhand_solver_calculix.locate import MISSING_CODE, Found, Located, locate
 from benchhand_solver_calculix.meshing import Gmsh, Meshed, Refused, as_json, mesh
-from benchhand_solver_calculix.notice import NOTICE
+from benchhand_solver_calculix.notice import PROBE_NOTICE
 from benchhand_solver_calculix.render import RenderError, Says, render_captioned
 from benchhand_solver_calculix.results import ResultError, fields
 from benchhand_solver_calculix.solving import Ccx, Solved, prepare
@@ -149,7 +149,7 @@ def report(located: Located) -> HookResultBase:
         needs,
         findings,
         environment_key=environment_key(located) if located.ready else None,
-        notice=NOTICE,
+        notice=PROBE_NOTICE,
     )
 
 

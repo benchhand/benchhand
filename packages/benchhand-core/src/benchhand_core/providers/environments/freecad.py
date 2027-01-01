@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 FREECAD_VARIABLE = "FREECADCMD"
 """The variable the host sets for a ``freecad`` provider: the path of the interpreter it runs under (FR-002)."""
@@ -39,6 +39,11 @@ FREECAD_STATUS_VARIABLE = "BENCHHAND_FREECAD_STATUS"
 """The variable the host sets, when the selection has one, to the status of the FreeCAD's version on the supported
 list (``supported``, ``deprecated`` or ``unlisted``). The provider only reports it: the host applies the downgrade of
 an unlisted one (``calls.under_selection``)."""
+
+FREECAD_VERSION_VARIABLE = "BENCHHAND_FREECAD_VERSION"
+"""The variable the host sets, when the selection read one, to the version of the FreeCAD it selected, such as
+``1.1.4``. The probe holds the version its FreeCAD job reports to it, so a different FreeCAD that runs in the
+selection's place, after a reinstall or a link that now points elsewhere, is never credited with its status."""
 
 LISTED_STATUSES = frozenset({"supported", "deprecated"})
 
@@ -75,3 +80,11 @@ class FreeCADPython(Protocol):
     """Finds the interpreter of a supported FreeCAD, or says why it can't and how to fix that."""
 
     def find(self) -> FreeCADInterpreter | FreeCADNotFound: ...
+
+
+@runtime_checkable
+class FreeCADPresence(Protocol):
+    """A ``FreeCADPython`` that can also say, without running anything, whether a FreeCAD executable is there at all.
+    A listing asks it, since it reads no version: False means ``find`` would find none."""
+
+    def present(self) -> bool: ...

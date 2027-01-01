@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_cad_app_freecad.probe import PLACE_VARIABLE, STATUS_VARIABLE, probe
+from benchhand_cad_app_freecad.probe import PLACE_VARIABLE, STATUS_VARIABLE, VERSION_VARIABLE, probe
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, Status
 from benchhand_contracts.schema_ids import contract_id
@@ -62,12 +62,21 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return build_freecad_environment(builder, request).path
 
 
+@pytest.fixture(autouse=True)
+def freecadcmd_named(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Name the real ``freecadcmd`` as the host does for its provider, after ``private_state`` cleared the variable:
+    the job runner reads ``FREECADCMD`` from the provider's own environment."""
+    request.getfixturevalue("private_state")  # first, so its clearing of FREECADCMD comes before this
+    assert FREECADCMD is not None
+    monkeypatch.setenv("FREECADCMD", str(FREECADCMD))
+
+
 def probed(environment: Path, tmp_path: Path, status: str | None) -> tuple[Status, dict[str, Any]]:
     """One probe call under the selection the host would hand over, with ``status`` for the version."""
     assert FREECADCMD is not None
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    held = {"FREECADCMD": str(FREECADCMD), PLACE_VARIABLE: "environment"} | (
+    held = {"FREECADCMD": str(FREECADCMD), PLACE_VARIABLE: "environment", VERSION_VARIABLE: str(VERSION)} | (
         {} if status is None else {STATUS_VARIABLE: status}
     )
     params = CliRunParams.model_validate(

@@ -7,6 +7,7 @@ that nothing checked (beads bhn-sdf1k, bhn-3ed7c)."""
 
 from __future__ import annotations
 
+import importlib.metadata
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,30 @@ def test_python_module_reports_a_module_that_doesnt_import_as_missing() -> None:
         "missing",
         None,
     )
+
+
+def test_a_module_that_imports_with_no_distribution_metadata_is_unverified_never_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #1816 review r1, P2: an import whose version nothing records doesn't count as found, so the report can't
+    be ready on it, and its finding says what is unknown."""
+
+    def no_metadata(_name: str) -> str:
+        raise importlib.metadata.PackageNotFoundError(_name)
+
+    monkeypatch.setattr(probe.importlib.metadata, "version", no_metadata)
+    need = probe.python_module("pydantic")
+    finding = probe.module_finding("sdk", need)
+    answer = probe.report("echo", [need], [finding])
+
+    assert (need.state.value, need.version) == ("unverified", None)
+    assert (finding.code, answer.verdict.value) == ("sdk.pydantic_unversioned", "unknown")
+
+
+def test_a_module_that_doesnt_import_gets_the_missing_finding() -> None:
+    finding = probe.module_finding("sdk", probe.python_module("no_such_module_benchhand"))
+
+    assert finding.code == "sdk.no_such_module_benchhand_missing"
 
 
 def test_shown_writes_the_home_folder_as_a_tilde() -> None:

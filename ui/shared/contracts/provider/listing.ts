@@ -6,9 +6,9 @@
  */
 export type ProviderSource = "builtin" | "settings" | "entry-point";
 /**
- * ready: the provider's environment is built and what its manifest names is met. missing: a prerequisite isn't there. unknown: nothing showed either, and starting the provider would
+ * missing: a prerequisite isn't there. unknown: nothing a listing reads showed more, and the provider's probe, which starts it, would
  */
-export type ProviderState = "ready" | "missing" | "unknown";
+export type ProviderState = "missing" | "unknown";
 
 /**
  * Provisional: the arguments of provider.list, which benchhand providers runs. all lists every provider found, those the project doesn't select included; false, the default, lists the selected ones. The payload is ProviderListing
@@ -30,7 +30,7 @@ export interface ProviderListing {
   providers: ProviderEntry[];
 }
 /**
- * One provider: where it was found, whether the project selects it, its state and what it offers. reason and fix say why the state isn't ready and what resolves it, and are there for every state but ready
+ * One provider: where it was found, whether the project selects it, its state and what it offers. reason says why the state is what it is, and fix what resolves it when something does. unmounted says why its commands aren't reachable, and is there exactly when mounted is false
  */
 export interface ProviderEntry {
   /**
@@ -44,7 +44,7 @@ export interface ProviderEntry {
    */
   selected: boolean;
   state: ProviderState;
-  reason?: string;
+  reason: string;
   fix?: string;
   /**
    * @maxItems 16
@@ -1850,7 +1850,15 @@ export interface ProviderEntry {
         )
       ];
   /**
-   * The provider's `cli` entries, run as `benchhand <name> <command>` once the project selects it
+   * Whether `benchhand <name> <command>` reaches the commands: the project selects the provider, its manifest isn't refused, it declares commands and no core command takes its name
+   */
+  mounted: boolean;
+  /**
+   * Why the commands aren't reachable, when mounted is false
+   */
+  unmounted?: string;
+  /**
+   * The provider's `cli` entries, as its manifest declares them; run as `benchhand <name> <command>` when mounted
    *
    * @maxItems 32
    */

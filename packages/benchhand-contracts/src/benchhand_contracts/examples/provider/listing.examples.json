@@ -56,11 +56,14 @@
               "version": "0.1.0",
               "source": "builtin",
               "selected": true,
-              "state": "ready",
+              "state": "unknown",
+              "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+              "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
               "kinds": [
                 "solver",
                 "cli"
               ],
+              "mounted": true,
               "commands": [
                 {
                   "name": "probe",
@@ -75,16 +78,42 @@
               "source": "builtin",
               "selected": true,
               "state": "missing",
-              "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
-              "fix": "Run benchhand setup to download a supported FreeCAD.",
+              "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+              "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
               "kinds": [
                 "cli",
                 "cad-app"
               ],
+              "mounted": true,
               "commands": [
                 {
                   "name": "probe",
                   "summary": "Check the FreeCAD in use: its version, its Python, its modules and a document round trip.",
+                  "access": "read"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "all": true,
+          "providers": [
+            {
+              "name": "topopt-scikit",
+              "version": "0.1.0",
+              "source": "builtin",
+              "selected": false,
+              "state": "unknown",
+              "reason": "the project doesn't select it, so nothing of it was looked at",
+              "kinds": [
+                "solver",
+                "cli"
+              ],
+              "mounted": false,
+              "unmounted": "the project doesn't select it, so its commands aren't mounted",
+              "commands": [
+                {
+                  "name": "probe",
                   "access": "read"
                 }
               ]
@@ -108,11 +137,14 @@
                 "version": "0.1.0",
                 "source": "builtin",
                 "selected": true,
-                "state": "ready",
+                "state": "unknown",
+                "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+                "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
                 "kinds": [
                   "solver",
                   "cli"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -127,12 +159,13 @@
                 "source": "builtin",
                 "selected": true,
                 "state": "missing",
-                "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
-                "fix": "Run benchhand setup to download a supported FreeCAD.",
+                "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+                "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
                 "kinds": [
                   "cli",
                   "cad-app"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -156,11 +189,14 @@
                 "version": "0.1.0",
                 "source": "builtin",
                 "selected": true,
-                "state": "ready",
+                "state": "unknown",
+                "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+                "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
                 "kinds": [
                   "solver",
                   "cli"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -175,12 +211,13 @@
                 "source": "builtin",
                 "selected": true,
                 "state": "missing",
-                "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
-                "fix": "Run benchhand setup to download a supported FreeCAD.",
+                "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+                "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
                 "kinds": [
                   "cli",
                   "cad-app"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -205,11 +242,14 @@
                 "version": "0.1.0",
                 "source": "builtin",
                 "selected": true,
-                "state": "ready",
+                "state": "unknown",
+                "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+                "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
                 "kinds": [
                   "solver",
                   "cli"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -224,12 +264,13 @@
                 "source": "builtin",
                 "selected": true,
                 "state": "missing",
-                "reason": "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable.",
-                "fix": "Run benchhand setup to download a supported FreeCAD.",
+                "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+                "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
                 "kinds": [
                   "cli",
                   "cad-app"
                 ],
+                "mounted": true,
                 "commands": [
                   {
                     "name": "probe",
@@ -246,11 +287,101 @@
           "mutation": "remove-property",
           "pointer": "/all",
           "instance": {
-            "providers": []
+            "providers": [
+              {
+                "name": "topopt-scikit",
+                "version": "0.1.0",
+                "source": "builtin",
+                "selected": false,
+                "state": "unknown",
+                "reason": "the project doesn't select it, so nothing of it was looked at",
+                "kinds": [
+                  "solver",
+                  "cli"
+                ],
+                "mounted": false,
+                "unmounted": "the project doesn't select it, so its commands aren't mounted",
+                "commands": [
+                  {
+                    "name": "probe",
+                    "access": "read"
+                  }
+                ]
+              }
+            ]
           }
         },
         {
           "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "all": true,
+            "providers": [
+              {
+                "name": "topopt-scikit",
+                "version": "0.1.0",
+                "source": "builtin",
+                "selected": false,
+                "state": "unknown",
+                "reason": "the project doesn't select it, so nothing of it was looked at",
+                "kinds": [
+                  "solver",
+                  "cli"
+                ],
+                "mounted": false,
+                "unmounted": "the project doesn't select it, so its commands aren't mounted",
+                "commands": [
+                  {
+                    "name": "probe",
+                    "access": "read"
+                  }
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/all",
+          "instance": {
+            "all": "not-a-boolean",
+            "providers": [
+              {
+                "name": "topopt-scikit",
+                "version": "0.1.0",
+                "source": "builtin",
+                "selected": false,
+                "state": "unknown",
+                "reason": "the project doesn't select it, so nothing of it was looked at",
+                "kinds": [
+                  "solver",
+                  "cli"
+                ],
+                "mounted": false,
+                "unmounted": "the project doesn't select it, so its commands aren't mounted",
+                "commands": [
+                  {
+                    "name": "probe",
+                    "access": "read"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/all",
+          "instance": {
+            "providers": []
+          }
+        },
+        {
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -260,7 +391,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/all",
           "instance": {

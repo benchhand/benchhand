@@ -199,7 +199,7 @@ Type: object
 |---|---|---|---|
 | `name` | string | yes | The need's name, such as `gmsh` or `python-module:build123d` `minLength: 1`, `maxLength: 96` |
 | `state` | [`ProbeNeedState`](#probeneedstate) | yes |  |
-| `version` | string | no | The version the probe found, as the need reports it. Only for a found need that reports one `minLength: 1`, `maxLength: 128` |
+| `version` | string | no | The version the probe found, as the need reports it: for a Python module, the version its installed distribution records. It is recorded, not compared with the provider's lock, so a found need with a version says the module imports and which version it is, not that the version is the pinned one. Only for a found need that reports one `minLength: 1`, `maxLength: 128` |
 | `location` | string | no | Where the probe found it. A location under the home folder shows it as ~ `minLength: 1`, `maxLength: 1024` |
 
 No other properties are allowed.

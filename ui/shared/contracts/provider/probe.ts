@@ -52,7 +52,7 @@ export interface ProbeNeed {
   name: string;
   state: ProbeNeedState;
   /**
-   * The version the probe found, as the need reports it. Only for a found need that reports one
+   * The version the probe found, as the need reports it: for a Python module, the version its installed distribution records. It is recorded, not compared with the provider's lock, so a found need with a version says the module imports and which version it is, not that the version is the pinned one. Only for a found need that reports one
    */
   version?: string;
   /**

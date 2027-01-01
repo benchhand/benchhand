@@ -5,9 +5,7 @@ from __future__ import annotations
 
 from enum import Enum
 from typing import Annotated
-
 from pydantic import ConfigDict, Field
-
 from benchhand_contracts.base import ContractModel
 
 
@@ -67,7 +65,7 @@ class ProbeNeed(ContractModel):
     state: ProbeNeedState
     version: Annotated[str | None, Field(max_length=128, min_length=1)] = None
     """
-    The version the probe found, as the need reports it. Only for a found need that reports one
+    The version the probe found, as the need reports it: for a Python module, the version its installed distribution records. It is recorded, not compared with the provider's lock, so a found need with a version says the module imports and which version it is, not that the version is the pinned one. Only for a found need that reports one
     """
     location: Annotated[str | None, Field(max_length=1024, min_length=1)] = None
     """

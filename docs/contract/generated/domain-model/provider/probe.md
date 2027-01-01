@@ -38,7 +38,7 @@ One thing the provider needs: a program, a library, a FreeCAD module or a workin
 |---|---|---|---|
 | `name` | `string` | yes | The need's name, such as `gmsh` or `python-module:build123d` |
 | `state` | `ProbeNeedState = found\|missing\|unverified` | yes |  |
-| `version` | `string` | no | The version the probe found, as the need reports it. Only for a found need that reports one |
+| `version` | `string` | no | The version the probe found, as the need reports it: for a Python module, the version its installed distribution records. It is recorded, not compared with the provider's lock, so a found need with a version says the module imports and which version it is, not that the version is the pinned one. Only for a found need that reports one |
 | `location` | `string` | no | Where the probe found it. A location under the home folder shows it as ~ |
 
 ### `ProbeFinding`
