@@ -105,6 +105,10 @@ test("a condition that passes is not counted, and with none unmet the band shows
   });
   await page.goto(site.url);
   await expect(page.locator('[data-key="unmet-toggle"]')).toHaveText("1 condition unmet");
+  // The band draws before the page has finished booting (the model, the timeline, the stream). Reloading then cuts the
+  // boot short and, under load, races the new page's own: wait for the boot's last step, the stream, as the stream
+  // tests do, and again after the reload.
+  await expect(page.locator(".live")).toContainText("Live");
   site.override("flow", {
     body: JSON.stringify({
       ...flow,
@@ -113,6 +117,7 @@ test("a condition that passes is not counted, and with none unmet the band shows
   });
   await page.reload();
   await expect(page.locator(".stage-title")).toHaveText("Specify");
+  await expect(page.locator(".live")).toContainText("Live");
   await expect(page.locator('[data-key="unmet-toggle"]')).toHaveCount(0);
 });
 
