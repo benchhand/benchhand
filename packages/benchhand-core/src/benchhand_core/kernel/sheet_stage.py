@@ -103,6 +103,7 @@ from benchhand_core.checks.expected import Record, made_parts, part_of
 from benchhand_core.checks.matching import CHECK_NOT_RUN
 from benchhand_core.checks.outputs import Measured, PlannedOutput
 from benchhand_core.drawing import SheetRefusedError, cellfit, paint_sheet
+from benchhand_core.drawing.overlap import annotation_items
 from benchhand_core.kernel.build_stage import REPLY_INVALID
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import answer_inspect
@@ -110,7 +111,7 @@ from benchhand_core.project.job import Job, make_new_job_folder, publish_in_job
 from benchhand_core.project.load import RECORD_SCHEMA, Loaded, part_file
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
-from benchhand_core.providers.negotiation import FIT_DIAMETER
+from benchhand_core.providers.negotiation import FIT_DIAMETER, MULTI_SHEET
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -719,11 +720,10 @@ def _mismatch(
     axes: Collection[str] = (),
 ) -> str | None:
     """Why the returned ``sheet`` isn't the one asked for: another part, revision or date in its title block, or a
-    diameter added for a fit that the provider sent without negotiating ``fit-diameter`` (``features``). ``axes``
+    diameter added for a fit that the provider sent without negotiating ``fit-diameter`` (``features``), or further
+    sheets without ``multi-sheet``, or views other than the table's (:func:`_views_misplaced`); each sheet's title
+    block is held to the part, revision and date. ``axes``
     are the part's bore and shaft features (``fits.axis_features``)."""
-    fields = {
-        each.get("key"): each.get("value") for each in sheet.get("fields") or [] if isinstance(each, Mapping)
-    }
     wanted = {
         "identification_number": asked.pn,
         "revision": asked.title_block.revision,
@@ -731,10 +731,50 @@ def _mismatch(
     }
     if sheet.get("pn") != asked.pn:
         return f"a sheet of {sheet.get('pn')!r}, not of {asked.pn}"
-    for key, value in wanted.items():
-        if fields.get(key) != value:
-            return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
-    return _added_unnegotiated(asked, features, axes) or _fit_unpainted(sheet, asked, annotations, axes)
+    if sheet.get("sheets") and MULTI_SHEET not in features:
+        return f"a drawing of several sheets from a provider that didn't negotiate {MULTI_SHEET}"
+    for each in _sheets(sheet):
+        fields = {
+            field.get("key"): field.get("value")
+            for field in each.get("fields") or []
+            if isinstance(field, Mapping)
+        }
+        for key, value in wanted.items():
+            if fields.get(key) != value:
+                return f"a sheet whose {key} reads {fields.get(key)!r}, not {value!r}"
+    return (
+        _views_misplaced(sheet, asked)
+        or _added_unnegotiated(asked, features, axes)
+        or _fit_unpainted(sheet, asked, annotations, axes)
+    )
+
+
+def _drawn_views(sheet: Mapping[str, Any]) -> dict[str, list[int]]:
+    """The number of each sheet that draws each view, by the view's id, sheet 1 first."""
+    drawn: dict[str, list[int]] = {}
+    for number, each in enumerate(_sheets(sheet), start=1):
+        for view in each.get("views") or []:
+            if isinstance(view, Mapping):
+                drawn.setdefault(str(view.get("id")), []).append(number)
+    return drawn
+
+
+def _views_misplaced(sheet: Mapping[str, Any], asked: KernelDrawSheetInput) -> str | None:
+    """Why the drawing's views aren't the request's, or None: each view the table names drawn once, on any of its
+    sheets, and none it doesn't name, and each view whose record names a ``sheet`` on that sheet (bead bhn-ap1t7, PR
+    #1780 review r1). So a reply that leaves a view out, draws it twice or moves a pinned view is never painted."""
+    drawn = _drawn_views(sheet)
+    requested = {view.id: view.sheet for view in asked.drawing.views or ()}
+    unnamed = [view_id for view_id in drawn if view_id not in requested]
+    if unnamed:
+        return f"a drawing of the view {unnamed[0]!r}, which the table doesn't name"
+    for view_id, number in requested.items():
+        numbers = drawn.get(view_id, [])
+        if len(numbers) != 1:
+            return f"a drawing of the view {view_id!r} {len(numbers)} times, not once"
+        if number is not None and numbers != [number]:
+            return f"a drawing of the view {view_id!r} on sheet {numbers[0]}, not on sheet {number}"
+    return None
 
 
 def _added_unnegotiated(
@@ -892,7 +932,7 @@ def _clearance_unpainted(
     (:func:`_flag_unframed`). So a sheet that drops the note or its flag, names another clearance or mate, or paints a
     second, contradicting row at its number (PR #1627 review r1, P0 1), is never credited with the fit. Where the flag
     stands is the drawing provider's own check: the painted list holds no geometry of the feature."""
-    items = [each for each in sheet.get("items") or [] if isinstance(each, Mapping)]
+    items = _annotated(sheet)
     for position, note in clearances:
         number = str(position + 1)
         listed = [
@@ -977,11 +1017,27 @@ def _named(
     return tuple(named)
 
 
+def _sheets(sheet: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Sheet 1, the list itself, then each further sheet of a drawing of several (drawing/sheet 0.5.0)."""
+    further = sheet.get("sheets") or []
+    return [sheet, *(each for each in further if isinstance(each, Mapping))]
+
+
+def _annotated(sheet: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Every item sheet 1 paints, then each further sheet's annotations, its border and title block left out: an
+    annotation may stand on any sheet, and a further sheet's title block repeats sheet 1's values (bead bhn-ap1t7)."""
+    items = [each for each in sheet.get("items") or [] if isinstance(each, Mapping)]
+    for further in _sheets(sheet)[1:]:
+        own = [each for each in further.get("items") or [] if isinstance(each, Mapping)]
+        items += annotation_items(own)
+    return items
+
+
 def _painted_values(sheet: Mapping[str, Any]) -> dict[str, list[str]]:
-    """Each painted value text of the sheet, by its owner."""
+    """Each painted value text of the drawing, on any of its sheets, by its owner."""
     values: dict[str, list[str]] = {}
-    for item in sheet.get("items") or []:
-        if isinstance(item, Mapping) and item.get("kind") == "text" and item.get("role") == "value":
+    for item in _annotated(sheet):
+        if item.get("kind") == "text" and item.get("role") == "value":
             values.setdefault(str(item.get("owner")), []).append(str(item.get("text")))
     return values
 
@@ -1000,9 +1056,9 @@ def _publish(run: SheetRun, job: Job, drawn: tuple[str, Mapping[str, Any]], pdf:
     sha256 = hashlib.sha256(pdf).hexdigest()
     run.published[role] = (sha256, len(pdf))
     page = sheet.get("page") or {}
-    message = (
-        f"{pn}: {role} is painted on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
-    )
+    count = 1 + len(sheet.get("sheets") or [])
+    sheets = f" on {count} sheets" if count > 1 else ""
+    message = f"{pn}: {role} is painted{sheets} on {page.get('size')} at {sheet.get('scale')}, with sheet.json attached"
     report = {"role": role, "sha256": sha256, "size": page.get("size"), "scale": sheet.get("scale")}
     scale = (run.planned[pn]["drawing"].get("sheet") or {}).get("scale") or run.planned[pn]["defaults"].get(
         "default_sheet", {}

@@ -25,7 +25,7 @@ from benchhand_kernel.drawing.findings import PLANE_MARKED, SECTION_HATCH, Findi
 from benchhand_kernel.drawing.geometry import Box, Segment, segment_box_distance
 from benchhand_kernel.drawing.plan import VISIBLE_MM, View
 from benchhand_kernel.drawing.primitives import Line, Polygon, Primitive, Text
-from benchhand_kernel.drawing.sectionview import SectionView, label, plane_marks
+from benchhand_kernel.drawing.sectionview import SectionView, labels, plane_marks
 from benchhand_kernel.drawing.sheet import Sheet, item
 
 
@@ -39,12 +39,13 @@ def plane_marked_findings(section: SectionView, parent: View, painted: Sequence[
     section owns must be exactly the expected ones, each as many times as it is expected."""
     name = f"section {section.id}"
     held = _keys([p for p in painted if p.owner == section.id and p.role == "section"])
-    expected = [*plane_marks(parent, section), label(section)]
+    marks, captions = plane_marks(parent, section), labels(section, parent)
+    expected = [*marks, *captions]
     kinds = (
-        ("cutting-plane line", [p for p in expected[:-1] if isinstance(p, Line)]),
-        ("arrowheads", [p for p in expected[:-1] if isinstance(p, Polygon)]),
-        ("letters", [p for p in expected[:-1] if isinstance(p, Text)]),
-        ("label", expected[-1:]),
+        ("cutting-plane line", [p for p in marks if isinstance(p, Line)]),
+        ("arrowheads", [p for p in marks if isinstance(p, Polygon)]),
+        ("letters", [p for p in marks if isinstance(p, Text)]),
+        ("label", captions),
     )
     findings = []
     for what, marks in kinds:

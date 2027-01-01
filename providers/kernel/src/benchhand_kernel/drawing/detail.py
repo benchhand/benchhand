@@ -302,9 +302,10 @@ def id_messages(drawing: Any) -> list[str]:
     return messages
 
 
-def view_messages(view: Any) -> list[str]:
+def view_messages(view: Any, multi_sheet: bool = False) -> list[str]:
     """What a detail view's record states that the sheet doesn't honour: it is placed by its feature, not along a
-    reference."""
+    reference, and on one sheet unless the host negotiated ``multi-sheet`` (``multi_sheet``), where its ``sheet`` must
+    be its parent view's (``detail_draw.plan_details``)."""
     stated = (
         "normal_to",
         "along_axis",
@@ -320,8 +321,11 @@ def view_messages(view: Any) -> list[str]:
         for field in stated
         if getattr(view, field) is not None
     ]
-    if view.sheet not in (None, 1):
-        messages.append(f"view {view.id}: sheet {view.sheet}: the sheet draws one sheet")
+    if view.sheet not in (None, 1) and not multi_sheet:
+        messages.append(
+            f"view {view.id}: sheet {view.sheet}: the sheet draws one sheet for a host that doesn't negotiate "
+            "multi-sheet"
+        )
     return messages
 
 

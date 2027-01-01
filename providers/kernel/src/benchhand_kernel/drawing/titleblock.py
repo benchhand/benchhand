@@ -79,8 +79,11 @@ class Title:
     date: str  # the version commit's committer date in UTC, YYYY-MM-DD
 
 
-def title_block_fields(title: Title, document_type: str, general_tolerance: str, scale: str) -> list[Field]:
-    """The fields in their order on the sheet."""
+def title_block_fields(
+    title: Title, document_type: str, general_tolerance: str, scale: str, sheet: tuple[int, int] = (1, 1)
+) -> list[Field]:
+    """The fields in their order on the sheet; ``sheet`` is its number and the drawing's count of sheets, which the
+    Sheet field reads as ``n/m`` (ISO 7200)."""
     return [
         Field("legal_owner", "Legal owner", LEGAL_OWNER),
         Field("creator", "Created by", CREATOR),
@@ -95,7 +98,7 @@ def title_block_fields(title: Title, document_type: str, general_tolerance: str,
         Field("finish", "Finish", title.finish),
         Field("general_tolerances", "General tolerances", general_tolerance),
         Field("language", "Lang.", "en"),
-        Field("sheet", "Sheet", "1/1"),
+        Field("sheet", "Sheet", f"{sheet[0]}/{sheet[1]}"),
         Field("scale", "Scale", scale),
     ]
 

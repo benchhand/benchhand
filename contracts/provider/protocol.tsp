@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.37.0",
+      note: """
+        `provider/protocol.schema.json` 2.37.0 lets kernel-build123d's `draw_sheet` draw a part on several sheets (design-v8.8 §M6.4d; bead `bhn-ap1t7`), when the host negotiated the protocol feature `multi-sheet` in `initialize`. A view's `sheet` in the part's `[drawing]` table puts it on that sheet, a detail view goes on its parent's, and the principal view is on sheet 1, with no sheet number skipped. With `multi_sheet = true`, a view that finds no room on its sheet goes to the next one before a larger sheet size is tried. A view off sheet 1 with no letter of its own is named by a reference arrow and its letter, as a rear view out of its place is. The reply's `sheet` holds every sheet, `drawing/sheet.schema.json` 0.5.0's `sheets` after the first, each with its own title block, whose Sheet field reads `n/m`. No shape of this schema changes; the wire protocol stays 1.
+        Migration note: a request that 2.36.0 accepted still validates. A 2.36.0 host doesn't offer `multi-sheet`, so a 2.37.0 provider keeps 2.36.0's refusal of a view's `sheet` other than 1 and of `multi_sheet = true`, `drawing.unsupported`, for it. A 2.36.0 provider refuses both the same way under a 2.37.0 host.
+        """,
+    },
+    #{
       version: "2.36.0",
       note: """
         `provider/protocol.schema.json` 2.36.0 gives `KernelReach` the optional `unit_travels` (bead `bhn-i1lhf`): `true` for a part's own insertion path, the host's `assembly.insertion_access`. The envelope is the geometry of an occurrence of the reach's `unit`, which travels with it, so no occurrence of `unit` is an obstacle at any pose and the engagement tolerance doesn't apply; the obstacles are `in_place` less `unit`. The receiver, `receiving`, is an obstacle when the host lists it in `in_place`, with the engagement tolerance, and the new optional `fits` (`KernelReachFit`, at most 16) state the step's intended engagement regions, where an overlap with it is intended; an overlap at the installed pose that no fit explains leaves the receiver unbounded, never clear. A kernel provider lists the feature `reach-insertion` to be sent a reach that sets it.
@@ -378,7 +385,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.36.0")
+@extension("x-version", "2.37.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

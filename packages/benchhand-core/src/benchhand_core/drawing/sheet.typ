@@ -7,7 +7,8 @@
 // millimetres, from the sheet's top-left corner with y down. The layout and the checks happened before, in the kernel
 // provider. It imports no package and reads no file, so the compile touches nothing outside this text and its input.
 // The label <text-sizes> reports Typst's own measure of every text, in the order of the items, for the cross-check.
-// The label <image-sizes> does the same for each view's image.
+// The label <image-sizes> does the same for each view's image. A drawing of several sheets (sheet.sheets) paints each
+// further sheet on a page of its own, after sheet 1, and the labels measure every sheet's, in that order.
 
 #let sheet = json(bytes(sys.inputs.sheet))
 #let mm(v) = v * 1mm
@@ -48,12 +49,9 @@
   alt: view.id + " view of " + sheet.pn,
 )
 #let text-body(it) = text(size: mm(it.size_mm), it.text)
+#let pages = (sheet,) + sheet.at("sheets", default: ())
 
-#for view in sheet.views {
-  place(dx: mm(view.box.x0), dy: mm(view.box.y0), view-image(view))
-}
-
-#for it in sheet.items {
+#let paint-item(it) = {
   if it.kind == "line" {
     place(line(start: pt(it.a), end: pt(it.b), stroke: stroke(it)))
   } else if it.kind == "polygon" {
@@ -79,12 +77,20 @@
   }
 }
 
-#context [#metadata(sheet.items.filter(it => it.kind == "text").map(it => {
+#for (index, one) in pages.enumerate() {
+  if index > 0 { pagebreak() }
+  for view in one.views {
+    place(dx: mm(view.box.x0), dy: mm(view.box.y0), view-image(view))
+  }
+  for it in one.items { paint-item(it) }
+}
+
+#context [#metadata(pages.map(one => one.items).flatten().filter(it => it.kind == "text").map(it => {
   let size = measure(text-body(it))
   (size.width.mm(), size.height.mm())
 })) <text-sizes>]
 
-#context [#metadata(sheet.views.map(view => {
+#context [#metadata(pages.map(one => one.views).flatten().map(view => {
   let size = measure(view-image(view))
   (size.width.mm(), size.height.mm())
 })) <image-sizes>]

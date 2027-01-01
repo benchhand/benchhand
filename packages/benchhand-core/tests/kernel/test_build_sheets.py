@@ -52,6 +52,7 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
 from benchhand_core.release.verify import Verified, verify_version
 from benchhand_core.release.view import Prepared, prepare
+from pdf_support import page_texts
 from project.save_support import World, saved, world
 from repo_support import CHECKOUT
 
@@ -65,6 +66,10 @@ FIXTURES = CHECKOUT / "tests" / "fixtures"
 BRACKET = FIXTURES / "bracket-sheet"
 FIT = FIXTURES / "bracket-sheet-fit"
 SHEET = json.loads((Path(__file__).parents[1] / "drawing" / "fixtures" / "BRK-0001.sheet.json").read_text())
+TWO_SHEETS = json.loads(
+    (Path(__file__).parents[1] / "drawing" / "fixtures" / "BRK-0001-two-sheets.sheet.json").read_text()
+)
+"""BRK-0001 with its view ``right`` on sheet 2, as kernel-build123d draws it under ``multi-sheet`` (bead bhn-ap1t7)."""
 _BRACKET_CQ = json.loads(
     (
         CHECKOUT / "providers" / "kernel" / "tests" / "fixtures" / "bracket-sheet-cq" / "features.json"
@@ -89,22 +94,49 @@ _PAINTED = {"pn": "BRK-0001", "revision": "v0.1.0", "date": "2026-12-23"}
 """What the fixture's title block paints, which :func:`drawn` replaces with the request's."""
 
 
-def drawn(request: KernelDrawSheetInput) -> dict[str, Any]:
-    """The fixture's painted list as a sheet of ``request``: its part number, revision and date painted in, each text
-    box sized to its new text as the layout sizes it."""
-    sheet = copy.deepcopy(SHEET)
+def drawn(request: KernelDrawSheetInput, source: dict[str, Any] = SHEET) -> dict[str, Any]:
+    """The fixture's painted list, or ``source``, as a sheet of ``request``: its part number, revision and date
+    painted in on every sheet, each text box sized to its new text as the layout sizes it."""
+    sheet = copy.deepcopy(source)
     block = request.title_block
     swaps = {_PAINTED["pn"]: request.pn, _PAINTED["revision"]: block.revision, _PAINTED["date"]: block.date}
     sheet["pn"] = request.pn
-    for each in sheet["fields"]:
-        each["value"] = swaps.get(each["value"], each["value"])
-    for item in sheet["items"]:
-        if item["kind"] == "text" and item["text"] in swaps:
-            item["text"] = swaps[item["text"]]
-            box = item["box"]
-            box["x1"] = round(box["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4)
+    for page in [sheet, *sheet.get("sheets", ())]:
+        for each in page["fields"]:
+            each["value"] = swaps.get(each["value"], each["value"])
+        for item in page["items"]:
+            if item["kind"] == "text" and item["text"] in swaps:
+                item["text"] = swaps[item["text"]]
+                box = item["box"]
+                box["x1"] = round(box["x0"] + len(item["text"]) * ADVANCE_EM * item["size_mm"], 4)
     sheet["items"] += flagged_notes(request)
+    _views_of(sheet, request)
     return sheet
+
+
+def _views_of(sheet: dict[str, Any], request: KernelDrawSheetInput) -> None:
+    """A one-sheet stand-in whose views aren't the request's made to draw the request's, each a copy of one of its
+    own with the request's id, in the request's order: the host holds a reply to the views the table names."""
+    asked = [view.id for view in request.drawing.views or ()]
+    own = sheet["views"]
+    if "sheets" in sheet or [view["id"] for view in own] == asked:
+        return
+    sheet["views"] = [_copied(own, index) | {"id": view} for index, view in enumerate(asked)]
+
+
+_BELOW_MM = 140.0
+"""How far below its own view a stand-in's second copy of a view stands: under ``right``, clear of every view."""
+
+
+def _copied(own: Sequence[dict[str, Any]], index: int) -> dict[str, Any]:
+    """A copy of ``own``'s view ``index``, round the list again from ``right``, the one with room below it."""
+    if index < len(own):
+        return copy.deepcopy(own[index])
+    view = copy.deepcopy(own[-1])
+    box = view["box"]
+    box["y0"], box["y1"] = box["y0"] + _BELOW_MM, box["y1"] + _BELOW_MM
+    view["origin_mm"][1] += _BELOW_MM
+    return view  # type: ignore[no-any-return]
 
 
 def _text(owner: str, role: str, text: str, at: tuple[float, float]) -> dict[str, Any]:
@@ -573,6 +605,85 @@ def test_a_sheet_of_another_revision_is_never_painted_or_credited(tmp_path: Path
         "BRK-0002": ("fail", "kernel.reply_invalid"),
     }
     assert not (done.job.folder / "drawings").exists()
+
+
+@pytest.mark.parametrize("negotiated", [True, False], ids=["multi-sheet", "older-provider"])
+def test_a_drawing_of_two_sheets_is_one_pdf_only_from_a_provider_that_negotiated_multi_sheet(
+    tmp_path: Path, negotiated: bool
+) -> None:
+    """Bead bhn-ap1t7: a reply of two sheets from a provider that negotiated ``multi-sheet`` is painted as one PDF of
+    both, and the check names the count; every table dimension is read off whichever sheet paints it. From one that
+    didn't, the reply is ``kernel.reply_invalid`` and no PDF is written."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+    features = frozenset({"fit-diameter", "multi-sheet"} if negotiated else {"fit-diameter"})
+
+    def two(request: KernelDrawSheetInput) -> KernelSheet:
+        return KernelSheet("kernel-build123d", sheet=drawn(request, TWO_SHEETS))
+
+    done, kernel = _build(project, version, replace(Drawing(answer=two), negotiated=features))
+
+    pdf = done.job.folder / "drawings" / "BRK-0001.pdf"
+    if not negotiated:
+        assert _sheets(done)["BRK-0001"] == ("fail", "kernel.reply_invalid")
+        assert not pdf.exists()
+        return
+    assert _sheets(done)["BRK-0001"] == ("pass", None)
+    pages = page_texts(pdf.read_bytes())
+    assert len(pages) == 2
+    for number, page in enumerate(pages, start=1):
+        assert "BRK-0001" in page and f"{number}/2" in page, (number, page[:500])
+    checks = json.loads((done.job.folder / "checks.json").read_bytes())["checks"]
+    (sheet,) = [c for c in checks if c["check"] == "drawing.sheet" and c["subject"] == "BRK-0001"]
+    assert "painted on 2 sheets on A3 at 2:1" in sheet["message"]
+    asked = {request.pn: request for _, request in kernel.drawings}
+    assert _attachment(pdf.read_bytes()).decode() == sheet_text(drawn(asked["BRK-0001"], TWO_SHEETS))
+
+
+def _omitted(sheet: dict[str, Any]) -> None:
+    del sheet["sheets"]
+
+
+def _duplicated(sheet: dict[str, Any]) -> None:
+    sheet["views"].append(copy.deepcopy(sheet["sheets"][0]["views"][0]))
+
+
+def _to_sheet_one(sheet: dict[str, Any]) -> None:
+    sheet["views"] += sheet.pop("sheets")[0]["views"]
+
+
+@pytest.mark.parametrize(
+    "change", [None, _omitted, _duplicated, _to_sheet_one], ids=["as-asked", "omitted", "duplicated", "moved"]
+)
+def test_a_reply_without_each_requested_view_once_on_its_pinned_sheet_is_never_painted(
+    tmp_path: Path, change: Callable[[dict[str, Any]], None] | None
+) -> None:
+    """Bead bhn-ap1t7, PR #1780 review r1: BRK-0001's table pins ``right`` to sheet 2. A reply of both sheets as asked
+    is painted; one that leaves ``right`` out, draws it twice or draws it on sheet 1 is ``kernel.reply_invalid`` and
+    no PDF is written, however valid its painted list reads."""
+    project = _project(tmp_path)
+    part = project.folder / "parts" / "BRK-0001" / "part.toml"
+    pinned = '{ id = "right", kind = "orthographic", normal_to = "base_end_face" }'
+    assert pinned in part.read_text()
+    part.write_text(part.read_text().replace(pinned, pinned[:-2] + ", sheet = 2 }"))
+    version, _ = _version(project)
+
+    def answer(request: KernelDrawSheetInput) -> KernelSheet:
+        sheet = drawn(request, TWO_SHEETS if request.pn == "BRK-0001" else SHEET)
+        if change is not None and request.pn == "BRK-0001":
+            change(sheet)
+        return KernelSheet("kernel-build123d", sheet=sheet)
+
+    features = frozenset({"fit-diameter", "multi-sheet"})
+    done, _ = _build(project, version, replace(Drawing(answer=answer), negotiated=features))
+
+    pdf = done.job.folder / "drawings" / "BRK-0001.pdf"
+    if change is None:
+        assert _sheets(done)["BRK-0001"] == ("pass", None)
+        assert pdf.exists()
+        return
+    assert _sheets(done)["BRK-0001"] == ("fail", "kernel.reply_invalid")
+    assert not pdf.exists()
 
 
 def test_a_sheet_replaced_after_the_build_painted_it_is_never_credited(tmp_path: Path) -> None:
