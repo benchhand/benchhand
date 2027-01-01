@@ -61,8 +61,12 @@ direction: right
     label: "KernelStepChosenFeature  «type»"
     shape: sql_table
     "kind": "RecordFeatureKind = bore|shaft|plane_face|ribbed_bore" { constraint: "req" }
-    "faces": "KernelStepFaceIndex[1..64]" { constraint: "req" }
+    "faces": "KernelStepFaceIndex[1..64]"
     "lead_in": "KernelStepFaceIndex[0..64]"
+    "ribs": "FeatureRibCount"
+    "tip": "KernelStepFaceIndex[1..64]"
+    "seat": "KernelStepFaceIndex[1..64]"
+    "flank": "KernelStepFaceIndex[1..64]"
   }
   "provider_protocol__KernelStepQueryInput": {
     class: owned

@@ -18,9 +18,10 @@ for the faces its caller chose, on the shape a build checks that table against.
   search tries a few points of each face; a face where it found none has no witness the kernel can cite, and the row
   says so by omitting it. A page holds as many whole rows as the reply's ``budget`` takes, at least one.
 - **Table.** :func:`table` takes the witness of each chosen face, builds the table as ``features.from_record`` reads
-  one, and holds it to what a build holds it to, ``features.located`` and ``record_features.check``. A table that
-  fails either raises :class:`StepFacesError` with the build's own message: the kernel writes no table the build
-  would refuse. It then renders the table as TOML text, which holds only enumerated names and floats, and refuses
+  one, and holds it to what a build holds it to, ``features.located`` and ``record_features.check``. A
+  ``ribbed_bore`` names its faces by region, ``tip``, ``seat``, ``flank`` and ``lead_in``, and states its rib count
+  as ``ribs`` (bead bhn-2ehl1). A table that fails either raises :class:`StepFacesError` with the build's own
+  message: the kernel writes no table the build would refuse. It then renders the table as TOML text, which holds only enumerated names and floats, and refuses
   one larger than the reply's ``budget``.
 
 The functions answer for the file they are given and say nothing of the part's own STEP: a part builds from the file
@@ -37,12 +38,16 @@ from benchhand_contracts.models.store.features_schema import RecordFeatures
 from benchhand_provider import framing
 from pydantic import ValidationError
 
-from benchhand_kernel import features, measure, readback, record_features, step
+from benchhand_kernel import features, fit_surface, measure, readback, record_features, step
 
 DEFAULT_PAGE = 100
 """The faces of a page when the request names no ``limit``."""
 LEAD_IN = "lead_in"
 """The region of a bore's entry cones."""
+RIB_REGIONS = ("tip", "seat", "flank", LEAD_IN)
+"""The regions of a ``ribbed_bore``, in the order its patches are written: each a key of its choice."""
+RIBBED_FIELDS = ("ribs", "tip", "seat", "flank")
+"""What only a ``ribbed_bore`` names, and must, besides its ``lead_in``: its count and its tips, seats and flanks."""
 _ROUNDS = 3
 """The most samples of a face tried as its witness: the middle one, then the first and the last."""
 
@@ -168,13 +173,16 @@ def listing(shape: Any, first: int, limit: int, budget: int) -> dict[str, Any]:
     return {**head, "face_list": _fitted(head, rows, budget)}
 
 
+Region = tuple[int, str | None]
+"""A face of a feature by its B-rep index, and the region its patch states, if any."""
+
+
 def _patches(
-    name: str, chosen: Mapping[str, Any], faces: Sequence[Any], known: Mapping[int, tuple[Vector, Vector]]
+    name: str, regions: Sequence[Region], faces: Sequence[Any], known: Mapping[int, tuple[Vector, Vector]]
 ) -> list[dict[str, Any]]:
-    """The patches of feature ``name``, one for each of its faces, in the request's order."""
-    lead_in = set(chosen.get(LEAD_IN) or ())
+    """The patches of feature ``name``, one for each of its faces, in the order of ``regions``."""
     patches = []
-    for index in chosen["faces"]:
+    for index, region in regions:
         if index not in known:
             raise StepFacesError(
                 f"{name}: the kernel found no point that lies on face {index} alone, so it can't cite it"
@@ -185,33 +193,71 @@ def _patches(
             "point_mm": list(point),
             "normal": list(normal),
         }
-        patches.append({**patch, "region": LEAD_IN} if index in lead_in else patch)
+        patches.append({**patch, "region": region} if region else patch)
     return patches
 
 
-def _chosen_faces(chosen: Mapping[str, Mapping[str, Any]], count: int) -> list[int]:
-    """Every face the request names, once, in order. ``StepFacesError`` for one the shape lacks, or a ``lead_in`` of
-    a face the feature doesn't carry or of a kind that has none."""
-    named: dict[int, None] = {}
+def _ribbed_regions(name: str, feature: Mapping[str, Any]) -> list[Region]:
+    """The faces of a ``ribbed_bore`` choice, each with its region, by ``RIB_REGIONS``. ``StepFacesError`` for a
+    choice with a ``faces`` list or without its count or a region but ``lead_in``, or a face named in two regions: a
+    patch has one."""
+    if "faces" in feature:
+        raise StepFacesError(f"{name}: a ribbed_bore names its faces by region, not as a faces list")
+    if absent := [each for each in RIBBED_FIELDS if not feature.get(each)]:
+        raise StepFacesError(f"{name}: a ribbed_bore needs its {absent[0]}")
+    found: dict[int, str] = {}
+    for region in RIB_REGIONS:
+        for index in feature.get(region) or ():
+            if index in found:
+                raise StepFacesError(
+                    f"{name}: face {index} is named as a {found[index]} and as a {region}, and a face has one region"
+                )
+            found[index] = region
+    return [(index, region) for index, region in found.items()]
+
+
+def _faces_regions(name: str, feature: Mapping[str, Any]) -> list[Region]:
+    """The faces of a ``bore``, ``shaft`` or ``plane_face`` choice, the ``lead_in`` ones with their region.
+    ``StepFacesError`` for a choice without ``faces`` or with a field only a ``ribbed_bore`` has, a ``lead_in`` of a
+    face the feature doesn't carry or of a kind that has none."""
+    kind = feature["kind"]
+    if stray := [each for each in RIBBED_FIELDS if each in feature]:
+        raise StepFacesError(f"{name}: a {kind} has no {stray[0]}, only a ribbed_bore has")
+    if not feature.get("faces"):
+        raise StepFacesError(f"{name}: a {kind} needs its faces")
+    lead_in = feature.get(LEAD_IN) or []
+    if lead_in and kind != "bore":
+        raise StepFacesError(f"{name}: a {kind} has no lead_in faces, only a bore has")
+    if stray := sorted(set(lead_in) - set(feature["faces"])):
+        raise StepFacesError(f"{name}: lead_in names face {stray[0]}, which isn't one of its faces")
+    return [(index, LEAD_IN if index in lead_in else None) for index in feature["faces"]]
+
+
+def _regions(chosen: Mapping[str, Mapping[str, Any]], count: int) -> dict[str, list[Region]]:
+    """The faces of each feature of the request with their regions. ``StepFacesError`` for a face the shape lacks, or
+    a choice its kind doesn't allow."""
+    planned: dict[str, list[Region]] = {}
     for name, feature in chosen.items():
-        lead_in = feature.get(LEAD_IN) or []
-        if lead_in and feature["kind"] != "bore":
-            raise StepFacesError(f"{name}: a {feature['kind']} has no lead_in faces, only a bore has")
-        if stray := sorted(set(lead_in) - set(feature["faces"])):
-            raise StepFacesError(f"{name}: lead_in names face {stray[0]}, which isn't one of its faces")
-        for index in feature["faces"]:
+        ribbed = feature["kind"] == fit_surface.RIBBED
+        planned[name] = _ribbed_regions(name, feature) if ribbed else _faces_regions(name, feature)
+        for index, _region in planned[name]:
             if index >= count:
                 raise StepFacesError(f"the STEP file has no face {index}, it has {count}")
-            named[index] = None
-    return list(named)
+    return planned
 
 
 def _built(chosen: Mapping[str, Mapping[str, Any]], shape: Any) -> dict[str, Any]:
     """The features of ``chosen`` as ``features.from_record`` stores them, each patch's witness on one face."""
     faces = measure.faces_of(shape)
-    known = witnesses(shape, _chosen_faces(chosen, len(faces)))
+    planned = _regions(chosen, len(faces))
+    every = dict.fromkeys(index for regions in planned.values() for index, _region in regions)
+    known = witnesses(shape, list(every))
     table = {
-        name: {"kind": feature["kind"], "patches": _patches(name, feature, faces, known)}
+        name: {
+            "kind": feature["kind"],
+            **({"ribs": feature["ribs"]} if "ribs" in feature else {}),
+            "patches": _patches(name, planned[name], faces, known),
+        }
         for name, feature in chosen.items()
     }
     try:
@@ -239,7 +285,12 @@ def _toml(table: Mapping[str, Any]) -> str:
     each string is a kind, a surface type or a region, none of which holds a character TOML escapes."""
     lines: list[str] = []
     for name, feature in table.items():
-        lines += [f"[features.{name}]", f'kind = "{feature["kind"]}"', ""]
+        lines += [
+            f"[features.{name}]",
+            f'kind = "{feature["kind"]}"',
+            *([f"ribs = {int(feature['ribs'])}"] if "ribs" in feature else []),
+            "",
+        ]
         for patch in feature["patches"]:
             lines += [
                 f"[[features.{name}.patches]]",
@@ -254,8 +305,9 @@ def _toml(table: Mapping[str, Any]) -> str:
 
 def table(shape: Any, chosen: Mapping[str, Mapping[str, Any]], budget: int) -> str:
     """The part.toml ``[features]`` table, as TOML text, for the faces ``chosen`` names by feature id: each
-    ``{"kind": ..., "faces": [...], "lead_in": [...]}``. ``StepFacesError`` when a face doesn't exist or has no witness
-    found, the table fails what a build holds it to, or its ``toml`` value takes more than ``budget`` bytes."""
+    ``{"kind": ..., "faces": [...], "lead_in": [...]}``, or for a ``ribbed_bore`` ``{"kind": ..., "ribs": n, "tip":
+    [...], "seat": [...], "flank": [...], "lead_in": [...]}``. ``StepFacesError`` when a face doesn't exist or has no
+    witness found, the table fails what a build holds it to, or its ``toml`` value takes more than ``budget`` bytes."""
     text = _toml(_built(chosen, shape))
     if (size := _size({"toml": text})) > budget:
         raise StepFacesError(

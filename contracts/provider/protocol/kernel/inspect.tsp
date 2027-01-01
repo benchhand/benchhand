@@ -503,7 +503,7 @@ model KernelStepFaceList {
   limit?: integer;
 }
 
-/** Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml */
+/** Writes the part.toml `[features]` table for the faces the caller chose from `face_list`: for each feature id, its kind and the faces that carry it, or for a `ribbed_bore` the faces of each region and its rib count. The kernel takes each face's witness and normal as `face_list` gives them, then holds the table to what a build holds it to: each witness on one face with the face's outward normal, each `support_type` the face's surface type, and each kind's geometry (`kernel.features_invalid`'s checks), on the faces `face_list` lists, and a file a build refuses is refused as `face_list` refuses it. A table that fails any of them is refused with `kernel.query_invalid` naming the feature and why; the kernel writes no table it knows the build would refuse. So is a table larger than the reply the negotiated `maxMessageBytes` holds: write fewer features at a time. It writes no file: the table is in the reply, to be placed in the part's part.toml */
 model KernelStepFeatures {
   kind: "features";
   features: KernelStepChosenFeatures;
@@ -515,18 +515,39 @@ model KernelStepFeatures {
 @extension("propertyNames", #{ maxLength: 64, pattern: "^[a-z][a-z0-9_]*$" })
 model KernelStepChosenFeatures is Record<KernelStepChosenFeature>;
 
-/** One feature to write: its kind, and the faces that carry it, 1 to 64 each once, by `face_list`'s index. `lead_in` names those of `faces` that are a bore's entry cones, each written with the patch region `lead_in`, and only a `bore` has them */
+/** One feature to write: its kind and the faces that carry it, by `face_list`'s index, each list of 1 to 64 faces, each face once. A `bore`, `shaft` or `plane_face` names its `faces`, and a `bore` its `lead_in` ones among them, the bore's entry cones, each written with the patch region `lead_in`. A `ribbed_bore` (store/features 0.3.0) names no `faces`: it names the faces of each region, `tip`, `seat`, `flank` and `lead_in`, and states its rib count `ribs`, and the kernel writes each face as a patch with its region, in that order, and the count as `ribs`. The tips are cylinders on the bore's axis of one radius, R_tip, that face it, the seats such cylinders of one larger radius, R_seat, the flanks planes whose normal isn't along the axis, and the lead-ins cones about the axis that face it and hold no apex; the count is the caller's, for there is no rib recogniser. A request that names the fields of another kind, leaves a field of its kind out, or names a face in two regions is refused with `kernel.query_invalid` and the reason, as is one whose faces aren't the kinds their regions need or don't fall into `ribs` ribs, as `kernel.features_invalid` would refuse it at a build */
 model KernelStepChosenFeature {
   kind: Store.Features.RecordFeatureKind;
 
   @minItems(1)
   @maxItems(64)
   @uniqueItems
-  faces: KernelStepFaceIndex[];
+  faces?: KernelStepFaceIndex[];
 
   @maxItems(64)
   @uniqueItems
   lead_in?: KernelStepFaceIndex[];
+
+  /** A `ribbed_bore`'s rib count: its tips, flanks and lead-ins fall into exactly this many groups joined by shared edges */
+  ribs?: Store.Features.FeatureRibCount;
+
+  /** A `ribbed_bore`'s tips */
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  tip?: KernelStepFaceIndex[];
+
+  /** A `ribbed_bore`'s seats */
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  seat?: KernelStepFaceIndex[];
+
+  /** A `ribbed_bore`'s flanks */
+  @minItems(1)
+  @maxItems(64)
+  @uniqueItems
+  flank?: KernelStepFaceIndex[];
 }
 
 /** The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels */
