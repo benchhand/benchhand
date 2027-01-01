@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import itertools
 import json
-import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from importlib.resources import files
@@ -53,6 +52,7 @@ from benchhand_core.middleware.registry import ToolSchemas
 from middleware.conftest import CONTRACTS, NO_PAYLOAD_ID, tool_descriptor
 from middleware.test_audit_step import entries_in
 from pydantic import JsonValue
+from wait_support import wait_until
 
 JOBS_START = "jobs.start"
 SYNTHETIC_START = "synthetic.jobs_start"
@@ -181,10 +181,15 @@ def waiting_call(
         )
         assert isinstance(outcome, Started), outcome
         job_id = outcome.handle.job_id
-        deadline = time.monotonic() + patience_seconds
-        while not isinstance(result := job_result(service, job_id), Delivered):
-            assert time.monotonic() < deadline, f"the job {job_id} didn't end: {result}"
-            time.sleep(0.05)
+        answers: list[object] = []
+
+        def delivered() -> bool:
+            answers.append(job_result(service, job_id))
+            return isinstance(answers[-1], Delivered)
+
+        wait_until(delivered, patience_seconds, what=f"the job {job_id} to end (last answer: {answers[-1:]})")
+        result = answers[-1]
+        assert isinstance(result, Delivered)
         ended.append(job_id)
         return Envelope.model_validate(result.payload.result)
 

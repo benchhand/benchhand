@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import importlib
 import re
-import time
 from importlib.resources import files
 from pathlib import Path
+from types import SimpleNamespace
 
 import limit_measure.cli as cli
 import pytest
@@ -156,16 +156,24 @@ def test_the_shipped_flows_are_timed_by_their_own_bytes(monkeypatch: pytest.Monk
     assert all(re.search(r"\d\.\d\d to \d+\.\d\d ms over 3 runs", text) for text in timed.values())
 
 
-def test_the_journal_hold_runs_from_after_begin_to_after_commit_and_the_rows_are_committed() -> None:
+def test_the_journal_hold_runs_from_after_begin_to_after_commit_and_the_rows_are_committed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The measurement's clock is held by hand: it moves only inside each transaction block, so a hold that covers
+    exactly the block reads the time the block took, and one that began late or ended early reads less."""
     pause = 0.02
+    clock = [0.0]
+    monkeypatch.setattr(measure, "time", SimpleNamespace(perf_counter=lambda: clock[0]))
 
-    run = journal_holds(3, inside=lambda: time.sleep(pause))
+    def inside() -> None:
+        clock[0] += pause
 
-    assert len(run.holds_ms) == 3
+    run = journal_holds(3, inside=inside)
+
+    assert run.holds_ms == [pytest.approx(pause * 1000)] * 3  # the work inside the block is held, and only it
     assert run.began_in_transaction == [True, True, True]  # the hold begins after BEGIN IMMEDIATE
     assert run.ended_outside_transaction == [True, True, True]  # and ends after the commit
     assert run.committed_rows == 3
-    assert all(hold >= pause * 1000 for hold in run.holds_ms)  # work inside the block is held
 
 
 def test_the_journal_run_restores_the_production_hold() -> None:

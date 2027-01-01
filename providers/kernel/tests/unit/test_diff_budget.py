@@ -28,6 +28,7 @@ from benchhand_kernel.diff import serve_diff
 from benchhand_kernel.pool import PartFailure, PartJob, Pool, usable_cpus
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 from benchhand_provider.context import Request
+from wait_support import poll
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 DIFF_RESULT = "https://benchhand.dev/contracts/model/diff.schema.json"
@@ -104,14 +105,9 @@ def _serve_to_deadline(
 
     def move_clock() -> None:
         try:
-            end = time.monotonic() + 30.0
-            while not watch.running() and time.monotonic() < end:
-                time.sleep(0.02)
+            running = poll(watch.running, 30.0)
             clock.set(_Clock.START + budget_s + 0.5)
-            end = time.monotonic() + 5.0
-            while not watch.killed() and time.monotonic() < end:
-                time.sleep(0.02)
-            outcome["killed"] = watch.killed()
+            outcome["killed"] = poll(watch.killed, 5.0) and running
         finally:
             clock.set(_Clock.START + 1.0e6)
 
@@ -143,18 +139,16 @@ def _started(folder: Path) -> list[str]:
 
 def _gone(pid: int, within_s: float = 5.0) -> bool:
     """Whether the process ``pid`` is gone, or a zombie no one has reaped yet, within ``within_s``."""
-    end = time.monotonic() + within_s
-    while True:
+
+    def gone() -> bool:
         try:
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
         except (FileNotFoundError, ProcessLookupError):
             # ENOENT: already gone. ESRCH: it exited between the open and the read.
             return True
-        if state == "Z":
-            return True
-        if time.monotonic() >= end:
-            return False
-        time.sleep(0.05)
+        return state == "Z"
+
+    return poll(gone, within_s)
 
 
 def _signals_sent(monkeypatch: pytest.MonkeyPatch) -> dict[int, list[signal.Signals]]:
@@ -177,9 +171,8 @@ def _disk_full_for(monkeypatch: pytest.MonkeyPatch, pn: str, after: Path) -> Non
 
     def mkdir(self: Path, *args: Any, **kwargs: Any) -> None:
         if self.name == pn and self.parent.name == pool.SCRATCH:
-            end = time.monotonic() + 10.0
-            while not after.exists() and time.monotonic() < end:
-                time.sleep(0.02)
+            # The finished part's mark orders the failure after it; the rows the test asserts show it did.
+            poll(after.exists, 10.0)
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(self))
         make(self, *args, **kwargs)
 

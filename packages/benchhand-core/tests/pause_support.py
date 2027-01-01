@@ -4,17 +4,19 @@
 
 """The parent's wait for a child to reach a pause point (``benchhand_core.project.pause``).
 
-The wait ends on an event the child causes: it writes ``<point>.ready``, or it leaves. It reads no clock, so a host
-under load only makes it longer, never a failure. A child that hangs is caught by pytest-timeout, which fails the
-test with a stack of where it waits."""
+The wait ends on an event the child causes: it writes ``<point>.ready``, or it leaves. Its bound is no speed check:
+it is far past the test's own timeout, so a host under load only makes the wait longer, never a failure, and a child
+that hangs is caught by pytest-timeout, which fails the test with a stack of where it waits."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from pathlib import Path
 
+from wait_support import poll
+
 POLL_SECONDS = 0.002
+HANG_GUARD_SECONDS = 3600.0
 
 
 def wait_until_ready(ready: Path, left: Callable[[], bool], left_message: Callable[[], str]) -> None:
@@ -22,8 +24,5 @@ def wait_until_ready(ready: Path, left: Callable[[], bool], left_message: Callab
 
     The marker wins over the exit: a child that wrote it and then left did reach the point, so it is checked again
     after ``left`` answers yes, which closes the race between the two reads."""
-    while not ready.exists():
-        if left():
-            assert ready.exists(), left_message()
-            return
-        time.sleep(POLL_SECONDS)
+    poll(lambda: ready.exists() or left(), HANG_GUARD_SECONDS, interval=POLL_SECONDS)
+    assert ready.exists(), left_message()
