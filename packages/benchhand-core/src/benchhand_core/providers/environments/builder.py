@@ -426,7 +426,7 @@ class EnvironmentBuilder:
                 path, built = self._ensure(resolved, call, envs)
         except ToolStopped as stopped:
             raise _stopped(stopped, call) from None
-        self._record(resolved.request, resolved.key)
+        self.record(resolved.request, resolved.key)
         return BuiltEnvironment(
             resolved.key,
             path,
@@ -529,7 +529,7 @@ class EnvironmentBuilder:
         ).found
         if ready is None:
             return None
-        self._record(resolved.request, resolved.key)
+        self.record(resolved.request, resolved.key)
         return BuiltEnvironment(
             resolved.key,
             ready.path,
@@ -557,19 +557,21 @@ class EnvironmentBuilder:
             return None
         return lambda line: progress(sinks.cap(line, PROGRESS_BYTES))
 
-    def _record(self, request: BuildRequest, key: EnvironmentKey) -> None:
+    def record(self, request: BuildRequest, key: EnvironmentKey) -> None:
         """Record ``key`` as the finished environment of ``request``'s provider when the request names its inputs
-        (``record.write_record``). The record is derivable, so a write that fails is logged and the environment is
-        still handed out."""
+        (``record.write_record``), with the pinned files it was built with. The warm-up calls it too for each
+        request merged into another's build of the same key. The receipt is derivable, so a write that fails is
+        logged and the environment is still handed out."""
         if request.inputs is None:
             return
         try:
-            write_record(self.cache, request.provider, key, request.inputs)
-        except OSError as error:
+            write_record(self.cache, request.provider, key, request.inputs, request.file_refs())
+        except (OSError, ValueError) as error:
+            why = error.strerror if isinstance(error, OSError) else None
             log.warning(
                 "the environment record of provider %s can't be written: %s",
                 request.provider,
-                error.strerror or type(error).__name__,
+                why or type(error).__name__,
             )
 
     def _note_key(self, request: BuildRequest, key: EnvironmentKey) -> EnvironmentKey | None:

@@ -40,7 +40,6 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from pathlib import Path
 from typing import Literal
 
 from benchhand_core.config.provider_limits import ENTRIES
@@ -138,6 +137,9 @@ class _Job:
     cancel: threading.Event = field(default_factory=threading.Event)
     built: BuiltEnvironment | None = None
     failure: ProviderFailure | None = None
+    joined: list[BuildRequest] = field(default_factory=list)
+    """The requests of the jobs merged into this one's build of their key: each gets its own receipt when it ends
+    finished (``EnvironmentBuilder.record``)."""
 
 
 @dataclass(eq=False)
@@ -538,6 +540,10 @@ class EnvironmentWarmer:
                 built, failure = None, _closed_failure()
             if job.merged is None:
                 self._settle(job, built, failure)
+            joined = list(job.joined) if built is not None and failure is None else []
+        if built is not None:
+            for request in joined:  # outside the lock: a receipt is a file write
+                self._builder.record(request, built.key)
 
     def _resolve_and_build(self, job: _Job) -> BuiltEnvironment | None:
         """Resolve the job's key, then give the folder found or build it. None when another job builds the key."""
@@ -564,6 +570,8 @@ class EnvironmentWarmer:
     def _merge(self, job: _Job, owner: _Job) -> None:
         """Hand the job's holders and providers to the job that builds its key. The caller holds the lock."""
         owner.holders += job.holders
+        if job.resolved is not None:
+            owner.joined.append(job.resolved.request)
         for name, launch in job.providers.items():
             owner.providers.setdefault(name, launch)
         for name in job.providers:
@@ -602,9 +610,9 @@ class EnvironmentWarmer:
     # ---- what the doctor reads
 
     @property
-    def cache(self) -> Path:
-        """The cache folder its builder builds and records environments under."""
-        return self._builder.cache
+    def builder(self) -> EnvironmentBuilder:
+        """The builder it builds, and records environments, with."""
+        return self._builder
 
     def state(self, provider: str, launch: str | None = None) -> EnvironmentState:
         """The environment state of the provider's launch ``launch`` now, or of whatever it has for None: a job or

@@ -1047,16 +1047,16 @@ def fea_project(tmp_path: Path, part: str = 'pn = "P-001"\n') -> Path:
     return project
 
 
-SOLVER = FeaSolver("solver-calculix", runnable=True)
+SOLVER = FeaSolver("solver-calculix", "selected")
 
 
-def test_fea_with_the_solver_selected_and_no_load_case_skips_saying_fea_is_available(tmp_path: Path) -> None:
+def test_fea_with_the_solver_selected_and_no_load_case_skips_saying_it_is_selected(tmp_path: Path) -> None:
     """Bead bhn-kv5q6: the owner's doctor read "no FEA setting" with solver-calculix installed, as if FEA were
     missing. The skip now names the solver and says that no part has a load case yet, so nothing runs."""
     check = only(FeaSolverCheck(fea_project(tmp_path), SOLVER))
     assert (check.status, check.required, check.fix) == (S, False, None)
     assert check.reason == (
-        "FEA is available through the solver-calculix provider. No part of the project has a load case yet, so "
+        "The FEA solver provider solver-calculix is selected. No part of the project has a load case yet, so "
         "nothing runs."
     )
 
@@ -1072,12 +1072,12 @@ def test_fea_with_the_solver_selected_and_a_load_case_skips_saying_a_build_analy
     assert check.status is S
     assert check.reason is not None
     assert check.reason.startswith(
-        "FEA is available through the solver-calculix provider, and a build analyses the project's load cases."
+        "The FEA solver provider solver-calculix is selected, and a build analyses the project's load cases."
     )
 
 
 def test_fea_whose_solver_isnt_selected_skips_with_the_select_fix(tmp_path: Path) -> None:
-    check = only(FeaSolverCheck(fea_project(tmp_path), FeaSolver("solver-calculix", runnable=False)))
+    check = only(FeaSolverCheck(fea_project(tmp_path), FeaSolver("solver-calculix", "unselected")))
     assert check.status is S
     assert (
         check.reason
@@ -1086,10 +1086,29 @@ def test_fea_whose_solver_isnt_selected_skips_with_the_select_fix(tmp_path: Path
     assert check.fix is not None and "solver-calculix" in check.fix
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        (
+            "refused",
+            "A name collision refused the FEA solver provider solver-calculix, so a build analyses no load case.",
+        ),
+        ("missing", "No FEA solver provider solver-calculix is found, so a build analyses no load case."),
+    ],
+)
+def test_fea_whose_solver_is_refused_or_missing_skips_without_a_select_fix(
+    tmp_path: Path, state: Literal["refused", "missing"], reason: str
+) -> None:
+    """Review of PR #1862: a missing or refused solver read "isn't selected" with the fix that selects it, which
+    can't fix discovery or a collision. Only an unselected one gets that fix."""
+    check = only(FeaSolverCheck(fea_project(tmp_path), FeaSolver("solver-calculix", state)))
+    assert (check.status, check.required, check.reason, check.fix) == (S, False, reason, None)
+
+
 def test_fea_with_the_solver_selected_and_no_project_open_says_there_is_no_load_case() -> None:
     check = only(FeaSolverCheck(None, SOLVER))
     assert check.reason == (
-        "FEA is available through the solver-calculix provider. No project is open, so there is no load case to "
+        "The FEA solver provider solver-calculix is selected. No project is open, so there is no load case to "
         "analyse."
     )
 

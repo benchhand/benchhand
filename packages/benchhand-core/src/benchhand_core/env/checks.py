@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from io import BufferedIOBase
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -435,7 +435,7 @@ _FEA_V8 = (
     "The doctor doesn't assess the FEA solver: the project's files have no FEA setting yet, so a pass doesn't say "
     "a strength simulation can run."
 )
-_FEA_AVAILABLE = "FEA is available through the {solver} provider"
+_FEA_AVAILABLE = "The FEA solver provider {solver} is selected"
 _FEA_NOTHING_OPEN = "{available}. No project is open, so there is no load case to analyse."
 _FEA_NO_LOAD_CASE = "{available}. No part of the project has a load case yet, so nothing runs."
 _FEA_LOAD_CASES = (
@@ -446,22 +446,26 @@ _FEA_PART_UNREADABLE = (
     "{available}. A part file can't be read, so whether the project has a load case is unknown."
 )
 _FEA_UNSELECTED = "The FEA solver provider {solver} isn't selected, so a build analyses no load case."
+_FEA_REFUSED = "A name collision refused the FEA solver provider {solver}, so a build analyses no load case."
+_FEA_MISSING = "No FEA solver provider {solver} is found, so a build analyses no load case."
 
 
 @dataclass(frozen=True)
 class FeaSolver:
-    """The provider FEA solves on (``kernel.fea_stage.SOLVER``) and whether the host runs it: discovered, authorized
-    and selected."""
+    """The provider FEA solves on (``kernel.fea_stage.SOLVER``) and what the host's inspection says of it:
+    ``selected`` when it is runnable, ``unselected`` when ``providers.select`` leaves it out, ``refused`` when a name
+    collision refused it, ``missing`` when discovery found none of that name."""
 
     name: str
-    runnable: bool
+    state: Literal["selected", "unselected", "refused", "missing"]
 
 
 class FeaSolverCheck:
     """``fea.solver`` (owner ``solver-provider``): passive, and it always skips: it runs no solve. It assesses
     nothing, so it isn't required: a required check that skips counts toward ``pass``, and a report that passed on
     a check that looked at nothing read as "FEA is ready" (bead bhn-izxe2). Its reason says what a build would do
-    (bead bhn-kv5q6): with ``solver``, the FEA solver provider the host reports, whether it is selected, and on a
+    (bead bhn-kv5q6): with ``solver``, the FEA solver provider the host reports, whether it is selected, and only for
+    one ``providers.select`` leaves out the fix that selects it; for a selected one, on a
     project whether any part has a ``[[load_case]]`` (``solvers.has_load_cases``), so a skip on a project with no load
     case doesn't read as FEA missing. With no ``solver``, a run with no provider host, the reason says only that the
     doctor doesn't assess it. The old layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with
@@ -489,10 +493,15 @@ class FeaSolverCheck:
         if solver is None:
             reason = _FEA_NO_PROJECT if self._root is None else _FEA_V8
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=reason)]
-        if not solver.runnable:
+        if solver.state == "unselected":
             reason = _FEA_UNSELECTED.format(solver=solver.name)
             return [
                 DoctorCheck(**identity, status=CheckStatus.skip, reason=reason, fix=select_fix(solver.name))
+            ]
+        if solver.state != "selected":
+            template = _FEA_REFUSED if solver.state == "refused" else _FEA_MISSING
+            return [
+                DoctorCheck(**identity, status=CheckStatus.skip, reason=template.format(solver=solver.name))
             ]
         return [DoctorCheck(**identity, status=CheckStatus.skip, reason=self._available(solver.name))]
 

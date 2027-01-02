@@ -183,13 +183,16 @@ def _readback(host: DoctorProviders | None) -> tuple[CheckSource, ...]:
 
 
 def _fea_solver(evidence: ProviderEvidence | None) -> FeaSolver | None:
-    """The provider FEA solves on and whether the snapshot runs it, or None with no provider host to ask."""
+    """The provider FEA solves on and what the snapshot says of it, or None with no provider host to ask. Runnable
+    wins over another entry of the same name, as the host runs it."""
     if evidence is None:
         return None
-    runnable = any(
-        each.name == SOLVER and each.authorization == "runnable" for each in evidence.inspect().providers
-    )
-    return FeaSolver(SOLVER, runnable)
+    found = {each.authorization for each in evidence.inspect().providers if each.name == SOLVER}
+    if "runnable" in found:
+        return FeaSolver(SOLVER, "selected")
+    if "unselected" in found:
+        return FeaSolver(SOLVER, "unselected")
+    return FeaSolver(SOLVER, "refused" if found else "missing")
 
 
 def _host_of(

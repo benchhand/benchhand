@@ -30,7 +30,8 @@ starts a warm-up nor reports one done. A file that appears where discovery found
   environment is there, ``fail`` after a failed or stopped build, ``unknown`` while a build runs. With none, the
   environment store's record, read only (``ProviderHost.recorded``, bead bhn-kv5q6): ``pass`` when the environment
   it names is built for the manifest's current inputs, as of when it was recorded; ``warn`` when it is built for
-  inputs that changed since; ``fail`` when none is built; ``unknown`` only when the store can't be read. It never
+  inputs that changed since; ``fail`` when none is built, or the receipt or the folder it names is one a launch
+  can't use, a missing ``bin/python`` or program included; ``unknown`` only when the store can't be read. It never
   says ``ready`` from a record: an unlocked provider may resolve a newer wheel, which only ``--warm`` asks uv about.
 - :class:`ProviderEnvironmentSource` plans one automatic step for each runnable provider whose environment isn't
   there and the warm-up builds (FR-035), and runs the host's warm-up for it; ``env.setup`` plans it after its other
@@ -204,6 +205,7 @@ _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
 _WARM_FIX = "Run benchhand doctor --warm, which builds or checks the environment of {name}."
 _NOT_BUILT_REASON = "The environment store holds no finished environment of the provider."
+_BROKEN_REASON = "The environment store holds no environment of the provider that a launch can use: {why}."
 _UNREADABLE_REASON = (
     "The environment store can't be read ({why}), so whether the environment is built is unknown."
 )
@@ -640,6 +642,9 @@ class ProviderEnvironmentCheck(_Provider):
             why = found.reason or "unknown reason"
             reason = _UNREADABLE_REASON.format(why=why)
             return self._check(CheckStatus.unknown, reason=reason, fix=self._warm_fix, facts=facts, warm=warm)
+        if found.state == "broken":
+            reason = _BROKEN_REASON.format(why=found.reason or "unknown reason")
+            return self._check(CheckStatus.fail, reason=reason, fix=self._warm_fix, facts=facts, warm=warm)
         if found.state == "absent" or found.at is None:
             return self._check(
                 CheckStatus.fail, reason=_NOT_BUILT_REASON, fix=self._warm_fix, facts=facts, warm=warm

@@ -561,7 +561,7 @@ def test_doctor_stamp_inputs(
     checks = _checks(envelope.payload)
     assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (  # bead bhn-kv5q6
         "skip",
-        "FEA is available through the solver-calculix provider. No part of the project has a load case yet, so "
+        "The FEA solver provider solver-calculix is selected. No part of the project has a load case yet, so "
         "nothing runs.",
     )
     assert checks["provider.manifest.installed"]["status"] == "pass"

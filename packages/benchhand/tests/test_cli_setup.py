@@ -13,6 +13,7 @@ layout's storage source went in M5.7 slice (f2)."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -42,6 +43,7 @@ from benchhand_core.freecad.host import Host as MachineHost
 from benchhand_core.middleware import Chain, Surface
 from benchhand_core.middleware import findings as chain_codes
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.providers.environments import record as record_module
 from benchhand_core.providers.environments.record import RECORDS_FOLDER
 from benchhand_core.providers.environments.store import cache_root
 from repo_support import CHECKOUT
@@ -801,9 +803,20 @@ def test_a_plain_doctor_after_a_warm_up_in_another_process_reads_the_environment
         each["subject"] for each in json.loads(plain.stdout)["findings"] if each["severity"] == "error"
     }
     assert not {each for each in blocking if each.startswith("provider.environment.")}, blocking
+    payload = json.loads(plain.stdout)["payload"]
+    failing = {
+        each["id"] for each in payload["checks"] if each["required"] and each["status"] in ("fail", "unknown")
+    }
+    # the verdict fails on the fixture's own checks only, never on the environment the receipt credits
+    assert (payload["status"], sorted(failing)) == ("fail", ["provider.manifests", "uv"])
     assert [
         (each.read_bytes(), each.stat().st_mtime_ns) for each in envs.glob("*/benchhand-environment.json")
     ] == [built]  # read, not built again
+
+    args = ["doctor", "--json"]
+    without_uv = CliRunner().invoke(cli_app, args, obj=make_edge(args, provider_dirs=()))
+    check = _environment_check(without_uv)  # review of PR #1862: the store is read whether or not uv is found
+    assert (check["status"], check["reason"]) == ("pass", f"Built as of {facts['built_at']}.")
 
 
 def test_a_plain_doctor_with_no_warm_up_reads_the_environment_not_built(
@@ -818,27 +831,24 @@ def test_a_plain_doctor_with_no_warm_up_reads_the_environment_not_built(
     check = _environment_check(plain)
     assert (check["status"], check["fix"]) == ("fail", WARM_FIX)
     assert check["reason"] == "The environment store holds no finished environment of the provider."
-    assert plain.exit_code == 1
+    assert (json.loads(plain.stdout)["payload"]["status"], plain.exit_code) == ("fail", 1)
     assert not (cache_root({}) / "envs").exists()  # the plain doctor built nothing
 
 
-@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root reads a folder of mode 000")
 def test_a_plain_doctor_reads_the_environment_unknown_with_the_reason_when_the_store_cant_be_read(
-    project: Path, make_edge: MakeEdge, uv_provider: str
+    project: Path, make_edge: MakeEdge, uv_provider: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Bead bhn-kv5q6: unknown only when the store can't be read, and then with why."""
+    """Bead bhn-kv5q6: unknown only when the store can't be read, and then with why and no path. The access error
+    is made at the read boundary; the warm-to-cold path is the test above."""
     assert UV_PROGRAM is not None
 
-    def command(args: list[str]) -> Result:
-        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+    def denied(*_: object) -> bytes:
+        raise PermissionError(errno.EACCES, "Permission denied", str(cache_root({}) / RECORDS_FOLDER))
 
-    assert "  beta: finished, ready\n" in command(["doctor", "--warm"]).stdout
-    records = cache_root({}) / RECORDS_FOLDER
-    records.chmod(0)
-    try:
-        plain = command(["doctor", "--json"])
-    finally:
-        records.chmod(0o755)
+    monkeypatch.setattr(record_module, "read_file_at", denied)
+    (cache_root({}) / RECORDS_FOLDER).mkdir(parents=True)
+    args = ["doctor", "--json"]
+    plain = CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
 
     check = _environment_check(plain)
     assert (check["status"], check["fix"]) == ("unknown", WARM_FIX)
@@ -846,7 +856,41 @@ def test_a_plain_doctor_reads_the_environment_unknown_with_the_reason_when_the_s
         "The environment store can't be read (the provider's record can't be read: Permission denied), so whether "
         "the environment is built is unknown."
     )
-    assert str(records) not in plain.stdout
+    assert str(cache_root({})) not in plain.stdout
+
+
+@pytest.mark.parametrize("damage", ["removed", "dangling"])
+def test_a_plain_doctor_fails_an_environment_whose_interpreter_is_gone_and_repairs_nothing(
+    project: Path, make_edge: MakeEdge, uv_provider: str, damage: str
+) -> None:
+    """Review of PR #1862 (P1): a partial cache cleanup removed ``bin/python`` or left its link dangling, the marker
+    and the receipt survived, and a plain doctor said "Built as of" though a launch refuses. It now fails the
+    required check, and so the verdict, and writes nothing: the interpreter stays gone and the receipt unchanged."""
+    assert UV_PROGRAM is not None
+
+    def command(args: list[str]) -> Result:
+        return CliRunner().invoke(cli_app, args, obj=make_edge(args, uv=UV_PROGRAM, provider_dirs=()))
+
+    assert "  beta: finished, ready\n" in command(["doctor", "--warm"]).stdout
+    [marker] = (cache_root({}) / "envs").glob("*/benchhand-environment.json")
+    python = marker.parent / "bin" / "python"
+    python.unlink()
+    if damage == "dangling":
+        python.symlink_to(marker.parent / "gone")
+    receipt = cache_root({}) / RECORDS_FOLDER / "beta.json"
+    kept = receipt.read_bytes(), receipt.stat().st_mtime_ns
+
+    plain = command(["doctor", "--json"])
+
+    check = _environment_check(plain)
+    assert (check["status"], check["required"], check["fix"]) == ("fail", True, WARM_FIX)
+    assert check["reason"] == (
+        "The environment store holds no environment of the provider that a launch can use: the environment has no "
+        "bin/python."
+    )
+    assert (json.loads(plain.stdout)["payload"]["status"], plain.exit_code) == ("fail", 1)
+    assert not python.exists()
+    assert (receipt.read_bytes(), receipt.stat().st_mtime_ns) == kept
 
 
 @pytest.fixture
