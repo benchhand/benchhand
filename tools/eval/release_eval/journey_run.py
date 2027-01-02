@@ -464,15 +464,16 @@ def _checked(command: Sequence[str], cwd: Path, env: Mapping[str, str] | None = 
 
 
 def prepare(folder: RunFolder, project_name: str, uv: str) -> None:
-    """The project copy in a new git repository, and the checkout's wheelhouse with its ``SHA256SUMS``."""
+    """The project copy in a new git repository, without a performance corpus project's ``perf.toml`` (tools/perf), and
+    the checkout's wheelhouse with its ``SHA256SUMS``."""
     repo = folder.project.parent
-    repo.mkdir()
+    repo.mkdir(parents=True)
     _checked(["git", "init", "-q", "-b", "main"], repo, {**os.environ, **GIT_IDENTITY})
     shutil.copytree(
         FIXTURES_DIR / project_name,
         folder.project,
         symlinks=False,
-        ignore=shutil.ignore_patterns("README.md", "__pycache__"),
+        ignore=shutil.ignore_patterns("README.md", "__pycache__", "perf.toml"),
     )
     _checked([uv, "build", "--all-packages", "--wheel", "-q", "-o", str(folder.wheelhouse)], REPO_ROOT)
     sums = [

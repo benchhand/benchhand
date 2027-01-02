@@ -1,0 +1,9 @@
+# release (bead bhn-zgpoc): a cover plate and the spacer ring under it, apart on the bed.
+[occurrence.ring]
+pn = "REL-0001"
+role = "product"
+at = [80, 0, 0]
+
+[occurrence.cover]
+pn = "REL-0002"
+role = "product"

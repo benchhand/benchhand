@@ -1,0 +1,13 @@
+title = "Spacer ring"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+outer_r = 12.0
+bore_r = 6.5
+height = 8.0
+
+[hints.fdm]
+orientation = "as-modelled"

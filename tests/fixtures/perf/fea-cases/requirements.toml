@@ -1,0 +1,20 @@
+[REQ-001]
+text = "The arm's tip moves at most 2 mm under 20 N down."
+priority = "must"
+quantity = "displacement"
+limit = { max = 2, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "ARM-0001/down" }]
+
+[REQ-002]
+text = "The arm's tip moves at most 2 mm under 15 N to the side."
+priority = "must"
+quantity = "displacement"
+limit = { max = 2, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "ARM-0001/side" }]
+
+[REQ-003]
+text = "The arm carries a 200 N pull with a safety factor of at least 2."
+priority = "must"
+quantity = "safety_factor"
+limit = { min = 2, unit = "dimensionless" }
+verified_by = [{ check = "fea.strength", subject = "ARM-0001/pull" }]

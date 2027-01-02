@@ -1,0 +1,13 @@
+title = "Pin punch envelope"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+radius = 1.5
+start = 14.0
+length = 20.0
+
+[hints.fdm]
+orientation = "as-modelled"

@@ -1,0 +1,44 @@
+title = "Drilled block"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "As printed; deburred"
+model = "model.py"
+
+[parameters]
+length = 60.0
+width = 30.0
+height = 20.0
+hole_radius = 3.0
+holes = [15.0, 45.0]
+clear_x = 30.0
+
+[hints.fdm]
+orientation = "as-modelled"
+
+[drawing]
+type = "detail"
+tolerance_policy = "fdm_general"
+views = [
+  { id = "front", kind = "orthographic", normal_to = "front_face" },
+  { id = "top", kind = "orthographic", normal_to = "top_face", sheet = 2 },
+  { id = "right", kind = "orthographic", normal_to = "right_face", sheet = 2 },
+]
+dimensions = [
+  { id = "length", operation = "plane_separation", features = ["left_face", "right_face"] },
+  { id = "height", operation = "thickness", features = ["bottom_face", "top_face"] },
+  { id = "width", operation = "width", features = ["front_face", "back_face"] },
+  { id = "hole_diameter", operation = "diameter", features = ["hole_1"] },
+  { id = "hole_1_x", operation = "axis_distance", features = ["left_face", "hole_1"] },
+  { id = "hole_2_x", operation = "axis_distance", features = ["left_face", "hole_2"] },
+]
+
+[drawing.features]
+bottom_face = { size = "general" }
+top_face = { size = "general" }
+left_face = { size = "general" }
+right_face = { size = "general" }
+front_face = { size = "general" }
+back_face = { size = "general" }
+hole_1 = { size = "general" }
+hole_2 = { size = "general" }

@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/fea-cases (tools/perf/corpus.py): one hollow arm with three load cases, each meshed and solved
+# by solver-calculix in the build's fea stage, and the record read and checked around it.
+[perf]
+title = "One arm, three load cases"
+tools = [
+  "project.open", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result",
+  "flow.guide", "record.read", "sdk.describe",
+]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "fea", "finish", "attach"]
+checks = ["fea.stiffness", "fea.strength", "requirements_met"]
+
+[[steps]]
+id = "read"
+[[steps.calls]]
+tool = "flow.guide"
+arguments = { stage = "analysis" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.read"
+arguments = { path = "parts/ARM-0001/part.toml" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "sdk.describe"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "The arm", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+# Each case is solved: a host whose solver the providers can't find reads fea.solver_missing, not pass.
+oracle = [
+  { event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } },
+  { record = { glob = ".benchhand/tmp/job-${job}/checks.json", where = [{ pointer = "/checks", has = { check = "fea.stiffness", subject = "ARM-0001/down", status = "pass" } }, { pointer = "/checks", has = { check = "fea.stiffness", subject = "ARM-0001/side", status = "pass" } }] } },
+]

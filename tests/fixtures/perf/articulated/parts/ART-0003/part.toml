@@ -1,0 +1,12 @@
+title = "Hinge pin"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+radius = 2.5
+half = 14.0
+
+[hints.fdm]
+orientation = "as-modelled"

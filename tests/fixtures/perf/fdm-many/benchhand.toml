@@ -1,0 +1,9 @@
+[project]
+title = "Sixteen printed parts"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "cadquery"

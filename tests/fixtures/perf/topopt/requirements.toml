@@ -1,0 +1,6 @@
+[REQ-001]
+text = "The bracket's end moves at most 1 mm under 80 N."
+priority = "must"
+quantity = "displacement"
+limit = { max = 1, unit = "mm" }
+verified_by = [{ check = "fea.stiffness", subject = "TOP-0001/hang" }]

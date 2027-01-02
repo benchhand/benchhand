@@ -1,0 +1,9 @@
+# fdm-many (bead bhn-zgpoc): the shipped lists, less the checks of work this project has none of.
+[save]
+checks = ["schema", "references", "assembly_lint"]
+
+[build]
+checks = ["readback", "features_present", "no_interference", "mass_target", "fdm.*", "cad.document"]
+
+[release]
+checks = ["save_checks", "build_checks", "outputs_present", "requirements_met", "drift_accepted", "machine_resolved"]

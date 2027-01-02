@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# What no corpus project exercises, and why (tools/perf/corpus.py; bead bhn-zgpoc). tests/test_perf_corpus.py requires
+# exactly these to be missing from every manifest, and COVERAGE.md prints each reason.
+
+[tools]
+"config.get" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"config.list" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"config.set" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"contracts.describe" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"env.setup" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"env.warm" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"flow.impact" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"gc.collect" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"harness.install" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"jobs.cancel" = "cancels a running job: a cancelled build measures no build"
+"jobs.start" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"project.check_profile" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"project.questions" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"project.record_profile" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"provider.cli" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"provider.cli_admin" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"provider.list" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"record.validate" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"recovered.clear" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"recovered.list" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"release.withdraw" = "withdraws a release whose commit is still pending, which a run that completes never has"
+"result.retrieve" = "reads a result that was too large to return inline; no corpus reply is"
+"rules.compile" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"selection.assess" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"version.delete" = "deletes a saved version's tag, which the corpus's releases keep"
+"version.parts" = "benchhand mcp doesn't list it in tools/list and answers chain.dispatch.unknown_tool"
+"write.replay" = "replays an interrupted write after a crash; a clean run leaves none to replay"
+
+[build_stages]
+sweep = "no build on main reports it yet: articulated's joint sweep runs inside its checks stage"
+interference = "no build on main reports it yet: articulated's interference pairs run inside its checks stage"
+request_wait = "a sub-stage a request reports only when it waits for a busy provider slot (#1913); whether any corpus build waits depends on timing, so no project can list it as a must-report stage"

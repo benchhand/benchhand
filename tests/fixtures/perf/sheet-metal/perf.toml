@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/sheet-metal (tools/perf/corpus.py): three strips of 2 mm DC01 with one or two bends each, so
+# the build's process stage unfolds each through sheet-flatmat and orders its bends on the project's brake.
+[perf]
+title = "Three bent strips"
+tools = [
+  "project.open", "version.save", "model.build", "jobs.status", "jobs.result", "model.section", "model.export",
+]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "assemble", "checks", "finish", "attach"]
+checks = ["readback", "sheet.unfold", "sheet.k_factor", "sheet.bend_sequence"]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "Three strips", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+# The brake's tools are flatmat's, so each part's flange rules are judged and its bend order searched: a die the
+# catalogue lacks leaves them bend.tooling_missing.
+oracle = [
+  { event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } },
+  { record = { glob = ".benchhand/tmp/job-${job}/checks.json", where = [
+    { pointer = "/checks", has = { check = "sheet.min_flange", subject = "SHM-0002", status = "pass" } },
+  ] } },
+]
+
+[[steps]]
+id = "inspect"
+[[steps.calls]]
+tool = "model.section"
+arguments = { version = "${version}", plane = { origin = [0, 0, 15], normal = [0, 0, 1] }, parts = ["SHM-0002"] }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.export"
+arguments = { version = "${version}", formats = ["stl"], parts = ["SHM-0001"] }
+oracle = [{ event = { status = "ok" } }]

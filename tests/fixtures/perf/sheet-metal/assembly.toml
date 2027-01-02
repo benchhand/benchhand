@@ -1,0 +1,16 @@
+# sheet-metal (bead bhn-zgpoc): three bent strips, 100 mm apart.
+
+[occurrence.strap-1]
+pn = "SHM-0001"
+role = "product"
+at = [0, 0, 0]
+
+[occurrence.strap-2]
+pn = "SHM-0002"
+role = "product"
+at = [100, 0, 0]
+
+[occurrence.strap-3]
+pn = "SHM-0003"
+role = "product"
+at = [200, 0, 0]

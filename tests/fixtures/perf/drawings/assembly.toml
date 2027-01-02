@@ -1,0 +1,11 @@
+# drawings (bead bhn-zgpoc): two drilled blocks, each drawn on several sheets.
+
+[occurrence.block-1]
+pn = "DRW-0001"
+role = "product"
+at = [0, 0, 0]
+
+[occurrence.block-2]
+pn = "DRW-0002"
+role = "product"
+at = [0, 80, 0]

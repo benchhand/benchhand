@@ -1,0 +1,48 @@
+title = "Drilled bar"
+supply = "make"
+material = "petg"
+process = "fdm"
+finish = "As printed; deburred"
+model = "model.py"
+
+[parameters]
+length = 120.0
+width = 20.0
+height = 10.0
+hole_radius = 2.5
+holes = [10.0, 40.0, 80.0, 110.0]
+clear_x = 25.0
+
+[hints.fdm]
+orientation = "as-modelled"
+
+[drawing]
+type = "detail"
+tolerance_policy = "fdm_general"
+views = [
+  { id = "front", kind = "orthographic", normal_to = "front_face" },
+  { id = "top", kind = "orthographic", normal_to = "top_face", sheet = 2 },
+  { id = "right", kind = "orthographic", normal_to = "right_face", sheet = 3 },
+]
+dimensions = [
+  { id = "length", operation = "plane_separation", features = ["left_face", "right_face"] },
+  { id = "height", operation = "thickness", features = ["bottom_face", "top_face"] },
+  { id = "width", operation = "width", features = ["front_face", "back_face"] },
+  { id = "hole_diameter", operation = "diameter", features = ["hole_1"] },
+  { id = "hole_1_x", operation = "axis_distance", features = ["left_face", "hole_1"] },
+  { id = "hole_2_x", operation = "axis_distance", features = ["left_face", "hole_2"] },
+  { id = "hole_3_x", operation = "axis_distance", features = ["left_face", "hole_3"] },
+  { id = "hole_4_x", operation = "axis_distance", features = ["left_face", "hole_4"] },
+]
+
+[drawing.features]
+bottom_face = { size = "general" }
+top_face = { size = "general" }
+left_face = { size = "general" }
+right_face = { size = "general" }
+front_face = { size = "general" }
+back_face = { size = "general" }
+hole_1 = { size = "general" }
+hole_2 = { size = "general" }
+hole_3 = { size = "general" }
+hole_4 = { size = "general" }

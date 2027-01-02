@@ -1,0 +1,16 @@
+title = "Channel"
+supply = "make"
+material = "dc01"
+process = "sheet"
+model = "model.py"
+
+[parameters]
+thickness = 2.0
+inner_radius = 2.0
+width = 30.0
+flats = [20.0, 40.0, 20.0]
+turns = [1, 1]
+
+[hints.sheet]
+punch = "straight-88"
+die = "v12"

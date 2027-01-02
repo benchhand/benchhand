@@ -860,3 +860,8 @@ reason = "new v8 test module (bead bhn-7tkbu): the heavy tier's build speed reco
 path = "tests/test_result_cache_contract.py"
 disposition = "keep"
 reason = "new v8 test module: the result cache's key and entry contracts refuse a stale or incomplete sweep, interference or FEA entry, and a reused result carries its reuse marks"
+
+[[module]]
+path = "tests/test_perf_corpus.py"
+disposition = "keep"
+reason = "new v8 test module (bead bhn-zgpoc): the performance corpus's manifests list the tools their runs call, the corpus exercises every served tool and build stage but the named exceptions, and each project runs on the real kernels under the journey marker; ports no case of the prototype, which had no corpus"

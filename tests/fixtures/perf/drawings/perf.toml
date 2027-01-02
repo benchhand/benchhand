@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/drawings (tools/perf/corpus.py): two drilled blocks whose [drawing] tables put their views on
+# two and three sheets, so the build draws each sheet on kernel-build123d and paints it, and the viewer serves them.
+[perf]
+title = "Two blocks on several sheets"
+tools = [
+  "project.open", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result",
+  "serve.start", "serve.status", "serve.stop",
+]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "drawings", "finish", "attach"]
+checks = ["drawing.sheet", "drawing.limit_source", "readback"]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "Two blocks", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]
+
+[[steps]]
+id = "view"
+[[steps.calls]]
+tool = "serve.start"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "serve.status"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "serve.stop"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]

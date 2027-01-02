@@ -1,0 +1,15 @@
+title = "Fluted knob"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+radius = 15.0
+height = 12.0
+grips = 9
+flute_r = 2.0
+bore_r = 3.0
+
+[hints.fdm]
+orientation = "as-modelled"

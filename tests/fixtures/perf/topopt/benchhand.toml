@@ -1,0 +1,9 @@
+[project]
+title = "Wall bracket, optimised"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "cadquery"

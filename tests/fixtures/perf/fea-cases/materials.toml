@@ -1,0 +1,13 @@
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.mechanical]
+e_mpa = 2000
+nu = 0.35
+strength_mpa = 40
+
+[petg.fdm]
+nozzle_c = [230, 250]
+bed_c = [70, 90]
+enclosure = "none"

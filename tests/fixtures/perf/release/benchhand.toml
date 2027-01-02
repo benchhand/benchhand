@@ -1,0 +1,9 @@
+[project]
+title = "Cover and spacer"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "cadquery"

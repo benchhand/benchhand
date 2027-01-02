@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/fdm-many (tools/perf/corpus.py): sixteen FDM parts, twelve on kernel-cadquery and four on
+# kernel-build123d, so both kernels' parts requests run at once and each provider builds its parts in parallel.
+[perf]
+title = "Sixteen FDM parts on two kernels"
+tools = [
+  "project.open", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result",
+  "model.mass_props", "model.inspect", "version.list", "record.list",
+]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "finish", "attach"]
+checks = ["readback", "no_interference", "fdm.fits_build_volume"]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "Sixteen parts", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]
+
+[[steps]]
+id = "inspect"
+[[steps.calls]]
+tool = "model.mass_props"
+arguments = { version = "${version}" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "version.list"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.list"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.inspect"
+arguments = { version = "${version}", parts = ["FDM-0001", "FDM-0013"] }
+oracle = [{ event = { status = "ok" } }]

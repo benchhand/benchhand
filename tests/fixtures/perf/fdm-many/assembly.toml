@@ -1,0 +1,81 @@
+# fdm-many (bead bhn-zgpoc): sixteen printed parts on a grid, 120 mm apart, none touching another.
+
+[occurrence.part-01]
+pn = "FDM-0001"
+role = "product"
+at = [0, 0, 0]
+
+[occurrence.part-02]
+pn = "FDM-0002"
+role = "product"
+at = [120, 0, 0]
+
+[occurrence.part-03]
+pn = "FDM-0003"
+role = "product"
+at = [240, 0, 0]
+
+[occurrence.part-04]
+pn = "FDM-0004"
+role = "product"
+at = [360, 0, 0]
+
+[occurrence.part-05]
+pn = "FDM-0005"
+role = "product"
+at = [0, 120, 0]
+
+[occurrence.part-06]
+pn = "FDM-0006"
+role = "product"
+at = [120, 120, 0]
+
+[occurrence.part-07]
+pn = "FDM-0007"
+role = "product"
+at = [240, 120, 0]
+
+[occurrence.part-08]
+pn = "FDM-0008"
+role = "product"
+at = [360, 120, 0]
+
+[occurrence.part-09]
+pn = "FDM-0009"
+role = "product"
+at = [0, 240, 0]
+
+[occurrence.part-10]
+pn = "FDM-0010"
+role = "product"
+at = [120, 240, 0]
+
+[occurrence.part-11]
+pn = "FDM-0011"
+role = "product"
+at = [240, 240, 0]
+
+[occurrence.part-12]
+pn = "FDM-0012"
+role = "product"
+at = [360, 240, 0]
+
+[occurrence.part-13]
+pn = "FDM-0013"
+role = "product"
+at = [0, 360, 0]
+
+[occurrence.part-14]
+pn = "FDM-0014"
+role = "product"
+at = [120, 360, 0]
+
+[occurrence.part-15]
+pn = "FDM-0015"
+role = "product"
+at = [240, 360, 0]
+
+[occurrence.part-16]
+pn = "FDM-0016"
+role = "product"
+at = [360, 360, 0]

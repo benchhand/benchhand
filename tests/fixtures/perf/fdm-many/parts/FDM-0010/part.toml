@@ -1,0 +1,17 @@
+title = "Mounting plate 10"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+length = 85.0
+width = 32.0
+thickness = 4.0
+columns = 2
+rows = 3
+hole_d = 3.9
+corner_r = 3.0
+
+[hints.fdm]
+orientation = "as-modelled"

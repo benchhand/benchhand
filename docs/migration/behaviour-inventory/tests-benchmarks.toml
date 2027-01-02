@@ -19,6 +19,11 @@ disposition = "keep"
 reason = "the FreeCAD, build123d and cadquery runner, step writer and provider context are parked or kept (§13); no import is deleted"
 
 [[module]]
+path = "tests/benchmarks/walltime/test_walltime_corpus.py"
+disposition = "keep"
+reason = "new v8 benchmark module (beads bhn-zgpoc, bhn-7xlz0): a fresh build of four performance corpus projects on the real kernels; ports no case of the prototype"
+
+[[module]]
 path = "tests/benchmarks/walltime/test_walltime_middleware.py"
 disposition = "port"
 bead = "M5.7a"

@@ -1,0 +1,14 @@
+title = "Cover plate"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+side = 60.0
+thickness = 4.0
+hole_d = 13.0
+chamfer = 1.0
+
+[hints.fdm]
+orientation = "as-modelled"

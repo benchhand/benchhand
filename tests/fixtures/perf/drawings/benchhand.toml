@@ -1,0 +1,22 @@
+[project]
+title = "Two drilled blocks on several sheets"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "build123d"
+
+[drawing]
+definition = "model_and_drawing"
+projection = "first_angle"
+general_tolerance_policy = "fdm_general"
+standards = { dimensioning = "ISO 129-1", tolerancing = "ISO 1101" }
+default_sheet = { sizes = ["A4", "A3"] }
+
+[drawing.tolerance_policies.fdm_general]
+kind = "standard"
+standard = "ISO 2768-1:1989"
+class = "m"
+applies_to = ["fdm"]

@@ -1,0 +1,9 @@
+[project]
+title = "Three bent strips"
+units = "mm"
+
+[machines]
+sheet = "brake-a"
+
+[build]
+kernel = "cadquery"
