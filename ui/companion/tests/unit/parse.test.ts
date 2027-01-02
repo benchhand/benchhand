@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checksBody,
@@ -17,6 +19,17 @@ import {
   versionsBody,
 } from "../../src/adapter/parse";
 import { fixture } from "./fixtures";
+
+const EXAMPLES = fileURLToPath(
+  new URL(
+    "../../../../packages/benchhand-contracts/src/benchhand_contracts/examples/serve/events.examples.json",
+    import.meta.url,
+  ),
+);
+/** The valid examples of the contract's events, as `task contracts` generates them from contracts/serve/events.tsp. */
+const EVENT_EXAMPLES = (
+  JSON.parse(readFileSync(EXAMPLES, "utf8")) as { cases: { valid: ({ type: string } & Record<string, unknown>)[] }[] }
+).cases.flatMap((each) => each.valid);
 
 const BODIES: [string, string, Parser<unknown>][] = [
   ["project", "project", projectBody],
@@ -156,22 +169,16 @@ describe("the parsers", () => {
 });
 
 describe("eventBody", () => {
-  it("reads each event of the contract with the fields the page reads", () => {
-    const events = [
-      { type: "version.saved", version: "0.7.0", tag: "v0.7.0", version_commit: "a".repeat(40) },
-      { type: "build.queued", job: "j", version: "0.7.0" },
-      { type: "build.started", job: "j", version: "0.7.0" },
-      { type: "build.finished", job: "j", version: "0.7.0" },
-      { type: "build.attached", version: "0.7.0", build_commit: "b".repeat(40) },
-      { type: "build.failed", job: "j", version: "0.7.0", reason: "build.stopped" },
-      { type: "build.cancelled", job: "j", version: "0.7.0" },
-      { type: "release.composed", version: "0.7.0", tag: "release/v0.7.0" },
-      { type: "flow.stage_changed", from: null, to: "develop" },
-      { type: "resync" },
-      { type: "feed.degraded" },
-    ];
-    for (const e of events) expect(eventBody(e, "api/events")).toEqual(e);
-  });
+  // The contract's generated examples (`task contracts`), one per event of its union: a new event is read here once
+  // the contract has it, with no list of events kept by hand.
+  it.each(EVENT_EXAMPLES.map((event) => [event.type, event] as const))(
+    "reads the contract's %s example and keeps each of its fields",
+    (_type, event) => {
+      const read = eventBody(structuredClone(event), "api/events");
+      expect(read).toEqual(event);
+      expect(Object.keys(read)).toEqual(Object.keys(event));
+    },
+  );
 
   it("refuses a type the contract does not have and an event missing what the page reads of it", () => {
     expect(() => eventBody({ type: "gate.opened" }, "api/events")).toThrow(ShapeError);

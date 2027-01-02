@@ -388,23 +388,26 @@ def test_a_cancelled_build_job_is_told_so_the_page_stops_showing_it_as_building(
         )
         with _serving(project) as host:
             listener = _listen(host.port)
-            writer.execute(
-                "UPDATE jobs SET status = 'cancelled', entry = ? WHERE job_id = ?",
-                (_entry(running, "cancelled"), running),
-            )
-            writer.execute(
-                "INSERT INTO jobs VALUES (?, NULL, 'cancelled', NULL, ?)",
-                (never, _entry(never, "cancelled", "0.2.0")),
-            )
-            host.events.poll()
-            with listener.came:
-                listener.came.wait_for(
-                    lambda: (
-                        listener.ended
-                        or sum(data["type"] == "build.cancelled" for _, data in listener.messages) >= 2
-                    )
+            try:
+                writer.execute(
+                    "UPDATE jobs SET status = 'cancelled', entry = ? WHERE job_id = ?",
+                    (_entry(running, "cancelled"), running),
                 )
-            listener.close()
+                writer.execute(
+                    "INSERT INTO jobs VALUES (?, NULL, 'cancelled', NULL, ?)",
+                    (never, _entry(never, "cancelled", "0.2.0")),
+                )
+                host.events.poll()
+                with listener.came:
+                    listener.came.wait_for(
+                        lambda: (
+                            listener.ended
+                            or sum(data["type"] == "build.cancelled" for _, data in listener.messages) >= 2
+                        ),
+                        timeout=JOIN_S,  # a missing event fails here, never waits on the feed's heartbeats
+                    )
+            finally:
+                listener.close()
     finally:
         writer.close()
 
