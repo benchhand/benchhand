@@ -1,6 +1,6 @@
 # ADR-0034: The environment store records each provider's last environment
 
-Status: proposed 2027-01-02, for the owner's review with the PR of bead `bhn-kv5q6`. Source: bead `bhn-90mcr`, which named this record a new on-disk cache format that needs an ADR, and the owner's report of 2027-01-02 that a plain `benchhand doctor` read every provider environment `unknown` after earlier warm-ups had built them.
+Status: accepted 2027-01-02 (the lead, under the owner's rule for reversible changes; bead `bhn-kv5q6`). Source: bead `bhn-90mcr`, which named this record a new on-disk cache format that needs an ADR, and the owner's report of 2027-01-02 that a plain `benchhand doctor` read every provider environment `unknown` after earlier warm-ups had built them.
 
 ## Context
 
