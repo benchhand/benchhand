@@ -285,21 +285,21 @@ def analyse(  # noqa: PLR0913 - the stage's own inputs, each keyword-only
     *,
     files: JobFiles,
     cancelled: Callable[[], bool],
-    cached: Mapping[str, Sequence[AnalysisReport]] | None = None,
+    cached: Mapping[tuple[str, str], AnalysisReport] | None = None,
     images: bool = False,
     requirements: RequirementsFile | None = None,
 ) -> Analysed:
     """Solve and judge every load case of ``parts``. ``mechanical`` gives a part's material data; ``cached`` the
-    reports a reused part's cache entry holds, by part number, which are judged with no solve. With ``images``, each
+    converged reports the result cache holds, by part number and case id, which are judged with no solve. With ``images``, each
     case solved here that reached a report is also drawn at its finest level (:func:`_draw`). ``requirements`` give
     the displacement limits ``fea.stiffness`` is judged by."""
     done = Analysed(requirements=requirements)
     for each in parts:
         material = mechanical(each.part)
-        reused = (cached or {}).get(each.pn)
         for case in each.part.load_case or []:
+            reused = (cached or {}).get((each.pn, case.id))
             if reused is not None:
-                _judge(done, _cached(reused, case), material)
+                _judge(done, reused, material)
                 continue
             try:
                 report, drawn = _case(solver, each, case, material, (files, cancelled), images)
@@ -326,10 +326,6 @@ def _record(
         done.images[key] = drawn
     elif drawn is not None:
         done.image_errors[key] = drawn
-
-
-def _cached(reports: Sequence[AnalysisReport], case: LoadCase) -> AnalysisReport:
-    return next(each for each in reports if each.load_case == case.id)
 
 
 def _judge(done: Analysed, report: AnalysisReport, material: MaterialMechanical | None) -> None:

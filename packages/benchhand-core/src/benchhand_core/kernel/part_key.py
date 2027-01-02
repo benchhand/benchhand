@@ -18,9 +18,10 @@ document: every input a kernel result of the part consumes.
   ``project_root`` and ``outDir``, are never keyed, as the key never reads the job directory;
 - ``files``: the sha256 of each staged file under ``parts/<PN>/`` and ``lib/``, by its path below the source, except
   ``parts/<PN>/part.toml``. A staged entry that isn't a regular file or a folder gives the part no key;
-- ``part``: the ``part.toml`` fields a kernel, a plugin or the solver reads: ``material``, ``process``, ``kernel``,
-  ``model``, ``step``, ``manufacture``, ``parameters``, ``inputs``, the part's own process hints (``[hints.fdm]``
-  for an FDM part) and ``load_case``. ``title``, ``finish``, ``mass_target_g``, ``[drawing]`` and ``sourcing`` stay
+- ``part``: the ``part.toml`` fields a kernel or a plugin reads: ``material``, ``process``, ``kernel``,
+  ``model``, ``step``, ``manufacture``, ``parameters``, ``inputs`` and the part's own process hints (``[hints.fdm]``
+  for an FDM part). ``load_case`` is keyed per case in the result cache (:mod:`~benchhand_core.kernel.fea_cache`,
+  ``benchhand.part-key/2``), never here, so a part's solves aren't tied to its entry. ``title``, ``finish``, ``mass_target_g``, ``[drawing]`` and ``sourcing`` stay
   out: no kernel result reads them, and every check runs again in each build;
 - ``inputs``: each bound ``[build.inputs]`` copy, the font included, by its model parameter: the file name of the
   copy the kernel's worker hands the model (the staged file's name) and the sha256 of the staged bytes, hashed now.
@@ -36,14 +37,13 @@ document: every input a kernel result of the part consumes.
 - ``machine``: the field values of the version's machine snapshot for the part's process,
   ``.benchhand/version/machines/<process>.json``, without provenance;
 - ``runtime_key``: the kernel provider's environment key, when it covers the provider's code (:func:`keys.runtime`);
-  ``solver``, the environment key of ``solver-calculix``, for a part with a ``[[load_case]]``, and ``sheet``, that
-  of ``sheet-flatmat``, for a part of the ``sheet`` process. A part they serve that the caller gives no key of has
+  ``sheet``, that of ``sheet-flatmat``, for a part of the ``sheet`` process. A part they serve that the caller gives no key of has
   no key; one they don't serve never keys them;
 - ``exporter``: the provider that exports the print files of a part of the ``fdm`` process whose plugin plans print
   roles for it, whatever kernel built the part (``kernel-build123d``, M3.20), and that provider's environment key
   (:func:`keys.runtime`), so a change to the exporter's environment changes the key of every entry that holds its
   files. Such a part whose exporter has no key that covers its code has no key; another part never keys one;
-- ``launches``: the launch digest of each of those providers, its kernel, solver, sheet provider and print exporter,
+- ``launches``: the launch digest of each of those providers, its kernel, sheet provider and print exporter,
   by provider name, as the host's admitted snapshot gives it (``providers/snapshot.py``, bead bhn-krsec): a change
   to a provider's manifest, where it was found or the environment it is passed changes the key, so an entry is
   reused only under the launch that made it, and an entry stored before launches were keyed is never looked up. A
@@ -84,8 +84,6 @@ from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput
-from benchhand_core.kernel.fea_stage import SOLVER
-from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.keys import Runtime, eligible
 from benchhand_core.kernel.part_plan import STEP_FORMAT, declared_step
 from benchhand_core.machines.snapshot import read_snapshot
@@ -119,7 +117,7 @@ __all__ = [
     "typed",
 ]
 
-KEY_SCHEMA: Final = "benchhand.part-key/1"
+KEY_SCHEMA: Final = "benchhand.part-key/2"
 UNKEYED_RUNTIME: Final = "0" * 64
 """The ``runtime_key`` of the key document of a part whose kernel has no key: a document that holds it keys nothing
 (:class:`ProviderUnkeyed`), is never looked up, stored or written to a receipt, and only names the staged source."""
@@ -150,7 +148,6 @@ CONSUMED_PART_FIELDS: Final = (
     "manufacture",
     "parameters",
     "inputs",
-    "load_case",
 )
 """The ``part.toml`` fields a kernel result reads, besides the part's own process hints."""
 
@@ -163,8 +160,8 @@ class _NoKey(Exception):
 class KeyInputs:
     """What the key reads besides the staged source, each given, none by default: the kernel provider's
     ``runtime``, the ``benchhand_version``, the part's process ``plugin``, or None when none runs for it, the
-    ``planned`` outputs of the build's plan (:class:`~benchhand_core.process.run.DispatchPlan`'s ``outputs``), and
-    the environment keys of the ``solver`` and the ``sheet`` provider, or None when the build has none, and the
+    ``planned`` outputs of the build's plan (:class:`~benchhand_core.process.run.DispatchPlan`'s ``outputs``), the
+    environment key of the ``sheet`` provider, or None when the build has none, and the
     runtime of the provider that exports a part's print files, the ``exporter``, or None when it isn't known. The key
     holds a provider's key only for a part it serves."""
 
@@ -172,12 +169,8 @@ class KeyInputs:
     benchhand_version: str
     plugin: ProcessPlugin | None
     planned: Sequence[PlannedOutput]
-    solver: str | None
     sheet: str | None
     exporter: Runtime | None
-    images: bool = False
-    """Whether the build draws a picture of each load case of a part the solver serves (M6.8b): the part's entry then
-    holds each one, at its role ``analysis/<PN>/<case>.png``."""
     launches: Mapping[str, str] = field(default_factory=dict)
     """The launch digest of each provider the build's admitted snapshot holds, by name: the key holds those of the
     providers it names."""
@@ -195,7 +188,7 @@ class ModelUnselected:
 
 @dataclass(frozen=True)
 class ProviderUnkeyed:
-    """The part has no key because a provider that serves it, its kernel, its solver, its sheet provider or its
+    """The part has no key because a provider that serves it, its kernel, its sheet provider or its
     print exporter, has none. ``document`` is its key document without that provider's key, :data:`UNKEYED_RUNTIME`
     for a kernel's: it keys nothing,
     is never looked up or stored, and names the staged source the part's build is checked against again."""
@@ -245,7 +238,7 @@ def selected_key_document(
             "files": key_files(source, request, digests),
             "part": consumed_part(part),
             "inputs": _bound_inputs(source, request),
-            "outputs": _roles(request, (*planned, *_image_roles(request.pn, part, given))),
+            "outputs": _roles(request, planned),
             "runtime_key": UNKEYED_RUNTIME if runtime_key is None else runtime_key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
@@ -315,31 +308,24 @@ def _present(name: str, value: object) -> dict[str, object]:
 
 
 def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> tuple[dict[str, object], bool]:
-    """The environment keys of the providers besides the kernel that serve ``part``: the solver's for a part with
-    load cases, the sheet provider's for a sheet part and, for an FDM part with the print roles ``planned``, its print
+    """The environment keys of the providers besides the kernel that serve ``part``: the sheet provider's for a sheet
+    part and, for an FDM part with the print roles ``planned``, its print
     exporter's name and key; and whether each that serves it has a key. One that has none is left out, and the part
     has no key (fail closed), though its document still names its staged source."""
-    solver = given.solver if part.load_case else None
     sheet = given.sheet if part.process == SHEET_PROCESS else None
     exported = part.process == PRINT_PROCESS and bool(planned)
     exporter = given.exporter if exported else None
     if exporter is not None and (not eligible(exporter) or exporter.key is None):
         exporter = None
-    complete = not (
-        (part.load_case and solver is None)
-        or (part.process == SHEET_PROCESS and sheet is None)
-        or (exported and exporter is None)
-    )
+    complete = not ((part.process == SHEET_PROCESS and sheet is None) or (exported and exporter is None))
     printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
-    served = {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
+    served = {**_present("sheet", sheet), **_present("exporter", printed)}
     return served, complete
 
 
 def _launches(given: KeyInputs, served: Mapping[str, object]) -> dict[str, str] | None:
     """The launch digest of each provider the key names, by name, of those ``given`` holds; None when it holds none."""
     names = {given.runtime.provider}
-    if "solver" in served:
-        names.add(SOLVER)
     if "sheet" in served:
         names.add(SHEET_PROVIDER)
     exporter = served.get("exporter")
@@ -395,13 +381,6 @@ def _bound_inputs(source: Path, request: KernelPartRequest) -> dict[str, dict[st
     return found
 
 
-def _image_roles(pn: str, part: PartFile, given: KeyInputs) -> tuple[str, ...]:
-    """The role of the picture of each load case of ``part``, when the build draws them and a solver serves it."""
-    if not given.images or given.solver is None:
-        return ()
-    return tuple(image_role(pn, case.id) for case in part.load_case or [])
-
-
 def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
     """The output roles the part's entry holds, in order: the kernel's, its features document when the request
     names it, and the plan's for the process plugin. ``_NoKey`` when the plugin plans a kernel role."""
@@ -416,7 +395,7 @@ def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
 
 
 def consumed_part(part: PartFile) -> dict[str, Any]:
-    """The ``part`` of a key document: the fields of ``part`` a kernel, a plugin or the solver reads."""
+    """The ``part`` of a key document: the fields of ``part`` a kernel or a plugin reads."""
     dumped = part.model_dump(mode="json", by_alias=True, exclude_none=True)
     consumed = {name: dumped[name] for name in CONSUMED_PART_FIELDS if name in dumped}
     hints = (dumped.get("hints") or {}).get(part.process or "")

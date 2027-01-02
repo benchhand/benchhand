@@ -56,7 +56,7 @@ class PartKeyDocument(ContractModel):
         title="PartKeyDocument",
         populate_by_name=True,
     )
-    schema_: Annotated[Literal["benchhand.part-key/1"], Field(alias="schema")]
+    schema_: Annotated[Literal["benchhand.part-key/2"], Field(alias="schema")]
     pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
     """
     A part number, such as LMP-0001
@@ -73,7 +73,7 @@ class PartKeyDocument(ContractModel):
     """
     part: Annotated[dict[str, Any], Field(max_length=16)]
     """
-    The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
+    The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
     """
     inputs: Annotated[dict[str, PartKeyInput], Field(max_length=1000)]
     """
@@ -107,10 +107,6 @@ class PartKeyDocument(ContractModel):
     """
     The environment key of the kernel provider that builds the part, which covers its code
     """
-    solver: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
-    """
-    The environment key of solver-calculix, for a part with load cases
-    """
     sheet: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
     """
     The environment key of sheet-flatmat, for a sheet part
@@ -123,7 +119,7 @@ class PartKeyDocument(ContractModel):
         dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]] | None, Field(max_length=8)
     ] = None
     """
-    The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+    The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
     """
     processes: Annotated[
         dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^ \t\n\r]+$")]],

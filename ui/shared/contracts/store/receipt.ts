@@ -166,7 +166,7 @@ export interface ReceiptBuiltPart {
  * The part's whole key document, present exactly when key is
  */
 export interface PartKeyDocument {
-  schema: "benchhand.part-key/1";
+  schema: "benchhand.part-key/2";
   /**
    * A part number, such as LMP-0001
    */
@@ -187,7 +187,7 @@ export interface PartKeyDocument {
     [k: string]: string;
   };
   /**
-   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
+   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
    */
   part: {
     [k: string]: unknown;
@@ -232,14 +232,10 @@ export interface PartKeyDocument {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  solver?: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
   sheet?: string;
   exporter?: PartKeyExporter;
   /**
-   * The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
    */
   launches?: {
     /**
@@ -333,7 +329,7 @@ export interface ReceiptReusedPart {
  * The part's whole key document
  */
 export interface PartKeyDocument1 {
-  schema: "benchhand.part-key/1";
+  schema: "benchhand.part-key/2";
   /**
    * A part number, such as LMP-0001
    */
@@ -354,7 +350,7 @@ export interface PartKeyDocument1 {
     [k: string]: string;
   };
   /**
-   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
+   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
    */
   part: {
     [k: string]: unknown;
@@ -399,14 +395,10 @@ export interface PartKeyDocument1 {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  solver?: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
   sheet?: string;
   exporter?: PartKeyExporter;
   /**
-   * The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
    */
   launches?: {
     /**

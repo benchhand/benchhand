@@ -109,117 +109,6 @@ export type Quantity1 = {
 } & {
   [k: string]: unknown;
 };
-/**
- * Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the regional safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor, regional or not, needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed
- */
-export type AnalysisReport = {
-  /**
-   * A part number, such as LMP-0001
-   */
-  part: string;
-  /**
-   * The load case's id in the part's `[[load_case]]` tables; with the part it names the checks' subject
-   */
-  load_case: string;
-  /**
-   * What the model is, shown next to every value (design-v8.7 §6, C-31)
-   */
-  label: "homogeneous solid model; infill and orientation not modelled";
-  /**
-   * converged: both tracked values changed by less than the criterion between the last two levels. not_converged: the levels ran out, or the next level's predicted nodes passed the node budget. failed: a mesh, a solver run, a bound or a check of the loads stopped it
-   *
-   * This interface was referenced by `undefined`'s JSON-Schema
-   * via the `definition` "AnalysisStatus".
-   */
-  status: "converged" | "not_converged" | "failed";
-  /**
-   * Why the analysis isn't converged: required for any status but converged, and refused for converged
-   */
-  code?:
-    | "fea.not_converged"
-    | "fea.mesh_failed"
-    | "fea.solver_failed"
-    | "fea.timeout"
-    | "fea.feature_unknown"
-    | "fea.load_unapplied"
-    | "fea.load_mismatch";
-  /**
-   * The values at each mesh size, coarsest first, at most five. The finest level's values are the reported ones
-   *
-   * @maxItems 5
-   */
-  levels:
-    | []
-    | [AnalysisLevel]
-    | [AnalysisLevel, AnalysisLevel]
-    | [AnalysisLevel, AnalysisLevel, AnalysisLevel]
-    | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel]
-    | [AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel, AnalysisLevel];
-  convergence?: AnalysisChange;
-  /**
-   * Why the ladder stopped at its last level, on a report that isn't failed: it converged, its levels ran out, or the next level's predicted nodes passed the node budget
-   */
-  stopped?: "converged" | "levels" | "node_budget";
-  zone: AnalysisZone;
-  /**
-   * One check for each force of the load case, against the authored force
-   *
-   * @maxItems 64
-   */
-  loads?: AnalysisLoadCheck[];
-  reaction_n?: ProjectVec31;
-  eligibility?: StrengthEligibility;
-  /**
-   * The largest displacement of the finest level in mm: the measured value of `fea.stiffness`
-   */
-  displacement_mm?: number;
-  /**
-   * Deprecated: no longer written. Up to 0.2.0, the material's strength over the largest von Mises stress outside the exclusion zone, credited as the whole part's safety factor. A stress inside a zone is never read, so it is no whole-part figure, and the core credits nothing from it. A ratio, so its unit is dimensionless
-   */
-  safety_factor?: number;
-  /**
-   * The material's strength over the largest von Mises stress outside the exclusion zones on the finest level: the safety factor of that region alone, never of the whole part, since a stress inside a zone is never read. Below 1 it shows the part fails; at or above 1 it shows nothing of the whole part. A ratio, so its unit is dimensionless
-   */
-  regional_safety_factor?: number;
-};
-/**
- * A point or direction [x, y, z], in project units
- *
- * @minItems 3
- * @maxItems 3
- */
-export type ProjectVec3 = [number, number, number];
-/**
- * A point or direction [x, y, z], in project units
- *
- * @minItems 3
- * @maxItems 3
- */
-export type ProjectVec31 = [number, number, number];
-/**
- * Whether the converged stress counts as evidence of the strength of the region outside the exclusion zone, never of the whole part's. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06)
- *
- * This interface was referenced by `undefined`'s JSON-Schema
- * via the `definition` "StrengthEligibility".
- */
-export type StrengthEligibility = {
-  eligible: boolean;
-  /**
-   * region_empty: nothing lies outside the zone. region_small: the region keeps under 10 % of the nodes, or under 1,000 on the finest level. peak_at_zone_edge: the peak lies within one coarse element of the zone's edge. zone_may_govern: no longer written; up to 0.2.0, a feature's band holds no node or no stress, or a stress above 80 % of the peak, or the solve gave no bands
-   */
-  reason?: "region_empty" | "region_small" | "peak_at_zone_edge" | "zone_may_govern";
-  /**
-   * The share of the nodes outside the zone, from 0 to 1
-   */
-  kept_fraction: number;
-  /**
-   * The band just outside the zone round each held and loaded feature on the finest level, the held ones first, as the solver gave them: evidence of whether the stress rises toward a zone, which gates nothing
-   *
-   * @minItems 1
-   * @maxItems 128
-   */
-  bands?: [AnalysisZoneBand, ...AnalysisZoneBand[]];
-};
 
 /**
  * Provisional: one part-cache entry. Its outputs and measurements.json are files of the entry's folder, each with the sha256 and size it had when it was stored; key is the sha256 of the RFC 8785 bytes of key_document's typed form (store/part-key), and the outputs are exactly the roles key_document.outputs lists, each once. A reader goes by format first. The object is closed (design-v8.7 §9 Part cache)
@@ -263,12 +152,6 @@ export interface PartCacheEntry {
    */
   at: string;
   /**
-   * The solver report of each load case of the part, in the part's order, for a part whose key document holds the solver's environment key. Each is the solve its key names: the part's geometry, its load cases and material, and the solver's binaries
-   *
-   * @maxItems 64
-   */
-  analyses?: AnalysisReport[];
-  /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   process_sha256?: string;
@@ -277,7 +160,7 @@ export interface PartCacheEntry {
  * Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
  */
 export interface PartKeyDocument {
-  schema: "benchhand.part-key/1";
+  schema: "benchhand.part-key/2";
   /**
    * A part number, such as LMP-0001
    */
@@ -298,7 +181,7 @@ export interface PartKeyDocument {
     [k: string]: string;
   };
   /**
-   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
+   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
    */
   part: {
     [k: string]: unknown;
@@ -340,14 +223,10 @@ export interface PartKeyDocument {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  solver?: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
   sheet?: string;
   exporter?: PartKeyExporter;
   /**
-   * The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
    */
   launches?: {
     /**
@@ -504,89 +383,4 @@ export interface PartCacheMadeBy {
    */
   version_commit: string;
   job: string;
-}
-/**
- * One mesh level of a load case
- *
- * This interface was referenced by `undefined`'s JSON-Schema
- * via the `definition` "AnalysisLevel".
- */
-export interface AnalysisLevel {
-  /**
-   * 1 for the coarsest mesh
-   */
-  level: number;
-  /**
-   * The target element size in mm: the bounding box's diagonal over 20 at level 1, then the last size over 1.5
-   */
-  size_mm: number;
-  nodes: number;
-  /**
-   * The largest displacement in mm
-   */
-  max_displacement_mm: number;
-  /**
-   * The largest von Mises stress in MPa, over the nodes outside the exclusion zone only
-   */
-  max_von_mises_mpa: number;
-  /**
-   * The nodes outside the exclusion zone, which the stress was taken over
-   */
-  nodes_outside_zone: number;
-}
-/**
- * The change between the last two levels. Present once two levels have run
- */
-export interface AnalysisChange {
-  displacement_pct: number;
-  stress_pct: number;
-}
-/**
- * The zone round the held and loaded faces that the stress isn't judged in. Its size stays the same in mm across levels
- *
- * This interface was referenced by `undefined`'s JSON-Schema
- * via the `definition` "AnalysisZone".
- */
-export interface AnalysisZone {
-  exclude_mm: number;
-  /**
-   * The held and loaded features the zone surrounds
-   *
-   * @minItems 1
-   * @maxItems 128
-   *
-   * Items: A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
-   */
-  features: [string, ...string[]];
-}
-/**
- * One force against what the mesh took of it: the authored force and the resultant over the nodes of its feature's faces, both in N
- *
- * This interface was referenced by `undefined`'s JSON-Schema
- * via the `definition` "AnalysisLoadCheck".
- */
-export interface AnalysisLoadCheck {
-  /**
-   * A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
-   */
-  feature: string;
-  applied_n: ProjectVec3;
-  resultant_n: ProjectVec3;
-}
-/**
- * The nodes outside the zone within twice `exclude_mm` of one feature's faces, and the largest von Mises stress among them: what shows whether a stress rises into that feature's zone
- *
- * This interface was referenced by `undefined`'s JSON-Schema
- * via the `definition` "AnalysisZoneBand".
- */
-export interface AnalysisZoneBand {
-  /**
-   * A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
-   */
-  feature: string;
-  nodes: number;
-  /**
-   * The largest von Mises stress in MPa at those nodes. Absent when the band holds no node
-   */
-  max_von_mises_mpa?: number;
 }

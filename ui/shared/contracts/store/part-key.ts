@@ -14,7 +14,7 @@ export type PluginVersion = string;
  * Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
  */
 export interface PartKeyDocument {
-  schema: "benchhand.part-key/1";
+  schema: "benchhand.part-key/2";
   /**
    * A part number, such as LMP-0001
    */
@@ -35,7 +35,7 @@ export interface PartKeyDocument {
     [k: string]: string;
   };
   /**
-   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case
+   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
    */
   part: {
     [k: string]: unknown;
@@ -72,14 +72,10 @@ export interface PartKeyDocument {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  solver?: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
   sheet?: string;
   exporter?: PartKeyExporter;
   /**
-   * The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
    */
   launches?: {
     /**

@@ -289,9 +289,11 @@ def test_a_picture_removed_after_the_build_is_no_credited_output_of_its_receipt(
     assert found.code == "build.evidence_missing"
 
 
-def test_a_second_version_that_changes_only_spec_md_reuses_the_picture_from_the_part_cache(
+def test_a_second_version_that_changes_only_spec_md_reuses_the_picture_from_the_result_cache(
     tmp_path: Path,
 ) -> None:
+    """The load case's picture comes from its result-cache entry, never its part's: the output names the entry,
+    the receipt lists the reused case under that entry, and the receipt binds, so the build is credited."""
     project, version, first = _build(tmp_path, None)
     again = FakeSolver(CONVERGING, key="tools-1")
 
@@ -302,8 +304,12 @@ def test_a_second_version_that_changes_only_spec_md_reuses_the_picture_from_the_
     assert _image(later) == _image(first)
     row = _row(later)
     assert row is not None
-    assert row["producer"].startswith("part-cache/")
+    assert row["producer"].startswith("result-cache/fea/")
     assert _row(first)["sha256"] == row["sha256"]  # type: ignore[index]
+    receipt = json.loads((later.job.folder / "receipt.json").read_bytes())
+    assert [(each["kind"], each["entry"]) for each in receipt["reused_results"]] == [("fea", row["producer"])]
+    payload = {"payload": later.payload()}
+    assert not isinstance(credited_receipt(project.open().folder, later.job_id, payload), Finding)
 
 
 def test_the_report_lists_the_picture_of_each_case_and_its_page_shows_it(tmp_path: Path) -> None:

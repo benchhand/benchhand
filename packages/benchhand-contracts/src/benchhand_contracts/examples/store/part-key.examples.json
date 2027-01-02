@@ -5,7 +5,7 @@
       "schema_id": "https://benchhand.dev/contracts/store/part-key.schema.json",
       "valid": [
         {
-          "schema": "benchhand.part-key/1",
+          "schema": "benchhand.part-key/2",
           "pn": "LMP-0004",
           "request": {
             "pn": "LMP-0004",
@@ -153,7 +153,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "schema": "benchhand.part-key/1",
+            "schema": "benchhand.part-key/2",
             "pn": "LMP-0004",
             "request": {
               "pn": "LMP-0004",

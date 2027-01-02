@@ -4,7 +4,7 @@
   "title": "PartKeyDocument",
   "description": "Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as [\"l\", items], each integer as [\"i\", its decimal digits] and each other number as [\"f\", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -21,7 +21,7 @@
   ],
   "properties": {
     "schema": {
-      "const": "benchhand.part-key/1"
+      "const": "benchhand.part-key/2"
     },
     "pn": {
       "$ref": "../project/shared.schema.json#/$defs/ProjectPartNumber"
@@ -40,7 +40,7 @@
       "maxProperties": 100000
     },
     "part": {
-      "description": "The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs, the part's process hints and load_case",
+      "description": "The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here",
       "type": "object",
       "maxProperties": 16
     },
@@ -76,10 +76,6 @@
       "description": "The environment key of the kernel provider that builds the part, which covers its code",
       "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
     },
-    "solver": {
-      "description": "The environment key of solver-calculix, for a part with load cases",
-      "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
-    },
     "sheet": {
       "description": "The environment key of sheet-flatmat, for a sheet part",
       "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
@@ -89,7 +85,7 @@
       "$ref": "#/$defs/PartKeyExporter"
     },
     "launches": {
-      "description": "The launch digest of each provider the key names, its kernel, solver, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values",
+      "description": "The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values",
       "type": "object",
       "additionalProperties": {
         "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
@@ -111,7 +107,7 @@
   },
   "examples": [
     {
-      "schema": "benchhand.part-key/1",
+      "schema": "benchhand.part-key/2",
       "pn": "LMP-0004",
       "request": {
         "pn": "LMP-0004",

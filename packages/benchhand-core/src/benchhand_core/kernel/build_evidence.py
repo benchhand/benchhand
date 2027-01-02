@@ -25,6 +25,10 @@ project folder, with no link followed and every read bounded:
   claims, and is the bytes the build's own ``drawing.sheet`` result says it published. A reused part
   the version commit's ``part.toml`` makes has its published STEP ``step/<pn>.step`` listed too, with its entry as
   its producer and the sha256 and size of the kernel STEP that entry gave;
+- each ``reused_results`` row, once each, naming its own key's entry, ``result-cache/<kind>/<key>``, with its key
+  its key document's, and each output whose producer is a result-cache entry the picture of a reused load case a
+  row names, at that case's role (result cache design §5.4, slice 4). A load case's picture is never a part-cache
+  entry's: a reused part's picture names the build or the load case's result-cache entry;
 - each part row, keyed or not, bound to the version, through a ``source`` folder that is no link and the
   ``[build.inputs]`` the version commit's manifest lists with the sha256 it and the receipt both record. A row with a
   key has its key be its key document's, and :func:`~benchhand_core.kernel.reuse.bound_key` recomputes it from the
@@ -88,6 +92,11 @@ from benchhand_contracts.models.process.check_result_schema import CheckResultSt
 from benchhand_contracts.models.project.part_schema import PartSupply
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.models.store.result_key_schema import (
+    FeaCaseKeyDocument,
+    PairKeyDocument,
+    SweepSideKeyDocument,
+)
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import ValidationError
 
@@ -103,8 +112,10 @@ from benchhand_core.checks.outputs import (
 )
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
+from benchhand_core.kernel.field_image import image_role, is_image_role
 from benchhand_core.kernel.part_key import staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
+from benchhand_core.kernel.result_cache import result_key
 from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
 from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
@@ -160,6 +171,12 @@ READ_FILES = ("benchhand.toml", "materials.toml")
 """The project files a part's binding reads besides its own: the settings its request is planned from, and the
 material its key holds."""
 _ENTRY = "part-cache/"
+_RESULT_ENTRY = "result-cache/"
+_RESULT_KEYS: dict[str, type[FeaCaseKeyDocument | PairKeyDocument | SweepSideKeyDocument]] = {
+    "fea": FeaCaseKeyDocument,
+    "pair": PairKeyDocument,
+    "sweep": SweepSideKeyDocument,
+}
 _RECEIPT = contract_id("store/receipt.schema.json")
 _CHECKS = contract_id("store/checks.schema.json")
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -756,6 +773,7 @@ def _check_rows(receipt: Mapping[str, Any], drawn: Mapping[str, str]) -> None:
         raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
     _check_producers(receipt["outputs"], entries, drawn)
+    _check_results(receipt)
     for row in entries.values():
         _check_reused(row, receipt["outputs"])
 
@@ -802,12 +820,40 @@ def _check_producers(
         foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
         if subject not in by_part:
             bound = not foreign
+        elif is_image_role(role):  # a load case's picture is never in its part's entry
+            bound = not producer.startswith(_ENTRY)
         elif role == sheet_role(subject):
             bound = not producer.startswith(_ENTRY) and drawn.get(role) == output["sha256"]
         else:
             bound = producer == by_part[subject]
         if not bound:
             raise _Missing(f"its output {role} names a producer its part row doesn't give it")
+
+
+def _check_results(receipt: Mapping[str, Any]) -> None:
+    """Each reused result row names its own key's entry, once, with its key its key document's, and each output
+    whose producer is a result-cache entry is the picture of a reused load case a row names, at its role."""
+    documents: dict[str, FeaCaseKeyDocument | None] = {}
+    for row in receipt.get("reused_results") or ():
+        kind = row["kind"]
+        try:
+            document = _RESULT_KEYS[kind].model_validate(row["key_document"])
+            key = result_key(document)
+        except (KeyError, ValidationError, ValueError):
+            raise _Missing(f"its reused result {row['entry']} holds no key document of its kind") from None
+        if key != row["key"] or row["entry"] != f"{_RESULT_ENTRY}{kind}/{key}" or row["entry"] in documents:
+            raise _Missing(f"its reused result {row['entry']} isn't its key document's, or is listed twice")
+        documents[row["entry"]] = document if isinstance(document, FeaCaseKeyDocument) else None
+    for output in receipt["outputs"]:
+        producer, role = output["producer"], output["role"]
+        if not producer.startswith(_RESULT_ENTRY):
+            continue
+        document = documents.get(producer)
+        if document is None or (output["subject"], role) != (
+            document.pn,
+            image_role(document.pn, document.load_case.id),
+        ):
+            raise _Missing(f"its output {role} names a result-cache entry no reused load case of it gives")
 
 
 def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:

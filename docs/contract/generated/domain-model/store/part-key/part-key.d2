@@ -8,7 +8,7 @@ direction: right
     class: document
     label: "part-key  «document»"
     shape: sql_table
-    "schema": "const benchhand.part-key/1" { constraint: "req" }
+    "schema": "const benchhand.part-key/2" { constraint: "req" }
     "pn": "ProjectPartNumber" { constraint: "req" }
     "request": "object" { constraint: "req" }
     "files": "Sha256 by key" { constraint: "req" }
@@ -18,7 +18,6 @@ direction: right
     "material": "object"
     "machine": "object"
     "runtime_key": "Sha256" { constraint: "req" }
-    "solver": "Sha256"
     "sheet": "Sha256"
     "exporter": "PartKeyExporter"
     "launches": "Sha256 by key"
