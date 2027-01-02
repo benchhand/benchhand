@@ -143,6 +143,12 @@
       "matchDatasources": ["pypi"],
       "matchPackageNames": ["pyright"],
       "registryUrls": ["https://pypi.org/simple/"]
+    },
+    {
+      "description": "The Python range and the interpreter pins (requires-python, and the provider environments' ==3.11.* and ==3.12.*) move only by hand. Each provider environment needs wheels for its interpreter (OCP, cadquery, build123d, vtk), so an interpreter move is its own planned change, run with the kernel suites, not part of a minor-and-patch group.",
+      "matchDepNames": ["python"],
+      "matchManagers": ["pep621"],
+      "enabled": false
     }
   ]
 }
