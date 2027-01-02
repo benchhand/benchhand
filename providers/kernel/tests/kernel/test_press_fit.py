@@ -732,15 +732,25 @@ class _RealHost:
 
 
 def _built(world: World, scene: dict[str, Any]) -> Any:
-    """What the build's interference and sweep stages read of a build that assembled ``scene``: a job directory of
-    the project, each part's verified geometry and its verified features document, and the scene's instances."""
+    """The build's own record (``build_job._Rows``) of a build that assembled ``scene``: a job directory of the
+    project, each part's verified geometry and its verified features document, the four files of the ``assemble``
+    stage, and the scene's instances."""
     from pathlib import Path
-    from types import SimpleNamespace
 
     import pygit2
-    from benchhand_contracts.models.provider.protocol_schema import KernelName
-    from benchhand_core.kernel.assemble_stage import PartFiles
+    from benchhand_contracts.models.provider.protocol_schema import (
+        ExportTree,
+        ExportTreeLeaf,
+        ExportTreeNode,
+        KernelName,
+    )
+    from benchhand_core.kernel import build_job
+    from benchhand_core.kernel.assemble_stage import KEPT, PUBLISHED, PartFiles
+    from benchhand_core.kernel.build_stage import FEATURES_ROLE
+    from benchhand_core.kernel.scene import Built
+    from benchhand_core.project.checks.loaded import load_project
     from benchhand_core.project.job import Job
+    from benchhand_core.providers.artifacts import VerifiedArtifact
 
     folder = world.base / ".benchhand" / "tmp" / "job-press"
     folder.mkdir(parents=True)
@@ -748,7 +758,10 @@ def _built(world: World, scene: dict[str, Any]) -> Any:
     job = Job(
         "job-press", folder, "v1", pygit2.Oid(hex="0" * 40), folder / "source", {}, (info.st_dev, info.st_ino)
     )
-    document = SimpleNamespace(data=Path(scene["features"]["path"]).read_bytes())
+    data = Path(scene["features"]["path"]).read_bytes()
+    document = VerifiedArtifact(
+        "features.json", "application/json", FEATURES_ROLE, len(data), scene["features"]["sha256"], data
+    )
     geometry = {
         each["pn"]: PartFiles(
             world.snapshot / f"{each['pn']}.step",
@@ -758,16 +771,22 @@ def _built(world: World, scene: dict[str, Any]) -> Any:
         )
         for each in scene["geometry"]
     }
-    return SimpleNamespace(
-        assembly="built",
-        scene=SimpleNamespace(instances=scene["instances"]),
-        job=job,
-        geometry=geometry,
-        analysis={pn: (None, document, None) for pn in geometry},
-        kernels={KernelName.build123d},
-        inspected={},
-        served=set(),
+    leaves: list[ExportTreeNode | ExportTreeLeaf] = [
+        ExportTreeLeaf(occurrence=each.path, pn=each.pn, placement=list(each.placement), role=None)
+        for each in scene["instances"]
+    ]
+    node = ExportTreeNode(key="press", label="press", hidden=False, children=leaves)
+    built = build_job._Rows(  # noqa: SLF001
+        job, {}, lambda: False, frozenset(), {}, load_project(job.source)
     )
+    built.scene = Built(ExportTree(model="press", product=node, scene=node), tuple(scene["instances"]), ())
+    built.geometry = geometry
+    built.analysis = {pn: (None, document, None) for pn in geometry}
+    built.kernels = {KernelName.build123d}
+    built.assembled = {  # the assemble stage's files, by role: each inspection is judged from them, none reads them
+        role: hashlib.sha256(role.encode()).hexdigest() for role in (*PUBLISHED.values(), *KEPT.values())
+    }
+    return built
 
 
 def test_the_builds_interference_and_sweep_of_a_press_fit_are_judged_through_the_real_host(
