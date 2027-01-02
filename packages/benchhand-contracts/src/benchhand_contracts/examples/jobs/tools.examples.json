@@ -213,6 +213,256 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusPayload",
+      "valid": [
+        {
+          "jobId": "01MBAFKJJC31W6675DEJ4CRG7Q",
+          "kind": "model/build",
+          "idempotencyKey": null,
+          "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+          "status": "running",
+          "progress": {
+            "fraction": 0.3,
+            "message": "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach"
+          },
+          "resultPath": null,
+          "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+          "exitCode": null,
+          "error": null,
+          "createdAt": "2027-01-02T05:57:49Z",
+          "startedAt": "2027-01-02T05:57:49Z",
+          "finishedAt": null,
+          "provisional": {
+            "stages_done": [
+              "parts",
+              "process",
+              "plates"
+            ],
+            "stages_left": [
+              "checks",
+              "fea",
+              "export",
+              "drawings",
+              "finish",
+              "attach"
+            ],
+            "fails": true,
+            "findings": [
+              {
+                "stage": "parts",
+                "finding": {
+                  "code": "fcstd.freecad_missing",
+                  "severity": "warning",
+                  "path": "freecad",
+                  "message": "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+                  "subject": "project"
+                }
+              },
+              {
+                "stage": "parts",
+                "finding": {
+                  "code": "kernel.model_failed",
+                  "severity": "error",
+                  "path": "kernel",
+                  "message": "LMP-0001: LMP-0001's model raised",
+                  "subject": "LMP-0001"
+                }
+              }
+            ],
+            "left_out": 0
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/jobId",
+          "instance": {
+            "kind": "model/build",
+            "idempotencyKey": null,
+            "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+            "status": "running",
+            "progress": {
+              "fraction": 0.3,
+              "message": "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach"
+            },
+            "resultPath": null,
+            "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+            "exitCode": null,
+            "error": null,
+            "createdAt": "2027-01-02T05:57:49Z",
+            "startedAt": "2027-01-02T05:57:49Z",
+            "finishedAt": null,
+            "provisional": {
+              "stages_done": [
+                "parts",
+                "process",
+                "plates"
+              ],
+              "stages_left": [
+                "checks",
+                "fea",
+                "export",
+                "drawings",
+                "finish",
+                "attach"
+              ],
+              "fails": true,
+              "findings": [
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "fcstd.freecad_missing",
+                    "severity": "warning",
+                    "path": "freecad",
+                    "message": "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+                    "subject": "project"
+                  }
+                },
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "kernel.model_failed",
+                    "severity": "error",
+                    "path": "kernel",
+                    "message": "LMP-0001: LMP-0001's model raised",
+                    "subject": "LMP-0001"
+                  }
+                }
+              ],
+              "left_out": 0
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "jobId": "01MBAFKJJC31W6675DEJ4CRG7Q",
+            "kind": "model/build",
+            "idempotencyKey": null,
+            "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+            "status": "running",
+            "progress": {
+              "fraction": 0.3,
+              "message": "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach"
+            },
+            "resultPath": null,
+            "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+            "exitCode": null,
+            "error": null,
+            "createdAt": "2027-01-02T05:57:49Z",
+            "startedAt": "2027-01-02T05:57:49Z",
+            "finishedAt": null,
+            "provisional": {
+              "stages_done": [
+                "parts",
+                "process",
+                "plates"
+              ],
+              "stages_left": [
+                "checks",
+                "fea",
+                "export",
+                "drawings",
+                "finish",
+                "attach"
+              ],
+              "fails": true,
+              "findings": [
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "fcstd.freecad_missing",
+                    "severity": "warning",
+                    "path": "freecad",
+                    "message": "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+                    "subject": "project"
+                  }
+                },
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "kernel.model_failed",
+                    "severity": "error",
+                    "path": "kernel",
+                    "message": "LMP-0001: LMP-0001's model raised",
+                    "subject": "LMP-0001"
+                  }
+                }
+              ],
+              "left_out": 0
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/jobId",
+          "instance": {
+            "jobId": 12345,
+            "kind": "model/build",
+            "idempotencyKey": null,
+            "inputsDigest": "701d838178929148f2eb418c3c97c99636c033fc2efa6874d65299f6df4929d2",
+            "status": "running",
+            "progress": {
+              "fraction": 0.3,
+              "message": "assemble running; so far 1 error, 1 warning (provisional): the build will fail, still to run: checks, fea, export, drawings, finish, attach"
+            },
+            "resultPath": null,
+            "logPath": "/var/tmp/lamp/.benchhand/logs/jobs/01MBAFKJJC31W6675DEJ4CRG7Q.log",
+            "exitCode": null,
+            "error": null,
+            "createdAt": "2027-01-02T05:57:49Z",
+            "startedAt": "2027-01-02T05:57:49Z",
+            "finishedAt": null,
+            "provisional": {
+              "stages_done": [
+                "parts",
+                "process",
+                "plates"
+              ],
+              "stages_left": [
+                "checks",
+                "fea",
+                "export",
+                "drawings",
+                "finish",
+                "attach"
+              ],
+              "fails": true,
+              "findings": [
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "fcstd.freecad_missing",
+                    "severity": "warning",
+                    "path": "freecad",
+                    "message": "the build plans no FreeCAD document: no supported FreeCAD serves cad-app/document-export on this host: a test machine without FreeCAD",
+                    "subject": "project"
+                  }
+                },
+                {
+                  "stage": "parts",
+                  "finding": {
+                    "code": "kernel.model_failed",
+                    "severity": "error",
+                    "path": "kernel",
+                    "message": "LMP-0001: LMP-0001's model raised",
+                    "subject": "LMP-0001"
+                  }
+                }
+              ],
+              "left_out": 0
+            }
+          }
+        }
+      ]
     }
   ]
 }

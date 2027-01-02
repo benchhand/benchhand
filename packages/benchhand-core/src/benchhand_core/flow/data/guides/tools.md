@@ -82,7 +82,7 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 ## jobs.status
 
-Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. While the job is queued or running, call it again at once with `wait_s` 50: each call answers as the job's stage changes or it ends, so never sleep or schedule a wake between calls. A build takes minutes. With a shell, `benchhand jobs watch <job_id> &` follows it instead: act on its last line or its exit code (0 on pass), never on the launch. When the job has ended, read its result.
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. While the job is queued or running, call it again at once with `wait_s` 50: each call answers as the job's stage changes or it ends, so never sleep or schedule a wake between calls. A build takes minutes. During a build, `provisional` lists what each ended stage found: if `fails` is true the build will fail, and `stages_left` names the stages to run: tell the user and fix the cause meanwhile. It credits nothing. With a shell, `benchhand jobs watch <job_id> &` follows it instead: act on its last line or its exit code (0 on pass), never on the launch. When the job has ended, read its result, the outcome.
 
 ## result.retrieve
 
