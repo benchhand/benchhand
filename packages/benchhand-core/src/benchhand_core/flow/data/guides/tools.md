@@ -90,7 +90,7 @@ Use it to read the rest of a result that a tool returned in part, with the handl
 
 ## jobs.cancel
 
-Use it to stop a job the user no longer wants, such as a running build: pass the `job_id`. A cancelled build never counts as the version's build. A `model.build` of a newer version cancels an older version's running build by itself; pass `supersede: false` to keep the older one running for a comparison.
+Stop a job the user no longer wants: pass the `job_id`. A cancelled build never counts. A newer version's `model.build` cancels the older one's by itself; `supersede: false` keeps it running.
 
 ## jobs.result
 
