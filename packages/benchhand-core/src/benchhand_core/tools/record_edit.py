@@ -65,6 +65,7 @@ from benchhand_core.drawing.cellfit import (
     part_problems,
     settings_problems,
 )
+from benchhand_core.drawing.cellfit import UNSUPPORTED as SHEET_UNSUPPORTED
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, ToolBody
@@ -117,7 +118,10 @@ _CONFLICT_REASON = (
     "the file no longer holds the bytes start names, as after an editor's save, so nothing was written and its "
     "bytes stay as they are"
 )
-_SHEET_ACTIONS = {TEXT_UNSUPPORTED: "Write the value without the character named."}
+_SHEET_ACTIONS = {
+    TEXT_UNSUPPORTED: "Write the value without the character named.",
+    SHEET_UNSUPPORTED: "Write one of the values the message names, which the sheet layer draws.",
+}
 _CHANGED = (
     "benchhand.toml names another project, or the project lives elsewhere, than when this call opened it, so "
     "nothing was written; open the folder again with project.open"

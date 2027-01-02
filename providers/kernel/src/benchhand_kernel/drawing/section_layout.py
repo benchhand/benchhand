@@ -46,7 +46,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 
 from benchhand_kernel.drawing import lint
-from benchhand_kernel.drawing.annotations import RUNOUT, Annotations, Datum, Dimension, undrawn_datum_frames
+from benchhand_kernel.drawing.annotations import (
+    RUNOUT,
+    Annotations,
+    Datum,
+    Dimension,
+    NoteFlag,
+    undrawn_datum_frames,
+)
 from benchhand_kernel.drawing.findings import LAYOUT_UNPLACED, UNSUPPORTED, DrawingRefused, Finding, refused
 from benchhand_kernel.drawing.layout import (
     LEADER_OPERATIONS,
@@ -216,19 +223,39 @@ def _refuse_unstood(
 
 
 def unstood_carrier(annotations: Annotations, findings: Sequence[Finding]) -> list[Finding]:
-    """The ``drawing.unsupported`` finding for the axis datum whose added diameter (``Annotations.added``) the
-    placer's ``drawing.layout_unplaced`` ``findings`` name first, each later one naming a frame drawn with it: a view
-    may draw it, but no place takes it, such as where the arrows of a diameter across the outline don't stand between
-    its extension lines. Its datum is refused as one with no diameter is, never as an unplaced dimension (lead's D13
-    revised), with each frame that refers to it, and the placer's own reason it has no place. Empty for any other
-    refusal."""
+    """The placer's ``drawing.layout_unplaced`` ``findings`` with the group of the axis datum's added diameter
+    (``Annotations.added``), its own finding and each later one naming a frame drawn with it, turned into the
+    ``drawing.unsupported`` finding for the datum: a view may draw it, but no place takes it, such as where the arrows
+    of a diameter across the outline don't stand between its extension lines. Its datum is refused as one with no
+    diameter is, never as an unplaced dimension (lead's D13 revised), with each frame that refers to it, and the
+    placer's own reason it has no place. Every other unplaced annotation the placer names keeps its own finding and
+    code (``layout.place`` names each one in one pass), so a hard layout refusal beside it stays one (review of PR
+    #1819 r1, P1 2). Empty when no group is such a diameter's, or for any other refusal."""
     if not findings or any(each.code != LAYOUT_UNPLACED for each in findings):
         return []
-    for datum, size in _axis_sizes(annotations):
-        head = f"dimension {size.id}:"
-        if size.id in annotations.added and findings[0].message.startswith(head):
-            return _unstood_findings(annotations, datum, findings[0].message[len(head) :].strip())
-    return []
+    heads = {
+        f"dimension {size.id}:": datum
+        for datum, size in _axis_sizes(annotations)
+        if size.id in annotations.added
+    }
+    found: list[Finding] = []
+    carried = False
+    skipping: str | None = None
+    for each in findings:
+        if (
+            skipping is not None
+            and each.message.startswith("tolerance ")
+            and each.message.endswith(f"drawn with {skipping}, which has no place")
+        ):
+            continue
+        skipping = None
+        head = next((head for head in heads if each.message.startswith(head)), None)
+        if head is None:
+            found.append(each)
+            continue
+        found.extend(_unstood_findings(annotations, heads[head], each.message[len(head) :].strip()))
+        carried, skipping = True, head[: -len(":")]
+    return found if carried else []
 
 
 def split(
@@ -264,22 +291,31 @@ def split(
     kept = tuple(
         replace(d, across=True) if d.id in across else d for d in annotations.dimensions if d.id not in ids
     )
+    flags = tuple(f for f in annotations.flags if not any(view in local for view in f.views))
     ordinary = replace(
-        annotations, dimensions=kept, datums=tuple(d for d in annotations.datums if d not in datums)
+        annotations,
+        dimensions=kept,
+        datums=tuple(d for d in annotations.datums if d not in datums),
+        flags=tuple(f for f in annotations.flags if f not in flags),
     )
-    return ordinary, _only(ordinary, moved, datums)
+    return ordinary, _only(ordinary, moved, datums, flags)
 
 
-def _only(ordinary: Annotations, moved: Sequence[Dimension], datums: tuple[Datum, ...]) -> Annotations:
-    """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary`` and the
-    ``datums``."""
+def _only(
+    ordinary: Annotations,
+    moved: Sequence[Dimension],
+    datums: tuple[Datum, ...],
+    flags: tuple[NoteFlag, ...] = (),
+) -> Annotations:
+    """What the section views hold: the ``moved`` linear dimensions, the across diameters of ``ordinary``, the
+    ``datums`` and the note ``flags`` of features only a section sees (bead bhn-y9xhv)."""
     across = tuple(d for d in ordinary.dimensions if d.across)
     return replace(
         ordinary,
         dimensions=(*moved, *across),
         frames=(),
         datums=datums,
-        flags=(),
+        flags=flags,
         edge_flags=(),
         profiles=(),
         cited=ordinary.every_frame,
@@ -298,6 +334,7 @@ def go_across(
     found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
     if (
         found is None
+        or found.across
         or _axis_datum(found, ordinary)
         or not can_go_across(found, ordinary, sections, features)
     ):
@@ -305,11 +342,37 @@ def go_across(
     dimensions = tuple(replace(d, across=True) if d is found else d for d in ordinary.dimensions)
     ordinary = replace(ordinary, dimensions=dimensions)
     moved = [d for d in only.dimensions if not d.across]
-    return ordinary, _only(ordinary, moved, only.datums)
+    return ordinary, _only(ordinary, moved, only.datums, only.flags)
+
+
+def to_section(
+    key: str,
+    ordinary: Annotations,
+    only: Annotations,
+    sections: Sequence[SectionView],
+    features: dict[str, Feature],
+) -> tuple[Annotations, Annotations] | None:
+    """The split with the linear dimension the placer names in ``key`` held by a section instead, when no
+    orthographic view has room for it at this scale and a section draws its planes' own traces or its feature's own
+    wall (``_section_held``, ``layout.carries``): the sheet tries another view before it refuses (bead bhn-y9xhv).
+    None when no section can hold it."""
+    found = next((d for d in ordinary.dimensions if f"dimension {d.id}" == key), None)
+    if (
+        found is None
+        or found.across
+        or not _linear(found)
+        or not _section_held(found, features)
+        or any(f.feature in found.features for f in ordinary.frames)
+        or not any(carries(section.view, found, features) for section in sections)
+    ):
+        return None
+    ordinary = replace(ordinary, dimensions=tuple(d for d in ordinary.dimensions if d is not found))
+    moved = [*(d for d in only.dimensions if not d.across), found]
+    return ordinary, _only(ordinary, moved, only.datums, only.flags)
 
 
 def _empty(annotations: Annotations) -> bool:
-    return not annotations.dimensions and not annotations.datums
+    return not annotations.dimensions and not annotations.datums and not annotations.flags
 
 
 @dataclass(frozen=True)

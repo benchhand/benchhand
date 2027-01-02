@@ -16,13 +16,14 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from pydantic import BaseModel
 
 from benchhand_core.checks.expected import CORE, DEFERRED, CheckRegistry, Parts, ProcessChecks, made_parts
 from benchhand_core.process.plugin import Part, ProcessPlugin
 
-__all__ = ["ProcessRegistry", "resolved_material", "typed"]
+__all__ = ["ProcessRegistry", "resolved_material", "resolved_materials", "typed"]
 
 
 def _family(plugin: ProcessPlugin, check: str) -> str:
@@ -124,3 +125,17 @@ class ProcessRegistry:
         """The ``{id: version}`` of each plugin a made part of ``parts`` uses: the receipt's
         ``recipe.runtime.processes``."""
         return {plugin.id: plugin.version for plugin, _ in self.served(parts)}
+
+
+def resolved_materials(
+    registry: ProcessRegistry, parts: Parts, materials: Mapping[str, ProjectMaterial]
+) -> dict[str, BaseModel]:
+    """Each served made part's material sub-table of its plugin's process, by part number, from the record's
+    ``materials``; a part whose material entry has none is left out, so it gets its plugin's built-in material."""
+    found: dict[str, BaseModel] = {}
+    for plugin, part in registry.served(parts):
+        entry = materials.get(part.file.material or "")
+        table = getattr(entry, plugin.id, None) if entry is not None else None
+        if isinstance(table, BaseModel):
+            found[part.pn] = table
+    return found

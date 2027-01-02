@@ -168,13 +168,23 @@ def _presence_problems(step: StepState, enclosed: list[str], context: _Context) 
         return _unit_installed_twice(step, context)
     if op.names_unit or _names_existing(step, context):
         return []
+    if op.installs and step.part in step.present and step.part in context.state.existing:
+        return [
+            Problem(
+                "assembly.installed_twice",
+                f"{op.id} installs {op.part}, which is existing equipment, in place from the start",
+                "existing equipment counts as in place before the first step, so no step installs it",
+                f"delete {op.id}, as existing equipment needs no step and an adjust, inspect or hold of it is refused too",
+                severity="major",
+            )
+        ]  # bead bhn-gr4vm: the fix names the one operation the next save accepts
     if op.installs and step.part in step.present:
         return [
             Problem(
                 "assembly.installed_twice",
                 f"{op.id} installs {op.part}, which is already in place",
                 "the sequence installs the same occurrence twice",
-                "remove the duplicate step, or disassemble first",
+                f"delete {op.id}, or add a disassemble of {op.part} before it",
                 severity="major",
             )
         ]

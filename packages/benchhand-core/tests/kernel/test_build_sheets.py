@@ -44,9 +44,11 @@ from benchhand_core.kernel.attach import ATTACHED, FAILED_LOG, Attached, attach,
 from benchhand_core.kernel.build_evidence import build_evidence
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.process_stage import Processes
-from benchhand_core.kernel.sheet_stage import KernelSheet, Sheets, sheet_of
+from benchhand_core.kernel.sheet_stage import KernelSheet, Sheets, layout_action, sheet_of
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project import named_save
+from benchhand_core.project.named_save import SaveStopped
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.record.finding import error
@@ -467,6 +469,146 @@ def test_a_kernel_refusal_with_another_finding_beside_drawing_unsupported_still_
     assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
     repo = pygit2.Repository(str(project.root))
     assert failed_refs(repo, project.open().project_id, commit) == [outcome.ref]
+
+
+def _datum_and_unplaced(request: KernelDrawSheetInput) -> KernelSheet:
+    """The kernel refusing BRK-0001's sheet as it does an axis datum whose added diameter has no place beside an
+    independent linear dimension with none either (review of PR #1819 r1, P1 2)."""
+    if request.pn != "BRK-0001":
+        return KernelSheet("kernel-build123d", sheet=drawn(request))
+    found = (
+        error(
+            "drawing.unsupported",
+            "draw_sheet",
+            "datum C: role axis: cap has no diameter for its indicator to stand on: no placement on its views "
+            "passes the overlap lint",
+            subject="draw_sheet",
+        ),
+        error("drawing.layout_unplaced", "draw_sheet", _LIP, subject="draw_sheet"),
+    )
+    return KernelSheet("kernel-build123d", findings=found, refused=True)
+
+
+def test_an_unstood_datum_beside_an_unplaced_dimension_fails_the_sheet_not_a_waivable_unknown(
+    tmp_path: Path,
+) -> None:
+    """A refusal that holds an axis datum's drawing.unsupported beside an independent drawing.layout_unplaced is a
+    hard layout refusal: the sheet is ``fail`` with both findings in its report, never ``unknown`` for a waiver."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=_datum_and_unplaced))
+
+    assert _sheets(done) == {"BRK-0001": ("fail", "drawing.unsupported"), "BRK-0002": ("pass", None)}
+    codes = [each["code"] for each in _sheet_result(done, "BRK-0001")["report"]["findings"]]
+    assert codes == ["drawing.unsupported", "drawing.layout_unplaced"]
+    present = _check(done, "outputs_present")
+    assert (present["status"], present["report"]["missing"]) == ("fail", ["drawings/BRK-0001.pdf"])
+
+
+_KEEP = "keep the design as it is: never change a dimension, a fit or a part to fit the sheet"
+_SECOND = (
+    "or put views on a second sheet: set multi_sheet = true in [drawing.sheet], or give a view sheet = 2"
+)
+_LAID_OUT = (
+    "lay the sheet out another way: list a larger size in [drawing.sheet] sizes, try another scale or "
+    f'scale = "auto", or add a detail view of the crowded feature; {_SECOND}; {_KEEP}'
+)  # bead bhn-y9xhv: how to lay the sheet out, never a design change
+_UNPLACED = (
+    'lay the sheet out another way: try another scale or scale = "auto", or add a detail view of the crowded '
+    f"feature; {_SECOND}; {_KEEP}"
+)  # review of PR #1819 r1, P2: the placer decides a stated scale's places before any paper, so no larger size
+_SEEN = (
+    "add a view that sees it: an orthographic view normal_to a face of it, or a section view through it; "
+    + _KEEP
+)
+_ORTHOGRAPHIC = (
+    "add an orthographic view that sees it: one normal_to a face of it, or along its axis for a round feature; a "
+    f"section view doesn't hold it yet; {_KEEP}"
+)
+_LIP = "dimension lip: no placement on its views passes the overlap lint"
+_HEIGHT = "dimension height: no placement on its views passes the overlap lint"
+_POCKET = "note 2: reference pocket: no view sees a face of it, so no flag can stand by it"
+
+
+def _unplaced(request: KernelDrawSheetInput) -> KernelSheet:
+    """The kernel refusing BRK-0001's sheet with every refusal of its one pass (bead bhn-jgkqe), as the walkthrough's
+    ring sheet read: two dimensions with no place and a note flag no view sees."""
+    if request.pn != "BRK-0001":
+        return KernelSheet("kernel-build123d", sheet=drawn(request))
+    found = (
+        error("drawing.layout_unplaced", "draw_sheet", _LIP),
+        error("drawing.layout_unplaced", "draw_sheet", _HEIGHT),
+        error("drawing.unsupported", "draw_sheet", _POCKET),
+    )
+    return KernelSheet("kernel-build123d", findings=found, refused=True)
+
+
+def test_a_sheet_that_can_t_lay_out_lists_every_refusal_and_says_how_to_lay_it_out_not_how_to_change_the_design(
+    tmp_path: Path,
+) -> None:
+    """Beads bhn-y9xhv and bhn-jgkqe: the walkthrough's agent deleted dimensions and turned a 0.3 mm fit into a
+    contact to get a sheet through, one refusal per build. A refused sheet's result lists each of the kernel's
+    findings, and each layout finding's action says how to lay the sheet out: another size or scale, a detail view,
+    or a second sheet; a feature no view sees asks for a view that sees it. None asks for a design
+    change."""
+    project = _project(tmp_path)
+    version, _ = _version(project)
+
+    done, _ = _build(project, version, Drawing(answer=_unplaced))
+
+    result = _sheet_result(done, "BRK-0001")
+    assert (result["status"], result["reason"]) == ("fail", "drawing.layout_unplaced")
+    assert result["report"]["findings"] == [
+        {"code": "drawing.layout_unplaced", "message": _LIP, "action": _UNPLACED},
+        {"code": "drawing.layout_unplaced", "message": _HEIGHT, "action": _UNPLACED},
+        {"code": "drawing.unsupported", "message": _POCKET, "action": _SEEN},
+    ]
+    assert result["message"].endswith(f"; to fix it: {_UNPLACED}")
+
+
+_ADVICE = {
+    "too_small": (
+        "drawing.sheet_too_small",
+        "none of the sheet sizes A4 holds the views and annotations at 2:1",
+        _LAID_OUT,
+    ),
+    "unplaced_at_a_stated_scale": ("drawing.layout_unplaced", _LIP, _UNPLACED),
+    "note_flag": ("drawing.unsupported", _POCKET, _SEEN),
+    "diameter_rim": (
+        "drawing.layout_unplaced",
+        "dimension cap_d: no view draws cap's own rim, so no leader can end on it",
+        _SEEN,
+    ),
+    "frame_rim": (
+        "drawing.unsupported",
+        "tolerance pos_1: no view draws seat's own rim, so no leader can end on it",
+        _SEEN,
+    ),
+    "edge_note": (
+        "drawing.unsupported",
+        "feature rim: presentation general_note: no view sees its surface of patches 0, so no flag can mark it for note 2",
+        _ORTHOGRAPHIC,
+    ),
+    "profile_frame": (
+        "drawing.unsupported",
+        "tolerance shade: no view sees a face of shade_profile, so no leader can end on it",
+        _ORTHOGRAPHIC,
+    ),
+    "detail": (
+        "drawing.unsupported",
+        "detail d1: no view draws insert_hole as a round feature seen along its axis",
+        _ORTHOGRAPHIC,
+    ),
+}
+"""Each layout or unseen refusal with the remedy its path supports (review of PR #1819 r1, P2): a larger size only
+for a sheet no size holds, and a section only where a section's kept side can hold the annotation."""
+
+
+@pytest.mark.parametrize("case", sorted(_ADVICE))
+def test_a_layout_refusal_offers_only_a_remedy_its_path_supports(case: str) -> None:
+    code, message, action = _ADVICE[case]
+    assert layout_action(error(code, "draw_sheet", message)).action == action
 
 
 def _capped(request: KernelDrawSheetInput) -> KernelSheet:
@@ -1829,6 +1971,65 @@ def test_a_version_whose_title_no_title_cell_holds_plans_no_sheet_of_the_part_an
     assert "Title cell" in message
     assert "110 characters" in message
     assert "drawings/BRK-0001.pdf" not in done.planned
+
+
+_PART_SHEET = 'sizes = ["A4", "A3"]\norientation = "landscape"\n'
+_UNDRAWN = {
+    "part_portrait": (
+        "parts/BRK-0001/part.toml",
+        _PART_SHEET,
+        'sizes = ["A4", "A3"]\norientation = "portrait"\n',
+    ),
+    "part_ansi": (
+        "parts/BRK-0001/part.toml",
+        _PART_SHEET,
+        'sizes = ["A4", "ANSI B"]\norientation = "landscape"\n',
+    ),
+    "default_portrait": (
+        "benchhand.toml",
+        'default_sheet = { sizes = ["A3"] }',
+        'default_sheet = { sizes = ["A3"], orientation = "portrait" }',
+    ),
+    "default_ansi": (
+        "benchhand.toml",
+        'default_sheet = { sizes = ["A3"] }',
+        'default_sheet = { sizes = ["ANSI B"] }',
+    ),
+}
+"""A sheet orientation or size the layer doesn't draw, in BRK-0001's [drawing.sheet] or the product's default_sheet,
+as a file and its edit. A default one reaches BRK-0001 only once its own sheet states neither key."""
+
+
+@pytest.mark.parametrize("case", sorted(_UNDRAWN))
+def test_a_version_saved_before_the_sheet_support_refusal_still_opens_and_builds_with_its_sheet_unsupported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Bead bhn-tokcz (review of PR #1819 r1, P1 1): the save refuses a sheet the layer doesn't draw, but a version
+    saved before that refusal still opens and builds. Its sheet reads unknown with drawing.unsupported, a release
+    may waive it, no request is sent and no PDF is planned; the other part's sheet is drawn."""
+    path, old, new = _UNDRAWN[case]
+    project = _project(tmp_path)
+    file = project.folder / path
+    assert old in file.read_text()
+    file.write_text(file.read_text().replace(old, new))
+    if path == "benchhand.toml":
+        part = project.folder / "parts" / "BRK-0001" / "part.toml"
+        part.write_text(part.read_text().replace(_PART_SHEET, ""))
+    refused = project.save("the bracket")
+    assert isinstance(refused, SaveStopped)
+    assert (refused.finding.code, refused.published) == ("drawing.unsupported", False)
+
+    monkeypatch.setattr(
+        named_save, "_unsupported_sheets", lambda _project: []
+    )  # as a save before the refusal
+    version, _ = _version(project)
+    project.open()
+    done, kernel = _build(project, version)
+
+    assert _sheets(done) == {"BRK-0001": ("unknown", "drawing.unsupported"), "BRK-0002": ("pass", None)}
+    assert kernel.drawn_parts == ["BRK-0002"]
+    assert "drawings/BRK-0001.pdf" not in done.planned
+    assert "doesn't draw" in _sheet_result(done, "BRK-0001")["message"]
 
 
 _NOTE = '{ kind = "finish", text = "Remove burrs; edges per ISO 13715." },'

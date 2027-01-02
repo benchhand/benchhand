@@ -36,6 +36,7 @@ from benchhand_core.project.explorations import (
 )
 from benchhand_core.project.load import (
     DECISIONS_DIR,
+    FLOW_FILE,
     Loaded,
     load_decision,
     load_flow,
@@ -93,9 +94,10 @@ class LoadedProject:
             yield from (loaded for _, loaded in exploration.rounds)
 
 
-def load_project(root: Path, sketches: SketchJudge | None = None) -> LoadedProject:
+def load_project(root: Path, sketches: SketchJudge | None = None, *, flow: bool = True) -> LoadedProject:
     """The project folder ``root``, loaded. Its explorations are loaded only with ``sketches``, the judge of the
-    sketches their rounds name, so a build or a machine view reads none of them. It never raises and never writes."""
+    sketches their rounds name, so a build or a machine view reads none of them. Without ``flow``, ``flow.toml``
+    isn't read and reads as absent, as for an init that is about to write it. It never raises and never writes."""
     unlisted: dict[str, str] = {}
     parts = _names(root, PARTS_DIR, lambda entry: entry.is_dir(), unlisted)
     decisions = _names(root, DECISIONS_DIR, lambda entry: entry.is_file() and entry.suffix == ".md", unlisted)
@@ -108,7 +110,7 @@ def load_project(root: Path, sketches: SketchJudge | None = None) -> LoadedProje
         materials=_optional(load_materials(root), MaterialsFile),
         interfaces=_optional(load_interfaces(root), InterfacesFile),
         machines=_optional(load_machines(root), ProjectMachines),
-        flow=_optional(load_flow(root), FlowFile),
+        flow=_optional(load_flow(root), FlowFile) if flow else absent_file(FLOW_FILE, FlowFile),
         assembly=_optional(load_assembly(root), AssemblyFile),
         decisions=tuple(load_decision(root, f"{DECISIONS_DIR}/{name}") for name in decisions),
         explorations=explored[0],
