@@ -412,7 +412,9 @@ def _decisions(project: LoadedProject) -> list[dict[str, Any]]:
             continue
         status, _why = read_status(document, loaded.body or "")
         review = document.get("review")
-        found.append({"id": document["id"], "status": status} | ({} if review is None else {"review": review}))
+        found.append(
+            {"id": document["id"], "status": status} | ({} if review is None else {"review": review})
+        )
     return found
 
 
