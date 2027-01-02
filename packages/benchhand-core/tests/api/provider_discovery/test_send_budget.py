@@ -399,3 +399,38 @@ def test_a_queued_request_whose_deadline_passes_after_its_slot_and_before_its_fi
     assert [(each.stage, each.detail, each.offset_s, each.seconds) for each in stages.times()] == [
         ("request_wait", "synth kernel/build", 0.0, 6.0)
     ]
+
+
+def test_a_request_that_found_its_slot_free_and_whose_deadline_passes_before_its_first_byte_has_no_run_stage(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-uoykc: the build's request finds the provider's one slot free, and its frame is held before its first
+    byte while the clock reaches its deadline. It ends ``provider-timeout`` with nothing sent, and its build reports
+    no stage for it: it waited for no slot, and it never ran."""
+    clock = controlled_clock(monkeypatch)
+    out_dir = tmp_path / "project" / "out" / "free"
+    held = HeldWrite(monkeypatch, json.dumps(str(out_dir)).encode())
+    host = seam_host(tmp_path, site, project=SHORT)
+    report = call_report(host)
+    kernel = HostPartsKernel(host, report, lambda: False)
+    calls = ThreadPoolExecutor(1)
+    try:
+        with call_lease(host, "synth") as lease:
+            assert lease.call("kernel/build", params_of("first")).result(WAIT_SECONDS).coverage == "pass"
+            kernel.stages = stages = StageClock(clock=lambda: clock.now)  # the provider is up: no provider_start
+            free = calls.submit(kernel.request, "synth", out_dir, {"part": "p1"})
+            assert held.writing.wait(WAIT_SECONDS)  # it took the free slot; its frame waits before its first byte
+            assert clock.armed(6.0)
+            clock.advance(6.0)
+            assert clock.acted(6.0)  # its deadline stopped it, still unsent
+            held.go.set()
+            outcome = free.result(WAIT_SECONDS)
+    finally:
+        held.go.set()
+        calls.shutdown()
+        kernel.release_kept()
+        host.close()
+    failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
+    assert failure is not None and failure.code == "infra.provider.timeout", outcome
+    assert sent_out_dirs(tmp_path) == ["/project/out/first"]  # the provider never heard of it
+    assert stages.times() == ()

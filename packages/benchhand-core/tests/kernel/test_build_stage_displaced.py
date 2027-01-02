@@ -164,6 +164,12 @@ def test_a_displaced_request_whose_folder_is_now_a_link_is_never_sent_again_and_
         ),
         pytest.param(
             ANSWERED,
+            [((), 20.0)],
+            [],
+            id="a-free-slot-and-the-deadline-passed-before-the-send-never-ran",
+        ),
+        pytest.param(
+            ANSWERED,
             [((("queued", 11.0), ("admitted", 13.0), ("sent", 14.0)), 20.0)],
             [("request_wait", 1.0, 3.0), ("request", 4.0, 6.0)],
             id="a-wait-until-the-send-then-the-run",
@@ -197,7 +203,8 @@ def test_a_request_s_wait_for_its_provider_s_slot_is_a_stage_of_its_own_until_it
     """Bead bhn-1zdp5, PR #1888 review r1: a request that waited for a slot behind another request of its shared
     provider has a ``request_wait`` stage, from the call to the moment it went out, or to its end when it never did,
     and a ``request`` stage only from that moment, for a run; each on the same ``<provider> <hook>``. A slot taken
-    is no run: the request may still end unsent. A request that found its slot free is timed from the call. The
+    is no run: the request may still end unsent. A request that found its slot free is timed from the call, when it
+    went out, and has no stage when it never did (bead bhn-uoykc). The
     build starts at 10 s on the timeline and calls at 11 s. The full paths through the provider host are
     ``api/provider_discovery/test_send_budget.py``'s and ``api/test_build_tools.py``'s."""
     outcome = first if isinstance(first, HookOutcome) else failed(first)

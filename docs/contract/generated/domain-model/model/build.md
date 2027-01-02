@@ -110,7 +110,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `BuildStageName` | `parts`, `kernel`, `part`, `provider_start`, `request_wait`, `request`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish`, `attach` | A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too, until it went out (request_wait), and one provider request (request), from the moment it went out when it waited |
+| `BuildStageName` | `parts`, `kernel`, `part`, `provider_start`, `request_wait`, `request`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish`, `attach` | A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too, until it went out (request_wait), and one provider request that went out to its provider (request), from the moment it went out when it waited |
 | `BuildAttachOutcome` | `attached`, `kept`, `failed` | What became of a build of every part at its attach |
 | `BuildPartState` | `built`, `reused`, `failed`, `cancelled`, `not_run` | A part's state at the end of a build |
 | `BuildAssemblyState` | `built`, `reused`, `not_run` | The state of a build's assembly request |

@@ -12,7 +12,7 @@ from ..provider import protocol_schema
 
 class BuildStageName(Enum):
     """
-    A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too, until it went out (request_wait), and one provider request (request), from the moment it went out when it waited
+    A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too, until it went out (request_wait), and one provider request that went out to its provider (request), from the moment it went out when it waited
     """
 
     parts = "parts"
