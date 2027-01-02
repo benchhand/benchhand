@@ -46,7 +46,7 @@ from kernel.test_attach import _attached
 from kernel.test_build_core_checks import _after_checks, _surfaces
 from kernel.test_build_lock import Launching
 from kernel.test_build_reuse import MANUFACTURED, Accessor
-from kernel.test_build_sweep import timed_out
+from kernel.test_build_sweep import STALLED_NOTE, timed_out
 
 __all__ = ["no_signing_key"]  # git reads an empty home in each case, so the release tag is unsigned
 
@@ -277,6 +277,7 @@ def test_a_bounds_request_the_host_stopped_at_its_deadline_is_a_timeout_naming_t
         "the inspect request of kernel-build123d:kernel/inspect passed its deadline of 300 s; to allow longer, set "
         '[providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in benchhand.toml'
     ), timeouts[0].message
+    assert timeouts[0].message.endswith(STALLED_NOTE), timeouts[0].message  # the provider's last words are kept
     assert "kernel.reply_invalid" not in {each.code for each in done.findings}, done.findings
     assert kernel.plates_asked() == []
 

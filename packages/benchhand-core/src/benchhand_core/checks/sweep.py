@@ -29,7 +29,8 @@ says about a requirement is M4.5's: the check reports the travel, and ``requirem
 
 :func:`sweep_input` builds the request the build sends from the record and the scene (M3.12, bead bhn-ni4ib.13), and
 :func:`not_run` gives each side ``unknown`` with ``sweep.not_run`` when the build couldn't send it or its kernel gave no
-usable reply. This module runs neither."""
+usable reply, and :func:`timed_out` gives it ``sweep.timeout`` instead when that reply is missing because the host
+stopped the sweep at its hook deadline. This module runs neither."""
 
 from __future__ import annotations
 
@@ -230,8 +231,9 @@ def not_run(
     joints: Mapping[str, ProjectJoint], why: str, report: dict[str, Any] | None = None
 ) -> list[CheckResult]:
     """An ``unknown`` result with ``sweep.not_run`` for each side of each revolute or prismatic joint of ``joints``,
-    when the build couldn't send the sweep or its kernel gave no usable reply: ``why`` says which. A fixed joint keeps
-    the ``not_applicable`` the registry declares for it."""
+    when the build couldn't send the sweep or its kernel gave no usable reply: ``why`` says which. A sweep the host
+    stopped at its hook deadline is :func:`timed_out`'s ``sweep.timeout`` instead. A fixed joint keeps the
+    ``not_applicable`` the registry declares for it."""
     return _unknown_sides(joints, NOT_RUN, why, report)
 
 

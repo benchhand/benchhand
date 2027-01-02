@@ -17,8 +17,9 @@ or ``kernel.input_missing``, ``kernel.input_unreadable``, ``kernel.input_too_lar
 judged.
 
 A request the host stopped at its hook deadline is its ``infra.provider.timeout`` finding about the subject asked,
-whose message names the operation, the hook, the deadline and the ``benchhand.toml`` key that raises it
-(:func:`deadline_finding`; bead bhn-kfh1w): never a reply that breaks its contract."""
+whose message names the operation, the hook, the deadline and the ``benchhand.toml`` key that raises it, and
+keeps the tail of the provider's standard error (:func:`deadline_finding`; bead bhn-kfh1w): never a reply that
+breaks its contract."""
 
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ from pydantic import BaseModel, ValidationError
 from benchhand_core.kernel.link import KernelReply
 from benchhand_core.providers.deadlines import deadline_advice, passed_deadline
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.findings import failure_finding, stderr_note
 from benchhand_core.record.finding import Severity
 
 __all__ = ["REPLY_INVALID", "Answer", "answer_export", "answer_inspect", "deadline_finding", "finding_of"]
@@ -73,13 +74,13 @@ def deadline_finding(
 ) -> Finding | None:
     """The error of a request of ``operation`` on ``provider``'s hook ``method`` (``<kind>/<id>``) that the host
     stopped at its deadline, about ``subject``: its ``infra.provider.timeout`` code, with a message that names the
-    operation, the hook, the deadline and the key that raises it. None for any other ``failure``, or none."""
+    operation, the hook, the deadline and the key that raises it, then the tail of the provider's standard error
+    it carries, as :func:`failure_finding` keeps it. None for any other ``failure``, or none."""
     seconds = passed_deadline(failure)
     if failure is None or seconds is None:
         return None
-    return finding_of(
-        failure.code, Severity.error, subject, deadline_advice(provider, method, seconds, operation)
-    )
+    message = deadline_advice(provider, method, seconds, operation) + stderr_note(failure)
+    return finding_of(failure.code, Severity.error, subject, message)
 
 
 def _error(code: str, subject: str, message: str) -> Answer:
