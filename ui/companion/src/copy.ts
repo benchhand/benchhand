@@ -17,7 +17,14 @@ export const copy = {
 
   band: {
     stage: "Stage",
-    stageTip: "Where the flow stands. It is advice: no stage blocks the next.",
+    noStage: "None set",
+    noStageTip: "The flow names no stage it is at, so no stage shows as current.",
+    stageIs: (title: string, phase: string) => `${title}, in ${phase}: where the flow stands.`,
+    writes: (outputs: readonly string[]) => (outputs.length ? `It writes ${outputs.join(", ")}.` : ""),
+    needs: (n: number) => `To move on, ${n} ${n === 1 ? "condition is" : "conditions are"} unmet.`,
+    needsNone: "Every condition out of it is met.",
+    needsUnknown: "What it still needs isn't known: the flow's read didn't evaluate every condition out of it.",
+    advice: "It is advice: no stage blocks the next.",
   },
 
   phases: {
@@ -32,10 +39,7 @@ export const copy = {
     /** The short names the band's strip shows on a phone, where five full ones don't fit across. */
     short: { brief: "Brief", design: "Design", develop: "Develop", issue: "Issue", make: "Make" },
     current: "Current stage",
-    noStage: "No stage",
     openTip: (title: string) => `Open the ${title.toLowerCase()} page`,
-    flow: "Flow",
-    flowTip: "Open the flow: its stages, its transitions and what is unmet",
   },
 
   unmet: {
@@ -150,21 +154,6 @@ export const copy = {
     open: (v: string) => `Show ${v} in the workbench`,
   },
 
-  flow: {
-    title: "Flow",
-    stages: (n: number) => `Stages · ${n}`,
-    transitions: (n: number) => `Transitions · ${n}`,
-    current: "Current",
-    edge: (from: string, to: string) => `${from} → ${to}`,
-    conditions: (n: number) => `${n} ${n === 1 ? "condition" : "conditions"}`,
-    unmet: (n: number) => `Unmet · ${n}`,
-    unmetUnknown: "Unmet · not known",
-    noneUnmet: (stage: string) => `No condition out of ${stage} is unmet.`,
-    notEvaluated: (stage: string) =>
-      `The evaluation of the conditions out of ${stage} isn't available, so what is unmet isn't known.`,
-    met: "Met",
-  },
-
   live: {
     label: "Live updates",
     open: "Live",
@@ -224,6 +213,8 @@ export const copy = {
     less: "Show less",
     moreLabel: (pn: string, n: number) => `Show ${n} more changes on ${pn}`,
     lessLabel: (pn: string) => `Show fewer changes on ${pn}`,
+    /** A label's button: what it selects and frames, with the part's title and its note when the label shows neither. */
+    labelPick: (pn: string, about: readonly string[] = []) => `Select ${[pn, ...about].join(", ")} and frame it`,
     noCompare: "No comparison",
     camera: "Move camera",
     orbit: { left: "Turn left", right: "Turn right", up: "Tilt up", down: "Tilt down" },
@@ -231,15 +222,24 @@ export const copy = {
     padRows: { turn: "Turn", pan: "Pan", zoom: "Zoom" },
     zoomIn: "Zoom in",
     zoomOut: "Zoom out",
-    keys: ". Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits. Shift-click adds a part to the selection. Escape clears it.",
+    keys: ". Left-drag turns, right-drag pans, the wheel zooms. Arrow keys turn, Shift and arrows pan, plus and minus zoom, 0 fits. Click selects a part; Shift-click adds it. Escape clears it.",
     legend: "Colors on the model",
     paint: {
       changed: "Changed",
       added: "Added",
       removed: "Removed",
+      same: "Unchanged",
+      uncompared: "Not compared",
+      standIn: "Stand-in",
       fail: "Failed",
-      warn: "Not verified",
+      unknown: "Not verified",
+      warn: "Warning",
+      pass: "All checks passed",
       select: "Selected",
+      withheld: "No check colors: the record couldn't be read again, so its checks aren't shown as current.",
+      unplaced: (n: number) =>
+        `No part shows all checks passed: ${n} ${n === 1 ? "check that didn't pass names" : "checks that didn't pass name"} no single part. See the Checks tab.`,
+      noBaseChecks: "The compared build's checks couldn't be read, so its pane shows no check colors.",
     },
     change: { added: "added", removed: "removed" },
     volume: (kind: "added" | "removed", mm3: string) => `${kind === "added" ? "Added" : "Removed"} ${mm3}`,
@@ -359,8 +359,24 @@ export const copy = {
 
   pick: {
     hint: (n: number, total: number, pn: string) => `${n} of ${total} · ${pn}`,
-    menu: (n: number) => `${n} parts here`,
     equipment: "Customer equipment",
+  },
+
+  /** The parts foldout on the model (partsfold.ts). */
+  fold: {
+    toggle: "Parts",
+    toggleTip: "List every part: select, show or hide each one",
+    heading: (n: number) => `Parts · ${n}`,
+    close: "Close the parts list",
+    bulk: "All parts",
+    selectAll: "Select all",
+    clear: "Clear selection",
+    showAll: "Show all",
+    hideAll: "Hide all",
+    pickTip: (pn: string) => `Select ${pn}. Shift-click adds it to the selection.`,
+    standIn: "Stand-in",
+    noGeometry: "No geometry in this model",
+    none: "This version has no parts.",
   },
 
   layout: {

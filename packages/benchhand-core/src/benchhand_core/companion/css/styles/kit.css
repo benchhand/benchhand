@@ -56,3 +56,4 @@
 .callout-pn { background: var(--color-changed); color: var(--color-accent-ink); }
 .callout.change-added .callout-pn { background: var(--color-added); }
 .callout.change-removed .callout-pn { background: var(--color-removed); }
+.callout.change-same .callout-pn { background: var(--color-ink); color: var(--color-surface); }

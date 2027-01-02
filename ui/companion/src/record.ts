@@ -120,6 +120,8 @@ export interface Changes {
   uncompared: Uncompared[];
   /** Entity changes the part lines don't hold: other kinds, and parameters of a part no row lists as changed. */
   record: RecordChange[];
+  /** The parts the compare judged unchanged, by hash or by an exact partition: the only parts read as the same. */
+  same: string[];
   /** The compare's own word that every part got an answer. */
   complete: boolean;
 }
@@ -211,7 +213,8 @@ export async function changesBetween(rec: RecordModel, from: ServeVersion, to: S
   const uncompared = d.parts.flatMap((row) =>
     row.state === "error" || row.state === "unknown" ? [{ pn: row.pn, message: row.message }] : [],
   );
-  return { parts, uncompared, record, complete: d.complete };
+  const same = d.parts.flatMap((row) => (row.state === "unchanged" ? [row.pn] : []));
+  return { parts, uncompared, record, same, complete: d.complete };
 }
 
 /** A value of the record as the page prints it: a number or a word as it is, a list in brackets, anything else as
@@ -223,14 +226,54 @@ export function valueText(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Part number -> the worst result of a check that names it, "fail" or "warn" (not verified), over the part numbers
- * the version holds: only a result whose subject is a part of the version marks one. */
-export function resultMarks(results: readonly CheckResult[], parts: ReadonlySet<string>): Map<string, "fail" | "warn"> {
-  const out = new Map<string, "fail" | "warn">();
+/** A part's mark on the Checks tab: the worst status of the checks that name it. `pass` is a part whose every check
+ * that applies passed; a part whose checks are all not applicable gets no mark. */
+export type ResultMark = "fail" | "unknown" | "warn" | "pass";
+/** The order of the marks, worst first: the same order a version's tally takes (status.ts `countsStatus`). */
+const MARK_RANK: Record<ResultMark, number> = { fail: 0, unknown: 1, warn: 2, pass: 3 };
+
+/** What a version's check results say of its parts on the Checks tab: each part's mark, and how many results that
+ * are no pass name no part the page can place. */
+export interface ResultMarks {
+  marks: Map<string, ResultMark>;
+  /** Results, not a pass and not `not_applicable`, whose subject names no part: a joint, a sweep side, a held joint,
+   * a reach step, the project, or a pair the model can't place. While any does, no part shows `pass`. */
+  unplaced: number;
+}
+
+/** The parts a result's subject names: the part itself (`<PN>`), the part of a load case (`<PN>/<case>`), or both parts
+ * of a pair of instance paths (`<path>+<path>`, placed by `occurrences`, instance path -> PN). Empty for a subject that
+ * names no part. */
+function subjectParts(subject: string, parts: ReadonlySet<string>, occurrences: ReadonlyMap<string, string>): string[] {
+  if (parts.has(subject)) return [subject];
+  const slash = subject.indexOf("/");
+  if (slash > 0 && parts.has(subject.slice(0, slash))) return [subject.slice(0, slash)];
+  const ends = subject.split("+");
+  if (ends.length !== 2) return [];
+  const pns = ends.flatMap((path) => occurrences.get(path) ?? []);
+  return pns.length === 2 ? [...new Set(pns)] : [];
+}
+
+/** Part number -> the worst status of a check that names it, in its own word: a failure over a result not verified,
+ * that over a warning, and that over a pass. A result names a part by its part number, by a load case of it, or as one
+ * of a pair's two instances; a `not_applicable` result marks nothing. A result that is no pass and names no part the
+ * page can place leaves every part without a `pass`: that part's checks may not all have passed. */
+export function resultMarks(
+  results: readonly CheckResult[],
+  parts: ReadonlySet<string>,
+  occurrences: ReadonlyMap<string, string> = new Map(),
+): ResultMarks {
+  const marks = new Map<string, ResultMark>();
+  let unplaced = 0;
   for (const r of results) {
-    if (!parts.has(r.subject)) continue;
-    if (r.status === "fail") out.set(r.subject, "fail");
-    else if ((r.status === "unknown" || r.status === "warn") && !out.has(r.subject)) out.set(r.subject, "warn");
+    if (r.status === "not_applicable") continue;
+    const named = subjectParts(r.subject, parts, occurrences);
+    if (!named.length && r.status !== "pass") unplaced += 1;
+    for (const pn of named) {
+      const was = marks.get(pn);
+      if (!was || MARK_RANK[r.status] < MARK_RANK[was]) marks.set(pn, r.status);
+    }
   }
-  return out;
+  if (unplaced) for (const [pn, mark] of marks) if (mark === "pass") marks.delete(pn);
+  return { marks, unplaced };
 }

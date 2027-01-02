@@ -170,11 +170,14 @@ async function boot(): Promise<void> {
   initPanel(rec);
   initPages(rec, () => void reread(rec));
   initLayout();
-  await drawViewer(true);
+  // Listen before the first draw: a direct link to the Parts tab learns which part has no geometry from its first model.
   onModelShown((label) => {
     if (label === announceWhenShown) announce(copy.live.announceRelease(label));
     announceWhenShown = null;
+    // The Parts tab says which part has no geometry in the model, or a stand-in: it knows once the model shows.
+    if (state.tab === "parts") redrawPanel();
   });
+  await drawViewer(true);
   onEvent((e) => void onLive(rec, e));
   subscribe((_s, patch) => {
     if (patch.follow && state.ready) {

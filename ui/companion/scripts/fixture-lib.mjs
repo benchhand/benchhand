@@ -100,6 +100,31 @@ function boxGeometry([w, h, d]) {
   return { position, normal, index, min: [-x, -y, -z], max: [x, y, z] };
 }
 
+/** The twelve edges of a box, as line-segment pairs over its eight corners. */
+function boxEdges([w, h, d]) {
+  const [x, y, z] = [w / 2, h / 2, d / 2];
+  const c = [
+    [-x, -y, -z],
+    [x, -y, -z],
+    [x, y, -z],
+    [-x, y, -z],
+    [-x, -y, z],
+    [x, -y, z],
+    [x, y, z],
+    [-x, y, z],
+  ];
+  const pairs = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+  return { position: c.flat(), index: pairs };
+}
+
+/** What the kernel's assemble stage calls a part's role in the GLB (contracts/viewer/glb-extras): its supply, and
+ * `context` for equipment the product is checked against. */
+const roleOf = (part) => part.role ?? part.supply;
+
+/** A version's GLB in the shape the kernel's assemble stage writes it: in metres, one `assembly` group, and per
+ * placed part an occurrence node `<PN>@<occurrence>` with its `extras.benchhand` mark (kind, pn, role, hidden), whose
+ * children are its `faces` (triangles) and its `edges` (lines). A part marked `noModel` is left out, as the real
+ * lamp-fdm-full build leaves out its existing upper link. */
 function glb(PARTS, pns) {
   const chunks = [];
   const views = [];
@@ -116,9 +141,14 @@ function glb(PARTS, pns) {
   const meshes = [];
   const nodes = [];
   const materials = [];
+  const M = 0.001; // mm to the GLB's metres
+  const occurrences = [];
   for (const pn of pns) {
     const part = PARTS[pn];
-    const g = boxGeometry(part.size);
+    if (part.noModel) continue;
+    const size = part.size.map((v) => v * M);
+    const g = boxGeometry(size);
+    const e = boxEdges(size);
     const at = accessors.length;
     accessors.push(
       {
@@ -143,14 +173,42 @@ function glb(PARTS, pns) {
     meshes.push({
       primitives: [{ attributes: { POSITION: at, NORMAL: at + 1 }, indices: at + 2, material: materials.length - 1 }],
     });
-    nodes.push({ name: `${pn} ${part.title}`, mesh: meshes.length - 1, translation: part.at });
+    nodes.push({ name: "faces", mesh: meshes.length - 1 });
+    const faces = nodes.length - 1;
+    const lines = accessors.length;
+    accessors.push(
+      {
+        bufferView: push(new Float32Array(e.position), 34962),
+        componentType: 5126,
+        count: e.position.length / 3,
+        type: "VEC3",
+        min: g.min,
+        max: g.max,
+      },
+      { bufferView: push(new Uint16Array(e.index), 34963), componentType: 5123, count: e.index.length, type: "SCALAR" },
+    );
+    meshes.push({ primitives: [{ attributes: { POSITION: lines }, indices: lines + 1, mode: 1 }] });
+    nodes.push({ name: "edges", mesh: meshes.length - 1 });
+    const occurrence = part.occurrence ?? pn.toLowerCase();
+    nodes.push({
+      name: `${pn}@${occurrence}`,
+      translation: part.at.map((v) => v * M),
+      children: [faces, nodes.length - 1],
+      extras: { benchhand: { kind: "occurrence", pn, occurrence, role: roleOf(part), hidden: false } },
+    });
+    occurrences.push(nodes.length - 1);
   }
+  nodes.push({
+    name: "assembly",
+    children: occurrences,
+    extras: { benchhand: { kind: "group", key: "product", hidden: false } },
+  });
   const bin = Buffer.concat(chunks);
   const json = Buffer.from(
     JSON.stringify({
       asset: { version: "2.0", generator: "benchhand companion fixtures" },
       scene: 0,
-      scenes: [{ nodes: nodes.map((_, i) => i) }],
+      scenes: [{ nodes: [nodes.length - 1] }],
       nodes,
       meshes,
       materials,

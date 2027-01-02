@@ -29,8 +29,8 @@ function store(key: string, on: boolean): void {
 
 export type Tab = "changes" | "checks" | "parts" | "files";
 export type Mode = "single" | "overlay" | "side";
-/** A page that replaces the workbench under the band: a phase's page, or the flow view. */
-export type Page = "brief" | "design" | "develop" | "flow";
+/** A page that replaces the workbench under the band: a phase's page. */
+export type Page = "brief" | "design" | "develop";
 /** The live band's state: `open` only while the event stream is connected, so a page with no stream never says it
  * is live. */
 export type Connection = "connecting" | "open" | "closed";
@@ -162,7 +162,7 @@ export interface AskedView {
 }
 const MODES: readonly Mode[] = ["single", "overlay", "side"];
 const TAB_NAMES: readonly Tab[] = ["changes", "checks", "parts", "files"];
-const PAGES: readonly Page[] = ["brief", "design", "develop", "flow"];
+const PAGES: readonly Page[] = ["brief", "design", "develop"];
 export function readCompare(search: string = location.search): AskedView {
   const q = new URLSearchParams(search);
   const out: AskedView = {};
