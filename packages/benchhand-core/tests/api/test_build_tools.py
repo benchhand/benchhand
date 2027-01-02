@@ -803,6 +803,8 @@ class ProviderClock:
         self.armed: list[float] = []
         self.made: list[Deadlines] = []
         self.installing, self.install = threading.Event(), threading.Event()
+        self.installed = threading.Event()
+        """Set once the cancel grace's timer is installed."""
 
     def deadlines(self, policy: DeadlinePolicy | None = None) -> Deadlines:
         clock = self
@@ -814,6 +816,8 @@ class ProviderClock:
                     assert clock.install.wait(WAIT_SECONDS), "the test never let the cancel grace's timer in"
                 timer = super().schedule(seconds, action)
                 clock.armed.append(seconds)
+                if seconds == CANCEL_GRACE_SECONDS:
+                    clock.installed.set()
                 return timer
 
         made = Armed(policy, clock=lambda: self.now)
@@ -882,6 +886,108 @@ def test_a_cancel_of_a_build_whose_provider_ignores_the_cancel_waits_for_the_gro
     [cancelled] = answers
     assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
     assert gone
+
+
+def _told(pipe: Path) -> dict[str, Any]:
+    """What the gated fixture kernel writes to the named pipe ``pipe`` next: the pid and group of its process."""
+    told: list[str] = []
+    reader = threading.Thread(target=lambda: told.append(pipe.read_text(encoding="utf-8")), daemon=True)
+    reader.start()
+    reader.join(WAIT_SECONDS)
+    assert told, f"no request arrived at {pipe.name}"
+    return json.loads(told[0])
+
+
+def _let_on(pipe: Path) -> None:
+    """Open the named pipe ``pipe`` for writing and close it: the request held on it answers."""
+    writer = threading.Thread(target=lambda: pipe.write_bytes(b""), daemon=True)
+    writer.start()
+    writer.join(WAIT_SECONDS)
+    assert not writer.is_alive(), f"no request waited at {pipe.name}"
+
+
+def test_a_build_displaced_by_another_builds_cancel_on_their_shared_provider_is_resent_and_publishes_once(
+    tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Bead bhn-li8vg (PR #1805 review r1, P2): two builds share one kernel provider process, one request of each
+    in flight. The first build's part ignores the protocol's cancel; its job is cancelled, and once the cancel grace
+    runs out the host kills the process's group, which fails the second build's request too, marked as displaced by
+    the first's. That request is sent again on a fresh process into its emptied folder, and its build succeeds and
+    publishes each output once, with no other file beside the part's. The cancel's waits run on clocks the test moves,
+    and each request says where it is through the fixture's named pipes."""
+    work_clock, provider_clock = ReadClock(), ProviderClock()
+    monkeypatch.setattr(thread_work, "monotonic", work_clock, raising=False)
+    monkeypatch.setattr(residency, "Deadlines", provider_clock.deadlines)
+    provider_clock.install.set()
+    gates = tmp_path / "gates"
+    gates.mkdir()
+    deaf, held = MADE
+    for name in (f"{deaf}.deaf", f"{held}.arrived", f"{held}.release"):
+        os.mkfifo(gates / name)
+    server = make_server(tmp_path, *lamp, wrong=f"gated={gates}")
+    answers: list[dict[str, Any]] = []
+    try:
+        stopped = server.build({"version": server.version, "parts": [deaf]})
+        stalled = _told(gates / f"{deaf}.deaf")
+        kept = server.build({"version": server.version, "parts": [held]})
+        first = _told(gates / f"{held}.arrived")
+        cancel = threading.Thread(
+            target=lambda: answers.append(server.call("jobs.cancel", {"job_id": stopped})), daemon=True
+        )
+        cancel.start()
+        assert provider_clock.installed.wait(WAIT_SECONDS), "the cancel never armed its grace"
+        provider_clock.advance(CANCEL_GRACE_SECONDS)
+        again = _told(gates / f"{held}.arrived")
+        _let_on(gates / f"{held}.release")
+        cancel.join(WAIT_SECONDS)
+        handle = server.finished(kept)
+        result = server.call("jobs.result", {"job_id": kept})
+    finally:
+        provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
+        server.close()
+
+    assert (stalled["pid"], again["pid"] != first["pid"]) == (first["pid"], True)
+    assert not _group_alive(first["group"])
+    [cancelled] = answers
+    assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
+    assert not (server.job_dir(stopped) / "receipt.json").exists()
+    assert handle["payload"]["status"] == "succeeded", result
+    _published_once(server.job_dir(kept), result["payload"]["result"]["payload"], held)
+    resent = [each for each in caplog.messages if "displaced by another request's stop" in each]
+    assert len(resent) == 1, caplog.messages
+
+
+def _published_once(job_dir: Path, payload: dict[str, Any], pn: str) -> None:
+    """The build of the one part ``pn`` in ``job_dir`` sent its kernel request twice, the second on a process started
+    for it, and published each output once: the STEP its receipt names, with no other file beside it, and the part's
+    four kernel files alone."""
+    receipt = json.loads((job_dir / "receipt.json").read_bytes())
+    roles = [each["role"] for each in receipt["outputs"]]
+    step = job_dir / "step" / f"{pn}.step"
+    [published] = [each for each in receipt["outputs"] if each["role"] == f"step/{pn}.step"]
+    sent = [
+        (each["stage"], each["detail"])
+        for each in payload["stages"]
+        if each["stage"] in ("request", "provider_start") and each["detail"].startswith(PROVIDER)
+    ]
+    request = ("request", f"{PROVIDER} kernel/build")
+    made = job_dir / "kernel" / "cadquery" / "parts" / pn
+
+    assert payload["parts"] == [{"pn": pn, "state": "built"}], payload
+    assert sent[:3] == [request, ("provider_start", PROVIDER), request], sent
+    assert sent.count(request) == 2, sent
+    assert len(roles) == len(set(roles)), roles
+    assert (published["sha256"], f"STEP of {pn}".encode() in step.read_bytes()) == (
+        hashlib.sha256(step.read_bytes()).hexdigest(),
+        True,
+    )
+    assert sorted(path.name for path in step.parent.iterdir()) == [step.name]
+    assert sorted(path.name for path in made.iterdir()) == [
+        "build.json",
+        "features.json",
+        "part.glb",
+        "part.step",
+    ]
 
 
 KILLED = """
