@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import select
 import shutil
 import signal
 import stat
@@ -512,41 +513,28 @@ reported_version("gmsh", sys.argv[1], {})
 """
 
 
-def _alive(pid: int) -> bool:
-    """Whether ``pid`` runs: a zombie, which is ended and waits only for its reap, doesn't."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().split()[2]
-    except ProcessLookupError:
-        return False  # reaped between the signal and the read
-    except FileNotFoundError:
-        # Reaped between the two as well, or a host with no /proc, where the signal is all there is to go on.
-        return not Path("/proc/self/stat").exists()
-    return state != "Z"
-
-
-def _wait_until_gone(pid: int) -> None:
-    """Return once ``pid`` no longer runs. A process that is never ended keeps this waiting, and the test's own
-    timeout fails it: no bound on the time it takes is asserted here."""
-    wait_until(lambda: not _alive(pid), 600, what=f"process {pid} to end")
-
-
 def test_a_version_read_is_ended_with_its_children_when_setup_is_killed(tmp_path: Path) -> None:
+    """The tool and its child both hold the write end of a FIFO the test reads. It reads end-of-file once every
+    holder has ended, which is the event the test waits for. A process id is never polled: the kernel reuses one
+    once its process is reaped, so a poll that saw a process gone could see a stranger run under the same id."""
     pid_file = tmp_path / "pids"
+    fifo = tmp_path / "held"
+    os.mkfifo(fifo)
     tool = _tool(
         tmp_path / "gmsh",
         f"""import os, subprocess, sys, time
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
+held = os.open({str(fifo)!r}, os.O_WRONLY)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], pass_fds=[held])
 open({str(pid_file)!r} + ".tmp", "w").write(f"{{os.getpid()}} {{child.pid}}")
 os.rename({str(pid_file)!r} + ".tmp", {str(pid_file)!r})
 time.sleep(600)
 """,
     )
+    # The read end opens first: a write end opens only once a reader holds the other.
+    reader = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
     setup = subprocess.Popen([sys.executable, "-c", SETUP_THAT_READS_A_VERSION, str(tool)])  # noqa: S603
     pids: list[int] = []
+    ended = False
     try:
 
         def tool_started() -> bool:
@@ -557,12 +545,16 @@ time.sleep(600)
         pids = [int(pid) for pid in pid_file.read_text().split()]
         setup.send_signal(signal.SIGKILL)
         setup.wait()
-        for pid in pids:
-            _wait_until_gone(pid)
-        assert not any(_alive(pid) for pid in pids)
+        # Nothing is ever written: the FIFO is readable only at end-of-file. A process that is never ended keeps
+        # this waiting, and the test's own timeout fails it: no bound on the time it takes is asserted here.
+        select.select([reader], [], [])
+        assert os.read(reader, 1) == b""
+        ended = True
     finally:
+        os.close(reader)
         setup.kill()
         setup.wait()
-        for pid in pids:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        if not ended:  # an ended process's id may be another's by now
+            for pid in pids:
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
