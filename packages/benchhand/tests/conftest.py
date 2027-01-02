@@ -17,6 +17,7 @@ from types import MappingProxyType
 import benchhand_core
 import pytest
 import typer
+import typer.rich_utils
 from benchhand.cli import edge as edge_module
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge, Host, build_edge, parse_limit_options, read_invocation
@@ -27,6 +28,7 @@ from benchhand_core.providers.discovery import provider_roots
 from benchhand_core.tools import wiring
 from openfeature.provider import FeatureProvider
 from repo_support import CHECKOUT
+from rich.console import Console
 
 MakeEdge = Callable[..., Edge]
 REPO_ROOT = CHECKOUT
@@ -80,14 +82,31 @@ def private_user_state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: py
     return home
 
 
+TERMINAL_COLUMNS = 200
+"""The width of the help and error panels the tests read."""
+TERMINAL_LINES = 50
+"""Their height, which Rich wants with the width."""
+
+
 @pytest.fixture(autouse=True)
 def plain_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make Typer's error and help panels plain text at a fixed width. CI sets ``GITHUB_ACTIONS``, which makes
     Typer force a terminal, so Rich would add ANSI styling that splits the text a test looks for. ``TERM=dumb``
-    turns the styling off and ``NO_COLOR`` backs it up; ``NO_COLOR`` alone leaves bold. ``COLUMNS`` pins the wrap."""
+    turns the styling off and ``NO_COLOR`` backs it up; ``NO_COLOR`` alone leaves bold. Rich gives a forced ``dumb``
+    terminal 80 columns whatever ``COLUMNS`` says (and whatever ``width`` alone says: it needs the height too), so the
+    size is set on each console Typer makes. Without that, a help line wrapped in CI and not on a laptop
+    (bead bhn-8vt9p)."""
     monkeypatch.setenv("TERM", "dumb")
     monkeypatch.setenv("NO_COLOR", "1")
-    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("COLUMNS", str(TERMINAL_COLUMNS))
+    make_console = typer.rich_utils._get_rich_console  # noqa: SLF001 - Typer's one place that builds its consoles
+
+    def sized(stderr: bool = False) -> Console:
+        console = make_console(stderr)
+        console.size = (TERMINAL_COLUMNS, TERMINAL_LINES)
+        return console
+
+    monkeypatch.setattr(typer.rich_utils, "_get_rich_console", sized)
 
 
 @pytest.fixture
