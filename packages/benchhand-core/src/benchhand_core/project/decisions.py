@@ -11,7 +11,8 @@ takes from them (design-v8.7 §§1, 2, 5 Decisions; O18; bead bhn-gp6tx.13) [INV
   body as given. :func:`render` writes what :func:`~benchhand_core.project.load.parse_decision` reads back.
 - **The digest** (:func:`decision_digest`) is the sha256 of the RFC 8785 bytes of the decision's entity, as
   derivation builds it (:func:`~benchhand_core.project.entity_documents.envelope`), without ``status`` and
-  ``approval``: it covers the title, date, ``supersedes``, ``affects`` and body the user read.
+  ``approval``: it covers the title, date, ``supersedes``, ``affects``, ``findings``, ``dispositions`` and body the
+  user read.
 - **The status a reader takes** (:func:`read_status`). An ``accepted`` or ``rejected`` decision counts only when
   its front matter keeps its contract, ``[approval]`` included, and that approval names the file's digest and
   status; otherwise it reads as ``proposed``, with ``decision.approval_missing`` (no approval, or one its contract
@@ -73,7 +74,7 @@ ID_CHANGED = "decision.id_changed"
 PROPOSED = "proposed"
 APPROVED = frozenset({"accepted", "rejected"})
 MAX_NUMBER = 999
-KEYS = ("id", "title", "status", "date", "supersedes", "affects", "approval")
+KEYS = ("id", "title", "status", "date", "supersedes", "affects", "findings", "dispositions", "approval")
 """The front matter's keys in the order a write puts them; ``approval`` is a table, so it comes last."""
 
 _NUMBERED = re.compile(r"\ADR-(?P<number>[0-9]{3})(?![0-9])")

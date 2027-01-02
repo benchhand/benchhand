@@ -136,7 +136,7 @@ The source table of benchhand.toml (design-v8.3 §§1, 10)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `extra` | `ProjectGlob[]` | no | Globs of more files a version captures, beyond the authored files, lib/** and assets/** |
+| `extra` | `ProjectGlob[]` | no | Globs of more files a version captures, beyond the authored files, lib/**, assets/** and docs/**. A save warns, with save.documents_left_out, about a file below the project folder that looks like a document and that neither they nor these globs take |
 | `no_redistribute` | `ProjectGlob[]` | no | Globs of source that is committed but left out of the handover zip |
 
 ### `BuildSettings`

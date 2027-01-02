@@ -4,7 +4,7 @@
   "title": "DecisionFile",
   "description": "Provisional: a decision's front matter. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.3.0",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -52,6 +52,23 @@
         "$ref": "#/$defs/ProjectDecisionAffects"
       }
     },
+    "findings": {
+      "description": "The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6)",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/ProjectFindingId"
+      }
+    },
+    "dispositions": {
+      "description": "The dispositions it records, one for each finding it answers, at most 100",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "#/$defs/ProjectDisposition"
+      }
+    },
     "approval": {
       "$ref": "#/$defs/ProjectDecisionApproval"
     }
@@ -65,9 +82,60 @@
       "affects": [
         "LMP-0004"
       ]
+    },
+    {
+      "id": "DR-007",
+      "title": "Dispositions of the mechanical review",
+      "status": "proposed",
+      "date": "2027-01-01",
+      "dispositions": [
+        {
+          "finding": "M0100-02",
+          "disposition": "resolved"
+        },
+        {
+          "finding": "M0100-03",
+          "disposition": "declined"
+        },
+        {
+          "finding": "M0100-01",
+          "disposition": "accepted_risk"
+        }
+      ]
     }
   ],
   "$defs": {
+    "ProjectFindingId": {
+      "description": "The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters",
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "ProjectDisposition": {
+      "description": "A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding",
+        "disposition"
+      ],
+      "properties": {
+        "finding": {
+          "$ref": "#/$defs/ProjectFindingId"
+        },
+        "disposition": {
+          "$ref": "#/$defs/ProjectDispositionKind"
+        }
+      }
+    },
+    "ProjectDispositionKind": {
+      "description": "How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)",
+      "enum": [
+        "resolved",
+        "declined",
+        "accepted_risk"
+      ]
+    },
     "ProjectNonblankText": {
       "description": "Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike",
       "type": "string",

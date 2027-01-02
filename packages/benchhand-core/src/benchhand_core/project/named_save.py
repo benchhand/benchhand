@@ -208,6 +208,7 @@ from benchhand_core.project.suggest import (
 from benchhand_core.project.tombstones import deleted_versions
 from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.project.ulid import is_ulid
+from benchhand_core.project.uncaptured import left_out_documents
 from benchhand_core.project.version_tree import (
     GITIGNORE,
     VersionTree,
@@ -720,6 +721,11 @@ class _Save:
         if isinstance(captured, Finding):
             raise _Refused(captured)
         self.findings.extend(captured.findings)
+        held = [path for path, file in captured.files.items() if file is not None]
+        if (
+            left_out := left_out_documents(self.repo, self.site.folder, self.site.project_path, held)
+        ) is not None:
+            self.findings.append(left_out)
         return captured
 
     def _draft(self, head: pygit2.Commit | None, captured: Captured) -> pygit2.Oid | None:
