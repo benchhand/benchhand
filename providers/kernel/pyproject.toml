@@ -67,12 +67,13 @@ include = ["src/benchhand_kernel", "manifests", "README.md", "LICENSE"]
 # kernel. This table keeps the root's pytest settings, which name workspace-only plugins and paths, out of them.
 [tool.pytest.ini_options]
 addopts = "-q"
-# The suites' shared readiness wait (tools/pytest_env/wait_support.py), which needs no package.
+# The suites' shared readiness wait and held-deadline run (tools/pytest_env/wait_support.py, held_deadline_support.py),
+# which need no package.
 pythonpath = ["../../tools/pytest_env"]
 
 # deptry (`uv run --with deptry==0.25.1 deptry .` from this folder): each exception names why it is sound.
 [tool.deptry]
-known_first_party = ["benchhand_kernel", "wait_support"]
+known_first_party = ["benchhand_kernel", "held_deadline_support", "wait_support"]
 
 [tool.deptry.per_rule_ignores]
 # Each kernel environment's lock (locks/<kernel>/uv.lock) provides these; the workspace has no kernel.
