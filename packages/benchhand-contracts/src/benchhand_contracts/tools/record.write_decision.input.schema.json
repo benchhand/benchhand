@@ -77,7 +77,7 @@
       }
     },
     "review": {
-      "description": "A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved",
+      "description": "A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved",
       "$ref": "#/$defs/project.decision.ProjectDecisionReview"
     },
     "slug": {
@@ -212,6 +212,7 @@
       ],
       "review": {
         "version": "0.4.0",
+        "version_commit": "2222222222222222222222222222222222222222",
         "reviewer": "mechanical"
       }
     }
@@ -229,16 +230,20 @@
       "pattern": "^DR-[0-9]{3}$"
     },
     "project.decision.ProjectDecisionReview": {
-      "description": "The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
+      "description": "The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "version",
+        "version_commit",
         "reviewer"
       ],
       "properties": {
         "version": {
           "$ref": "#/$defs/project.decision.ProjectReviewedVersion"
+        },
+        "version_commit": {
+          "$ref": "#/$defs/project.decision.ProjectReviewedCommit"
         },
         "reviewer": {
           "$ref": "#/$defs/project.decision.ProjectReviewer"
@@ -288,6 +293,11 @@
       "description": "Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike",
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "project.decision.ProjectReviewedCommit": {
+      "description": "The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
     },
     "project.decision.ProjectReviewedVersion": {
       "description": "A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters",

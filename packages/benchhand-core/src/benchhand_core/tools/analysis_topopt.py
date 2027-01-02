@@ -22,12 +22,13 @@ or its ``checks.json``. Any other end is a failure report of the run's finding, 
 one after the density reply included, ends the job ``cancelled`` with no field: the run asks the work's commit point,
 ``ThreadWork.settle``, just before it publishes.
 
-A run of the project's newest mainline version cancels this server's running topology runs of older mainline
-versions, and a ``model.build`` of a newer version cancels this one, through the registry the two share
+A run of the project's newest mainline version, as the job service launches it, cancels this server's running
+topology runs of older mainline versions, and a ``model.build`` of a newer version cancels this one, through the registry the two share
 (:mod:`~benchhand_core.tools.build_running`, bead bhn-nmsvn): the new call answers ``topopt.superseded`` for each,
 and a cancelled run's failure report keeps a payload of its source and ``superseded_by``, with no field, so it is
-never credited. A run of a version that wasn't the newest mainline one as it started, such as a hotfix's, neither
-supersedes nor is superseded.
+never credited. A run of a version that wasn't the newest mainline one as it launched, such as a hotfix's, neither
+supersedes nor is superseded. A start a later journal access confirmed registers as it launches too, and the next call
+of either tool registers it.
 
 A run with no job service refuses the call with ``topopt.job_unavailable``; a call with no provider host for the
 project is ``provider.unselected``, and no job starts."""
@@ -47,7 +48,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.jobs import JobStart, Refused, Replayed, WorkLaunch, WorkSpec, start_job
+from benchhand_core.jobs import JobStart, Refused, WorkLaunch, WorkSpec, start_job
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -63,7 +64,7 @@ from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.record.finding import error
 from benchhand_core.tools.build_running import (
-    TOPOPT,
+    Admitted,
     Running,
     SupersedableWork,
     Superseder,
@@ -93,16 +94,29 @@ class _Running(SupersedableWork):
     """The work of one topology job: ``request`` on the host's solver providers, reported to the job's own
     ``report``, for the call of ``version``. A newer version's job may supersede it (``SupersedableWork``)."""
 
-    def __init__(self, host: ProviderHost, request: TopoptRequest, version: str, report: ToolReport) -> None:
+    def __init__(
+        self,
+        host: ProviderHost,
+        request: TopoptRequest,
+        report: ToolReport,
+        admitted: tuple[Opened, str, Running],
+    ) -> None:
         self._host = host
         self._request = request
-        self._version = version
+        self._opened, self._version, self._running = admitted
         self._report = report
         self._context = contextvars.copy_context()
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
+        """Start the run and hand it to the registry, as the job service launches it, whether the call's own start
+        or a later journal access confirmed it: the run is supersedable when its version is the newest mainline one
+        now. The registry takes it without the lock the waiting call may hold (``Running.admitted``)."""
+        supersedable = newest_mainline(self._opened, self._version)
         self._work = start_thread(
             launch, lambda work: lambda: self._context.run(self._run, work), "analysis-topopt-job"
+        )
+        self._running.admitted(
+            Admitted(launch.job_id, self._opened.folder, self._version, self, supersedable)
         )
         return self._work
 
@@ -111,19 +125,25 @@ class _Running(SupersedableWork):
         try:
             with self._host.admit(), tempfile.TemporaryDirectory(prefix="benchhand-topopt-") as scratch:
                 stop = Cancel(asked=work.cancel.is_set, settle=work.settle)
-                outcome = run_topopt(self._host, self._report, self._request, Path(scratch), stop)
+                outcome: TopoptOutcome | ProviderFailure = run_topopt(
+                    self._host, self._report, self._request, Path(scratch), stop
+                )
         except ProviderFailure as failure:  # the host's admission refused: a changed file or a queued change
-            return self._failed(failure_finding(failure, HOST_SUBJECT)), WORK_FAILED
+            outcome = failure
         finally:
             self._report.freeze()
+        # Settled before the report is written, so no cancel is accepted after a report that names no newer job.
+        reason = work.conclude()
+        by = reason if isinstance(reason, Superseder) else None
+        if isinstance(outcome, ProviderFailure):
+            return self._failed(failure_finding(outcome, HOST_SUBJECT), by), WORK_FAILED
         if outcome.finding is not None or outcome.record is None:
             finding = outcome.finding or error("topopt.write_failed", TOOL, "the run published no field")
-            return self._failed(finding), WORK_FAILED
+            return self._failed(finding, by), WORK_FAILED
         return json.dumps({"payload": self._payload(outcome), "findings": []}).encode(), 0
 
-    def _failed(self, finding: Finding) -> bytes:
-        """The failure report of ``finding``; a run a newer job superseded keeps a payload that names it."""
-        by = self.superseded_by()
+    def _failed(self, finding: Finding, by: Superseder | None) -> bytes:
+        """The failure report of ``finding``; a run the newer job ``by`` superseded keeps a payload that names it."""
         if by is None:
             return json.dumps({"findings": [finding.to_wire()]}).encode()
         source = self._request.source
@@ -195,30 +215,31 @@ def _started(
     request: TopoptRequest,
     over: tuple[JobServicePort, Running],
 ) -> Envelope:
-    """Start the run. A start that made a job registers it, supersedable when its version is the project's newest
-    mainline one, and such a run then supersedes this server's topology runs of older mainline versions."""
-    assert isinstance(call.input, AnalysisTopoptInput)
+    """Start the run. The registry takes each run as the job service launches it (``_Running.launch``), and this
+    call registers them under its lock, the ones a later journal access launched since included, before and after
+    its own start: a run of the newest mainline version as it launched then supersedes this server's topology runs
+    of older mainline versions. A replay starts nothing, though it registers a run its first call's start left
+    unconfirmed and a later access launched."""
     jobs, running = over
-    version = call.input.version
-    supersedable = newest_mainline(opened, version)
     with running.lock:
-        envelope, work = _start(call, host, request, jobs)
-        if work is None or envelope.job is None:
-            return envelope
-        running.started_run(opened.folder, envelope.job, version, (work, supersedable), jobs)
-        if not supersedable:
-            return envelope
-        notes = running.supersede(opened.folder, Superseder(envelope.job.job_id, version), jobs, TOPOPT)
+        notes = running.settle_admitted(jobs)
+        envelope = _start(call, opened, host, request, (jobs, running))
+        notes += running.settle_admitted(jobs)
         return envelope.model_copy(update={"findings": [*envelope.findings, *notes]}) if notes else envelope
 
 
 def _start(
-    call: CallState, host: ProviderHost, request: TopoptRequest, jobs: JobServicePort
-) -> tuple[Envelope, _Running | None]:
-    """The call's answer, with the work of the job it started, None when it started none."""
+    call: CallState,
+    opened: Opened,
+    host: ProviderHost,
+    request: TopoptRequest,
+    over: tuple[JobServicePort, Running],
+) -> Envelope:
+    """The call's answer: ``pending`` with the job's handle, or why no job started."""
     assert call.arguments is not None and isinstance(call.input, AnalysisTopoptInput)
+    jobs, running = over
     report = ToolReport(call.context)
-    work = _Running(host, request, call.input.version, report)
+    work = _Running(host, request, report, (opened, call.input.version, running))
     start = JobStart(
         tool=TOOL,
         arguments=call.arguments,
@@ -228,11 +249,10 @@ def _start(
     try:
         outcome = jobs.run(lambda service: start_job(service, start))
     except JobServiceUnavailable:
-        return _job_unavailable(call.arguments), None
+        return _job_unavailable(call.arguments)
     if isinstance(outcome, Refused):
-        return refused_envelope(outcome), None
-    pending = build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
-    return pending, None if isinstance(outcome, Replayed) else work
+        return refused_envelope(outcome)
+    return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 
 def analysis_topopt_body(

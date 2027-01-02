@@ -14,9 +14,11 @@ and its store hold now, writing nothing:
   ``parts/`` whose ``part.toml`` loads;
 - ``requirements``: each requirement with the outcome ``unknown``, since no build result measures one yet;
 - ``decisions``: each decision with its status as read (§5 Decisions): an approval that is missing or stale reads
-  as ``proposed``; a reviewer's verdict with its ``review``, the version it reviewed and its reviewer, which a
-  condition compares with ``version.name``, so a verdict on an older version reads as stale (bead bhn-khv8h);
-- ``version``: the newest mainline version of the project and the save checks of its ``checks.json``;
+  as ``proposed``; a reviewer's verdict with its ``review``, the version it reviewed, that version's commit and its
+  reviewer, which a condition compares with ``version.name`` and ``version.commit``, so a verdict on an older
+  version, or on another commit saved under the newest version's name, reads as stale (bead bhn-khv8h);
+- ``version``: the newest mainline version of the project, the commit its tag names, and the save checks of its
+  ``checks.json``;
 - ``build``: the checks of the newest version's most recent ``model.build`` attempt, as M3.7 wrote them: the
   ``checks.json`` of the attempt the job journal holds the newest committed row of, read only once that row says it
   succeeded and its job directory holds its receipt, its checks and its outputs
@@ -438,7 +440,10 @@ def _version(
     if unread is not None:
         return _VERSION_UNREAD.format(tag=unread)
     checks = _save_checks(store.repo, newest)
-    return _VERSION_UNKNOWN if checks is None else ({"name": newest.version, "save_checks": checks}, newest)
+    if checks is None:
+        return _VERSION_UNKNOWN
+    commit = {} if newest.commit is None else {"commit": str(newest.commit)}
+    return {"name": newest.version, "save_checks": checks} | commit, newest
 
 
 def _build(

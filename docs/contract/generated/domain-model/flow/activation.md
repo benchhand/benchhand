@@ -364,6 +364,7 @@ The newest version on the line
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | `string` | yes | The version's name, such as v1.2.0 |
+| `commit` | `ProjectReviewedCommit` | no | The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit |
 | `save_checks` | `FlowCheckResult[]` | yes | The results of the save's checks, one for each (check, subject) pair the save expected |
 
 ### `FlowCheckResult`
@@ -431,7 +432,7 @@ One decision, with the status it reads as
 |---|---|---|---|
 | `id` | `ProjectDecisionId` | yes |  |
 | `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | yes |  |
-| `review` | `ProjectDecisionReview` | no | The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale |
+| `review` | `ProjectDecisionReview` | no | The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale |
 
 ### `FlowRuleOutputs`
 

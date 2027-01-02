@@ -81,6 +81,7 @@ Example:
   ],
   "review": {
     "version": "0.4.0",
+    "version_commit": "2222222222222222222222222222222222222222",
     "reviewer": "mechanical"
   }
 }
@@ -90,16 +91,25 @@ Example:
 
 ### `ProjectDecisionReview`
 
-The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
 
 Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
 | `version` | [`ProjectReviewedVersion`](#projectreviewedversion) | yes |  |
+| `version_commit` | [`ProjectReviewedCommit`](#projectreviewedcommit) | yes |  |
 | `reviewer` | [`ProjectReviewer`](#projectreviewer) | yes |  |
 
 No other properties are allowed.
+
+### `ProjectReviewedCommit`
+
+The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
+
+Type: string
+
+Constraints: `pattern: "^[0-9a-f]{40}$"`
 
 ### `ProjectReviewedVersion`
 

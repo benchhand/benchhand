@@ -164,6 +164,7 @@
             "status": "proposed",
             "review": {
               "version": "0.4.0",
+              "version_commit": "2222222222222222222222222222222222222222",
               "reviewer": "mechanical"
             }
           },
@@ -172,6 +173,7 @@
             "status": "proposed",
             "review": {
               "version": "0.3.0",
+              "version_commit": "1111111111111111111111111111111111111111",
               "reviewer": "manufacturing"
             }
           }
@@ -179,6 +181,7 @@
       },
       "version": {
         "name": "0.4.0",
+        "commit": "2222222222222222222222222222222222222222",
         "save_checks": []
       },
       "rules": {
@@ -1941,6 +1944,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.4.0",
+                  "version_commit": "2222222222222222222222222222222222222222",
                   "reviewer": "mechanical"
                 }
               },
@@ -1949,6 +1953,7 @@
                 "status": "proposed",
                 "review": {
                   "version": "0.3.0",
+                  "version_commit": "1111111111111111111111111111111111111111",
                   "reviewer": "manufacturing"
                 }
               }
@@ -1956,6 +1961,7 @@
           },
           "version": {
             "name": "0.4.0",
+            "commit": "2222222222222222222222222222222222222222",
             "save_checks": []
           },
           "rules": {
@@ -2030,6 +2036,10 @@
         "name": {
           "description": "The version's name, such as v1.2.0",
           "type": "string"
+        },
+        "commit": {
+          "description": "The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit",
+          "$ref": "../project/decision.schema.json#/$defs/ProjectReviewedCommit"
         },
         "save_checks": {
           "description": "The results of the save's checks, one for each (check, subject) pair the save expected",
@@ -2172,7 +2182,7 @@
           "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionStatus"
         },
         "review": {
-          "description": "The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale",
+          "description": "The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale",
           "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionReview"
         }
       }

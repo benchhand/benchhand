@@ -103,16 +103,28 @@ class Activation(RootModel[Any]):
                             {
                                 "id": "DR-006",
                                 "status": "proposed",
-                                "review": {"version": "0.4.0", "reviewer": "mechanical"},
+                                "review": {
+                                    "version": "0.4.0",
+                                    "version_commit": "2222222222222222222222222222222222222222",
+                                    "reviewer": "mechanical",
+                                },
                             },
                             {
                                 "id": "DR-007",
                                 "status": "proposed",
-                                "review": {"version": "0.3.0", "reviewer": "manufacturing"},
+                                "review": {
+                                    "version": "0.3.0",
+                                    "version_commit": "1111111111111111111111111111111111111111",
+                                    "reviewer": "manufacturing",
+                                },
                             },
                         ]
                     },
-                    "version": {"name": "0.4.0", "save_checks": []},
+                    "version": {
+                        "name": "0.4.0",
+                        "commit": "2222222222222222222222222222222222222222",
+                        "save_checks": [],
+                    },
                     "rules": {"outputs": {"fidelity": "F3"}},
                 },
             ],
@@ -1318,6 +1330,10 @@ class FlowVersionFacts(ContractModel):
     """
     The version's name, such as v1.2.0
     """
+    commit: Annotated[str | None, Field(pattern="^[0-9a-f]{40}$")] = None
+    """
+    The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit
+    """
     save_checks: list[FlowCheckResult]
     """
     The results of the save's checks, one for each (check, subject) pair the save expected
@@ -1367,7 +1383,7 @@ class FlowDecisionResult(ContractModel):
     status: decision_schema_1.ProjectDecisionStatus
     review: decision_schema_1.ProjectDecisionReview | None = None
     """
-    The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale
+    The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale
     """
 
 

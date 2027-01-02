@@ -36,6 +36,7 @@ from benchhand_core.project.decision_write import (
     create_decision,
 )
 from benchhand_core.project.decisions import APPROVAL_MISSING, APPROVED
+from benchhand_core.project.job import VERSION_UNKNOWN, saved_commit
 from benchhand_core.project.load import DECISIONS_DIR
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.project.plan_records import PlanSite
@@ -50,6 +51,7 @@ __all__ = ["NO_PROJECT", "TOOL", "answer", "decision_site", "record_write_decisi
 
 TOOL = "record.write_decision"
 NO_PROJECT = "decision.no_project"
+REVIEW_UNSAVED = "decision.review_unsaved"
 
 _NO_PROJECT = "the call names no open project, so there is no decisions/ folder to write"
 _REFUSED = "The decision wasn't written; the finding says why"
@@ -59,6 +61,8 @@ _APPROVAL = (
     "record.approve_decision, so nothing was written"
 )
 _APPROVE = "Ask the user, then record their answer with record.approve_decision"
+_UNSAVED = "the verdict names {version} at {commit}, and {why}, so no review of it can be recorded and nothing was written"
+_RESAVE = "Name the version and the version_commit its version.save returned, the ones the reviewer reviewed"
 _ERROR_CODES = frozenset(
     {
         "storage.busy",
@@ -153,6 +157,27 @@ def _review(arguments: Arguments) -> dict[str, str] | None:
     return None if given is None else given.model_dump(mode="json", exclude_none=True)
 
 
+def _unsaved_review(site: DecisionSite, arguments: Arguments) -> Finding | None:
+    """The refusal of a verdict whose ``review`` isn't a version this project saved at the commit it names: the pair
+    binds the verdict to the bytes the reviewer saw, so neither a version not saved yet nor another commit saved
+    under the same name, such as a colliding tag from another clone, takes it (bead bhn-khv8h). A project whose
+    versions can't be read gives its own finding."""
+    review = arguments.review
+    if review is None:
+        return None
+    commit = saved_commit(site.opened, review.version)
+    if isinstance(commit, Finding):
+        if commit.code != VERSION_UNKNOWN:
+            return commit
+        why = "this project saved no single mainline version of that name"
+    elif commit != review.version_commit:
+        why = f"this project's tag of {review.version} names the commit {commit}"
+    else:
+        return None
+    message = _UNSAVED.format(version=review.version, commit=review.version_commit, why=why)
+    return error(REVIEW_UNSAVED, DECISIONS_DIR, message, subject=review.version, pointer="/review")
+
+
 def _dispositions(given: Sequence[ProjectDisposition]) -> list[dict[str, str]]:
     return [each.model_dump(mode="json", exclude_none=True) for each in given]
 
@@ -189,6 +214,8 @@ def record_write_decision_body(
         site = decision_site(call.context.project_root, session)
         if isinstance(site, Finding):
             return _failed([site], TOOL, _AGAIN)
+        if (unsaved := _unsaved_review(site, arguments)) is not None:
+            return _failed([unsaved], TOOL, _RESAVE)
         if arguments.decision_id is None:
             written = create_decision(site, _new(arguments, today()))
         else:

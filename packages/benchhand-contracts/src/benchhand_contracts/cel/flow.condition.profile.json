@@ -3,7 +3,7 @@
   "name": "flow.condition",
   "descriptor_set": {
     "file": "flow.condition.binpb",
-    "sha256": "6272c48f5047d9763d9bea0b21a583017f57895a2b84ad1c0ba28bab76ad51e7"
+    "sha256": "e1a1b287b3d57f7e71e0f74fe9aba573728fd8557b54c29692bd3f5d6965cab1"
   },
   "variables": [
     {

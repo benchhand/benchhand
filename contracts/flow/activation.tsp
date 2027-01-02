@@ -26,7 +26,7 @@ using Flow.Flow;
     #{
       version: "0.13.0",
       note: """
-        `flow/activation.schema.json` 0.13.0 adds an optional `review` to `FlowDecisionResult`: the `review` table of a decision's front matter (`project/decision` 0.5.0), the saved version a reviewer's verdict reviewed and which review it is (bead `bhn-khv8h`). A condition compares it with `version.name`, so a verdict on an older version than the newest reads as stale and never meets a review condition, and a condition that reads `version` while it is unknown is unknown. Every other model is unchanged, so every activation that validated before still validates. Migration note: none.
+        `flow/activation.schema.json` 0.13.0 adds an optional `review` to `FlowDecisionResult`: the `review` table of a decision's front matter (`project/decision` 0.5.0), the saved version a reviewer's verdict reviewed, the commit its tag named and which review it is (bead `bhn-khv8h`), and an optional `commit` to `FlowVersionFacts`, the commit the newest version's tag names. A condition compares the verdict's version and commit with `version.name` and `version.commit`, so a verdict on an older version than the newest, or on another commit saved under the newest version's name, reads as stale and never meets a review condition, and a condition that reads `version` while it is unknown is unknown. Every other model is unchanged, so every activation that validated before still validates. Migration note: none.
         """,
     },
     #{
@@ -835,6 +835,9 @@ model FlowVersionFacts {
   /** The version's name, such as v1.2.0 */
   name: string;
 
+  /** The commit the version's tag names, 40 lowercase hex digits. A reviewer's verdict counts only on this commit */
+  commit?: global.Project.Decision.ProjectReviewedCommit;
+
   /** The results of the save's checks, one for each (check, subject) pair the save expected */
   save_checks: FlowCheckResult[];
 }
@@ -899,7 +902,7 @@ model FlowDecisionResult {
   id: global.Project.Decision.ProjectDecisionId;
   status: global.Project.Decision.ProjectDecisionStatus;
 
-  /** The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale */
+  /** The version a reviewer's verdict reviewed, the commit its tag named, and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name, or whose commit isn't version.commit, is stale */
   review?: global.Project.Decision.ProjectDecisionReview;
 }
 
@@ -937,16 +940,28 @@ const flowConditionAtCritique = #{
       #{
         id: "DR-006",
         status: "proposed",
-        review: #{ version: "0.4.0", reviewer: "mechanical" },
+        review: #{
+          version: "0.4.0",
+          version_commit: "2222222222222222222222222222222222222222",
+          reviewer: "mechanical",
+        },
       },
       #{
         id: "DR-007",
         status: "proposed",
-        review: #{ version: "0.3.0", reviewer: "manufacturing" },
+        review: #{
+          version: "0.3.0",
+          version_commit: "1111111111111111111111111111111111111111",
+          reviewer: "manufacturing",
+        },
       }
     ],
   },
-  version: #{ name: "0.4.0", save_checks: #[] },
+  version: #{
+    name: "0.4.0",
+    commit: "2222222222222222222222222222222222222222",
+    save_checks: #[],
+  },
   rules: #{ outputs: #{ fidelity: "F3" } },
 };
 

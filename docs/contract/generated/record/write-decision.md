@@ -23,7 +23,7 @@ Type: object
 | `affects` | array of [`ProjectDecisionAffects`](../project/decision.md#projectdecisionaffects) | no | What it affects: part numbers, requirement ids, or flow `maxItems: 100`, `uniqueItems: true` |
 | `findings` | array of [`ProjectFindingId`](../project/decision.md#projectfindingid) | no | The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them `maxItems: 100`, `uniqueItems: true` |
 | `dispositions` | array of [`ProjectDisposition`](../project/decision.md#projectdisposition) | no | The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision `maxItems: 100` |
-| `review` | [`ProjectDecisionReview`](../project/decision.md#projectdecisionreview) | no | A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved |
+| `review` | [`ProjectDecisionReview`](../project/decision.md#projectdecisionreview) | no | A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved |
 | `slug` | string | no | The file name's slug, lowercase letters and digits joined by - `maxLength: 100`, `pattern: "^[a-z0-9]+(-[a-z0-9]+)*$"` |
 
 No other properties are allowed.
@@ -192,6 +192,7 @@ Example:
   ],
   "review": {
     "version": "0.4.0",
+    "version_commit": "2222222222222222222222222222222222222222",
     "reviewer": "mechanical"
   }
 }

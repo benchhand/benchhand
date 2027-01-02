@@ -36,6 +36,7 @@ direction: right
     label: "FlowVersionFacts  «type»"
     shape: sql_table
     "name": "string" { constraint: "req" }
+    "commit": "ProjectReviewedCommit"
     "save_checks": "FlowCheckResult[]" { constraint: "req" }
   }
   "flow_activation__FlowCheckResult": {

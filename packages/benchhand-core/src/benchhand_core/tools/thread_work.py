@@ -21,7 +21,9 @@ commit point leaves the job its own result.
 
 A caller that cancels the work for a reason of its own, such as a newer build's supersession, offers it with
 ``offering`` around its cancel: the reason is bound in the same step as the acceptance, so ``cancel_reason`` names
-the reason of the cancel the service accepted first, and None when none was offered with it."""
+the reason of the cancel the service accepted first, and None when none was offered with it. Work that writes its
+report from that reason asks ``conclude`` first, which settles the work and gives the reason under the same lock, so
+no cancel is accepted after the report was written without it."""
 
 from __future__ import annotations
 
@@ -150,6 +152,15 @@ class ThreadWork:
                 return False
             self._settled = True
             return True
+
+    def conclude(self) -> object | None:
+        """Settle the work as it ends, whatever its outcome, and give the reason offered with the cancel the service
+        accepted before, else None: from then on no cancel is accepted, so a report the work writes next names every
+        cancel that took. Work calls it just before it writes its report, a failure's included, so a cancel
+        accepted between a report that names no reason and the work's end can't happen."""
+        with self._gate:
+            self._settled = True
+            return self._reason if self._accepted else None
 
     def accept_cancel(self) -> bool:
         """Accept a cancel unless the work settled or ended (``JobWork.accept_cancel``); an accepted one sets

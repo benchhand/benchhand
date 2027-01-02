@@ -111,7 +111,7 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     review: decision_schema.ProjectDecisionReview | None = None
     """
-    A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved
+    A reviewer's verdict: the saved version the reviewer reviewed, the commit its tag names, and which review it is, as the critique writes it. A version this project didn't save, or another commit, is decision.review_unsaved. The flow reads it as stale once a newer version is saved
     """
     slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
     """

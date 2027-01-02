@@ -22,6 +22,10 @@ export type ProjectDispositionKind = "resolved" | "declined" | "accepted_risk";
  */
 export type ProjectReviewedVersion = string;
 /**
+ * The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
+ */
+export type ProjectReviewedCommit = string;
+/**
  * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
  */
 export type ProjectReviewer = "mechanical" | "manufacturing";
@@ -106,10 +110,11 @@ export interface ProjectDisposition {
   disposition: ProjectDispositionKind;
 }
 /**
- * The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+ * The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
  */
 export interface ProjectDecisionReview {
   version: ProjectReviewedVersion;
+  version_commit: ProjectReviewedCommit;
   reviewer: ProjectReviewer;
 }
 /**
