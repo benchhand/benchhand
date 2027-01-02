@@ -15,13 +15,16 @@ followed, every read, rename and removal through a descriptor of it.
 - :func:`claim` makes a store's temporary folder under the store lock and takes its ``flock``; :func:`abandoned`
   tells a crashed store's folder, which no process holds, from a live one.
 - :func:`published` renames a temporary folder to its key, never over anything there.
-- :func:`mark_unreusable` and :func:`finish_mark` mark an entry not reusable through a synced pending record, so a
-  store killed between the two leaves a miss.
-- :func:`moved_out` renames entries out of the key namespace before :func:`remove_at` removes them."""
+- :func:`mark_unreusable` and :func:`finish_mark` mark an entry not reusable through a pending record linked to its
+  ``entry.json`` first, so a store stopped between the two, by a kill or a full disk, leaves a miss.
+- :func:`moved_out` renames entries out of the key namespace before :func:`remove_at` removes them;
+  :func:`remove_bounded` removes a folder that may be large, such as a kind folder over its listing cap, a bounded
+  part of it per call."""
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import fcntl
 import hashlib
 import os
@@ -42,7 +45,8 @@ __all__ = [
     "EVICT_PREFIX",
     "FILE_FLAGS",
     "FOLDER_FLAGS",
-    "REREAD_CAP",
+    "REMOVE_BUDGET",
+    "REMOVE_DEPTH",
     "STORE_PREFIX",
     "Damaged",
     "abandoned",
@@ -57,6 +61,7 @@ __all__ = [
     "read_file",
     "read_stat",
     "remove_at",
+    "remove_bounded",
     "still_published",
 ]
 
@@ -66,14 +71,17 @@ DISPLACED_PREFIX: Final = ".displaced-"
 EVICT_PREFIX: Final = ".evict-"
 """The name an evicted entry's folder is renamed to, out of the key namespace, before it is removed."""
 CONFLICT_FILE: Final = ".conflict.json"
-"""The pending conflict record in an entry's folder: the other store's entry, marked not reusable, written and
-synced before the entry's ``entry.json`` is marked and removed once it is. While it is there the entry is a miss."""
+"""The pending conflict record in an entry's folder: a second name of its ``entry.json``, linked before anything of
+the mark is written, so the entry is a miss from then on even when the disk is full, and removed once the mark is
+finished. While it is there the entry is a miss."""
 _CLOEXEC: Final = getattr(os, "O_CLOEXEC", 0)
 FOLDER_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
 FILE_FLAGS: Final = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | _CLOEXEC
-REREAD_CAP: Final = 64 << 20
-"""The most bytes of an ``entry.json`` :func:`still_published` reads again: 64 MiB, the part cache's cap, the
-largest any cache's entry may be."""
+REMOVE_BUDGET: Final = 50_000
+"""The most names one :func:`remove_bounded` call removes; a larger tree is left, out of the key namespace, for the
+next call."""
+REMOVE_DEPTH: Final = 16
+"""The deepest folder :func:`remove_bounded` descends to; a deeper tree is left."""
 
 
 class Damaged(Exception):
@@ -143,9 +151,10 @@ def still_published(
 ) -> bool:
     """Whether ``key`` in the open ``root`` still names the open ``folder`` and its ``entry.json`` still holds
     ``data``, then it holds no pending conflict record, and then its ``entry.json`` is still the file read: a record
-    synced before the reread, or a mark finished during it, gives ``False``. The reread reads at most
-    :data:`REREAD_CAP` bytes. ``cross``, when given, is called with ``rechecking`` before the reread and
-    ``rechecked`` after it. A file that can't be read raises as the lookup's other reads do."""
+    synced before the reread, or a mark finished during it, gives ``False``. The reread reads at most as many bytes
+    as ``data`` holds, which the lookup read within its cache's cap, so a larger file is ``False`` unread.
+    ``cross``, when given, is called with ``rechecking`` before the reread and ``rechecked`` after it. A file that
+    can't be read raises as the lookup's other reads do."""
     try:
         published_folder = os.open(key, FOLDER_FLAGS, dir_fd=root)
     except FileNotFoundError:
@@ -156,7 +165,10 @@ def still_published(
             return False
         if cross is not None:
             cross("rechecking")
-        reread, read = read_stat(published_folder, ENTRY_FILE, None, REREAD_CAP)
+        try:
+            reread, read = read_stat(published_folder, ENTRY_FILE, len(data), len(data))
+        except Damaged:
+            return False  # another size: not the file read
         if cross is not None:
             cross("rechecked")
         if reread != data or pending(published_folder):
@@ -224,16 +236,19 @@ def published(root: int, temporary: str, key: str) -> bool:
     return False
 
 
-def mark_unreusable(root: int, key: str, record: bytes, unreusable: bytes, cross: Callable[[], None]) -> None:
-    """Mark the entry of ``key`` in the open ``root`` not reusable: first the pending conflict record ``record``,
-    the other store's entry marked not reusable, synced with the folder, so from then on the entry is a miss
-    whatever stops the store; then ``cross`` and :func:`finish_mark` with ``unreusable``, the entry's own
-    ``entry.json`` marked not reusable. A store killed between the two leaves the record, and the next store of the
-    key finishes the mark."""
+def mark_unreusable(root: int, key: str, unreusable: bytes, cross: Callable[[], None]) -> None:
+    """Mark the entry of ``key`` in the open ``root`` not reusable: first the pending conflict record, a second name
+    of its ``entry.json`` that takes no new data, so the entry is a miss from then on whatever stops the store, a
+    full disk too; then ``cross`` and :func:`finish_mark` with ``unreusable``, the entry's own ``entry.json`` marked
+    not reusable. A store stopped between the two leaves the record, and the next store of the key finishes the
+    mark."""
     folder = os.open(key, FOLDER_FLAGS, dir_fd=root)
     try:
         if not pending(folder):
-            write_new_at(folder, Path(CONFLICT_FILE), record)
+            os.link(ENTRY_FILE, CONFLICT_FILE, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+            # the record is in place: a record a crash loses costs a rerun, never credit
+            with contextlib.suppress(OSError):
+                sync_fd(folder)
         cross()
         finish_mark(folder, unreusable)
     finally:
@@ -300,3 +315,48 @@ def remove_at(root: int, name: str) -> bool | None:
     except OSError as failure:
         failures.append(failure)
     return not failures
+
+
+def remove_bounded(root: int, name: str, budget: int | None = None) -> bool | None:
+    """Remove the folder ``name`` of the open ``root``, out of any key namespace, and what it holds, never through a
+    link, visiting at most ``budget`` names, :data:`REMOVE_BUDGET` unless given, and :data:`REMOVE_DEPTH` folders
+    deep: True when this call removed it, None when nothing was there or it is left, partly removed, for the next
+    call, and False when a removal failed. Anything else at ``name`` is removed by its own name."""
+    left = [REMOVE_BUDGET if budget is None else budget]
+    try:
+        return True if _removed_tree(root, name, left, REMOVE_DEPTH) else None
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+
+
+def _removed_tree(parent: int, name: str, left: list[int], depth: int) -> bool:
+    """Whether ``name`` of the open ``parent`` is gone: False when the budget ``left`` or the ``depth`` ran out
+    first. ``OSError`` for a removal that failed."""
+    try:
+        folder = os.open(name, FOLDER_FLAGS, dir_fd=parent)
+    except NotADirectoryError:
+        os.unlink(name, dir_fd=parent)
+        return True
+    except OSError as failure:
+        if failure.errno != errno.ELOOP:
+            raise
+        os.unlink(name, dir_fd=parent)  # a link: removed, never followed
+        return True
+    try:
+        with os.scandir(folder) as listing:
+            for each in listing:
+                if left[0] <= 0 or depth <= 0:
+                    return False
+                left[0] -= 1
+                if each.is_dir(follow_symlinks=False):
+                    if not _removed_tree(folder, each.name, left, depth - 1):
+                        return False
+                else:
+                    with contextlib.suppress(FileNotFoundError):
+                        os.unlink(each.name, dir_fd=folder)
+    finally:
+        os.close(folder)
+    os.rmdir(name, dir_fd=parent)
+    return True

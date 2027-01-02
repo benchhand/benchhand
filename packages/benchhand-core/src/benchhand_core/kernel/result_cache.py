@@ -14,16 +14,18 @@ every read, rename and removal goes through its descriptor.
 
 - **Keys.** :func:`result_key` is the sha256 of the RFC 8785 bytes of the typed form of the key document
   (``store/result-key``), as :func:`~benchhand_core.kernel.part_key.part_key` computes it, with a sweep side's
-  ``near`` left out: that is the lookup name. A sweep side's entry is reused only when ``near_of``, the caller's test
-  of its current static occurrences against the entry's envelope, gives exactly the entry's ``near``: the same
-  occurrences, each with the same pn, placement and STEP, and no other. A match of the name alone never credits a
-  side.
+  ``near`` left out: that is the lookup name. The entry binds ``near`` itself with ``near_sha256``, the sha256 of its
+  typed form in its order, so an edit to a stored ``near`` is damage. A sweep side's entry is reused only when
+  ``near_of``, the caller's test of its current static occurrences against the entry's envelope, gives exactly the
+  entry's ``near``, compared typed and in order: the same occurrences, each with the same pn, placement and STEP,
+  no other, and none twice. A match of the name alone never credits a side.
 - **Lookup** (:func:`lookup_sweep`, :func:`lookup_pair`, :func:`lookup_fea`) takes no lock and raises nothing for
   what it finds. ``entry.json`` is read with no link followed, checked by type and size first, at most 1 MiB for a
   sweep or pair entry and 4 MiB for a load case's; it must be strict JSON, at most 64 deep, that the entry schema
   accepts, of the kind asked, whose ``key`` names its folder and whose key document gives that key, whose payload
-  hashes to ``payload_sha256`` and whose picture, when it has one, is a regular PNG file of the entry of its
-  recorded size and sha256, at most :data:`~benchhand_core.kernel.field_image.MAX_IMAGE_BYTES`. An entry not
+  hashes to ``payload_sha256`` and is its key document's subject's result, and whose picture, when it has one, is a
+  regular file of the entry of its recorded size and sha256 that
+  :func:`~benchhand_core.kernel.field_image.read_png` reads as a whole PNG. An entry not
   reusable, or holding a pending conflict record, is a plain miss; a damaged one a miss with
   ``cache.entry_damaged`` (info). Once it verifies, its key must still name the folder read, with the same
   ``entry.json`` and no pending record. A miss is never credit.
@@ -31,20 +33,26 @@ every read, rename and removal goes through its descriptor.
   whole reply and check its coverage is ``pass``, with no failure and an output its contract accepts, **before** they
   extract any subject or row (bhn-8aikd): a reply that isn't stores nothing, whatever rows it holds. A sweep side is
   stored only as ``pass`` or ``fail``, with its ``moving`` equal to the key document's, its ``engaged`` within its
-  ``near`` and an envelope (design §5.6). :func:`store_fea_case` stores only a ``converged`` report, with its picture
-  exactly when the key document asks for one. Each entry is written to a temporary folder claimed under the store
+  ``near`` and an envelope (design §5.6). :func:`store_fea_case` stores only a ``converged`` report, with its picture,
+  a PNG :func:`~benchhand_core.kernel.field_image.read_png` reads whole, exactly when the key document asks for one.
+  Every store refuses a result that isn't its key document's subject's: a sweep side of another joint or side, a
+  pair row of other occurrences, a report of another part or case; a lookup finds such an entry damaged. Each entry
+  is written to a temporary folder claimed under the store
   lock, then renamed into place under the lock, never over anything there. A sweep or pair entry skips the fsyncs: a
   torn one fails its checks and is a miss, and a lost one costs a rerun. A store never raises: one that can't write
-  reports ``failed`` and leaves no entry under the key.
+  reports ``failed`` and leaves nothing reusable under the key; one whose sync fails after it placed its entry
+  reports what it did with ``durable`` False.
 - **Conflict** [C-41]. A sound entry already at the key with the same whole key document and another payload is kept
-  and marked ``reusable: false`` through a synced pending record, so a store killed between the two leaves a miss;
+  and marked ``reusable: false``, first through a pending record linked to its ``entry.json``, which takes no new
+  data, so a store stopped at any later step, by a kill or a full disk, leaves a miss;
   with the same payload it is kept as it is. One with another key document, a sweep side whose ``near`` changed, is
   replaced, as a damaged one is. One already marked not reusable with the same key document is kept.
 - **Eviction** (:func:`evict`, :func:`evict_held`, which ``benchhand gc`` runs) keeps the newest :data:`KEEP`
   entries by ``produced.at`` of each (joint, side), pair of occurrences and (pn, case), then the newest under
   :data:`TOTAL_CAP` bytes over the whole cache, and removes the rest and every damaged entry: each first renamed out
   of the key namespace, then removed. It also removes what a crashed store or eviction left. A kind folder that
-  lists more than :data:`LISTING_CAP` names is moved out and removed whole, so its entries miss.
+  lists more than :data:`LISTING_CAP` names is moved out, so its entries miss, and removed a bounded part per
+  eviction. Each entry moved out counts as it is renamed, so an eviction a failure stops still reports it.
 
 The pause points ``result-cache.<step>(<subject>)``, with the steps ``reading``, ``verifying``, ``rechecking``,
 ``rechecked``, ``entry_written``, ``conflict_pending`` and ``renamed``, and ``result-cache.evict_selected``, serve the
@@ -103,9 +111,10 @@ from benchhand_core.kernel.cache_folder import (
     read_as,
     read_file,
     remove_at,
+    remove_bounded,
     still_published,
 )
-from benchhand_core.kernel.field_image import MAX_IMAGE_BYTES, PNG_SIGNATURE
+from benchhand_core.kernel.field_image import MAX_IMAGE_BYTES, read_png
 from benchhand_core.kernel.part_key import typed
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
@@ -223,11 +232,13 @@ class Stored:
     """What one store did: ``stored`` a new entry; ``replaced`` a damaged one, or one of another key document;
     ``kept`` the one there, with the same payload or already not reusable; ``conflict``: kept the one there, with
     another payload, and marked it not reusable; ``refused``, a result no entry can hold, or ``failed``, a write
-    that couldn't finish, each with nothing under the key."""
+    that couldn't finish, each with nothing reusable under the key. ``durable`` is False when what it did is in
+    place but a sync after it failed, so a crash could still lose it: a lost entry costs a rerun."""
 
     kind: Kind
     key: str
     outcome: str
+    durable: bool = True
 
 
 @dataclass(frozen=True)
@@ -316,9 +327,13 @@ def lookup_sweep(cache: ResultCache, document: SweepSideKeyDocument, near_of: Ne
         assert isinstance(hit.entry, SweepSideCacheEntry) and isinstance(hit.payload, ResultCacheSweepPayload)
         try:
             near = near_of(hit.payload.subject.envelope or ())
+            return (
+                near is not None
+                and _distinct(near)
+                and _typed_near(near) == _typed_near(hit.entry.key_document.near)
+            )
         except (ValueError, ArithmeticError):
             return False
-        return near is not None and _dumped(near) == _dumped(hit.entry.key_document.near)
 
     return _lookup(cache, document, admits)
 
@@ -333,8 +348,52 @@ def lookup_fea(cache: ResultCache, document: FeaCaseKeyDocument) -> Hit | Miss:
     return _lookup(cache, document, None)
 
 
-def _dumped(occurrences: Sequence[ResultKeyOccurrence]) -> list[dict[str, Any]]:
-    return [each.model_dump(mode="python", by_alias=True, exclude_none=True) for each in occurrences]
+def _typed_near(occurrences: Sequence[ResultKeyOccurrence]) -> Any:
+    """The typed form of ``occurrences`` in their order, as :func:`result_key` types a key document: a placement's
+    ``-0.0`` or ``3`` is told from ``0.0`` or ``3.0``. ``ValueError`` for a number that isn't finite."""
+    return typed(
+        [_plain(each.model_dump(mode="python", by_alias=True, exclude_none=True)) for each in occurrences]
+    )
+
+
+def _near_sha256(occurrences: Sequence[ResultKeyOccurrence]) -> str:
+    """The ``near_sha256`` of a sweep side's entry: the sha256 of the RFC 8785 bytes of its ``near``'s typed form."""
+    return canonical_sha256(_typed_near(occurrences))
+
+
+def _distinct(occurrences: Sequence[ResultKeyOccurrence]) -> bool:
+    """Whether ``occurrences`` names each occurrence path once."""
+    return len({each.occurrence for each in occurrences}) == len(occurrences)
+
+
+def _bound(document: KeyDocument, payload: Mapping[str, Any]) -> bool:
+    """Whether ``payload`` is the result of ``document``'s subject, checked when it is stored and when it is read: a
+    sweep side's subject names its joint and side, with its ``moving`` the key document's and its ``engaged`` within
+    its ``near``, named once each; a pair's row its two occurrences, in either order; a load case's report its
+    part and case."""
+    if isinstance(document, SweepSideKeyDocument):
+        return _sweep_bound(document, payload.get("subject"))
+    if isinstance(document, PairKeyDocument):
+        row = payload.get("pair")
+        pair = (row.get("a"), row.get("b")) if isinstance(row, Mapping) else ()
+        return sorted(pair, key=str) == [document.a.occurrence, document.b.occurrence]
+    report = payload.get("report")
+    return isinstance(report, Mapping) and (report.get("part"), report.get("load_case")) == (
+        document.pn,
+        document.load_case.id,
+    )
+
+
+def _sweep_bound(document: SweepSideKeyDocument, subject: Any) -> bool:
+    if not isinstance(subject, Mapping) or not _distinct(document.near):
+        return False
+    if (subject.get("joint"), subject.get("side")) != (document.joint.joint, document.side.value):
+        return False
+    moving, engaged = subject.get("moving"), subject.get("engaged")
+    if not isinstance(moving, list) or not isinstance(engaged, list):
+        return False
+    near = {each.occurrence for each in document.near}
+    return set(moving) == {each.occurrence for each in document.moving} and set(engaged) <= near
 
 
 def _lookup(cache: ResultCache, document: KeyDocument, admits: Callable[[Hit], bool] | None) -> Hit | Miss:
@@ -378,6 +437,8 @@ def _lookup_in(kind_root: int, kind: Kind, key: str, subject: str) -> Hit | Miss
         return _damaged(kind, subject, key, f"its folder can't be opened ({failure.strerror})")
     try:
         _cross("reading", subject)
+        if pending(folder):
+            return Miss()
         data, entry, payload = _entry_in(folder, kind, key)
         if not entry.reusable or pending(folder):
             return Miss()
@@ -423,6 +484,12 @@ def _entry_in(folder: int, kind: Kind, key: str) -> tuple[bytes, Entry, Payload]
         raise Damaged("its key document isn't its key's")
     if _payload_sha256(value["payload"]) != entry.payload_sha256:
         raise Damaged("its payload isn't the one its payload_sha256 records")
+    if isinstance(entry, SweepSideCacheEntry) and (
+        not _distinct(entry.key_document.near) or _near_sha256(entry.key_document.near) != entry.near_sha256
+    ):
+        raise Damaged("its near isn't the one its near_sha256 records")
+    if not _bound(entry.key_document, value["payload"]):
+        raise Damaged("its payload is another subject's result")
     return data, entry, _payload_of(value["payload"], kind)
 
 
@@ -462,8 +529,8 @@ def _image_of(folder: int, payload: Payload) -> bytes | None:
     if image is None:
         return None
     data = read_as(folder, image.path, image.sha256, image.size, MAX_IMAGE_BYTES)
-    if not data.startswith(PNG_SIGNATURE):
-        raise Damaged(f"{image.path} isn't a PNG file")
+    if read_png(data) is None:
+        raise Damaged(f"{image.path} isn't a whole PNG file")
     return data
 
 
@@ -486,23 +553,16 @@ def store_sweep_sides(
     stored: list[Stored] = []
     for subject in output["values"]["subjects"]:
         document = documents.get((subject.get("joint"), subject.get("side")))
-        if document is not None and _guarded(subject, document):
+        if document is not None and _guarded(subject):
             payload = {"kernel": output["kernel"], "subject": subject}
             stored.append(_store(cache, document, payload, produced, None))
     return tuple(stored)
 
 
-def _guarded(subject: Mapping[str, Any], document: SweepSideKeyDocument) -> bool:
-    """Whether a swept side may be stored: ``pass`` or ``fail``, an envelope, its ``moving`` the key document's and
-    its ``engaged`` within the key document's ``near``. A side that fails it is a bug, so it is not stored."""
-    if subject.get("status") not in _REUSABLE_SWEEP or not subject.get("envelope"):
-        return False
-    moving = subject.get("moving")
-    engaged = subject.get("engaged")
-    if moving is None or engaged is None:
-        return False
-    near = {each.occurrence for each in document.near}
-    return set(moving) == {each.occurrence for each in document.moving} and set(engaged) <= near
+def _guarded(subject: Mapping[str, Any]) -> bool:
+    """Whether a swept side may be stored: ``pass`` or ``fail``, with an envelope. Whether it is its key document's
+    side is :func:`_bound`'s, which every store checks."""
+    return subject.get("status") in _REUSABLE_SWEEP and bool(subject.get("envelope"))
 
 
 def store_pairs(
@@ -521,7 +581,7 @@ def store_pairs(
     for row in output["values"]["pairs"]:
         a, b = sorted((row["a"], row["b"]))
         document = documents.get((a, b))
-        if document is not None and (document.a.occurrence, document.b.occurrence) == (a, b):
+        if document is not None:
             payload = {"kernel": output["kernel"], "pair": row}
             stored.append(_store(cache, document, payload, produced, None))
     return tuple(stored)
@@ -556,7 +616,7 @@ def store_fea_case(
         return Stored("fea", key, "refused")
     payload: dict[str, Any] = {"report": report.model_dump(mode="json", by_alias=True, exclude_none=True)}
     if image is not None:
-        if not image.startswith(PNG_SIGNATURE) or not 0 < len(image) <= MAX_IMAGE_BYTES:
+        if read_png(image) is None:
             return Stored("fea", key, "refused")
         payload["image"] = {
             "path": IMAGE_FILE,
@@ -589,9 +649,10 @@ def _store(
     except ValueError:
         return Stored(kind, _key_or_blank(document), "refused")
     try:
-        return Stored(kind, key, _write(cache, _Write(kind, key, _subject(document), value, image)))
+        outcome, durable = _write(cache, _Write(kind, key, _subject(document), value, image))
     except _STORE_FAILURES:
         return Stored(kind, key, "failed")
+    return Stored(kind, key, outcome, durable)
 
 
 def _entry_value(
@@ -600,6 +661,8 @@ def _entry_value(
     """The ``entry.json`` value of ``payload`` under ``key``, which the entry schema accepts within its kind's cap,
     else ``ValueError``."""
     kind = _kind_of(document)
+    if not _bound(document, payload):
+        raise ValueError(f"this {kind} result isn't its key document's subject's")
     value = {
         "format": ENTRY_FORMAT,
         "kind": kind,
@@ -610,6 +673,8 @@ def _entry_value(
         "produced": {**produced.model_dump(mode="json", exclude_none=True), "at": _now()},
         "payload": payload,
     }
+    if isinstance(document, SweepSideKeyDocument):
+        value["near_sha256"] = _near_sha256(document.near)
     if violations(ENTRY_SCHEMA, value):
         raise ValueError(f"no result-cache entry holds this {kind} result")
     if len(_bytes(value)) > ENTRY_CAPS[kind]:
@@ -648,8 +713,9 @@ class _Write:
         return self.kind == "fea"
 
 
-def _write(cache: ResultCache, write: _Write) -> str:
-    """Write ``write`` to a temporary folder claimed under the store lock, then place it under the lock."""
+def _write(cache: ResultCache, write: _Write) -> tuple[str, bool]:
+    """Write ``write`` to a temporary folder claimed under the store lock, then place it under the lock: what
+    :func:`_place` did, and whether the sync after it, of a load case's, finished."""
     root = cache.open(create=True)
     if root is None:  # create makes each missing folder, so only a folder removed meanwhile gives none
         raise FileNotFoundError(cache.folder)
@@ -664,10 +730,13 @@ def _write(cache: ResultCache, write: _Write) -> str:
             _cross("entry_written", write.subject)
             with hold_store_lock(cache.common_dir, cache.project_id):
                 outcome = _place(kind_root, temporary, write)
-            if write.synced:
-                sync_fd(kind_root)
-            _cross("renamed", write.subject)
-            return outcome
+            try:  # placed: a failure from here on leaves what _place did, just not synced
+                if write.synced:
+                    sync_fd(kind_root)
+                _cross("renamed", write.subject)
+            except _STORE_FAILURES:
+                return outcome, False
+            return outcome, True
         finally:
             remove_at(
                 kind_root, temporary
@@ -715,7 +784,6 @@ def _place(kind_root: int, temporary: str, write: _Write) -> str:
     mark_unreusable(
         kind_root,
         key,
-        _unreusable(write.value),
         _unreusable(found),
         lambda: _cross("conflict_pending", write.subject),
     )
@@ -837,8 +905,10 @@ def _open_listed(root: int, kind: Kind, progress: Eviction) -> int | None:
     os.close(folder)
     hidden = f"{EVICT_PREFIX}{new_ulid()}"
     os.rename(kind, hidden, src_dir_fd=root, dst_dir_fd=root)
+    progress.swept.append(kind)  # out of the key namespace: its entries miss
     sync_fd(root)
-    (progress.swept if remove_at(root, hidden) else progress.failed).append(kind)
+    if remove_bounded(root, hidden) is False:
+        progress.failed.append(hidden)
     return None
 
 
@@ -916,17 +986,19 @@ def _evict_kind(folder: int, kind: Kind, keys: Sequence[str], progress: Eviction
     _sweep_left(folder, progress, f"{kind}/")
     entries: list[str] = []
     failed: list[str] = []
-    moved = moved_out(folder, keys, entries, failed)
-    progress.entries.extend(f"{kind}/{key}" for key in entries)
-    progress.failed.extend(f"{kind}/{key}" for key in failed)
+    try:
+        moved = moved_out(folder, keys, entries, failed)
+    finally:  # a sync that fails after some renames still counts them
+        progress.entries.extend(f"{kind}/{key}" for key in entries)
+        progress.failed.extend(f"{kind}/{key}" for key in failed)
     progress.failed.extend(f"{kind}/{hidden}" for hidden in moved if remove_at(folder, hidden) is False)
 
 
 def _sweep_left(folder: int, progress: Eviction, prefix: str) -> None:
-    """Remove each folder of the open ``folder`` an earlier eviction moved out, and each temporary folder of a store
-    that no process holds, which a crash left."""
+    """Remove each folder of the open ``folder`` an earlier eviction moved out, a bounded part of it per call, and
+    each temporary folder of a store that no process holds, which a crash left."""
     for name in sorted(os.listdir(folder)):
         if name.startswith(EVICT_PREFIX) or abandoned(folder, name):
-            removed = remove_at(folder, name)
+            removed = remove_bounded(folder, name)
             if removed is not None:
                 (progress.swept if removed else progress.failed).append(f"{prefix}{name}")

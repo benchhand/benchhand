@@ -42,6 +42,10 @@ export type SweepSideCacheEntry = {
   produced: ResultCacheProduced;
   kind: "sweep";
   key_document: SweepSideKeyDocument;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  near_sha256: string;
   payload: ResultCacheSweepPayload;
 };
 /**

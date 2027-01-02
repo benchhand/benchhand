@@ -216,6 +216,7 @@
             },
             "benchhand_version": "0.10.0"
           },
+          "near_sha256": "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
           "payload_sha256": "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
           "reusable": true,
           "produced": {
@@ -793,6 +794,7 @@
               },
               "benchhand_version": "0.10.0"
             },
+            "near_sha256": "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
             "payload_sha256": "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
             "reusable": true,
             "produced": {
@@ -970,6 +972,7 @@
               },
               "benchhand_version": "0.10.0"
             },
+            "near_sha256": "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
             "payload_sha256": "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
             "reusable": true,
             "produced": {
@@ -1148,6 +1151,7 @@
               },
               "benchhand_version": "0.10.0"
             },
+            "near_sha256": "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
             "payload_sha256": "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
             "reusable": true,
             "produced": {

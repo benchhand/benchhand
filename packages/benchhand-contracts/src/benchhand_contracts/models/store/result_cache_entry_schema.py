@@ -152,6 +152,10 @@ class SweepSideCacheEntry(ContractModel):
     produced: ResultCacheProduced
     kind: Literal["sweep"]
     key_document: result_key_schema.SweepSideKeyDocument
+    near_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the RFC 8785 bytes of the typed form of key_document's near, in its order: the key leaves near out, so this binds it to the entry
+    """
 
 
 class ResultCacheSweepPayload(ContractModel):
@@ -358,6 +362,7 @@ class ResultCacheEntry(RootModel[SweepSideCacheEntry | PairCacheEntry | FeaCaseC
                         },
                         "benchhand_version": "0.10.0",
                     },
+                    "near_sha256": "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
                     "payload_sha256": "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
                     "reusable": True,
                     "produced": {

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 from benchhand.cli import main
+from benchhand_contracts.models.store.gc_schema import GcCollected
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.paths import JOB_DIRS, OWNER_FILE
 from benchhand_core.kernel import part_cache
@@ -139,21 +140,9 @@ def _codes(envelope: dict[str, object]) -> list[str]:
 
 
 def _counts(**counts: int) -> dict[str, int]:
-    """The payload of a sweep: each area's count, 0 unless ``counts`` gives it."""
-    areas = (
-        "worktrees_cleared",
-        "large_quarantined",
-        "large_deleted",
-        "large_restored",
-        "pins_removed",
-        "cache_evicted",
-        "cache_swept",
-        "cache_failed",
-        "results_evicted",
-        "results_swept",
-        "results_failed",
-    )
-    return {area: counts.get(area, 0) for area in areas}
+    """The payload of a sweep: each area the generated ``GcCollected`` names, 0 unless ``counts`` gives it."""
+    assert set(counts) <= set(GcCollected.model_fields)
+    return {area: counts.get(area, 0) for area in GcCollected.model_fields}
 
 
 def _gone_worktree(project: Project) -> None:

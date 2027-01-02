@@ -74,6 +74,7 @@ One sweep side, stored only from a reply whose coverage was pass: its subject is
 | `produced` | `ResultCacheProduced` | yes |  |
 | `kind` | `const sweep` | yes |  |
 | `key_document` | `SweepSideKeyDocument` | yes |  |
+| `near_sha256` | `Sha256` | yes | The sha256 of the RFC 8785 bytes of the typed form of key_document's near, in its order: the key leaves near out, so this binds it to the entry |
 | `payload` | `any` | yes |  |
 
 ### `SweepSideCacheEntry.payload`

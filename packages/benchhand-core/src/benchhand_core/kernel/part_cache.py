@@ -30,15 +30,16 @@ link, or isn't a folder, gives a lookup a miss with ``cache.entry_damaged`` and 
   entry that holds a pending conflict record (``.conflict.json``) is a plain miss. Once its files verify, the key
   must still name the folder read, with the same ``entry.json``, then still no pending record, and then still the
   ``entry.json`` file it read again (inode, size and mtime), else it is a plain miss: a store that marks it not
-  reusable while it is read, or is killed once its record is synced, leaves no hit. A hit gives exactly the bytes it
+  reusable while it is read, or is killed once its record is in place, leaves no hit. A hit gives exactly the bytes it
   hashed, so the caller copies those bytes and no others.
 - :func:`store` writes a part's verified kernel results to a temporary folder ``.store-<ulid>`` in ``part-cache/``,
   each file synced, then renames it into place under the project's store lock, never over anything there, and
   syncs ``part-cache/``. The temporary folder is made under the lock and holds the store's ``flock`` until the
   store ends, so :func:`evict` tells a crashed store's folder, which no process holds, from a live one. An entry
   already in place that reads back sound is kept. With the same output digests and ``measurements_sha256``, the
-  store is dropped and reports nothing; with others, the store first writes the pending conflict record, synced,
-  then marks the kept entry ``reusable: false`` and removes the record, and reports ``conflict`` [C-41], so later
+  store is dropped and reports nothing; with others, the store first links the pending conflict record, a second
+  name of the kept ``entry.json`` that takes no new data, so a full disk can't stop it, then marks the kept entry
+  ``reusable: false`` and removes the record, and reports ``conflict`` [C-41], so later
   builds of that key build the part. A store killed between the two leaves the record, so the entry is a miss, and
   the next store of the key finishes the mark. An entry marked not reusable is kept, with its files. A
   damaged one is renamed aside, replaced and removed. The caller stores only a part whose kernel outputs it
@@ -176,14 +177,13 @@ def _claim(cache: PartCache, root: int, name: str) -> int:
     return claim(cache.common_dir, cache.project_id, root, name)
 
 
-def _mark_unreusable(root: int, entry: PartCacheEntry, other: PartCacheEntry) -> None:
-    """Mark the entry of ``entry``'s folder in the open ``root`` not reusable, ``other`` being the store's own entry
-    with other results (:func:`~benchhand_core.kernel.cache_folder.mark_unreusable`), crossing
-    ``cache.conflict_pending(<pn>)`` once the pending record is synced."""
+def _mark_unreusable(root: int, entry: PartCacheEntry) -> None:
+    """Mark the entry of ``entry``'s folder in the open ``root`` not reusable, a store with other results having
+    found it (:func:`~benchhand_core.kernel.cache_folder.mark_unreusable`), crossing
+    ``cache.conflict_pending(<pn>)`` once the pending record is in place."""
     mark_unreusable(
         root,
         entry.key,
-        _entry_bytes(other.model_copy(update={"reusable": False})),
         _entry_bytes(entry.model_copy(update={"reusable": False})),
         lambda: _cross(f"cache.conflict_pending({entry.pn})"),
     )
@@ -561,7 +561,7 @@ def _place(root: int, temporary: str, entry: PartCacheEntry, document: PartKeyDo
     if isinstance(found, Hit):
         if _results(found.entry) == _results(entry):
             return "kept"
-        _mark_unreusable(root, found.entry, entry)
+        _mark_unreusable(root, found.entry)
         return "conflict"
     if found.finding is None:
         return "kept"

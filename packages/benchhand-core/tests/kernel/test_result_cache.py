@@ -13,6 +13,8 @@ forked store with ``SIGKILL`` at a named pause point."""
 from __future__ import annotations
 
 import copy
+import errno
+import hashlib
 import json
 import os
 import signal
@@ -33,15 +35,16 @@ from benchhand_contracts.models.store.result_key_schema import (
     ResultKeyOccurrence,
     SweepSideKeyDocument,
 )
-from benchhand_core.kernel import result_cache
-from benchhand_core.kernel.field_image import PNG_SIGNATURE
+from benchhand_core.kernel import cache_folder, result_cache
 from benchhand_core.kernel.result_cache import (
     ENTRY_DAMAGED,
     Evicted,
+    Eviction,
     Hit,
     Miss,
     ResultCache,
     evict,
+    evict_held,
     lookup_fea,
     lookup_pair,
     lookup_sweep,
@@ -59,6 +62,8 @@ from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, provider_failure
 from pause_support import wait_until_ready
 
+from kernel.field_image_support import caption, field_png
+
 ENTRY = "https://benchhand.dev/contracts/store/result-cache-entry.schema.json"
 PROJECT_ID = "01JH0000000000000000000000"
 PRODUCED = CheckResultReusedFrom.model_validate(
@@ -68,7 +73,10 @@ PRODUCED = CheckResultReusedFrom.model_validate(
         "job": "01JH0000000000000000000001",
     }
 )
-PNG = PNG_SIGNATURE + b"the picture of BEAM-0001's tip case"
+PNG = field_png(caption(2, converged=True))
+"""A whole picture, as a renderer hands it over and :func:`~benchhand_core.kernel.field_image.read_png` reads it."""
+CUT_PNG = PNG[: len(PNG) // 2]
+"""A render cut short: the signature and the start of the file, no image data or end."""
 
 
 def _examples() -> dict[str, dict[str, Any]]:
@@ -166,6 +174,25 @@ def cache(store: Store) -> ResultCache:
     return ResultCache.of(store, PROJECT_ID)
 
 
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each store's ``produced.at`` one second after the last, so eviction's order is the order of the stores."""
+    ticks = iter(range(1, 10_000))
+    monkeypatch.setattr(result_cache, "_now", lambda: _at(next(ticks)))
+
+
+def _at(second: int) -> str:
+    return f"2027-01-02T10:{second // 60:02d}:{second % 60:02d}.000Z"
+
+
+def _rewritten(folder: Path, change: Callable[[dict[str, Any]], object]) -> None:
+    """Change an entry's ``entry.json`` and record its payload's sha256 again, so only what ``change`` did differs."""
+    entry = json.loads((folder / "entry.json").read_bytes())
+    change(entry)
+    entry["payload_sha256"] = result_cache._payload_sha256(entry["payload"])
+    (folder / "entry.json").write_text(json.dumps(entry))
+
+
 def _entries(cache: ResultCache, kind: str) -> list[str]:
     folder = cache.folder / kind
     return sorted(os.listdir(folder)) if folder.exists() else []
@@ -209,6 +236,53 @@ def test_the_name_of_a_sweep_side_leaves_near_out_and_a_lookup_never_reads_the_c
 
     assert result_key(asked) == result_key(_sweep_document())
     assert isinstance(lookup_sweep(cache, asked, _near()), Hit)
+
+
+def test_a_stored_near_that_was_changed_is_damaged_though_the_scene_gives_the_new_one(
+    cache: ResultCache,
+) -> None:
+    (stored,) = store_sweep_sides(cache, _sweep_reply(), _sides(), PRODUCED)
+    moved = _placed(EXAMPLES["sweep"]["key_document"]["near"][0], -1.0)
+    _rewritten(cache.folder / "sweep" / stored.key, lambda e: e["key_document"].update(near=[moved]))
+
+    found = lookup_sweep(cache, _sweep_document(), lambda _: [ResultKeyOccurrence.model_validate(moved)])
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
+
+
+def test_a_near_is_compared_typed_so_a_negative_zero_in_a_placement_misses(cache: ResultCache) -> None:
+    store_sweep_sides(cache, _sweep_reply(), _sides(), PRODUCED)
+    fixed = _sweep_document().near[0].model_dump(mode="python", by_alias=True)
+    placement = fixed["placement"]
+    assert placement[1] == 0.0
+    signed = ResultKeyOccurrence.model_validate({**fixed, "placement": [placement[0], -0.0, *placement[2:]]})
+
+    assert isinstance(lookup_sweep(cache, _sweep_document(), _near()), Hit)
+    assert lookup_sweep(cache, _sweep_document(), lambda _: [signed]) == Miss()
+
+
+def test_a_near_that_names_an_occurrence_twice_is_never_stored_or_reused(cache: ResultCache) -> None:
+    (fixed,) = _sweep_document().near
+    twice = _sweep_document(near=[fixed.model_dump(mode="json", by_alias=True)] * 2)
+
+    (stored,) = store_sweep_sides(cache, _sweep_reply(), _sides(twice), PRODUCED)
+
+    assert stored.outcome == "refused"
+    assert _entries(cache, "sweep") == []
+    store_sweep_sides(cache, _sweep_reply(), _sides(), PRODUCED)
+    assert lookup_sweep(cache, _sweep_document(), lambda _: [fixed, fixed]) == Miss()
+
+
+def test_a_reply_for_one_side_is_never_stored_under_the_other_sides_key(cache: ResultCache) -> None:
+    high = _sweep_document(side="high")
+
+    (stored,) = store_sweep_sides(cache, _sweep_reply(), {("j-001", "low"): high}, PRODUCED)
+
+    assert stored.outcome == "refused"
+    assert _entries(cache, "sweep") == []
+    assert lookup_sweep(cache, high, _near(high)) == Miss()
 
 
 @pytest.mark.parametrize(
@@ -262,7 +336,7 @@ def test_a_sweep_side_that_fails_its_store_guard_stores_nothing(
         json.dumps(reply.result["output"]), strict=True
     )  # the guard refuses it
 
-    assert store_sweep_sides(cache, _sweep_reply(subject), _sides(), PRODUCED) == ()
+    assert all(each.outcome == "refused" for each in store_sweep_sides(cache, reply, _sides(), PRODUCED))
     assert _entries(cache, "sweep") == []
 
 
@@ -327,6 +401,17 @@ def test_a_pair_the_caller_didnt_key_is_never_stored(cache: ResultCache) -> None
     assert _entries(cache, "pair") == []
 
 
+def test_a_stored_pair_whose_row_names_another_pair_is_damaged(cache: ResultCache) -> None:
+    (stored,) = store_pairs(cache, _pair_reply(), _pairs(), PRODUCED)
+    _rewritten(cache.folder / "pair" / stored.key, lambda e: e["payload"]["pair"].update(b="lamp-head"))
+
+    found = lookup_pair(cache, _pair_document())
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
+
+
 def test_a_second_store_of_a_pair_with_another_row_marks_it_not_reusable_and_an_equal_one_keeps_it(
     cache: ResultCache,
 ) -> None:
@@ -372,6 +457,8 @@ def test_a_converged_case_is_stored_with_its_picture_and_a_hit_gives_its_verifie
         pytest.param({}, None, True, id="picture-asked-none-drawn"),
         pytest.param({}, PNG, False, id="picture-not-asked"),
         pytest.param({}, b"GIF89a", True, id="not-a-png"),
+        pytest.param({}, CUT_PNG, True, id="cut-short"),
+        pytest.param({"load_case": "root"}, PNG, True, id="another-cases-report"),
     ],
 )
 def test_a_case_that_isnt_converged_or_whose_picture_doesnt_match_the_key_is_refused(
@@ -381,6 +468,21 @@ def test_a_case_that_isnt_converged_or_whose_picture_doesnt_match_the_key_is_ref
 
     assert stored.outcome == "refused"
     assert not cache.folder.exists()
+    assert lookup_fea(cache, _fea_document(images=images)) == Miss()
+
+
+def test_a_stored_picture_cut_short_is_damaged_though_its_recorded_sha256_matches(cache: ResultCache) -> None:
+    key = store_fea_case(cache, _fea_document(), _report(), PNG, PRODUCED).key
+    folder = cache.folder / "fea" / key
+    (folder / "image.png").write_bytes(CUT_PNG)
+    picture = {"path": "image.png", "sha256": hashlib.sha256(CUT_PNG).hexdigest(), "size": len(CUT_PNG)}
+    _rewritten(folder, lambda e: e["payload"].update(image=picture))
+
+    found = lookup_fea(cache, _fea_document())
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert found.finding.code == ENTRY_DAMAGED
 
 
 # damage and containment
@@ -399,9 +501,6 @@ def test_a_case_that_isnt_converged_or_whose_picture_doesnt_match_the_key_is_ref
             id="key-document",
         ),
         pytest.param(lambda folder: (folder / "entry.json").write_bytes(b"{" * 10), id="torn"),
-        pytest.param(
-            lambda folder: (folder / "entry.json").write_bytes(b" " * (4 << 20) + b"{}"), id="over-cap"
-        ),
         pytest.param(lambda folder: _link_picture(folder), id="linked-picture"),
     ],
 )
@@ -424,6 +523,20 @@ def _rewrite(folder: Path, change: Callable[[dict[str, Any]], object]) -> None:
     entry = json.loads((folder / "entry.json").read_bytes())
     change(entry)
     (folder / "entry.json").write_text(json.dumps(entry))
+
+
+def test_an_entry_over_its_kinds_byte_cap_is_damaged(
+    cache: ResultCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = store_fea_case(cache, _fea_document(), _report(), PNG, PRODUCED).key
+    size = (cache.folder / "fea" / key / "entry.json").stat().st_size
+    monkeypatch.setattr(result_cache, "ENTRY_CAPS", {**result_cache.ENTRY_CAPS, "fea": size - 1})
+
+    found = lookup_fea(cache, _fea_document())
+
+    assert isinstance(found, Miss)
+    assert found.finding is not None
+    assert "over" in found.finding.message
 
 
 def _link_picture(folder: Path) -> None:
@@ -546,16 +659,45 @@ def test_an_entry_evicted_while_a_lookup_reads_it_is_a_miss(cache: ResultCache) 
     )  # its files went while it read them again, so it is damaged or plain, never a hit
 
 
-def test_a_store_that_cant_take_the_lock_fails_and_leaves_no_entry(cache: ResultCache) -> None:
-    def busy(point: str) -> None:
-        if point == f"result-cache.entry_written({PAIR})":
-            raise OSError(28, "No space left on device")
+def test_a_conflict_on_a_full_disk_still_leaves_a_miss(
+    cache: ResultCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store_pairs(cache, _pair_reply(), _pairs(), PRODUCED)
 
-    with fault_hook(busy):
+    def full(*_args: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(cache_folder, "write_new_at", full)  # a synced write fails; a rename or link doesn't
+    (other,) = store_pairs(cache, _pair_reply(_row(overlap_mm3=0.5)), _pairs(), PRODUCED)
+
+    assert other.outcome == "failed"
+    assert lookup_pair(cache, _pair_document()) == Miss()
+
+
+def test_a_store_whose_disk_fills_before_its_rename_fails_and_leaves_no_entry(cache: ResultCache) -> None:
+    def full(point: str) -> None:
+        if point == f"result-cache.entry_written({PAIR})":
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    with fault_hook(full):
         (stored,) = store_pairs(cache, _pair_reply(), _pairs(), PRODUCED)
 
     assert stored.outcome == "failed"
     assert _entries(cache, "pair") == []
+
+
+def test_a_store_whose_sync_fails_after_it_placed_its_entry_says_so_and_the_entry_is_a_hit(
+    cache: ResultCache,
+) -> None:
+    def full(point: str) -> None:
+        if point == "result-cache.renamed(BEAM-0001/tip)":
+            raise OSError(errno.EIO, "Input/output error")
+
+    with fault_hook(full):
+        stored = store_fea_case(cache, _fea_document(), _report(), PNG, PRODUCED)
+
+    assert (stored.outcome, stored.durable) == ("stored", False)
+    assert isinstance(lookup_fea(cache, _fea_document()), Hit)
 
 
 # eviction
@@ -568,6 +710,7 @@ def _pair_at(cache: ResultCache, z: float, job: str) -> str:
     return store_pairs(cache, _pair_reply(), _pairs(document), produced)[0].key
 
 
+@pytest.mark.usefixtures("clock")
 def test_eviction_keeps_the_five_newest_entries_of_each_pair(cache: ResultCache) -> None:
     keys = [_pair_at(cache, -float(n), f"01JH00000000000000000000{n:02d}") for n in range(7)]
     store_sweep_sides(cache, _sweep_reply(), _sides(), PRODUCED)
@@ -579,6 +722,7 @@ def test_eviction_keeps_the_five_newest_entries_of_each_pair(cache: ResultCache)
     assert len(_entries(cache, "sweep")) == 1
 
 
+@pytest.mark.usefixtures("clock")
 def test_eviction_keeps_the_newest_entries_under_the_byte_cap(cache: ResultCache) -> None:
     keys = [_pair_at(cache, -float(n), f"01JH00000000000000000000{n:02d}") for n in range(3)]
     size = (cache.folder / "pair" / keys[0] / "entry.json").stat().st_size
@@ -613,6 +757,45 @@ def test_a_kind_folder_over_its_listing_cap_is_removed_whole(
     assert isinstance(lookup_sweep(cache, _sweep_document(), _near()), Hit)
 
 
+def test_a_kind_folder_over_its_listing_cap_is_removed_a_bounded_part_per_eviction(
+    cache: ResultCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(3):
+        _pair_at(cache, -float(n), f"01JH00000000000000000000{n:02d}")
+    monkeypatch.setattr(result_cache, "LISTING_CAP", 2)
+    monkeypatch.setattr(cache_folder, "REMOVE_BUDGET", 2)
+
+    first = evict(cache)
+    (left,) = [name for name in os.listdir(cache.folder) if name.startswith(".evict-")]
+    evict(cache)
+    evict(cache)
+
+    assert (first.swept, first.failed) == (("pair",), ())
+    assert not (cache.folder / left).exists()
+
+
+def test_an_eviction_stopped_by_a_failed_sync_still_counts_the_entries_it_moved_out(
+    cache: ResultCache, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = store_pairs(cache, _pair_reply(), _pairs(), PRODUCED)[0].key
+
+    def failed(_folder: int) -> None:
+        raise OSError(errno.EIO, "Input/output error")
+
+    monkeypatch.setattr(cache_folder, "sync_fd", failed)
+    progress = Eviction()
+    root = cache.open(create=False)
+    assert root is not None
+    try:
+        with pytest.raises(OSError):
+            evict_held(root, progress, keep=0)
+    finally:
+        os.close(root)
+
+    assert progress.entries == [f"pair/{key}"]
+
+
+@pytest.mark.usefixtures("clock")
 def test_gc_evicts_the_result_cache_and_counts_what_it_removed(cache: ResultCache, store: Store) -> None:
     keys = [_pair_at(cache, -float(n), f"01JH00000000000000000000{n:02d}") for n in range(6)]
 

@@ -23,6 +23,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/result-cache-entry.schema.json` 0.2.0 binds a sweep side's `near` to its entry (result cache design §2; slice 3, bead `bhn-amdbz`). `SweepSideCacheEntry` gains the required `near_sha256`, the sha256 of the RFC 8785 bytes of the typed form of its key document's `near`, in the request's occurrence order. The key leaves `near` out, so without it an edit to a stored `near` would let a lookup reuse the side in a scene it wasn't swept in. Migration note: a 0.1.0 sweep entry has no `near_sha256`, so it fails the schema and is a miss that runs again; a pair or load-case entry is unchanged.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/result-cache-entry.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultCacheEntry`, is `entry.json` of `<C>/result-cache/<kind>/<key>/`, one of three closed entries told apart by `kind`. Each holds `format` (`benchhand.result-cache-entry/1`), the `key` and its whole `key_document` (`store/result-key`), `payload_sha256`, the sha256 of the RFC 8785 bytes of its `payload`'s typed form, `reusable`, false once two stores of the key disagreed, and `produced`, the version, commit and job that ran it and when it was stored. A `SweepSideCacheEntry`'s payload is the kernel's identity and the side's subject, `pass` or `fail` only, with its `moving`, `engaged` and `envelope` required, and `moving` and `envelope` each holding at least one item, since a side with no envelope can't be reused; a `PairCacheEntry`'s is the kernel's identity and the pair's row as the kernel gave it; a `FeaCaseCacheEntry`'s is the case's `solver/analysis` report, `converged` only, and its picture, a file of the entry's folder with its sha256 and size, present exactly when the key document's `images` is true, so a failed render is never stored and a hit never drops the picture. Migration note: none, because the contract is new.
@@ -35,7 +41,7 @@ namespace Store.ResultCacheEntry;
 /** Provisional: one result-cache entry. key is the sha256 of the RFC 8785 bytes of key_document's typed form, as store/result-key defines it, and payload_sha256 that of payload's. A reader goes by format and kind first. Each entry is closed */
 @summary("ResultCacheEntry")
 @id("${ID_PREFIX}store/result-cache-entry.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @oneOf
 union ResultCacheEntry {
@@ -84,6 +90,10 @@ model SweepSideCacheEntry {
   ...ResultCacheCommon;
   kind: "sweep";
   key_document: Store.ResultKey.SweepSideKeyDocument;
+
+  /** The sha256 of the RFC 8785 bytes of the typed form of key_document's near, in its order: the key leaves near out, so this binds it to the entry */
+  near_sha256: Provider.Protocol.Sha256;
+
   payload: ResultCacheSweepPayload;
 }
 
@@ -372,6 +382,7 @@ model ResultCacheProduced {
       },
       benchhand_version: "0.10.0",
     },
+    near_sha256: "a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4",
     payload_sha256: "d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5",
     reusable: true,
     produced: #{
