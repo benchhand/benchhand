@@ -32,7 +32,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from benchhand_kernel import glb
+from benchhand_kernel import glb, measure
 
 Vertex = tuple[float, float, float]
 
@@ -85,7 +85,7 @@ def _step_body(shell: Any) -> Body:
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
 
     props = GProp_GProps()
-    BRepGProp.VolumeProperties_s(shell, props)
+    BRepGProp.VolumeProperties_s(shell, props, measure.VOLUME_EPS)
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(
         shell, box, False, False

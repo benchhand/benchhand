@@ -223,6 +223,9 @@ model KernelInspectPartsInput {
   operation: "inspect";
   ...KernelVersionGeometry;
   parts?: KernelPartNumbers;
+
+  /** Whether to run OCCT's strict Boolean argument check on each part. `false` skips it: each part's `strict_boolean` is `not_run`, and the coverage reason says the request didn't ask for it. A caller that reads only the bounds, such as the FDM process checks and the plate layout, sends `false`, since the check can take many minutes on a part with a modelled thread. Absent, it is `true` */
+  strict_boolean?: boolean;
 }
 
 /** The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters besides the orientation the horizontal skins are listed in */
@@ -679,7 +682,7 @@ model KernelDiffPair {
   b?: PartGeometry;
 }
 
-/** OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check */
+/** OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check or the request didn't ask for the check */
 union KernelStrictBooleanStatus {
   "pass",
   "fail",

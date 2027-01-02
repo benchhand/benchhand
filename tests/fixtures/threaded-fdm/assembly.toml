@@ -1,0 +1,8 @@
+# threaded-fdm (beads bhn-zoiar, bhn-36kjh): a threaded rod and a tapped block, each with a modelled V thread.
+[occurrence.rod]
+pn = "TAP-0001"
+role = "product"
+
+[occurrence.block]
+pn = "TAP-0002"
+role = "product"

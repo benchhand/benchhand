@@ -36,6 +36,9 @@ __all__ = [
 BOUNDS = "bounds"
 WALL = "wall"
 MASS = "mass"
+BOUNDS_ONLY = {"strict_boolean": False}
+"""The arguments of the bounds request: the plugin reads only ``bounds_mm``, so the kernel skips its strict Boolean
+check, which can take many minutes on a modelled thread (bead bhn-zoiar)."""
 
 
 def requests(orientation: str | Mapping[str, Any]) -> tuple[MeasureRequest, ...]:
@@ -46,7 +49,7 @@ def requests(orientation: str | Mapping[str, Any]) -> tuple[MeasureRequest, ...]
     if isinstance(orientation, Mapping):
         turned = {"rotation": {"axis": list(orientation["axis"]), "deg": orientation["deg"]}}
     return (
-        MeasureRequest(BOUNDS, "inspect"),
+        MeasureRequest(BOUNDS, "inspect", BOUNDS_ONLY),
         MeasureRequest(WALL, "wall_thickness", turned),
         MeasureRequest(MASS, "mass_props"),
     )

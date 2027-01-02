@@ -349,6 +349,8 @@ def test_a_part_in_a_distinct_manufactured_state_is_plated_from_its_manufacturin
             if plate_stage.PLATES_OUT in out_dir.relative_to(each.job.folder).parts
         ]
         assert len(plated) == 2  # the bounds and the plates
+        # the layout reads only bounds_mm, so it asks for no strict Boolean check (bead bhn-zoiar)
+        assert (plated[0]["operation"], plated[0]["strict_boolean"]) == ("inspect", False)
         for asked in plated:
             (step,) = [geometry["step"] for geometry in asked["geometry"] if geometry["pn"] == "LMP-0001"]
             assert Path(step["path"]).name == "manufacture.step"

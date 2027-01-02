@@ -23,7 +23,7 @@ export type InspectPartsPayload = {
     solids: number;
     strict_boolean: {
       /**
-       * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check
+       * OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check or the request didn't ask for the check
        */
       status: "pass" | "fail" | "not_run";
       /**
