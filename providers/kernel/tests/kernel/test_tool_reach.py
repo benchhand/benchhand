@@ -743,3 +743,92 @@ def test_an_envelope_that_holds_no_solid_is_refused(tmp_path: Path) -> None:
         "code": "kernel.query_invalid",
         "message": "the envelope of the reach fasten-cover/0 holds no solid",
     }
+
+
+def _grid_walk(side: Any, found: Any = None) -> Any:
+    """The walk before bead bhn-5tni5: every first-step interval searched in turn, then the sample at its end."""
+    import itertools
+
+    from benchhand_kernel import sweep
+
+    found = sweep.Outcome() if found is None else found
+    stops = side.stops()
+    found.hit = side.sample(stops[0], side.pairs, found)
+    for start, end in itertools.pairwise(stops):
+        if found.hit is not None:
+            break
+        side.walked.append((start, end))
+        found.hit = side.certify(start, end, side.pairs, found) or side.sample(end, side.pairs, found)
+    return found
+
+
+def _reach_in_process(
+    request: dict[str, Any], monkeypatch: pytest.MonkeyPatch, grid: bool
+) -> tuple[Any, int]:
+    """The reaches of a request run in this process, and the exact distances they took: with the adaptive walk, or
+    with the grid walk before it, certified only by the box gap or the exact distances at an interval's ends."""
+    from benchhand_kernel import step, sweep
+
+    def read(path: str) -> Any:
+        return measure.compound([shape for _, shape in step.read_shapes(Path(path))])
+
+    shapes = {each["pn"]: step.read_shapes(Path(each["step"]["path"]))[0][1] for each in request["geometry"]}
+    calls = [0]
+    exact = sweep.Pose.apart
+
+    def counted(pose: Any, *arguments: Any) -> float:
+        calls[0] += 1
+        return exact(pose, *arguments)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sweep.Pose, "apart", counted)
+        if grid:
+            patched.setattr(reach.ReachSide, "walk", _grid_walk)
+            patched.setattr(
+                reach.ReachSide, "certified", lambda side, pair, travel: side.pose(travel).gap(pair)
+            )
+            patched.setattr(reach.ReachSide, "_advances", lambda *_: False)
+            patched.setattr(reach.ReachSide, "_clear_by_steps", lambda *_: False)
+        values = reach.tool_reach(
+            KernelToolReachInput.model_validate(request), shapes.__getitem__, lambda ref: read(ref.path)
+        )
+    return {each["id"]: each for each in values["reaches"]}, calls[0]
+
+
+@pytest.mark.parametrize(("scene", "spare"), [("socket", 8), ("lipped", 0), ("bench", 0)])
+def test_the_adaptive_walk_gives_the_grid_walk_s_reach_verdicts_and_first_contact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scene: str, spare: int
+) -> None:
+    """Bead bhn-5tni5's equality for tool reach: each reach of the blocked socket, the lipped screw and the bench
+    unit has the grid walk's status, reason and obstacle, and its collision pose and certified travel within 1/64
+    mm, with no more exact distances than the grid walk took, or ``spare`` more. The walk certifies an interval of
+    many steps at once where it can, so it measures its far end first; a reach that collides measures ends past its
+    collision that the grid walk, stopped there, never did: on the blocked socket three reaches collide and their
+    tool stays within a step's motion of the sleeves (116 against 108)."""
+    world = World(tmp_path)
+    builders = {
+        "socket": socket_request,
+        "lipped": lipped_request,
+        "bench": lambda each: bench_unit(each, ["body", "cap"]),
+    }
+    request = builders[scene](world)
+
+    adaptive, taken = _reach_in_process(request, monkeypatch, grid=False)
+    grid, before = _reach_in_process(request, monkeypatch, grid=True)
+
+    assert adaptive.keys() == grid.keys()
+    for ident, found in adaptive.items():
+        was = grid[ident]
+        collided = [
+            None if each.get("collision") is None else each["collision"]["obstacle"] for each in (found, was)
+        ]
+        assert (found["status"], found.get("reason"), collided[0]) == (
+            was["status"],
+            was.get("reason"),
+            collided[1],
+        )
+        if "measured" in was:
+            assert abs(found["measured"] - was["measured"]) <= FLOOR, ident
+        if "collision" in was:
+            assert abs(found["collision"]["pose"] - was["collision"]["pose"]) <= FLOOR, ident
+    assert taken <= before + spare

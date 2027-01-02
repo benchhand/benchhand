@@ -34,3 +34,4 @@
 - [ADR-0032: The project is TOML and Markdown in a folder, and its git repo is the version store](0032-git-store-and-project-format.md)
 - [ADR-0033: A flow condition reads a rule list's output as `rules.outputs.<name>`](0033-flow-rule-outputs-spelling.md), accepted 2026-12-23
 - [ADR-0034: The environment store records each provider's last environment](0034-environment-record.md), accepted
+- [ADR-0035: Sweeps and tool reach walk top down from a certified bound](0035-adaptive-sweep-walk.md), proposed 2027-01-02

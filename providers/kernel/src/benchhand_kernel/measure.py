@@ -226,6 +226,22 @@ def bounds_of(shape: Any) -> Bounds:
     return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
 
 
+def enclosing_bounds_of(shape: Any) -> Bounds:
+    """Axis-aligned bounds, in mm, that hold every point of ``shape``: OCCT's box from its geometry alone, never from
+    a triangulation, which holds a B-spline face by its poles and is grown by the shape's tolerance. It may be looser
+    than :func:`bounds_of`, whose optimization can stop short of an extremum, but it never cuts the shape.
+    ``MeasureError`` for a shape with no geometry."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+
+    box = Bnd_Box()
+    BRepBndLib.Add_s(shape, box, False)
+    if box.IsVoid():
+        raise MeasureError("the shape holds no geometry to bound")
+    low, high = box.CornerMin(), box.CornerMax()
+    return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
+
+
 @dataclass(frozen=True)
 class SolidMeasure:
     """One solid of a shape: the box of its geometry, ``[xmin, ymin, zmin, xmax, ymax, zmax]`` in mm in the shape's

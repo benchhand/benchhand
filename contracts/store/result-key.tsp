@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.2.0",
+      note: """
+        `store/result-key.schema.json` 0.2.0 adds the required `walk` to `SweepSideKeyDocument`: the sampling rule of the kernel walk that produced the side, `adaptive/1` for the top-down walk with conservative advancement of ADR-0035 (beads `bhn-5tni5`, `bhn-zqruu`). That walk takes other samples, halvings and envelopes than the grid walk of design-v8.7 §6 did, so a side the grid walk stored is keyed apart and misses. Migration note: a stored sweep entry without `walk` fails the entry schema and is a miss, a rerun of that side; no entry is rewritten.
+        """,
+    },
+    #{
       version: "0.1.0",
       note: """
         `store/result-key.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultKeyDocument`, is one of three closed key documents, told apart by `schema` and `kind`. A `SweepSideKeyDocument` (`benchhand.sweep-side-key/1`, kind `sweep`) keys one side of one joint's sweep: the joint's whole row and `side`, the `parent_frame`, the world placement of the joint's parent occurrence that takes its axis and origin into the world, the `topology` digest of every joint's type, parent and child, the `chain` of each joint at or below it without its range, the `moving` occurrences, the `fits` with an end among them, the `fit_ends`, each static occurrence those fits name, whose placement decides which fits the joint turns in and whose part a fit region cuts, the digest of each features entry their surfaces use, and the `near` static occurrences. The parent frame and the fit ends are keyed whether or not they are near. A `PairKeyDocument` (`benchhand.pair-key/1`, kind `pair`) keys one interference pair: each occurrence with its placement, STEP and the chain of joints on its path to the world, the pair's press fits as sent and their features digests. A `FeaCaseKeyDocument` (`benchhand.fea-case-key/1`, kind `fea`) keys one load case: the part, the case table, the part's STEP and features digests, the bounds diagonal that sets the mesh sizes, the material's `mechanical` table, the solver's tools key, the probe's digest of its mesher and solver, which is required because a solver that reports none can't be keyed, and whether a picture is drawn, which the same solver provider and launch render. Each names the `provider` that runs it, with its environment key and launch digest, and the `benchhand_version`. The key is the sha256 of the RFC 8785 bytes of the document's typed form, as `store/part-key` defines it, with a sweep side's `near` left out: an entry is found by the rest, and then reused only when `near` matches and no other static occurrence meets the side's envelope. Migration note: none, because the contract is new.
@@ -36,7 +42,7 @@ namespace Store.ResultKey;
 /** Provisional: everything the kernel or the solver reads for one cached result, a sweep side, an interference pair or a load case, told apart by schema and kind. Its key is the sha256 of the RFC 8785 bytes of its typed form, as store/part-key defines the typed form, a sweep side's near left out. It never holds a version name, a commit, a job path, a time or a check setting: the result cache holds raw output, which the checks judge again */
 @summary("ResultKeyDocument")
 @id("${ID_PREFIX}store/result-key.schema.json")
-@extension("x-version", "0.1.0")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @oneOf
 union ResultKeyDocument {
@@ -54,6 +60,9 @@ model SweepSideKeyDocument {
   joint: Provider.Protocol.KernelSweepJoint;
 
   side: Provider.Protocol.KernelSweepSide;
+
+  /** The sampling rule of the kernel walk that produced the side (ADR-0035): the top-down walk with conservative advancement. A side another walk stored is keyed apart and misses */
+  walk: "adaptive/1";
 
   /** The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key */
   @minItems(16)
@@ -211,6 +220,7 @@ model ResultKeyProvider {
       range: #[-60.0, 60.0],
     },
     side: "low",
+    walk: "adaptive/1",
     parent_frame: #[
       1.0,
       0.0,

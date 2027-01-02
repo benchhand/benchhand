@@ -31,13 +31,16 @@ along its approach without meeting the parts in place (design-v8.8 §14 M6.7).
   one sample charged to the budget (``ReachSide.seated``), can't be told from a wall: it is left out of the walk and
   unbounded over the whole travel, never clear.
 - **Backing out.** The envelope travels from the engaged pose against ``approach`` for ``reach_mm``: a prismatic
-  motion whose every point moves 1 mm per mm. The walk is M3.11's (``sweep.Side``): a sample at the engaged pose and
-  every 1 mm from it, the end itself last, each with the exact overlap of the envelope and each obstacle whose box it
-  meets, nearest first by the collision model. An interval is certified clear of an obstacle when the exact distance
-  at both its ends exceeds the bound M3.12c reads from the two placements the walk evaluates, never from the travel
-  requested: half the envelope's displacement between them, plus ``sweep.MOTION_SLACK_MM``, at the largest corner of
-  the envelope's box or of where it meets the obstacle's. Otherwise the interval is halved, for the obstacles still
-  open, down to 1/64 mm, and at the floor it is left unbounded. The walk stops at the first collision, the earliest
+  motion whose every point moves 1 mm per mm. The walk is the sweep's (``sweep.Side``, ADR-0035): a sample at the
+  engaged pose, then the whole travel certified at once where it can be and split at a sample every 1 mm from the
+  engaged pose could take where it can't, the end itself sampled last, each sample with the exact overlap of the
+  envelope and each obstacle still open whose box it meets, nearest first by the collision model. An interval is
+  certified clear of an obstacle when the exact distance at both its ends, or the certified lower bound of the boxes
+  there, exceeds the bound M3.12c reads from the two placements the walk evaluates, never from the travel requested:
+  half the envelope's displacement between them, plus ``sweep.MOTION_SLACK_MM``, at the largest corner of the
+  envelope's box or of where it meets the obstacle's; or when the certified bound at its start exceeds the most the
+  envelope moves over it. Otherwise the interval is split, and a 1 mm interval halved, for the obstacles still open,
+  down to 1/64 mm, and at the floor it is left unbounded. The walk stops at the first collision, the earliest
   the search reaches.
 - **Budget.** The request's samples together stay within ``budget``, 20,000 by default and at most. The reach it runs
   out on, and every reach after it, is ``unknown`` with ``reach.budget_exceeded``, never a pass.

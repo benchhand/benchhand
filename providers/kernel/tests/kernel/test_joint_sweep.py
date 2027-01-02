@@ -326,7 +326,8 @@ def test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_wit
 ) -> None:
     """The lamp's head turns in its link like this: an arm 100 mm long whose knuckle turns 0.2 mm from each plate of
     a fork about the axis. A point of the arm can only meet a plate within the plate's reach of 4.24 mm from the axis,
-    so 0.2 mm certifies each first step of 1 deg, and a side takes one sample a degree."""
+    so 0.2 mm certifies the whole side at once: it samples nominal and the end, where the grid walk took one sample
+    a degree (bead bhn-5tni5)."""
     world = make_world()
     parts = {
         "TST-0001": box((100, 100, 100), (1, 1, 1)),
@@ -343,8 +344,8 @@ def test_a_long_arm_turning_0_2_mm_between_the_plates_of_a_fork_is_certified_wit
     subjects = _sweep(world, _arm_scene(world, parts, plates, [-10, 20]))
 
     assert {name: (each["status"], each["measured"], each["samples"]) for name, each in subjects.items()} == {
-        "j-001/low": ("pass", 10.0, 11),
-        "j-001/high": ("pass", 20.0, 21),
+        "j-001/low": ("pass", 10.0, 2),
+        "j-001/high": ("pass", 20.0, 2),
     }
 
 
@@ -460,8 +461,10 @@ def test_a_slide_near_1e6_mm_fails_where_the_exhaustive_sweep_first_finds_a_thin
     """The delta review's prismatic case moved in range: an origin and a nominal near 999,990 mm, so each pose rounds
     through a joint value near 1e6. A post 3/128 mm thin sits 3 21/64 mm out, between the samples at 3 and 4 mm, so
     only the halving reaches it. The exhaustive check of the poses the model evaluates, every 1/64 mm, first overlaps
-    at 3 20/64 mm; the sweep fails there. The interval before it ends 1/128 mm from the post, which is no more than
-    half its step, so the sweep certifies no travel past the pose 2/64 mm short of the overlap."""
+    at 3 20/64 mm; the sweep fails there. The interval before it ends 1/128 mm from the post: no more than half its
+    step, so the distances at its ends don't certify it, but the certified bound at its start exceeds the 1/64 mm the
+    slide moves over it, so conservative advancement does, and the sweep certifies the travel up to the pose 1/64 mm
+    short of the overlap."""
     from benchhand_kernel import measure
 
     world = make_world()
@@ -481,7 +484,7 @@ def test_a_slide_near_1e6_mm_fails_where_the_exhaustive_sweep_first_finds_a_thin
     high = subjects["j-001/high"]
     assert (exhaustive[0], exhaustive[-1]) == (3 + 20 / 64, 3 + 22 / 64)
     assert (high["status"], high["reason"], high["collision"]["b"]) == ("fail", "sweep.collision", "post")
-    assert (high["collision"]["pose"], high["measured"]) == (exhaustive[0], exhaustive[0] - 2 * FLOOR)
+    assert (high["collision"]["pose"], high["measured"]) == (exhaustive[0], exhaustive[0] - FLOOR)
     assert (subjects["j-001/low"]["status"], subjects["j-001/low"]["measured"]) == ("pass", 0.0)
 
 
@@ -966,8 +969,9 @@ def _part_shape(world: World, request: dict[str, Any], pn: str) -> Any:
 def test_a_side_of_more_first_steps_than_64_joins_consecutive_ones_into_at_most_64_envelope_boxes(
     make_world: Any,
 ) -> None:
-    """The fork's arm turns 100 deg each way, certified one sample a degree: 100 first-step intervals a side, more
-    than 64 envelope boxes hold one each, so consecutive ones share a box, and the boxes still hold every pose."""
+    """The fork's arm turns 100 deg each way, certified in a few intervals, where the grid walk took one sample a
+    degree: 100 first-step intervals a side still lie under the envelope, more than 64 envelope boxes hold one each,
+    so consecutive ones share a box, and the boxes still hold every pose."""
     world = make_world()
     parts = {
         "TST-0001": box((100, 100, 100), (1, 1, 1)),
@@ -986,7 +990,7 @@ def test_a_side_of_more_first_steps_than_64_joins_consecutive_ones_into_at_most_
 
     for name in ("j-001/low", "j-001/high"):
         side = subjects[name]
-        assert (side["status"], side["samples"]) == ("pass", 101), name
+        assert (side["status"], side["samples"] < 101) == ("pass", True), name
         assert len(side["envelope"]) <= 64, name
     _assert_every_pose_inside(world, request, subjects)
 
@@ -1121,4 +1125,202 @@ def test_an_overestimated_distance_at_an_interval_s_start_never_certifies_it_pas
     hit = side.certify(0.0, end, [pair], found)
 
     assert hit == sweep.Hit(middle, "slider", "fixed", 1.0)
+    assert found.certified < end
+
+
+def _grid_side() -> type:
+    """The walk before bead bhn-5tni5 as a ``sweep.Side``: every first-step interval searched in turn, then the
+    sample at its end, and an interval certified only by the box gap or the exact distances at its ends."""
+    import itertools
+
+    from benchhand_kernel import sweep
+
+    class GridSide(sweep.Side):
+        def certified(self, pair: Any, travel: float) -> float:
+            return self.pose(travel).gap(pair)
+
+        def _advances(self, pair: Any, start: float, end: float) -> bool:
+            return False
+
+        def _clear_by_steps(self, pair: Any, start: float, end: float) -> bool:
+            return False
+
+        def walk(self, found: sweep.Outcome | None = None) -> sweep.Outcome:
+            found = sweep.Outcome() if found is None else found
+            stops = self.stops()
+            found.hit = self.sample(stops[0], self.pairs, found)
+            for start, end in itertools.pairwise(stops):
+                if found.hit is not None:
+                    break
+                self.walked.append((start, end))
+                certified = self.certify(start, end, self.pairs, found)
+                found.hit = certified or self.sample(end, self.pairs, found)
+            return found
+
+    return GridSide
+
+
+def _in_process(
+    request: dict[str, Any], monkeypatch: pytest.MonkeyPatch, grid: bool
+) -> tuple[dict[str, Any], int]:
+    """The subjects of a sweep run in this process, by ``joint/side``, and the exact distances it took: with the
+    adaptive walk, or with the grid walk before it when ``grid``."""
+    from pathlib import Path
+
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import step, sweep
+
+    shapes = {each["pn"]: step.read_shapes(Path(each["step"]["path"]))[0][1] for each in request["geometry"]}
+    calls = [0]
+    exact = sweep.Pose.apart
+
+    def counted(pose: Any, *arguments: Any) -> float:
+        calls[0] += 1
+        return exact(pose, *arguments)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sweep.Pose, "apart", counted)
+        if grid:
+            patched.setattr(sweep, "Side", _grid_side())
+        values = sweep.joint_sweep(KernelJointSweepInput.model_validate(request), shapes.__getitem__)
+    subjects = {f"{each['joint']}/{each['side']}": each for each in values["subjects"] if "side" in each}
+    return subjects, calls[0]
+
+
+def _verdict(subject: dict[str, Any]) -> tuple[Any, ...]:
+    collided = subject.get("collision")
+    pair = None if collided is None else (collided["a"], collided["b"])
+    return subject["status"], subject.get("reason"), pair
+
+
+@pytest.mark.parametrize(
+    ("fixture", "spare"),
+    [("hinge-sweep", 0), ("hinge-sweep-clear", 0), ("hinge-sweep-lug", 0), ("slider-sweep", 5)],
+)
+def test_the_adaptive_walk_gives_the_grid_walk_s_verdicts_reasons_pairs_and_first_contact_with_fewer_distances(
+    make_world: Any, monkeypatch: pytest.MonkeyPatch, fixture: str, spare: int
+) -> None:
+    """Bead bhn-5tni5's equality: on each sweep fixture, every side has the grid walk's status, reason and collided
+    pair, and its collision pose and certified travel within 1/64 of a step. The walk takes fewer exact distances
+    than the grid walk, which took one at every first-step sample of every pair the boxes didn't clear, or at most
+    ``spare`` more: on slider-sweep the carriage rides its fitted rail, whose remainder no box clears, over every
+    step of both sides, so no interval longer than a step certifies, and the failing side's splits past its
+    collision take distances the grid walk, which stopped there, never took (96 against 91)."""
+    world = make_world()
+    request = _fixture_request(world, fixture)
+
+    adaptive, taken = _in_process(request, monkeypatch, grid=False)
+    grid, before = _in_process(request, monkeypatch, grid=True)
+
+    assert adaptive.keys() == grid.keys()
+    for name, side in adaptive.items():
+        assert _verdict(side) == _verdict(grid[name]), name
+        for field in ("measured",):
+            if field in grid[name]:
+                assert abs(side[field] - grid[name][field]) <= FLOOR, name
+        if "collision" in grid[name]:
+            assert abs(side["collision"]["pose"] - grid[name]["collision"]["pose"]) <= FLOOR, name
+    assert taken < before if spare == 0 else taken <= before + spare
+
+
+def test_the_oriented_gap_of_two_placed_boxes_never_exceeds_their_distance_and_reads_a_turned_one_by_its_own_frame() -> (
+    None
+):
+    """Bead bhn-zqruu: the certified bound is read from boxes alone. A unit cube turned 45 deg about z, its corner
+    pointing at a cube 1 mm past the corner's reach, is 1 mm away, and the bound reads 1 mm where the gap of the
+    turned cube's world box reads 1 - (sqrt(2) - 1) / 2. Cubes at random placements give a bound no more than the
+    least distance between points sampled on them."""
+    import random
+
+    from benchhand_kernel import sweep
+
+    cube = ((-0.5, -0.5, -0.5), (0.5, 0.5, 0.5))
+    cos = math.cos(math.pi / 4)
+    turned = [cos, -cos, 0.0, 0.0, cos, cos, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+    reach = math.sqrt(2) / 2
+    beside = list(IDENTITY)
+    beside[3] = reach + 1.0 + 0.5
+
+    assert math.isclose(sweep.oriented_gap((cube, turned), (cube, beside)), 1.0, abs_tol=1e-9)
+
+    generator = random.Random(7)
+    for _ in range(200):
+        placed = [_random_placement(generator) for _ in range(2)]
+        bound = sweep.oriented_gap((cube, placed[0]), (cube, placed[1]))
+        points = [[_placed_point(matrix, _on_cube(generator)) for _ in range(300)] for matrix in placed]
+        nearest = min(math.dist(one, other) for one in points[0] for other in points[1])
+        assert bound <= nearest + 1e-9
+
+
+def _random_placement(generator: Any) -> list[float]:
+    """A rotation from a random unit quaternion and a translation within 3 mm."""
+    w, x, y, z = (generator.gauss(0, 1) for _ in range(4))
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    rows = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+        [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+        [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+    ]
+    shift = [generator.uniform(-3, 3) for _ in range(3)]
+    return [*rows[0], shift[0], *rows[1], shift[1], *rows[2], shift[2], 0.0, 0.0, 0.0, 1.0]
+
+
+def _on_cube(generator: Any) -> tuple[float, float, float]:
+    point = [generator.uniform(-0.5, 0.5) for _ in range(3)]
+    point[generator.randrange(3)] = generator.choice((-0.5, 0.5))
+    return point[0], point[1], point[2]
+
+
+def _placed_point(matrix: list[float], point: tuple[float, float, float]) -> tuple[float, ...]:
+    return tuple(
+        sum(matrix[row + column] * point[column] for column in range(3)) + matrix[row + 3]
+        for row in (0, 4, 8)
+    )
+
+
+def test_an_overestimated_occt_distance_never_enters_the_certified_bound_nor_lets_the_walk_skip_a_touch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1919's regression through the adaptive walk: a slider whose box overlaps the fixed block's, one piece, OCCT
+    injected to read 0.083 mm at the interval's start, 0 at its end, and an overlap at its middle. The certified
+    bound at each pose is the boxes' alone, 0 here, no more than the true distance whatever OCCT reads, so no
+    interval is certified on OCCT's overestimate: the walk over the 1/32 mm side returns the middle's hit."""
+    from types import SimpleNamespace
+
+    from benchhand_kernel import sweep
+
+    end = 2 * FLOOR
+    middle = end / 2
+    parts = {"SLD-0001": box((0, 0, 0), (10, 10, 10)), "FIX-0001": box((5, 0, 0), (10, 10, 10))}
+    request = SimpleNamespace(
+        occurrences=[
+            SimpleNamespace(occurrence="slider", pn="SLD-0001", placement=IDENTITY),
+            SimpleNamespace(occurrence="fixed", pn="FIX-0001", placement=IDENTITY),
+        ]
+    )
+
+    def placements(values: dict[str, float]) -> dict[str, list[float]]:
+        moved = list(IDENTITY)
+        moved[3] = values["j"]
+        return {"slider": moved}
+
+    distances = {0.0: 0.083, end: 0.0}
+    monkeypatch.setattr(sweep.Pose, "apart", lambda pose, *_: distances.get(pose.travel, 0.0))
+
+    class Overlapping(sweep.Side):
+        def sample(self, travel: float, pairs: Any, found: sweep.Outcome) -> sweep.Hit | None:
+            self.samples += 1
+            return sweep.Hit(travel, "slider", "fixed", 1.0) if travel == middle else None
+
+    scene = sweep.Scene(request, parts.__getitem__)
+    joint = sweep.Joint("j", False, (0.0, 0.0, 0.0), 0.0, 0.0, end)
+    pair = sweep.Pair("slider", "fixed")
+    run = sweep.Run(scene, SimpleNamespace(placements=placements), joint, frozenset({"slider"}), [pair])
+    side = Overlapping(run, "high")
+
+    found = side.walk()
+
+    assert [side.certified(pair, each) for each in (0.0, middle, end)] == [0.0, 0.0, 0.0]
+    assert found.hit == sweep.Hit(middle, "slider", "fixed", 1.0)
     assert found.certified < end

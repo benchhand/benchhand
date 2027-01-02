@@ -4,7 +4,7 @@
   "title": "ResultCacheEntry",
   "description": "Provisional: one result-cache entry. key is the sha256 of the RFC 8785 bytes of key_document's typed form, as store/result-key defines it, and payload_sha256 that of payload's. A reader goes by format and kind first. Each entry is closed",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "oneOf": [
     {
       "$ref": "#/$defs/SweepSideCacheEntry"
@@ -131,6 +131,7 @@
           ]
         },
         "side": "low",
+        "walk": "adaptive/1",
         "parent_frame": [
           1,
           0,
