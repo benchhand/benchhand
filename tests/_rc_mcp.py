@@ -17,9 +17,10 @@ import hashlib
 import json
 import os
 import queue
+import re
 import subprocess
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import IO, Any
 
@@ -67,15 +68,41 @@ def v8_view(contracts: Path) -> list[str]:
     )
 
 
+INIT_UNCONFIRMED = "project.init_unconfirmed"
+"""The refusal of a server's ``project.open`` with ``init`` in a folder that holds no project, until the call carries
+the ``init_confirmation`` the refusal gives (bead bhn-4qttp)."""
+
+
+def confirmed_action(refused: dict[str, Any], folder: Path) -> dict[str, Any]:
+    """The arguments of the one next action of ``refused``, a ``project.open`` refusal of ``folder`` that asks the
+    user to set it up as a project: its call, with ``init`` and the confirmation token, which needs the user."""
+    [action] = refused["next_actions"]
+    arguments = action["arguments"]
+    assert (action["tool"], action["needs_user"]) == ("project.open", True), action
+    assert (arguments["folder"], arguments["init"]) == (str(folder), True), action
+    assert re.fullmatch(r"[0-9a-f]{32}", arguments["init_confirmation"]), action
+    return arguments
+
+
+def init_open(
+    call: Callable[[str, dict[str, Any]], dict[str, Any]], arguments: dict[str, Any]
+) -> dict[str, Any]:
+    """``project.open`` with ``init`` on a folder that holds no project yet, as an agent whose user said yes makes
+    it: the first call is refused with ``project.init_unconfirmed``, asserted here, and the call its next action
+    names, with the same other arguments, is the one whose envelope comes back."""
+    refused = call("project.open", arguments)
+    assert (refused["status"], [f["code"] for f in refused["findings"]]) == ("refused", [INIT_UNCONFIRMED]), (
+        refused
+    )
+    return call("project.open", {**arguments, **confirmed_action(refused, Path(arguments["folder"]))})
+
+
 def open_or_init(served: Served, project: Path) -> dict[str, Any]:
     """``project.open`` on ``project``, with ``init`` only when the refusal is ``project.not_found`` and names that
-    call as its next action."""
+    call, with its confirmation, as its next action."""
     opened = served.call("project.open", {"folder": str(project)})
     if opened["status"] == "refused" and [f["code"] for f in opened["findings"]] == ["project.not_found"]:
-        assert [(a["tool"], a["arguments"]) for a in opened["next_actions"]] == [
-            ("project.open", {"folder": str(project), "init": True})
-        ]
-        opened = served.call("project.open", {"folder": str(project), "init": True})
+        opened = served.call("project.open", confirmed_action(opened, project))
     return opened
 
 

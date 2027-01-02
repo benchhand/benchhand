@@ -181,9 +181,9 @@ class RecordWriteExplorationArguments(ContractModel):
         title="benchhand record.write_exploration arguments, provisional",
         populate_by_name=True,
     )
-    op_id: Annotated[str, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
+    op_id: Annotated[str | None, Field(pattern="^[0-7][0-9A-HJKMNP-TV-Z]{25}$")] = None
     """
-    The call's id, a ULID: a retry with the same op_id of a write that completed returns the first reply; a refused call stores none
+    The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write
     """
     action: RecordWriteExplorationAction
     """

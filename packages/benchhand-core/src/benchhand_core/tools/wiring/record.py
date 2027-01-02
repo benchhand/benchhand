@@ -12,6 +12,7 @@ from types import MappingProxyType
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
 from benchhand_core.project.approver import configured_name
+from benchhand_core.tools.op_ids import minting
 from benchhand_core.tools.record_approve_decision import record_approve_decision_body
 from benchhand_core.tools.record_edit import record_edit_body
 from benchhand_core.tools.record_list import record_list_body
@@ -57,8 +58,8 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "record.validate": placeholder(
             "record.validate"
         ),  # M5.7 slice (f2): the old layout's; slice (h) drops it
-        "record.write_decision": _record_write_decision,
-        "record.approve_decision": _record_approve_decision,
-        "record.write_exploration": _record_write_exploration,
+        "record.write_decision": minting(_record_write_decision),
+        "record.approve_decision": minting(_record_approve_decision),
+        "record.write_exploration": minting(_record_write_exploration),
     }
 )

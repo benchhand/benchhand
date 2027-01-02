@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_core.middleware import ProjectSession, ServerSession
+from benchhand_core.middleware import ProjectSession, ServerSession, Surface
 from benchhand_core.project import decision_rename, plan
 from benchhand_core.project.decisions import decision_digest
 from benchhand_core.project.load import parse_decision
@@ -29,6 +29,7 @@ from git_support import git, plain_git
 from git_support import refs as listed_refs
 
 from .decision_support import (
+    APPROVE,
     Inputs,
     Project,
     SessionSlot,
@@ -659,7 +660,11 @@ def test_an_approval_that_takes_a_decision_past_the_cap_is_refused_and_writes_no
     digest = decision_digest(loaded.document, loaded.body or "")
     before = unchanged(project.folder)
 
-    refused = project.approve("DR-001", digest)
+    # over MCP a digest whose text the result bound withheld is never approved, so the command surface runs it
+    approval = {"by": "Sjors", "channel": "chat", "quote": "Yes", "status": "accepted"}
+    refused = project.call(
+        APPROVE, {"op_id": new_ulid(), "id": "DR-001", "decision_sha256": digest, **approval}, Surface.cli
+    )
 
     assert (refused["status"], codes(refused)) == ("refused", ["record.too_large"])
     assert unchanged(project.folder) == before

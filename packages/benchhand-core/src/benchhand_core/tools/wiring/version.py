@@ -12,6 +12,7 @@ from types import MappingProxyType
 from benchhand_core.machines.library import library_dir
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import ToolBody
+from benchhand_core.tools.op_ids import minting
 from benchhand_core.tools.version_delete import version_delete_body
 from benchhand_core.tools.version_store import (
     version_diff_body,
@@ -60,8 +61,8 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "version.parts": placeholder(
             "version.parts"
         ),  # M5.7 slice (f2): the old layout's; slice (h) drops it
-        "version.restore": _version_restore,
-        "version.save": _version_save,
+        "version.restore": minting(_version_restore),
+        "version.save": minting(_version_save),
         "version.verify": _version_verify,
     }
 )

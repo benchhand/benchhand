@@ -18,7 +18,7 @@ Diagram 1 has no relationships.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `op_id` | `OpUlid` | yes | The call's id, a ULID: a retry with the same op_id returns the first reply |
+| `op_id` | `OpUlid` | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
 | `id` | `ProjectDecisionId` | yes | The decision approved |
 | `decision_sha256` | `string` | yes | The digest of the decision's content that the user approved, as record.read returned it |
 | `status` | `ProjectApprovedStatus = accepted\|rejected` | yes | The status the user chose |

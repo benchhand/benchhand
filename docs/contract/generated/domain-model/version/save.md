@@ -29,7 +29,7 @@ Types of other contracts, drawn as stubs: [`process/check-result`](../process/ch
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `message` | `string` | yes | What the version holds, in a line or a few: it goes into the manifest and the version commit's message |
-| `op_id` | `OperationId` | yes | A ULID you make for each new save; a retry with the same op_id returns the first reply |
+| `op_id` | `OperationId` | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
 | `version` | `ManifestSemver` | no | The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold |
 
 ### `VersionSavePayload` «union»

@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `record/write-decision.schema.json` 0.5.0 makes `op_id` optional on `record.write_decision` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Its `idempotentHint` is now false: a call that leaves `op_id` out and is sent again runs as a new write, so only a caller that gives its own `op_id` before the first attempt can retry safely. Migration note: none.
+        """,
+    },
+    #{
       version: "0.4.1",
       note: """
         `record/write-decision.schema.json` 0.4.1 adds four examples, the decisions that the intent, concept, design-freeze and reconcile guides show, which those guides now serve from the contract instead of hand-written copies (bead `bhn-kycoq`). No shape changes. Migration note: none.
@@ -59,7 +65,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: #{
     read_only: false,
     destructive: false,
-    idempotent: true,
+    idempotent: false,
     open_world: false,
   },
 };
@@ -67,7 +73,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("${ID_PREFIX}record/write-decision.schema.json")
-@extension("x-version", "0.4.1")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -94,8 +100,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   }
 )
 model RecordWriteDecisionArguments {
-  /** The call's id, a ULID: a retry with the same op_id returns the first reply */
-  op_id: Store.OnePathPlan.OpUlid;
+  /** The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write */
+  op_id?: Store.OnePathPlan.OpUlid;
 
   /** The decision to update. Absent writes a new one */
   decision_id?: Project.Decision.ProjectDecisionId;

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from _rc_mcp import Served
+from _rc_mcp import Served, init_open
 from _rc_wheels import ROOT, UV, install_wheels
 
 LAMP_FDM = ROOT / "tests" / "fixtures" / "lamp-fdm"
@@ -49,7 +49,7 @@ def ok(envelope: dict[str, Any]) -> dict[str, Any]:
 
 def save_twice(served: Served, project: Path) -> None:
     """Open the copy, create its machine, save, change one parameter and save again, as M2.11's flow does."""
-    ok(served.call("project.open", {"folder": str(project), "init": True}))
+    ok(init_open(served.call, {"folder": str(project), "init": True}))
     ok(served.call("machine.new", {"process": "fdm", "id": "h2d", "fields": H2D}))
     ok(served.call("version.save", {"message": "The first lamp", "op_id": "01JH0000000000000000000001"}))
     read = ok(served.call("record.read", {"path": PART}))

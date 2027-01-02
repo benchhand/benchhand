@@ -276,6 +276,10 @@ class Envelope(ContractModel):
     """
     What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
     """
+    op_id: Annotated[str | None, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")] = None
+    """
+    The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`. A retry with it returns the stored first reply only of a write that finished; a refusal stores none, so an op_id it carries names no reply. A made op_id reaches the caller only in this result: to retry safely after a lost reply, give an op_id before the first attempt
+    """
     truncated: EnvelopeTruncation | None = None
     """
     Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)

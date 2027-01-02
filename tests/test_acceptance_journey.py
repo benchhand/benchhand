@@ -55,7 +55,7 @@ import pytest
 from _mixed_checks import assert_checked_by_own_process
 from _rc_candidate import Candidate, build_candidate, user_of
 from _rc_m4 import authored_steps, check_guide, check_pdfs, check_viewer, whole_prepare
-from _rc_mcp import Served
+from _rc_mcp import Served, confirmed_action
 from _rc_release import ALL_PASS, DXF_HEAD, benchhand_verify, open_viewer, recipient, verdicts
 from _rc_wheels import ROOT, UV
 from benchhand_core.project.ulid import new_ulid
@@ -390,17 +390,33 @@ def bracket(bracket_run: FreeCadRun) -> Journey:
 def test_the_agent_starts_from_an_empty_folder_and_a_brief_and_its_own_editor_writes_the_new_files(
     bracket: Journey,
 ) -> None:
-    """[C-29] The empty folder is ``project.not_found``, with the ``init`` call as its next action; once the agent's
-    editor wrote the brief and the record, ``init`` binds it, and ``record.edit`` of a file not yet written is
+    """[C-29] The empty folder is ``project.not_found``, with the confirmed ``init`` call as its next action; once the
+    agent's editor wrote the brief and the record, ``init`` asks for the user's yes and then binds it, and ``record.edit`` of a file not yet written is
     ``record.missing``, so the editor writes new files. The saved version's ``spec.md`` is the brief."""
     assert bracket.replies["open.empty"]["status"] == "refused"
     assert bracket.codes("open.empty") == ["project.not_found"]
-    assert [(a["tool"], a["arguments"]) for a in bracket.replies["open.empty"]["next_actions"]] == [
-        ("project.open", {"folder": str(bracket.folder), "init": True})
-    ]
-    assert bracket.codes("open.0") == ["git.enclosing_repo"]
-    assert [(a["tool"], a["arguments"]) for a in bracket.replies["open.0"]["next_actions"]] == [
-        ("project.open", {"folder": str(bracket.folder), "adopt_repository": True, "init": True})
+    assert set(confirmed_action(bracket.replies["open.empty"], bracket.folder)) == {
+        "folder",
+        "init",
+        "init_confirmation",
+    }
+    # the first init, with no confirmation, asks for the user's yes; the confirmed one meets the enclosing repository
+    assert bracket.codes("open.0") == ["project.init_unconfirmed"]
+    token = confirmed_action(bracket.replies["open.0"], bracket.folder)["init_confirmation"]
+    assert bracket.codes("open.1") == ["git.enclosing_repo"]
+    assert [
+        (a["tool"], a["arguments"], a["needs_user"]) for a in bracket.replies["open.1"]["next_actions"]
+    ] == [
+        (
+            "project.open",
+            {
+                "folder": str(bracket.folder),
+                "adopt_repository": True,
+                "init": True,
+                "init_confirmation": token,
+            },
+            True,
+        )
     ]
     assert bracket.payload("open")["root"] == str(bracket.folder)
     assert bracket.replies["edit.new"]["status"] == "error"

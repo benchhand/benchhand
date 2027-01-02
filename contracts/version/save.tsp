@@ -20,6 +20,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.4.0",
+      note: """
+        `version/save.schema.json` 0.4.0 makes `op_id` optional on `version.save` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Its `idempotentHint` is now false: a call that leaves `op_id` out and is sent again runs as a new write, so only a caller that gives its own `op_id` before the first attempt can retry safely. Migration note: none.
+        """,
+    },
+    #{
       version: "0.3.1",
       note: """
         `version/save.schema.json` moves from 0.3.0 to 0.3.1, a description change (bead `bhn-v9chz`). A save whose own save check fails makes no version: it is refused with `save.checks_failed`, the error findings of the failed checks follow it, the capture is kept as a draft, and a `version.save` next action follows, so no tag holds a version whose `references` or `schema` check failed. The description said the save checks record and never block. Migration note: none, because no instance changes; a caller that saved over a failed check fixes what the findings name and saves again.
@@ -60,7 +66,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
   annotations: #{
     read_only: false,
     destructive: false,
-    idempotent: true,
+    idempotent: false,
     open_world: false,
   },
 };
@@ -68,7 +74,7 @@ const versionSaveTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of version.save (design-v8.7 §5 Named save; bead bhn-gp6tx.12). The root carries the versionSaveTool descriptor, whose idempotency key field is op_id, and the payload is VersionSavePayload. A message past 64 KiB as UTF-8 is the tool's save.too_large, and nothing is written */
 @summary("benchhand version.save arguments, provisional")
 @id("${ID_PREFIX}version/save.schema.json")
-@extension("x-version", "0.3.1")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", versionSaveTool)
 @extension("x-tool-payload", VersionSavePayload)
@@ -79,8 +85,8 @@ model VersionSaveInput {
   @pattern("[^ \\t\\n\\r]")
   message: string;
 
-  /** A ULID you make for each new save; a retry with the same op_id returns the first reply */
-  op_id: OperationId;
+  /** The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write */
+  op_id?: OperationId;
 
   /** The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold */
   @maxLength(32)

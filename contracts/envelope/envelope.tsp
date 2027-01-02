@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.10.0",
+      note: """
+        `envelope/envelope.schema.json` 0.10.0 adds `op_id`, an optional ULID (bead `bhn-9rd01`): the id of the write a write tool's call ran on. The seven write tools that take an `op_id` now take it as optional and make one when the call leaves it out, so the envelope reports the one used, given or made. A retry with it returns the stored first reply of a write that finished; a refusal stores none. A made id reaches the caller only in this result, so a call whose reply is lost isn't safe to retry unless it gave its own `op_id` before the first attempt. No other result carries it. A new optional field is additive, so the minor version goes up. Migration note: none.
+        """,
+    },
+    #{
       version: "0.9.4",
       note: """
         `envelope/envelope.schema.json` 0.9.4 changes one `@@example` (bead `bhn-frwtm`). The pending example was a `collision/sweep` job, a kind the v8 server doesn't start, whose next action was `jobs.result`. It is the pending reply of `model.build` on a copy of `tests/fixtures/lamp-fdm` now, as `benchhand mcp` returned it: the `model/build` job, and `jobs.status` as the next action. No accepted instance changes and no field or constraint changes.
@@ -84,7 +90,7 @@ namespace Envelope.Envelope;
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
 @id("${ID_PREFIX}envelope/envelope.schema.json")
-@extension("x-version", "0.9.4")
+@extension("x-version", "0.10.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",
@@ -153,6 +159,10 @@ model Envelope {
 
   /** What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead */
   provenance?: Tool.Provenance.ProvenanceStamp;
+
+  /** The id of the write this call ran on, a ULID: the `op_id` the call gave, or the one the server made when it left it out. Only on the result of a write tool that takes an `op_id`. A retry with it returns the stored first reply only of a write that finished; a refusal stores none, so an op_id it carries names no reply. A made op_id reaches the caller only in this result: to retry safely after a lost reply, give an op_id before the first attempt */
+  @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+  op_id?: string;
 
   /** Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039) */
   truncated?: EnvelopeTruncation;
