@@ -10,7 +10,14 @@ Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, whic
 
 ![Diagram 1 of jobs/tools, tools: the table below lists its relationships](tools/tools.svg)
 
-Diagram 1 has no relationships.
+Relationships in diagram 1:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| JobStatusPayload | association via `progress` | JobProgress (jobs/job) | 1 |
+| JobStageFinding | association via `finding` | finding (common/finding) | 1 |
+| JobSoFar | composition via `findings` | JobStageFinding | 0..50 |
+| JobStatusPayload | composition via `provisional` | JobSoFar | 0..1 |
 
 ### 2. `JobResult`
 
@@ -26,7 +33,7 @@ Relationships in diagram 2:
 | JobTiming | composition via `cache_reused` | CacheReuse | 0..5000 |
 | JobResult | composition via `timing` | JobTiming | 1 |
 
-Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](job.md).
 
 ## Types
 
@@ -37,6 +44,54 @@ In diagram 1.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job_id` | `JobId` | yes |  |
+
+### `JobStatusPayload`
+
+In diagram 1.
+
+The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `jobId` | `JobId` | yes |  |
+| `kind` | `JobKind` | yes |  |
+| `idempotencyKey` | `IdempotencyKey or null` | yes | The key the job runs under, or null. |
+| `inputsDigest` | `Sha256` | yes | The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. |
+| `status` | `JobStatus = queued\|running\|succeeded\|failed\|cancelled\|interrupted` | yes |  |
+| `progress` | `JobProgress` | yes |  |
+| `resultPath` | `JobFilePath or null` | yes | The job's result file. Set only once the job succeeded and wrote it; null otherwise. |
+| `logPath` | `JobFilePath` | yes |  |
+| `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
+| `error` | `JobText or null` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
+| `provisional` | `JobSoFar` | no |  |
+
+### `JobSoFar`
+
+In diagram 1.
+
+What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stages_done` | `JobStageName[0..32]` | yes | The stages that ended, in the order they ended |
+| `stages_left` | `JobStageName[0..32]` | yes | The stages still to run, in the order they run |
+| `fails` | `boolean` | yes | Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one |
+| `findings` | `JobStageFinding[0..50]` | yes | The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters |
+| `left_out` | `integer` | yes | How many more findings the stages found than findings holds |
+
+### `JobStageFinding`
+
+In diagram 1.
+
+One finding of a build stage, provisional
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `JobStageName` | yes | The stage that found it |
+| `finding` | `finding` | yes |  |
 
 ### `JobStartInput`
 
@@ -54,7 +109,7 @@ The arguments of jobs.start. Its payload is NoPayload: the handle travels in the
 
 In diagram 1.
 
-The arguments of jobs.status, whose payload is the job's handle
+The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional
 
 | Field | Type | Required | Description |
 |---|---|---|---|

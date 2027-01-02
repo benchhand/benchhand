@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/jobs.start.input.schema.json",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
-    "version": "0.4.0"
+    "version": "0.5.0"
   },
   "description": "The arguments of jobs.start. Its payload is NoPayload: the handle travels in the envelope's job field, because the result is pending. The 0.3.0 server ships jobs.start off, and with its flag on it registers no job kind, so every call answers error with jobs.unknown_kind and writes no row. The examples are schema-only: they show a valid shape of the arguments, and no call with them starts a job",
   "type": "object",

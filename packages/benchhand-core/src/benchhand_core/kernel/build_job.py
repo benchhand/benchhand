@@ -823,6 +823,8 @@ def _build_admitted(
         job, inputs, call.cancelled, made, sources, pinned, findings=list(job.findings), launches=launches
     )
     built.checks = registry.check_registry(materials)
+    # each stage's findings, and whether the build recorded a failure, as the stage ends (bead bhn-8uino)
+    call.stages.watch(partial(_found_so_far, built), partial(_failed_so_far, built))
     _machines(call, built)  # before any part runs, from the bytes the version's manifest lists
     keyed_solver = _keyed_solver(solver, keys, built, record)
     _plan_images(built, solver)  # a picture of each load case is asked for when a solver is present
@@ -3513,6 +3515,22 @@ def _changed_fcstd(measured: Sequence[Measured], built: _Rows) -> None:
     if row is None or (row.get("sha256"), row.get("size")) != built.fcstd:
         message = f"{role} isn't the file the build published any more, so the build has no receipt"
         built.document_error = error(OUTPUT_CHANGED, role, message, subject=PROJECT)
+
+
+def _found_so_far(built: _Rows) -> list[Finding]:
+    """Every finding the build holds so far: its findings, each part's error, then the assembly's, the documents' and
+    the FreeCAD document's, each as the build's final result will list it (bead bhn-8uino)."""
+    stops = (built.assembly_error, built.documents.error, built.document_error)
+    return [*built.findings, *built.errors.values(), *(each for each in stops if each is not None)]
+
+
+def _failed_so_far(built: _Rows) -> bool:
+    """Whether the build recorded a condition that fails it: a part that didn't build, or a stop of the assembly,
+    the documents or the FreeCAD document, each of which the build's final result fails on (bead bhn-8uino). An
+    error finding alone is none: a build can hold one and succeed."""
+    stops = (built.assembly_error, built.documents.error, built.document_error)
+    unbuilt = any(row["state"] not in DONE for row in built.rows.values())
+    return unbuilt or any(each is not None for each in stops)
 
 
 def _errors(built: _Rows, order: Sequence[str] | None, stopped: Finding | None) -> tuple[Finding, ...]:

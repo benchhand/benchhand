@@ -405,7 +405,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
@@ -433,11 +433,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResult",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "input_schema": "jobs.result.input.schema.json",
       "output_schema": "jobs.result.output.schema.json"
@@ -463,7 +463,7 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
@@ -491,11 +491,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-        "version": "0.4.0"
+        "version": "0.5.0"
       },
       "payload": {
-        "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "6.0.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusPayload",
+        "version": "0.5.0"
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"

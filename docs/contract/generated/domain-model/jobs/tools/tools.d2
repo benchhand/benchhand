@@ -7,6 +7,46 @@ direction: right
   shape: sql_table
   "job_id": "JobId" { constraint: "req" }
 }
+"aggregate__jobs_tools__JobStatusPayload": {
+  class: aggregate
+  label: "JobStatusPayload"
+  "jobs_tools__JobStatusPayload": {
+    class: owned
+    label: "JobStatusPayload  «type»"
+    shape: sql_table
+    "jobId": "JobId" { constraint: "req" }
+    "kind": "JobKind" { constraint: "req" }
+    "idempotencyKey": "IdempotencyKey or null" { constraint: "req" }
+    "inputsDigest": "Sha256" { constraint: "req" }
+    "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
+    "progress": "JobProgress" { constraint: "req" }
+    "resultPath": "JobFilePath or null" { constraint: "req" }
+    "logPath": "JobFilePath" { constraint: "req" }
+    "exitCode": "integer or null" { constraint: "req" }
+    "error": "JobText or null" { constraint: "req" }
+    "createdAt": "UtcTimestamp" { constraint: "req" }
+    "startedAt": "OptionalUtcTimestamp" { constraint: "req" }
+    "finishedAt": "OptionalUtcTimestamp" { constraint: "req" }
+    "provisional": "JobSoFar"
+  }
+  "jobs_tools__JobSoFar": {
+    class: owned
+    label: "JobSoFar  «type»"
+    shape: sql_table
+    "stages_done": "JobStageName[0..32]" { constraint: "req" }
+    "stages_left": "JobStageName[0..32]" { constraint: "req" }
+    "fails": "boolean" { constraint: "req" }
+    "findings": "JobStageFinding[0..50]" { constraint: "req" }
+    "left_out": "integer" { constraint: "req" }
+  }
+  "jobs_tools__JobStageFinding": {
+    class: owned
+    label: "JobStageFinding  «type»"
+    shape: sql_table
+    "stage": "JobStageName" { constraint: "req" }
+    "finding": "finding" { constraint: "req" }
+  }
+}
 "jobs_tools__JobStartInput": {
   class: owned
   label: "JobStartInput  «type»"
@@ -34,4 +74,18 @@ direction: right
   shape: sql_table
   "job_id": "JobId" { constraint: "req" }
 }
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+"stub__jobs_job__JobProgress": {
+  class: stub
+  label: "JobProgress\n(jobs/job)"
+  link: "../job/job.svg"
+}
 
+"aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobStatusPayload"."progress" -> "stub__jobs_job__JobProgress": "progress [1]" { class: association }
+"aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobStageFinding"."finding" -> "stub__common_finding": "finding [1]" { class: association }
+"aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobSoFar"."findings" -> "aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobStageFinding": "findings [0..50]" { class: composition }
+"aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobStatusPayload"."provisional" -> "aggregate__jobs_tools__JobStatusPayload"."jobs_tools__JobSoFar": "provisional [0..1]" { class: composition }
