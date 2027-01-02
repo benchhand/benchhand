@@ -97,16 +97,19 @@
   --color-stale: #7a5000;
 
   /* Model paint. */
-  --color-changed: #d0101e;
+  --color-changed: #b35300;
   --color-added: #1d6a2b;
   --color-removed: #a8001b;
+  --color-same: #8a9099;
   --color-ghost: #b5b5b5;
+  --color-stand-in: #5b6f95;
+  --color-unverified: #00707a;
   --color-select: #0b4aa2;
 
   /* Tints behind state text. */
   --color-fail-tint: #fbe3e3;
   --color-warn-tint: #f6ecd6;
-  --color-changed-tint: #fbe6e6;
+  --color-changed-tint: #fcecdc;
 }
 
 /* Dark: a mid-dark sheet. The ground is the darkest step, panels one step up, the viewer lighter still so the
@@ -132,14 +135,17 @@
     --color-nodata: #a8a8a8;
     --color-waived: #c7aef0;
     --color-stale: #e8bd63;
-    --color-changed: #ff7070;
+    --color-changed: #ffab5c;
     --color-added: #8ad694;
     --color-removed: #ff8a8a;
+    --color-same: #a4abb5;
     --color-ghost: #7a808a;
+    --color-stand-in: #a3b4d6;
+    --color-unverified: #5fd0d8;
     --color-select: #8fb4ff;
     --color-fail-tint: #4a2b2e;
     --color-warn-tint: #45392a;
-    --color-changed-tint: #4a2b2e;
+    --color-changed-tint: #4a3626;
   }
 }
 
@@ -163,14 +169,17 @@
   --color-nodata: #a8a8a8;
   --color-waived: #c7aef0;
   --color-stale: #e8bd63;
-  --color-changed: #ff7070;
+  --color-changed: #ffab5c;
   --color-added: #8ad694;
   --color-removed: #ff8a8a;
+  --color-same: #a4abb5;
   --color-ghost: #7a808a;
+  --color-stand-in: #a3b4d6;
+  --color-unverified: #5fd0d8;
   --color-select: #8fb4ff;
   --color-fail-tint: #4a2b2e;
   --color-warn-tint: #45392a;
-  --color-changed-tint: #4a2b2e;
+  --color-changed-tint: #4a3626;
 }
 
 @media (prefers-reduced-motion: reduce) {

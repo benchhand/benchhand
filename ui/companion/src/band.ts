@@ -3,10 +3,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The band at the top of every screen: the project, the stage the flow is at, how many conditions out of it are unmet
-// with a popover of each and its next action, the live status and the Follow latest toggle, and below them the five
-// phases with the stages of each (design-v8.8-m6 §M6.2, O31 (b)). Always on screen. A condition is advice (O3): an
-// unmet one closes nothing, and the band never says the next stage is blocked. A phase with a page of its own is the
-// link to it, and the flow view opens from the band too.
+// with a popover of each and its next action, the live status and the Follow latest toggle, and below them the flow's
+// one timeline: the phases that hold a stage as groups, each with its stages inside as steps, in flow order, the
+// current one marked (design-v8.8-m6 §M6.2, O31 (b)). The record holds no history of the stages the flow passed, and a
+// flow may skip a stage, so no step is marked done. Always on screen. A condition is advice (O3): an unmet
+// one closes nothing, and the band never says the next stage is blocked. A phase with a page of its own is the link
+// to it; a step is not a control, so it is drawn as a point on the line, never as a button.
 
 import { copy } from "./copy";
 import { announce, byId, fill, h, icon, keepFocus, term } from "./dom";
@@ -25,14 +27,28 @@ const model = (): RecordModel => {
 /** Whether the popover of unmet conditions is open. */
 let unmetOpen = false;
 
+/** What the current stage is and what it needs, for the Stage term's definition: its phase, what it writes, and
+ * how many conditions out of it are unmet, as far as the read evaluated them. */
+function stageDefinition(): string {
+  const { flow } = model();
+  const at = currentStage(flow);
+  const b = copy.band;
+  if (!at) return b.noStageTip;
+  const needs = !evaluated(flow) ? b.needsUnknown : unmet(flow).length ? b.needs(unmet(flow).length) : b.needsNone;
+  return [b.stageIs(at.title, copy.phases.titles[at.phase]), b.writes(at.outputs), needs, b.advice]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function stage() {
   const { flow } = model();
+  const at = currentStage(flow);
   return h(
     "p.stage",
     {},
-    term(h("span.muted", {}, copy.band.stage), copy.band.stageTip, "stage"),
+    term(h("span.muted", {}, copy.band.stage), stageDefinition(), "stage"),
     " ",
-    h("span.stage-title", {}, stageTitle(flow, flow.current)),
+    h("span.stage-title", {}, at ? at.title : copy.band.noStage),
   );
 }
 
@@ -100,7 +116,7 @@ function unmetItem() {
           drawBand();
         },
       },
-      icon("circle-help"),
+      icon("triangle-alert"),
       h("span", {}, u.status(list.length)),
     ),
     pop,
@@ -135,7 +151,8 @@ const phaseTitle = (phase: Phase) =>
 /** The phases with a page of their own, and the page each opens. */
 const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design", develop: "develop" };
 
-/** The five phases, each with the stages of the flow that belong to it in flow order, the current one marked. */
+/** The flow's timeline: the phases that hold a stage of the flow, each with its stages in flow order as its steps, the
+ * current one marked. A phase with no stage in this flow is left out, unless it has a page of its own to open. */
 function phases() {
   const { flow } = model();
   const at = currentStage(flow);
@@ -146,32 +163,35 @@ function phases() {
     h(
       "ol.phases",
       { "aria-label": p.label },
-      phasesOf(flow).map(({ phase, stages }) => {
-        const title = p.titles[phase];
-        const page = PAGE_OF[phase];
-        const here = at?.phase === phase;
-        return h(
-          `li.phase${here ? ".is-current" : ""}`,
-          { "data-phase": phase, "aria-current": here ? "step" : null },
-          page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
-          stages.length
-            ? h(
-                "ol.phase-stages",
-                {},
-                stages.map((s) =>
-                  h(
-                    `li.phase-stage${s.id === flow.current ? ".is-current" : ""}`,
-                    { "data-stage": s.id, "aria-current": s.id === flow.current ? "step" : null },
-                    s.title,
-                    s.id === flow.current ? h("span.visually-hidden", {}, ` · ${p.current}`) : null,
-                  ),
-                ),
-              )
-            : h("p.muted.phase-empty", {}, p.noStage),
-        );
-      }),
+      phasesOf(flow)
+        .filter(({ phase, stages }) => stages.length > 0 || PAGE_OF[phase])
+        .map(({ phase, stages }) => {
+          const title = p.titles[phase];
+          const page = PAGE_OF[phase];
+          const here = at?.phase === phase;
+          return h(
+            `li.phase${here ? ".is-current" : ""}`,
+            { "data-phase": phase, "aria-current": here ? "step" : null },
+            page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
+            stages.length
+              ? h(
+                  "ol.phase-stages",
+                  {},
+                  stages.map((s) => {
+                    const current = s.id === flow.current;
+                    return h(
+                      `li.phase-stage${current ? ".is-current" : ""}`,
+                      { "data-stage": s.id, "aria-current": current ? "step" : null },
+                      h("span.step-dot", { "aria-hidden": "true" }),
+                      h("span.step-title", {}, s.title),
+                      current ? h("span.visually-hidden", {}, ` · ${p.current}`) : null,
+                    );
+                  }),
+                )
+              : null,
+          );
+        }),
     ),
-    pageLink("flow", p.flow, p.flowTip, icon("layers-2"), h("span", {}, p.flow)),
   );
 }
 

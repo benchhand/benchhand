@@ -239,10 +239,12 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 @media (prefers-reduced-motion: reduce) { .live-busy, .live-replaying { animation: none; } }
 .live-build { color: var(--color-ink-muted); }
 
-/* The five phases, each with its stages (design-v8.8-m6 M6.2). */
+/* The flow's one timeline: the five phases as groups on one line, each with its stages inside as steps
+ * (design-v8.8-m6 M6.2). A step is a point on the line, not a control: no border, no button shape. */
 .phases-row { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
-.phases { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-2); flex: 1; min-width: 0; }
-.phase { display: grid; gap: var(--space-1); align-content: start; padding: var(--space-1) var(--space-2); border-top: 3px solid var(--color-line); min-width: 0; }
+.phases { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, auto); column-gap: 0; flex: 1; min-width: 0; }
+.phase { display: grid; gap: var(--space-1); align-content: start; padding: var(--space-1) var(--space-4) var(--space-1) var(--space-2); border-top: 3px solid var(--color-line); border-left: var(--line-1) solid var(--color-line); min-width: 0; }
+.phase:first-child { border-left: 0; }
 .phase.is-current { border-top-color: var(--color-accent); }
 .phase-title { font-weight: var(--weight-bold); font-size: var(--text-sm); }
 .phase-short { display: none; }
@@ -251,11 +253,11 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
   border: 0; background: transparent; color: var(--color-ink); cursor: pointer; font: inherit; text-align: left;
 }
 .phase-open:hover .phase-title, .phase-open[aria-current="page"] .phase-title { text-decoration: underline; }
-.phases-row > .phase-open { border: var(--line-1) solid var(--color-line-strong); border-radius: var(--radius-2); padding: 0 var(--space-3); min-height: var(--size-target); font-size: var(--text-sm); flex: none; }
-.phase-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.phase-stage { font-size: var(--text-xs); padding: 0 var(--space-1); border: var(--line-1) solid var(--color-line); border-radius: var(--radius-1); color: var(--color-ink-muted); }
-.phase-stage.is-current { border-color: var(--color-accent); color: var(--color-ink); font-weight: var(--weight-bold); }
-.phase-empty { font-size: var(--text-xs); margin: 0; }
+.phase-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.phase-stage { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-xs); color: var(--color-ink-muted); cursor: default; }
+.step-dot { flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; border: var(--line-1) solid var(--color-ink-muted); background: var(--color-surface); }
+.phase-stage.is-current { color: var(--color-ink); font-weight: var(--weight-bold); }
+.phase-stage.is-current .step-dot { width: 0.625rem; height: 0.625rem; border-color: var(--color-accent); background: var(--color-accent); box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 3px var(--color-accent); }
 
 /* The conditions out of the current stage that are unmet: advice, never a closed gate (O3). */
 .unmet-item { position: relative; }
@@ -286,17 +288,6 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .credit-why { margin: var(--space-1) 0 0; font-size: var(--text-xs); }
 .iteration-open { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: transparent; color: var(--color-ink); cursor: pointer; font: inherit; padding: 0; min-height: var(--size-step); }
 .data .num, .data .end { text-align: right; }
-.flow-stage-list, .flow-edge-list, .flow-unmet-list, .flow-conditions { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
-.flow-stage { display: flex; gap: var(--space-3); align-items: baseline; padding: var(--space-1) var(--space-2); border-left: 3px solid var(--color-line); }
-.flow-stage.is-current { border-left-color: var(--color-accent); font-weight: var(--weight-bold); }
-.flow-current { color: var(--color-accent); font-size: var(--text-xs); }
-.flow-edge { padding: var(--space-1) var(--space-2); border-left: 3px solid var(--color-line); display: grid; gap: var(--space-1); }
-.flow-edge.is-out { border-left-color: var(--color-accent); }
-.flow-conditions { padding-left: var(--space-3); font-size: var(--text-sm); }
-.flow-unmet { color: var(--color-warn); font-weight: var(--weight-medium); }
-.flow-met { color: var(--color-ink-muted); font-weight: var(--weight-medium); }
-.flow-unmet-line { display: grid; gap: var(--space-1); padding: var(--space-2) 0; border-top: var(--line-1) solid var(--color-line); }
-.flow-unmet-line p { margin: 0; }
 
 /* The model. */
 .viewer-col { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
@@ -309,7 +300,7 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .viewer-title { font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .viewer-title .muted { font-size: var(--text-md); font-weight: var(--weight-regular); }
 .viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-left: auto; }
-.stage { position: relative; min-height: 0; overflow: hidden; }
+div.stage { position: relative; min-height: 0; overflow: hidden; }
 .views { position: absolute; inset: 0; display: grid; }
 .views.side { grid-template-columns: 1fr 1fr; }
 .views.side .view + .view { border-left: var(--kit-rule) solid var(--color-line-strong); }
@@ -339,16 +330,23 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .callout-line.change-added { stroke: var(--color-added); }
 .callout-dot.change-added, .callout-arrow.change-added { fill: var(--color-added); }
 .callout {
-  position: absolute; left: 0; top: 0; display: grid; justify-items: start; width: max-content;
+  position: absolute; left: 0; top: 0; display: grid; justify-items: start; width: max-content; pointer-events: auto; cursor: pointer;
   background: var(--color-surface); border: 2px solid var(--color-changed); border-radius: var(--radius-1);
   font-size: var(--text-label); font-weight: var(--weight-medium); line-height: var(--leading-tight); box-shadow: var(--shadow-float);
 }
 .callout.change-added { border-color: var(--color-added); }
 .callout.change-removed { border-color: var(--color-removed); }
+.callout.change-same { border-color: var(--color-line-strong); }
 .callout.is-selected { outline: var(--kit-rule) solid var(--color-select); outline-offset: 2px; }
+.callout.is-past { visibility: hidden; }
 .callout.right { justify-items: end; }
 .callout-head { display: flex; align-items: stretch; justify-self: stretch; }
-.callout-pn { display: flex; align-items: center; flex: 1 1 auto; padding: var(--space-1) var(--space-2); font-weight: var(--weight-bold); }
+.callout-pn {
+  display: flex; align-items: center; flex: 1 1 auto; padding: var(--space-1) var(--space-2); min-height: var(--size-step);
+  border: 0; font: inherit; font-weight: var(--weight-bold); cursor: pointer; text-align: start;
+}
+.callout-pn:hover { text-decoration: underline; }
+.callout-pn:focus-visible { outline-offset: -2px; }
 .callout-list { display: grid; column-gap: var(--space-4); padding: var(--space-1) var(--space-2); }
 .callout.is-folded .callout-list { display: none; }
 .callout-list li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -386,8 +384,15 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .swatch-changed .chip { background: var(--color-changed); }
 .swatch-added .chip { background: var(--color-added); }
 .swatch-removed .chip { background: var(--color-removed); }
+.swatch-same .chip { background: var(--color-same); }
+/* Not compared is drawn faded on the model; its chip is the faded fill's outline alone, which reads at 3:1. */
+.swatch-uncompared .chip { box-sizing: border-box; border: var(--line-1) dashed var(--color-ink-muted); }
+/* A stand-in is drawn see-through on the model; its chip keeps the full colour, for contrast, with a dashed edge. */
+.swatch-stand-in .chip { background: var(--color-stand-in); outline: var(--line-1) dashed var(--color-ink); outline-offset: 1px; }
 .swatch-fail .chip { background: var(--color-fail); }
+.swatch-unknown .chip { background: var(--color-unverified); }
 .swatch-warn .chip { background: var(--color-warn); }
+.swatch-pass .chip { background: var(--color-pass); }
 .swatch-select .chip { background: var(--color-select); }
 
 /* The timeline. */
@@ -523,34 +528,45 @@ p.row-head > * + * { margin-left: var(--space-2); }
 /* Parts: an eye per row (the only visibility control), the part and its title. */
 .part-head { grid-template-columns: var(--size-target) 5.25rem minmax(0, 1fr) auto var(--size-target); }
 .part-row { cursor: pointer; }
+.part-note { font-size: var(--text-xs); color: var(--color-ink-muted); }
 .part-row:hover { background: var(--color-surface-2); }
 .vis-eye[aria-pressed="false"] { color: var(--color-ink-muted); }
 .vis-eye-all { gap: var(--space-2); padding: 0 var(--space-2) 0 var(--space-1); border: 0; }
 .vis-eye-all[aria-pressed="mixed"] .icon { color: var(--color-ink-muted); }
 
-/* Picking: the stack hint by the cursor, and the pick menu (Alt-click or right-click). */
+/* Picking: the stack hint by the cursor. */
 .pick-hint {
   position: absolute; z-index: 6; pointer-events: none; padding: var(--space-1) var(--space-2);
   background: var(--color-ink); color: var(--color-surface); font-size: var(--text-label); font-weight: var(--weight-medium);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .pick-hint[hidden] { display: none; }
-.pick-menu {
-  position: absolute; z-index: 7; display: grid; min-width: 16rem; max-width: 24rem; max-height: 60vh; overflow: auto;
-  padding: var(--space-1) 0; background: var(--color-surface); border: var(--kit-rule) solid var(--color-ink);
-}
-.pick-head { margin: 0; padding: var(--space-1) var(--space-3) var(--space-2); font-size: var(--text-sm); color: var(--color-ink-muted); }
-.pick-item {
-  display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); gap: var(--space-1) var(--space-2); align-items: center; text-align: left;
-  min-height: var(--size-target); padding: var(--space-1) var(--space-3); border: 0; background: none; color: var(--color-ink);
-  font: inherit; font-size: var(--text-sm); cursor: pointer;
-}
-.pick-item .muted { grid-column: 2; font-size: var(--text-xs); }
-.pick-item:hover, .pick-item:focus-visible { background: var(--color-surface-2); }
-.pick-item:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
-.pick-item[aria-checked="true"] { box-shadow: inset 4px 0 0 var(--color-select); }
 .ref-box { justify-self: start; padding: 0 var(--space-1); border: var(--line-1) solid var(--color-ink); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
-.pick-title { overflow-wrap: anywhere; }
+/* The parts foldout over the model (partsfold.ts): every part, to select, show or hide. */
+.parts-fold {
+  position: absolute; top: var(--space-3); left: var(--space-3); z-index: 5; display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+  width: min(22rem, calc(100% - 2 * var(--space-3))); max-height: calc(100% - 2 * var(--space-3) - var(--size-target) - var(--space-4));
+  background: var(--color-surface); border: var(--kit-rule) solid var(--color-ink); box-shadow: var(--shadow-float);
+}
+.fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border-bottom: var(--line-1) solid var(--color-line); }
+.fold-heading { margin: 0; font-size: var(--text-md); font-weight: var(--weight-bold); }
+.fold-bulk { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-bottom: var(--line-1) solid var(--color-line); }
+.fold-bulk-btn { min-height: var(--size-step); padding: 0 var(--space-2); font-size: var(--text-sm); }
+.fold-list { list-style: none; margin: 0; padding: var(--space-1) 0; overflow-y: auto; overscroll-behavior: contain; }
+.fold-row { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-1) 0 0; }
+.fold-row.is-selected { box-shadow: inset 4px 0 0 var(--color-select); }
+.fold-pick {
+  display: grid; grid-template-columns: 5.25rem minmax(0, 1fr); gap: 0 var(--space-2); align-items: center; flex: 1 1 auto; min-width: 0;
+  min-height: var(--size-target); padding: var(--space-1) var(--space-3); border: 0; background: none; color: var(--color-ink);
+  font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer;
+}
+.fold-pick:hover { background: var(--color-surface-2); }
+.fold-pick:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+.fold-title { overflow-wrap: anywhere; }
+.fold-note { grid-column: 2; font-size: var(--text-xs); color: var(--color-ink-muted); }
+.fold-row.no-geometry .fold-note { color: var(--color-warn); }
+.fold-eye[aria-pressed="false"] { color: var(--color-ink-muted); }
+.fold-empty { margin: 0; padding: var(--space-3); }
 /* Full screen: the viewer column fills the screen with its bar, labels and tools. */
 .viewer-col:fullscreen { background: var(--color-viewer); width: 100vw; height: 100vh; }
 
@@ -613,7 +629,7 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
 @media (max-width: 719.98px) {
   :root { --size-target: 2.5rem; }
   body { min-width: 0; }
-  .visually-hidden-phone, .follow > span:not(.icon), .view-toggle > span:not(.icon), .phases-row > .phase-open > span:not(.icon) {
+  .visually-hidden-phone, .follow > span:not(.icon), .view-toggle > span:not(.icon) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
 
@@ -629,9 +645,8 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .phases { gap: var(--space-1); }
   .phase { padding: 0; }
   .phase-open, .phase > .phase-title { display: flex; align-items: center; min-height: var(--size-target); }
-  .phase-stages, .phase-empty, .phase-long { display: none; }
+  .phase-stages, .phase-long { display: none; }
   .phase-short { display: inline; }
-  .phases-row > .phase-open { width: var(--size-target); padding: 0; justify-content: center; }
 
   .workbench { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 62fr) minmax(0, 38fr); }
   /* The expanded sheet gives the record the screen, but the notice of a failed read, with its Try again, stays above it, capped so the sheet keeps room for its controls and the record (12rem), and only the timeline's
