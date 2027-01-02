@@ -58,7 +58,7 @@ from benchhand_core.providers.environments.lock import parse_resolved_set
 from project.save_support import World, saved, saving_failed_checks, world
 from repo_support import CHECKOUT
 
-from kernel.test_build_job import FakeKernel, artifact
+from kernel.test_build_job import FakeKernel, artifact, late_lost
 
 RECEIPT = "https://benchhand.dev/contracts/store/receipt.schema.json"
 LAMP_PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
@@ -1511,6 +1511,80 @@ def test_an_entry_marked_not_reusable_while_a_build_verifies_it_is_built_again(t
     assert _rows(done)["LMP-0001"]["source"] == "built"
 
 
+@dataclass
+class _Locks(Accessor):
+    """An :class:`Accessor` that serves the host's lock check (``LockCheck``): the lock of each provider in ``stale``
+    reads changed, and every ask is kept in ``asked``."""
+
+    stale: set[str] = field(default_factory=set)
+    asked: list[tuple[str, ...]] = field(default_factory=list)
+
+    def check_locks(self, names: Any) -> Any:
+        self.asked.append(tuple(names))
+        hit = next((name for name in names if name in self.stale), None)
+        return None if hit is None else host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{hit}'s lock changed")
+
+
+def _assert_not_reused_unkeyed(done: BuildDone, provider: str) -> None:
+    """``LMP-0001`` fails with ``build.source_changed``, the build has no receipt, and it names ``provider``'s key as
+    the reason nothing of it is reused."""
+    (row,) = (each for each in done.rows if each["pn"] == "LMP-0001")
+    assert (row["state"], row["error"]["code"]) == ("failed", "build.source_changed"), row
+    assert not (done.job.folder / "receipt.json").exists()
+    named = {each.subject for each in (*done.errors, *done.findings) if each.code == "kernel.reuse_unkeyed"}
+    assert provider in named, done.findings
+
+
+def test_a_lock_changed_while_a_build_verifies_an_entry_credits_no_reused_part(tmp_path: Path) -> None:
+    """Bead bhn-ret52: the kernel's lock is read before the lookup, then changes once the entry's ``entry.json`` read
+    reusable and before its files are hashed (``cache.verifying``). The hit is credited only once the locks its key
+    names are read again, so the part isn't reused. The gate is the fault point, so no timing decides it."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _build(project, version, parts=["LMP-0001"])
+    keys = _Locks()
+    changed: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.verifying(LMP-0001)":
+            assert keys.asked, "the lock was read before the lookup"
+            keys.stale.add("kernel-cadquery")
+            changed.append(point)
+
+    with fault_hook(during):
+        done, _ = _run(project, version, keys, parts=["LMP-0001"])
+
+    assert changed == ["cache.verifying(LMP-0001)"], changed
+    _assert_not_reused_unkeyed(done, "kernel-cadquery")
+
+
+def test_a_lock_changed_as_a_verified_hit_is_placed_credits_no_reused_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-ret52: the kernel's lock changes once the hit verified and was placed, as its files are staged, before
+    ``reused`` is recorded. The locks are read again before the hit is credited, so the part isn't reused and nothing
+    it staged is published. The gate is the staging call, so no timing decides it."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _build(project, version, parts=["LMP-0001"])
+    keys = _Locks()
+    real = build_job.stage_reused
+    changed: list[str] = []
+
+    def stage_then_change(job: Any, out_dir: Path, placed: Any) -> Any:
+        staged = real(job, out_dir, placed)
+        keys.stale.add("kernel-cadquery")
+        changed.append(placed.pn)
+        return staged
+
+    monkeypatch.setattr(build_job, "stage_reused", stage_then_change)
+    done, _ = _run(project, version, keys, parts=["LMP-0001"])
+
+    assert changed == ["LMP-0001"], changed
+    _assert_not_reused_unkeyed(done, "kernel-cadquery")
+    assert not [each for each in (done.job.folder / "step").glob("LMP-0001*")], "nothing staged is published"
+
+
 def _other_volume(pn: str, record: dict[str, Any]) -> None:
     record["metrics"]["volume_mm3"] = 1300.0
 
@@ -1566,3 +1640,50 @@ def test_wb32_a_staged_font_overwritten_before_dispatch_fails_the_part_and_store
     assert _states(done) == {"LMP-0001": "failed"}
     assert [each.code for each in done.errors] == ["kernel.font_unusable"]
     assert _entries(project) == {}
+
+
+def _mounted(tmp_path: Path) -> tuple[World, str]:
+    """The lamp with ``j-007`` mounting the bushing into the base at its seat, and ``mount`` in its build list."""
+    project = _lamp(tmp_path)
+    seat = 'child = "base-bushing"\n'
+    _edit(project.folder / "assembly.toml", seat, seat + "mount = { point = [3.935, 0.0, 21.5] }\n")
+    _edit(project.folder / "flow.toml", '  "joint_sweep",\n', '  "joint_sweep",\n  "mount",\n')
+    return project, _save(project, "0.1.0")
+
+
+@pytest.mark.parametrize(
+    ("warm", "role"),
+    [
+        pytest.param(True, "kernel/*/parts/LMP-0001/part.step", id="the parent's reused STEP"),
+        pytest.param(False, "step/LMP-0001.step", id="the parent's fresh STEP"),
+        pytest.param(False, "assemble/models/assembly/scene.step", id="a scene file"),
+    ],
+)
+def test_a_file_the_mount_was_measured_from_lost_before_the_measurement_withdraws_the_mount_on_every_surface(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, warm: bool, role: str
+) -> None:
+    """PR #1903 review r1 (P2): the mount passed over LMP-0001's STEP and the scene, then one of them is removed just
+    before the build's measurement. The build has no receipt, and ``j-007`` reads unknown with
+    ``build.output_changed`` in ``checks.json``, the build's checks and the report. The old code failed the part or
+    the assembly there but published the mount's pass verbatim, and the report it had rendered before."""
+    project, version = _mounted(tmp_path)
+    if warm:
+        _build(project, version)
+    measure = build_job._measured  # noqa: SLF001
+
+    def lost(job: Any, plan: Any) -> Any:
+        (found,) = job.folder.glob(role)
+        found.unlink()
+        return measure(job, plan)
+
+    monkeypatch.setattr(build_job, "_measured", lost)
+
+    done, kernel = _run(project, version)
+
+    assert (kernel.parts == []) is warm
+    assert done.failed
+    assert not (done.job.folder / "receipt.json").exists()
+    assert late_lost(done, "mount") == [
+        (surface, "j-007", "unknown", "build.output_changed")
+        for surface in ("checks", "checks.json", "report")
+    ]

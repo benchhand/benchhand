@@ -47,6 +47,7 @@ import os
 import secrets
 import shutil
 import socket
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -149,6 +150,8 @@ _RECEIPT = contract_id("store/receipt.schema.json")
 _FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 _ROOT = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_CLOEXEC", 0)
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+_CHUNK = 1 << 20
 _MODES = {FileMode.BLOB: 0o644, FileMode.BLOB_EXECUTABLE: 0o755}
 
 
@@ -798,24 +801,70 @@ def _unlink_own(folder: int, name: str) -> None:
         pass
 
 
-def remove_in_job(job: Job, relative: str) -> Finding | None:
-    """Remove the file at ``relative``, a ``/``-separated path below the job directory, that the job published
-    there, each folder on the way opened from the one above it with no link followed, then the folder synced. Only
-    for a file no receipt credits whose bytes no longer hold, such as a failed build's report the late recheck
-    withdrew a result of. None once nothing is there, or ``build.path_refused`` as :func:`publish_in_job` gives it."""
+def retire_own_in_job(job: Job, relative: str, held: tuple[str, int]) -> bool | Finding:
+    """Remove the file at ``relative``, a ``/``-separated path below the job directory, only when it is the one the
+    job published there, whose sha256 and size are ``held``, each folder on the way opened from the one above it
+    with no link followed, then the folder synced. Only for a file no receipt credits whose bytes no longer hold, such
+    as a failed build's report the late recheck withdrew a result of (bead bhn-tt5n3). The
+    entry is first renamed to a private name of its own in its folder, the job's trash, that no other writer names,
+    and judged there: a check of the path before an unlink could pass on the job's file and then remove one another
+    writer put in its place between the two. The job's file is unlinked from the trash; anything else is renamed
+    back with no replace and left as it was, or, when a third file took the name meanwhile, kept under its trash
+    name, which the job's removal takes. True once the job's file is gone; False when nothing, or another writer's
+    entry, stands at ``relative``; ``build.path_refused`` as :func:`publish_in_job` gives it."""
     *folders, name = relative.split("/")
     try:
         fd = _folder_below(job, folders, relative)
     except _Refused as stopped:
         return stopped.finding
     try:
-        _unlink_own(fd, _entry_name(name, relative))
+        entry = _entry_name(name, relative)
+        trash = f".{entry}.{secrets.token_hex(8)}.retired"
+        try:
+            os.rename(entry, trash, src_dir_fd=fd, dst_dir_fd=fd)
+        except FileNotFoundError:
+            return False
+        own = _holds(fd, trash, held)
+        if own:
+            os.unlink(trash, dir_fd=fd)
+        else:
+            _put_back(fd, trash, entry)
         os.fsync(fd)
-    except _Refused as stopped:
-        return stopped.finding
     finally:
         os.close(fd)
-    return None
+    return own
+
+
+def _holds(folder: int, name: str, held: tuple[str, int]) -> bool:
+    """True when ``name`` in the open ``folder`` is a regular file of ``held``, its sha256 and size, read with no
+    link followed and at most one byte past that size."""
+    sha256, size = held
+    try:
+        fd = os.open(name, _READ, dir_fd=folder)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        digest = hashlib.sha256()
+        read = 0
+        while read <= size and (chunk := os.read(fd, min(_CHUNK, size + 1 - read))):
+            digest.update(chunk)
+            read += len(chunk)
+    finally:
+        os.close(fd)
+    return read == size and digest.hexdigest() == sha256
+
+
+def _put_back(folder: int, trash: str, entry: str) -> None:
+    """Rename ``trash`` in the open ``folder`` back to ``entry``, never over anything there; where the file system has
+    no no-replace rename, by a link, then the trash name unlinked. A name taken meanwhile keeps ``trash`` as it is."""
+    try:
+        if not rename_new_at(folder, trash, folder, entry):
+            os.link(trash, entry, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+            os.unlink(trash, dir_fd=folder)
+    except FileExistsError:
+        pass
 
 
 def _source_folder(job: int) -> int:
