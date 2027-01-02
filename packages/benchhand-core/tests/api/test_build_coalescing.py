@@ -201,7 +201,9 @@ def test_a_fresh_build_while_a_build_that_may_reuse_fea_runs_starts_its_own_job_
         server.finished(warm)  # kept as a failed build, with no env/lock.txt, once its solve is stored
         running = server.build({"version": version})
         assert held.wait(WAIT_SECONDS), "the normal build never started"
-        followed = [server.call("model.build", {"version": version, **extra}) for extra in ({}, {"fresh": False})]
+        followed = [
+            server.call("model.build", {"version": version, **extra}) for extra in ({}, {"fresh": False})
+        ]
         fresh = server.call("model.build", {"version": version, "fresh": True})
         release.set()
         server.finished(running)
