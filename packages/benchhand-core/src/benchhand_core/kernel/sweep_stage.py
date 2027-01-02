@@ -69,6 +69,9 @@ class KernelSweep:
     finding: Finding | None = None
     deadline_s: float | None = None
     """The seconds of the hook's deadline when the call gave no output because it passed it, else None."""
+    reply: HookOutcome | None = None
+    """The hook's whole reply the output was read from, which the result cache stores sides from only once its
+    coverage is ``pass``; None for a call that gave none."""
 
 
 class SweepKernel(Protocol):
@@ -82,7 +85,8 @@ class SweepKernel(Protocol):
 def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
     """The sweep's result from the hook's ``outcome`` on the provider ``name``."""
     output, finding, deadline = inspection_of(name, outcome, _OPERATION, KernelJointSweepOutput)
-    return KernelSweep(name, output, finding, deadline)
+    reply = outcome if isinstance(outcome, HookOutcome) and output is not None else None
+    return KernelSweep(name, output, finding, deadline, reply)
 
 
 def inspection_of[T: BaseModel](

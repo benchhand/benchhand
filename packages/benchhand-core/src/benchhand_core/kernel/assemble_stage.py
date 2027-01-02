@@ -63,6 +63,7 @@ from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import PASS, HookOutcome
 from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.negotiation import SWEEP_REUSE
 from benchhand_core.record.finding import error
 
 __all__ = [
@@ -154,7 +155,15 @@ class HostKernel(HostPartsKernel):
     def sweep(self, out_dir: Path, request: KernelJointSweepInput) -> KernelSweep:
         name = provider_of(SWEEP_KERNEL)
         asked = request.model_dump(mode="json", by_alias=True, exclude_none=True)
-        return sweep_of(name, self.request(name, out_dir, asked, SWEEP_HOOK))
+
+        def sendable(features: frozenset[str]) -> Mapping[str, Any]:
+            if SWEEP_REUSE in features:
+                return asked
+            return {key: value for key, value in asked.items() if key != "sweep"}  # it sweeps every joint
+
+        outcome = self._send(name, out_dir, sendable, SWEEP_HOOK)
+        assert outcome is not None  # a request given whole is always sent
+        return sweep_of(name, outcome)
 
     def mount(self, kernel: KernelName, out_dir: Path, request: KernelMountDistanceInput) -> KernelMount:
         name = provider_of(kernel)

@@ -42,6 +42,7 @@ HOST_FEATURES: tuple[str, ...] = (
     "reach-insertion",
     "fit-diameter",
     "multi-sheet",
+    "sweep-reuse",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
@@ -54,7 +55,9 @@ part's own insertion path. `fit-diameter` says the host checks a fit painted on 
 feature no size dimension gives, bound to that feature by the reply's annotation model, and expects its stated
 limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`). `multi-sheet` says the host reads a
 `draw_sheet` reply of several sheets, `drawing/sheet` 0.5.0's `sheets`, and paints and checks each sheet (schema 2.37.0,
-`drawing/guard.py`)."""
+`drawing/guard.py`). `sweep-reuse` says the host may send a `joint_sweep` request a `sweep`, the joints to sweep,
+and reads each swept side's `moving`, `engaged` and `envelope` to reuse it from the result cache (schema 2.38.0,
+`kernel/sweep_cache.py`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
@@ -84,6 +87,10 @@ MULTI_SHEET = "multi-sheet"
 """The feature a kernel provider lists when its `draw_sheet` honours a view's `sheet` and `multi_sheet = true` and
 replies with every sheet (provider protocol schema 2.37.0, bead bhn-ap1t7): a reply of several sheets under a
 connection without it is refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
+SWEEP_REUSE = "sweep-reuse"
+"""The feature a kernel provider lists when its `joint_sweep` honours `sweep` and gives each swept side its
+`moving`, `engaged` and `envelope` (provider protocol schema 2.38.0, bead bhn-0oqbd): a provider that doesn't list it
+is sent no `sweep`, so it sweeps every joint, and no side it sweeps is stored in the result cache."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

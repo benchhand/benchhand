@@ -71,7 +71,10 @@ bhn-ni4ib.8).
    the record's joints (:func:`~benchhand_core.checks.sweep.sweep_results`), and a side the reply leaves out is
    ``check.not_run``. A build with no built assembly, a cancel before it, a request past its contract, or a call
    that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why; the build goes on.
-   The sweep is made again in every build, never cached (§9). Its inputs are the version's: the assembly's files and
+   Each side is looked up in the result cache first, unless the build is ``fresh``, and reused while its key and near
+   set hold; the request then names only the joints with a side left to sweep, and none is sent when every side is a
+   hit. Each swept side the store-time guard passes is stored (:mod:`~benchhand_core.kernel.sweep_cache`). Its
+   inputs are the version's: the assembly's files and
    ``interfaces.toml`` are parsed from the very bytes the build read with its record, which must be the ones the
    version's manifest lists, else the build is ``build.source_changed`` before any part is asked (bead bhn-zr467),
    and the assembly's files must read the same again after the scene is loaded, else the assembly is
@@ -186,9 +189,13 @@ from functools import partial
 from pathlib import Path
 from typing import Any, get_args
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, sweep_admission
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultStatus
+from benchhand_contracts.models.process.check_result_schema import (
+    CheckResult,
+    CheckResultReusedFrom,
+    CheckResultStatus,
+)
 from benchhand_contracts.models.process.fdm_schema import FdmInfillSuggestion, FdmMachine
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile, ProjectJoint
 from benchhand_contracts.models.project.flow_schema import FlowFile
@@ -210,6 +217,7 @@ from benchhand_contracts.models.solver.analysis_schema import AnalysisReport
 from benchhand_contracts.models.store.checks_schema import BuildChecks
 from benchhand_contracts.models.store.features_schema import FeaturesDocument
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.models.store.result_key_schema import SweepSideKeyDocument
 from benchhand_contracts.schema_ids import contract_id
 from benchhand_contracts.validation import violations
 from pydantic import BaseModel, ValidationError
@@ -253,6 +261,7 @@ from benchhand_core.freecad.document_input import (
     document_name_refusal,
     document_role,
 )
+from benchhand_core.kernel import sweep_cache
 from benchhand_core.kernel.assemble_stage import (
     ASSEMBLE_OUT,
     ASSEMBLY_MODEL,
@@ -337,7 +346,12 @@ from benchhand_core.kernel.process_stage import (
     run_stage,
 )
 from benchhand_core.kernel.reach_stage import INSERTION_OUT, REACH_OUT, ReachKernel
+from benchhand_core.kernel.result_cache import RESULT_CACHE_DIR, ResultCache
+from benchhand_core.kernel.result_cache import Hit as ResultHit
+from benchhand_core.kernel.result_cache import evict as evict_results
 from benchhand_core.kernel.reuse import (
+    CODE_DISTRIBUTION,
+    EVICT_FAILED,
     RECORD_ROLE,
     PartReuse,
     Placement,
@@ -375,7 +389,7 @@ from benchhand_core.kernel.sheet_stage import (
     uncredited_limit,
 )
 from benchhand_core.kernel.stage_times import StageClock, Timed
-from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, SWEEP_OUT, SweepKernel
+from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, SWEEP_OUT, KernelSweep, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
 from benchhand_core.process.fdm.plates import plate_roles
@@ -433,6 +447,7 @@ from benchhand_core.project.settings import CONFIG_FILE, read_project_settings
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.write_limits import record_overruns
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
@@ -440,6 +455,7 @@ from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import Severity, error, warning
 from benchhand_core.report.build import ReportSource
+from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
     "BUILD_CANCELLED",
@@ -633,6 +649,16 @@ class _Rows:
     part's solves."""
     solver_answer: Preflight | None = None
     """The preflight accessor's answer for the solver, which its runtime key was computed from before any part ran."""
+    sweep_runtime: str | None = None
+    """The sweep provider's runtime key, which every sweep side's result-cache key names; None when it has none."""
+    sweep_answer: Preflight | None = None
+    """The preflight accessor's answer the sweep provider's runtime key was computed from, which a reused side's
+    environment in ``env/lock.txt`` is."""
+    sweep_reused: dict[tuple[str, str], ResultHit] = field(default_factory=dict)
+    """The result-cache entry of each sweep side a result was judged from instead of a sweep
+    (:mod:`~benchhand_core.kernel.sweep_cache`): its results are marked reused, and the receipt lists it."""
+    results_stored: bool = False
+    """Whether the build stored a result-cache entry, so the result cache is pruned at its end."""
     lock: tuple[str, int] | None = None
     """The sha256 and size of the ``env/lock.txt`` this build published, once it did."""
     sheets: SheetRun = field(default_factory=SheetRun)
@@ -764,6 +790,9 @@ class BuildCall:
     stages: StageClock = field(default_factory=StageClock)
     """Where each stage's start and end go (:mod:`~benchhand_core.kernel.stage_times`): with none given, they are
     kept and written nowhere."""
+    fresh: bool = False
+    """``model.build``'s ``fresh``: no sweep side is reused from the result cache, though each one swept is stored.
+    The part cache is still used."""
 
 
 def build_version(
@@ -833,6 +862,7 @@ def _build_admitted(
     keyed_solver = _keyed_solver(solver, keys, built, record)
     _plan_images(built, solver)  # a picture of each load case is asked for when a solver is present
     built.reuse, unkeyed = part_reuse(_store_of(opened), job, keys, planned.stages.keys(), keyed_solver)
+    _sweep_runtime(built, keys)
     _image_keys(built)
     unkeyed.extend(_keyed_plugins(built, registry.served(record.parts), plan, keys))
     built.findings.extend(unkeyed)
@@ -1136,13 +1166,32 @@ def _store_printed(built: _Rows) -> None:
 
 
 def _evict_stored(built: _Rows) -> None:
-    """Evict the part cache's entries of each part number this build built with a key, past the newest five."""
+    """Evict the part cache's entries of each part number this build built with a key, past the newest five, and
+    prune the result cache once the build stored an entry in it."""
     if built.reuse is None:
         return
     pns = [pn for pn, row in built.parts.items() if row["source"] == "built" and "key" in row]
     failed = evicted(built.reuse.cache, pns)
     if failed is not None:
         built.findings.append(failed)
+    if built.results_stored:
+        pruned = _pruned_results(sweep_cache.result_cache_of(built.reuse.cache))
+        if pruned is not None:
+            built.findings.append(pruned)
+
+
+def _pruned_results(cache: ResultCache) -> Finding | None:
+    """Prune the result cache (:func:`~benchhand_core.kernel.result_cache.evict`): ``cache.evict_failed`` (warning)
+    when it fails or leaves a folder it couldn't remove whole, and the build goes on."""
+    try:
+        failed = evict_results(cache).failed
+    except (OSError, StorageBusyError) as failure:
+        message = f"the result cache couldn't be pruned ({type(failure).__name__}), so it holds more until the next build"
+        return warning(EVICT_FAILED, RESULT_CACHE_DIR, message)
+    if failed:
+        message = f"the result cache's eviction couldn't remove {', '.join(failed)} whole"[:2000]
+        return warning(EVICT_FAILED, RESULT_CACHE_DIR, message)
+    return None
 
 
 def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> None:
@@ -1240,6 +1289,22 @@ def _fea_parts(built: _Rows, record: Record) -> list[FeaPart]:
         verified = None if step is None or step.sha256 != built.steps[pn][1] else step.data
         parts.append(FeaPart(pn, part, verified, None if features is None else features.data, diagonal))
     return parts
+
+
+def _sweep_runtime(built: _Rows, keys: EnvironmentKeys | None) -> None:
+    """Keep the sweep provider's runtime key, which a sweep side's result-cache key names, and the accessor's answer
+    it came from: the one the build holds for the provider as a kernel, else one asked now. None with no reuse."""
+    if built.reuse is None:
+        return
+    name = provider_of(SWEEP_KERNEL)
+    answer = built.reuse.environments.get(SWEEP_KERNEL)
+    if answer is None and keys is not None:
+        try:
+            answer = keys.preflight(name)
+        except ProviderFailure:
+            answer = None
+    built.sweep_runtime = runtime_of(name, CODE_DISTRIBUTION, answer).key
+    built.sweep_answer = answer
 
 
 def _keyed_solver(
@@ -2420,18 +2485,134 @@ def _sweep(
     if isinstance(request, str):
         return sweeping.not_run(joints, request)
     _inspection(built, sweeping.CHECK, (each.pn for each in request.geometry), _press_parts(value))
-    reply = kernel.sweep(built.job.folder / SWEEP_OUT, request)
+    scene = sweep_cache.SweepScene(request, built.bounds, _features_digests(built, value))
+    documents = _side_documents(built, scene)
+    hits = _reused_sides(built, call, documents, scene)
+    asked = sweep_cache.subset(request, hits)
+    if asked is None:  # every side is a hit: nothing is sent
+        return _merged(joints, request, None, hits, built)
+    reply = kernel.sweep(built.job.folder / SWEEP_OUT, asked)
     if reply.output is None:
-        finding = reply.finding
-        if finding is None:
-            return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
-        why = f"{reply.provider} gave no sweep: {finding.message}"
-        if reply.deadline_s is not None:  # the request went out and ran past its deadline: the provider ran
-            built.served.add(reply.provider)
-            return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
-        return sweeping.not_run(joints, why, {"code": finding.code})
+        return _unswept(joints, reply, built)
     built.served.add(reply.provider)
-    return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
+    gap = sweep_cache.reply_gap(asked, reply.output.values.subjects)
+    if gap is not None:  # as a reply with no usable output: no side is stored or judged from a hit
+        why = f"{reply.provider} gave no usable sweep: {gap}"
+        return sweeping.not_run(joints, why, {"code": REPLY_INVALID})
+    if reply.reply is not None:
+        _store_sides(built, call, (scene, documents), reply.reply)
+    return _merged(joints, request, reply.output.values.subjects, hits, built)
+
+
+def _unswept(joints: Mapping[str, ProjectJoint], reply: KernelSweep, built: _Rows) -> list[CheckResult]:
+    """Each side ``sweep.not_run`` for a sweep call that gave no usable reply, saying why."""
+    finding = reply.finding
+    if finding is None:
+        return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
+    why = f"{reply.provider} gave no sweep: {finding.message}"
+    if reply.deadline_s is not None:  # the request went out and ran past its deadline: the provider ran
+        built.served.add(reply.provider)
+        return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
+    return sweeping.not_run(joints, why, {"code": finding.code})
+
+
+def _features_digests(built: _Rows, value: Mapping[str, Any]) -> dict[str, str]:
+    """The digest of each part's entry of the features file the sweep's request holds, by part number."""
+    document = _press_features(built, _press_parts(value))
+    return sweep_cache.features_digests(None if document is None else json.loads(document))
+
+
+def _side_documents(
+    built: _Rows, scene: sweep_cache.SweepScene
+) -> dict[tuple[str, str], SweepSideKeyDocument]:
+    """The result-cache key document of each sweep side that has one: none without a reuse, or without the sweep
+    provider's runtime key or launch digest."""
+    if built.reuse is None:
+        return {}
+    provider = provider_of(SWEEP_KERNEL)
+    identity = sweep_cache.SweepIdentity(
+        provider, built.sweep_runtime, built.reuse.launches.get(provider), built.reuse.benchhand_version
+    )
+    return sweep_cache.side_documents(scene, identity)
+
+
+def _reused_sides(
+    built: _Rows,
+    call: BuildCall,
+    documents: Mapping[tuple[str, str], SweepSideKeyDocument],
+    scene: sweep_cache.SweepScene,
+) -> sweep_cache.SweepHits:
+    """Each side of ``documents`` the result cache holds a verified entry of whose near set still holds, unless the
+    build is ``fresh``, the kernel refuses the whole request by its admission rule
+    (:mod:`benchhand_contracts.sweep_admission`), so a rebuild reads the refusal a fresh one does, or the sweep
+    provider's lock no longer holds the bytes its runtime key came from."""
+    if (
+        built.reuse is None
+        or call.fresh
+        or not documents
+        or sweep_admission.why_refused(scene.request) is not None
+    ):
+        return sweep_cache.SweepHits()
+    if _sweep_lock_stale(built):
+        return sweep_cache.SweepHits()
+    found = sweep_cache.looked_up(sweep_cache.result_cache_of(built.reuse.cache), documents, scene)
+    built.findings.extend(found.findings)
+    return found
+
+
+def _sweep_lock_stale(built: _Rows) -> bool:
+    """Whether the sweep provider's lock no longer holds the bytes its runtime key was resolved from, read now, which
+    it then reports once: no side is then looked up or stored."""
+    assert built.reuse is not None  # the caller reuses only with a cache
+    finding = built.reuse.stale_lock(provider_of(SWEEP_KERNEL))
+    if finding is not None and finding not in built.findings:
+        built.findings.append(finding)
+    return finding is not None
+
+
+def _store_sides(
+    built: _Rows,
+    call: BuildCall,
+    keyed: tuple[sweep_cache.SweepScene, Mapping[tuple[str, str], SweepSideKeyDocument]],
+    reply: HookOutcome,
+) -> None:
+    """Store each swept side of ``reply`` the store-time guard passes, once the host launched the sweep provider in
+    the environment its key names and its lock still holds; a mismatch is reported and nothing stored."""
+    scene, documents = keyed
+    if built.reuse is None or not documents:
+        return
+    provider = provider_of(SWEEP_KERNEL)
+    mismatch = launch_mismatch(
+        "the joint sweep", provider, built.sweep_runtime, _launch_record(built, provider)
+    )
+    if mismatch is not None:
+        built.findings.append(mismatch)
+        return
+    if _sweep_lock_stale(built):
+        return
+    produced = CheckResultReusedFrom(
+        version=call.version, version_commit=str(built.job.version_commit), job=built.job.job_id
+    )
+    cache = sweep_cache.result_cache_of(built.reuse.cache)
+    built.findings.extend(sweep_cache.store_swept(cache, reply, scene, documents, produced))
+    built.results_stored = True
+
+
+def _merged(
+    joints: Mapping[str, ProjectJoint],
+    request: KernelJointSweepInput,
+    fresh: Sequence[sweeping.SweepSubject] | None,
+    hits: sweep_cache.SweepHits,
+    built: _Rows,
+) -> list[CheckResult]:
+    """The sweep's results from the reply's ``fresh`` subjects and the hits of the sides it didn't sweep, each judged
+    with the current record, a reused one marked so; the receipt lists each hit a result came from, and the sweep
+    provider's runtime key is bound to it."""
+    subjects, used = sweep_cache.merged(request, fresh, hits)
+    built.sweep_reused = used
+    if used and built.sweep_runtime is not None:
+        built.reused_keys.setdefault(provider_of(SWEEP_KERNEL), set()).add(built.sweep_runtime)
+    return sweep_cache.marked(sweeping.sweep_results(joints, subjects, request.fits or ()), used)
 
 
 def _past_deadline(
@@ -3425,6 +3606,8 @@ def _lock_sources(built: _Rows) -> LockSources | None:
             bound.setdefault(provider_of(PRINT_KERNEL), environment_of(built.reuse.exporter_answer))
     if built.solver_answer is not None:
         bound[SOLVER] = environment_of(built.solver_answer)
+    if built.sweep_answer is not None and built.sweep_reused:  # a reused side is bound to this environment
+        bound.setdefault(provider_of(SWEEP_KERNEL), environment_of(built.sweep_answer))
     reused = {name: frozenset(keys) for name, keys in built.reused_keys.items()}
     return LockSources(built.launches.launched(), _used(built), reused, bound)
 
@@ -3900,6 +4083,7 @@ def _receipt(
         expected=_pairs(expected),
         outputs=_outputs(outputs, built.producers),
         parts=[built.parts[pn] for pn in sorted(built.parts) if built.rows.get(pn, {}).get("state") in DONE],
+        reused_results=sweep_cache.receipt_rows(built.sweep_reused),
     )
     return receipt if isinstance(receipt, Finding) else None
 

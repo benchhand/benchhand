@@ -222,6 +222,7 @@ class _Building:
             sheets=Sheets(kernel),
             plates=Plates(kernel),
             stages=clock,
+            fresh=bool(arguments.fresh),
         )
         try:
             return build_version(self._opened, kernel, call, self._host, HostSolver(kernel))
