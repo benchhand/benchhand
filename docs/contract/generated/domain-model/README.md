@@ -152,6 +152,7 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 |---|
 | [`jobs/job`](jobs/job.md) |
 | [`jobs/tools`](jobs/tools.md) |
+| [`jobs/watch`](jobs/watch.md) |
 
 ### `kernel`
 

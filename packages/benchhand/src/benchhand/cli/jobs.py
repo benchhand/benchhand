@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``benchhand jobs timing <id>`` (bead bhn-b6npy): where a finished job's time went.
+"""``benchhand jobs``: ``timing <id>`` (bead bhn-b6npy), where a finished job's time went, and ``watch <id>``, which
+follows a job until it ends (bead bhn-ttpum, ``jobs_watch.py``).
 
 The command runs ``jobs.result`` through the chain, on the project folder ``--project DIR`` names or the working
 directory, over a read-only lookup of the project's journal, so it reads a job that an earlier ``benchhand mcp`` ran
@@ -21,17 +22,21 @@ from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
+from benchhand.cli.jobs_watch import jobs_watch
 from benchhand.cli.output import print_envelope
 
 RESULT_TOOL = "jobs.result"
 NOT_REPORTED = "not reported"
 
-jobs = typer.Typer(no_args_is_help=True, help="Read what a job did.")
+jobs = typer.Typer(no_args_is_help=True, help="Follow a job, and read what it did.")
 
 
 @jobs.callback()
 def jobs_callback() -> None:
-    """Read what a job did."""
+    """Follow a job, and read what it did."""
+
+
+jobs.command("watch")(jobs_watch)
 
 
 def timing_envelope(result: Envelope) -> Envelope:

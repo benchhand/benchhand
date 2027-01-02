@@ -1,0 +1,85 @@
+...@../../classes
+direction: right
+
+"aggregate__jobs_watch": {
+  class: aggregate
+  label: "watch"
+  "jobs_watch": {
+    class: union
+    label: "watch  «abstract»"
+    shape: sql_table
+    "type": "discriminator" { constraint: "req" }
+  }
+  "jobs_watch__JobWatchStatusLine": {
+    class: owned
+    label: "JobWatchStatusLine  «type»"
+    shape: sql_table
+    "type": "const job.status" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+    "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
+  }
+  "jobs_watch__JobWatchStageLine": {
+    class: owned
+    label: "JobWatchStageLine  «type»"
+    shape: sql_table
+    "type": "const job.stage" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+    "stage": "JobWatchStageName" { constraint: "req" }
+    "detail": "JobWatchStageDetail or null" { constraint: "req" }
+    "state": "enum started|ended" { constraint: "req" }
+    "seconds": "number or null" { constraint: "req" }
+    "at": "UtcTimestamp" { constraint: "req" }
+  }
+  "jobs_watch__JobWatchProgressLine": {
+    class: owned
+    label: "JobWatchProgressLine  «type»"
+    shape: sql_table
+    "type": "const job.progress" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+    "progress": "JobProgress" { constraint: "req" }
+  }
+  "jobs_watch__JobWatchFindingLine": {
+    class: owned
+    label: "JobWatchFindingLine  «type»"
+    shape: sql_table
+    "type": "const job.finding" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+    "finding": "finding" { constraint: "req" }
+  }
+  "jobs_watch__JobWatchEndedLine": {
+    class: owned
+    label: "JobWatchEndedLine  «type»"
+    shape: sql_table
+    "type": "const job.ended" { constraint: "req" }
+    "job_id": "JobId" { constraint: "req" }
+    "status": "JobStatus = queued|running|succeeded|failed|cancelled|inter…" { constraint: "req" }
+    "outcome": "JobWatchOutcome = pass|fail|unknown|cancelled|error" { constraint: "req" }
+    "exit_code": "integer" { constraint: "req" }
+    "verdict": "Verdict = pass|fail|unknown|not_assessed or null" { constraint: "req" }
+    "next_actions": "EnvelopeNextAction[]" { constraint: "req" }
+  }
+}
+"stub__common_finding": {
+  class: stub
+  label: "finding\n(common/finding)"
+  link: "../../common/finding/finding.svg"
+}
+"stub__envelope_envelope__EnvelopeNextAction": {
+  class: stub
+  label: "EnvelopeNextAction\n(envelope/envelope)"
+  link: "../../envelope/envelope/envelope.svg"
+}
+"stub__jobs_job__JobProgress": {
+  class: stub
+  label: "JobProgress\n(jobs/job)"
+  link: "../job/job.svg"
+}
+
+"aggregate__jobs_watch"."jobs_watch__JobWatchStatusLine" -> "aggregate__jobs_watch"."jobs_watch": { class: inheritance }
+"aggregate__jobs_watch"."jobs_watch__JobWatchStageLine" -> "aggregate__jobs_watch"."jobs_watch": { class: inheritance }
+"aggregate__jobs_watch"."jobs_watch__JobWatchProgressLine" -> "aggregate__jobs_watch"."jobs_watch": { class: inheritance }
+"aggregate__jobs_watch"."jobs_watch__JobWatchFindingLine" -> "aggregate__jobs_watch"."jobs_watch": { class: inheritance }
+"aggregate__jobs_watch"."jobs_watch__JobWatchEndedLine" -> "aggregate__jobs_watch"."jobs_watch": { class: inheritance }
+"aggregate__jobs_watch"."jobs_watch__JobWatchProgressLine"."progress" -> "stub__jobs_job__JobProgress": "progress [1]" { class: association }
+"aggregate__jobs_watch"."jobs_watch__JobWatchFindingLine"."finding" -> "stub__common_finding": "finding [1]" { class: association }
+"aggregate__jobs_watch"."jobs_watch__JobWatchEndedLine"."next_actions" -> "stub__envelope_envelope__EnvelopeNextAction": "next_actions [0..*]" { class: association }

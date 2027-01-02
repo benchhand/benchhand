@@ -120,10 +120,13 @@ def test_outside_a_project_the_command_is_refused_and_no_job_is_read(
     )
 
 
-def _seed(root: Path, stages: list[Any], times: tuple[str, str, str] = AGED) -> dict[str, bytes]:
+def _seed(
+    root: Path, stages: list[Any], times: tuple[str, str, str] = AGED, *, ended: bool = True
+) -> dict[str, bytes]:
     """A failed build of ``JOB_ID`` committed through the journal's own writer, with its log and its kept result,
     whose payload lists ``stages``: the bytes of each file the job left, by name. A failed build is served without
-    the evidence a succeeded one needs in its job directory."""
+    the evidence a succeeded one needs in its job directory. Not ``ended``, the row is left ``running`` by an
+    owner that is gone."""
     logs = root / ".benchhand" / "logs" / "jobs"
     logs.mkdir(parents=True, exist_ok=True)
     kept = json.dumps({"status": "error", "payload": {"stages": stages}, "findings": []}).encode()
@@ -158,6 +161,8 @@ def _seed(root: Path, stages: list[Any], times: tuple[str, str, str] = AGED) -> 
             transaction.insert_queued(queued)
         running = wire | {"status": "running", "process": wire["owner"], "startedAt": started}
         journal.write(JobJournalEntry.model_validate(running))
+        if not ended:
+            return _files(root)
         final = running | {
             "status": "failed",
             "exitCode": 1,
@@ -239,3 +244,24 @@ def test_a_journal_that_isnt_a_database_is_unavailable_never_an_unknown_job_and_
     assert sorted(path.name for path in database.parent.iterdir() if path.name.startswith("jobs.sqlite")) == [
         "jobs.sqlite"
     ]
+
+
+def test_a_running_job_whose_owner_died_reads_interrupted_never_running_and_its_row_stays(
+    lamp_project: tuple[World, str],  # noqa: F811 - the imported fixture
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Bead bhn-d71vv: a row left ``running`` by an owner that is gone is judged as ``jobs.status`` judges it, in
+    memory: the refusal says the job is ``interrupted``, never ``running``, with the call that started it next, and
+    the row stays as written for the next job service to finalise."""
+    project = lamp_project[0].lamp
+    files = _seed(project, [], ended=False)
+    rows = _rows(project)
+
+    code, out, _err = _run(["jobs", "timing", JOB_ID, "--json"], capsys)
+
+    envelope = json.loads(out)
+    (finding,) = envelope["findings"]
+    assert (code, envelope["status"], finding["code"]) == (1, "refused", "jobs.not_finalised"), out
+    assert "interrupted" in finding["message"] and "running" not in finding["message"], finding
+    assert [action["tool"] for action in envelope["next_actions"]] == ["model.build"], envelope
+    assert (_rows(project), _files(project)) == (rows, files)

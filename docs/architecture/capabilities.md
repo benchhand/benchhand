@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 16 | 13 | 49 | 12 | 10 | 72 | 28 |
 
-MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 54 (26 built, 15 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
+MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 55 (27 built, 15 planned, 12 proposed, 1 dropped). Prototype commands: 73. Open questions: 13. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -44,7 +44,7 @@ MCP tools: 137 (76 planned, 49 proposed, 12 dropped). CLI commands: 54 (26 built
 | [record-validate](#record-validate) | Record validation | core | `containers.md:validate` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
 | [record-migrate](#record-migrate) | Record migration | core | `containers.md:migrate` | dropped | deferred | `packages/benchhand-core`, `packages/benchhand` | 1 | 1 |
 | [evidence-assessment](#evidence-assessment) | Evidence assessment | core | `containers.md:evidence` | dropped | deferred | `packages/benchhand-core` | 2 | 0 |
-| [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 1 |
+| [job-service](#job-service) | Job service | core | `containers.md:jobService` | built | baseline | `packages/benchhand-core` | 5 | 2 |
 
 ### P2
 
@@ -693,6 +693,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/rules.py#rules_compile` |
 | `benchhand debug call` | [mcp-server](#mcp-server) | built | P3 | – | write | dev | code: `packages/benchhand/src/benchhand/cli/debug.py#debug_call` |
+| `benchhand jobs watch` | [job-service](#job-service) | built | P5 | `jobs.status`, `jobs.result` | read | admin | code: `packages/benchhand/src/benchhand/cli/jobs_watch.py#jobs_watch` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md#7-cli-d1` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | built | P4 | – | read | provider | code: `providers/freecad/src/benchhand_cad_app_freecad/probe.py#probe` |
@@ -1342,9 +1343,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P1, built, baseline
 - Owner: `packages/benchhand-core`
-- Contracts: `jobs/job.schema.json`, `jobs/tools.schema.json`
+- Contracts: `jobs/job.schema.json`, `jobs/tools.schema.json`, `jobs/watch.schema.json`
 - MCP tools: `jobs.start`, `jobs.status`, `jobs.result`, `jobs.cancel`, `jobs.strays`
-- CLI: `benchhand jobs timing`
+- CLI: `benchhand jobs watch`, `benchhand jobs timing`
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`

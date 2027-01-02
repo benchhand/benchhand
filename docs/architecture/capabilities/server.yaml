@@ -652,6 +652,25 @@ cli:
       MCP. A job tool answers pending on stderr; the command waits for the job to
       end, bounded by the long hook deadline plus a margin, and prints the
       job's final result on stdout.
+  - name: jobs watch
+    capability: job-service
+    status: built
+    evidence:
+      - packages/benchhand/src/benchhand/cli/jobs_watch.py#jobs_watch
+    phase: 5
+    mcp:
+      - jobs.status
+      - jobs.result
+    access: read
+    role: admin
+    source:
+      kind: code
+      ref: packages/benchhand/src/benchhand/cli/jobs_watch.py#jobs_watch
+    note: Follows one job of the project's jobs journal until it ends, for an
+      agent that runs it in the background instead of sleeping between
+      jobs.status calls (bead bhn-ttpum). It prints a jobs/watch JSON line for
+      each status change, build stage, progress and finding, and exits by the
+      verdict, 0 pass, 1 fail, 3 unknown, 4 cancelled, 5 error.
   - name: docs
     capability: docs-index
     status: proposed

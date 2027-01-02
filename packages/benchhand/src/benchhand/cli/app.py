@@ -51,7 +51,7 @@ CORE_COMMANDS = frozenset(
         "policy",
         "rules",
         "debug",
-        # bead bhn-b6npy: the timing report of a finished job, as jobs.result serves it
+        # beads bhn-b6npy and bhn-ttpum: a finished job's timing, and the watch of one job until it ends
         "jobs",
         "config",
         "version",
