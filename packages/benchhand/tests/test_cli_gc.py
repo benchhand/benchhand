@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 from benchhand.cli import main
+from benchhand_contracts.models.store.gc_schema import GcCollected
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.paths import JOB_DIRS, OWNER_FILE
 from benchhand_core.kernel import part_cache
@@ -139,18 +140,9 @@ def _codes(envelope: dict[str, object]) -> list[str]:
 
 
 def _counts(**counts: int) -> dict[str, int]:
-    """The payload of a sweep: each area's count, 0 unless ``counts`` gives it."""
-    areas = (
-        "worktrees_cleared",
-        "large_quarantined",
-        "large_deleted",
-        "large_restored",
-        "pins_removed",
-        "cache_evicted",
-        "cache_swept",
-        "cache_failed",
-    )
-    return {area: counts.get(area, 0) for area in areas}
+    """The payload of a sweep: each area the generated ``GcCollected`` names, 0 unless ``counts`` gives it."""
+    assert set(counts) <= set(GcCollected.model_fields)
+    return {area: counts.get(area, 0) for area in GcCollected.model_fields}
 
 
 def _gone_worktree(project: Project) -> None:
@@ -185,6 +177,7 @@ def test_gc_in_words_names_the_count(project: Project, capsys: pytest.CaptureFix
     assert code == 0
     assert "moved 1 large files to the quarantine, deleted 0, and removed 0 stale pins" in out
     assert "evicted 0 part-cache entries" in out
+    assert "evicted 0 result-cache entries" in out
 
 
 def test_gc_keeps_a_live_job_s_folder_and_the_file_its_pin_names(

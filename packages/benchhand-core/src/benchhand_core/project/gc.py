@@ -18,7 +18,7 @@ every step, so no benchhand step runs between one deletion and the next:
    live-job pin (:mod:`benchhand_core.project.pins`) whose owner still runs, or can't be judged here, names more.
    A ref or ``HEAD`` that can't be read or names an object the store lacks, a symbolic ref that can't be resolved,
    a parent the store lacks below a commit that is no shallow boundary, a build tree that can't be walked, a pin
-   that can't be read, or a ``<C>`` folder on the way to ``large/``, its quarantine or ``part-cache/`` that is a
+   that can't be read, or a ``<C>`` folder on the way to ``large/``, its quarantine, ``part-cache/`` or ``result-cache/`` that is a
    link or can't be listed stops the collection with ``gc.root_unreadable``, and nothing is deleted. A symbolic
    ref that names a ref that doesn't exist, such as a remote's ``HEAD`` after its branch went, names nothing; so
    does a shallow clone's boundary, whose parents it lacks. The files each later step removes are chosen here too.
@@ -37,10 +37,12 @@ every step, so no benchhand step runs between one deletion and the next:
 6. **Part-cache eviction** over the whole cache (:func:`~benchhand_core.kernel.part_cache.evict_held`). Part-cache
    entries hold their own bytes, never a pointer into ``<C>/large/`` (``kernel/part_cache.py``), so none is a
    root of step 1.
+7. **Result-cache eviction** over the whole cache (:func:`~benchhand_core.kernel.result_cache.evict_held`), whose
+   entries hold their own bytes too.
 
 Only a file or folder that is already gone counts as gone. Any other failure of a removal or a sync stops the
 collection with :class:`Stopped`, which holds what it had removed by then; a part-cache folder eviction couldn't
-remove stops it the same way, at the end. Nothing here touches ``.benchhand/recovered/``, which is the user's, a
+remove or the result cache couldn't remove stops it the same way, at the end. Nothing here touches ``.benchhand/recovered/``, which is the user's, a
 pending release's ref, or any ref but a gone worktree's. ``git gc`` through system git is M6.12's."""
 
 from __future__ import annotations
@@ -61,9 +63,11 @@ from benchhand_contracts.models.store.large_pointer_schema import LargePointer
 from pydantic import ValidationError
 
 from benchhand_core.jobs.paths import RECEIPT_FILE
+from benchhand_core.kernel import result_cache
 from benchhand_core.kernel.attach import LARGE_DIR, LARGE_QUARANTINE
 from benchhand_core.kernel.build_job import CHECKS_FILE
 from benchhand_core.kernel.part_cache import CACHE_DIR, Evicted, Eviction, PartCache, evict_held
+from benchhand_core.kernel.result_cache import RESULT_CACHE_DIR, ResultCache
 from benchhand_core.project.faults import fault_point
 from benchhand_core.project.pins import Pins, PinUnreadableError, read_pins, remove_stale_pins
 from benchhand_core.project.retention import SYMBOLIC_DEPTH, WorktreeRef, live_worktree_refs
@@ -92,7 +96,7 @@ class Collected:
     """What a collection did: ``swept``, the gone worktrees it cleared; ``large``, each file under ``<C>/large/`` it
     moved to the quarantine; ``purged``, each file it deleted, from the quarantine or an attach's temporary file;
     ``restored``, each file it put back from the quarantine, a root naming it again; ``pins``, the file name of each
-    stale pin; ``evicted``, the part-cache eviction's outcome."""
+    stale pin; ``evicted``, the part-cache eviction's outcome; ``results``, the result-cache eviction's."""
 
     swept: Swept
     large: tuple[str, ...] = ()
@@ -100,6 +104,7 @@ class Collected:
     restored: tuple[str, ...] = ()
     pins: tuple[str, ...] = ()
     evicted: Evicted = field(default_factory=Evicted)
+    results: result_cache.Evicted = field(default_factory=result_cache.Evicted)
 
     @property
     def findings(self) -> list[Finding]:
@@ -126,6 +131,7 @@ class _Progress:
     restored: list[str] = field(default_factory=list)
     pins: list[str] = field(default_factory=list)
     eviction: Eviction = field(default_factory=Eviction)
+    results: result_cache.Eviction = field(default_factory=result_cache.Eviction)
 
     def collected(self) -> Collected:
         return Collected(
@@ -135,6 +141,7 @@ class _Progress:
             tuple(self.restored),
             tuple(self.pins),
             self.eviction.done(),
+            self.results.done(),
         )
 
 
@@ -149,9 +156,10 @@ class _Plan:
     large: int | None = None
     quarantine: int | None = None
     cache: int | None = None
+    results: int | None = None
 
     def close(self) -> None:
-        for fd in (self.large, self.quarantine, self.cache):
+        for fd in (self.large, self.quarantine, self.cache, self.results):
             if fd is not None:
                 os.close(fd)
 
@@ -212,6 +220,8 @@ def _plan(store: Store, project_id: str, now: float, plan: _Plan) -> _Plan | Fin
             plan.quarantined = () if plan.quarantine is None else _aged(plan.quarantine)
         where = f"the folder {CACHE_DIR}/ of the project's local store"
         plan.cache = PartCache.of(store, project_id).open(create=False)
+        where = f"the folder {RESULT_CACHE_DIR}/ of the project's local store"
+        plan.results = ResultCache.of(store, project_id).open(create=False)
     except OSError:
         return _unreadable(where)
     return plan
@@ -235,17 +245,21 @@ def _apply(store: Store, project_id: str, plan: _Plan, now: float) -> Collected 
         if plan.cache is not None:
             progress.area = "part cache"
             evict_held(plan.cache, progress.eviction)
+        if plan.results is not None:
+            progress.area = "result cache"
+            result_cache.evict_held(plan.results, progress.results)
     except OSError as failed:  # RefSyncError and GitWriteError included
         return Stopped(progress.collected(), write_stopped(failed, progress.area, False, _STOPPED))
     done = progress.collected()
-    if done.evicted.failed:
-        message = (
-            f"benchhand couldn't remove {len(done.evicted.failed)} part-cache folders whole; the next gc tries "
-            "again"
-        )
-        return Stopped(
-            done, WriteStopped(error(WRITE_FAILED, CACHE_DIR, message, subject="part cache"), False)
-        )
+    for failed, folder, subject in (
+        (done.evicted.failed, CACHE_DIR, "part cache"),
+        (done.results.failed, RESULT_CACHE_DIR, "result cache"),
+    ):
+        if failed:
+            message = (
+                f"benchhand couldn't remove {len(failed)} {subject} folders whole; the next gc tries again"
+            )
+            return Stopped(done, WriteStopped(error(WRITE_FAILED, folder, message, subject=subject), False))
     return done
 
 

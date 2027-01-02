@@ -45,7 +45,10 @@
           "pins_removed": 0,
           "cache_evicted": 2,
           "cache_swept": 0,
-          "cache_failed": 0
+          "cache_failed": 0,
+          "results_evicted": 0,
+          "results_swept": 0,
+          "results_failed": 0
         },
         {
           "worktrees_cleared": 0,
@@ -55,7 +58,10 @@
           "pins_removed": 0,
           "cache_evicted": 0,
           "cache_swept": 0,
-          "cache_failed": 0
+          "cache_failed": 0,
+          "results_evicted": 0,
+          "results_swept": 0,
+          "results_failed": 0
         }
       ],
       "invalid": [
@@ -70,7 +76,10 @@
             "pins_removed": 0,
             "cache_evicted": 2,
             "cache_swept": 0,
-            "cache_failed": 0
+            "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0
           }
         },
         {
@@ -86,6 +95,9 @@
             "cache_evicted": 2,
             "cache_swept": 0,
             "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0,
             "x-conformance-unknown": true
           }
         },
@@ -101,7 +113,10 @@
             "pins_removed": 0,
             "cache_evicted": 2,
             "cache_swept": 0,
-            "cache_failed": 0
+            "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0
           }
         },
         {
@@ -115,7 +130,10 @@
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
-            "cache_failed": 0
+            "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0
           }
         },
         {
@@ -131,6 +149,9 @@
             "cache_evicted": 0,
             "cache_swept": 0,
             "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0,
             "x-conformance-unknown": true
           }
         },
@@ -146,7 +167,10 @@
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
-            "cache_failed": 0
+            "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0
           }
         }
       ]
@@ -164,7 +188,10 @@
             "pins_removed": 0,
             "cache_evicted": 0,
             "cache_swept": 0,
-            "cache_failed": 0
+            "cache_failed": 0,
+            "results_evicted": 0,
+            "results_swept": 0,
+            "results_failed": 0
           }
         }
       ],
@@ -182,7 +209,10 @@
               "pins_removed": 0,
               "cache_evicted": 0,
               "cache_swept": 0,
-              "cache_failed": 0
+              "cache_failed": 0,
+              "results_evicted": 0,
+              "results_swept": 0,
+              "results_failed": 0
             }
           }
         },
@@ -200,7 +230,10 @@
               "pins_removed": 0,
               "cache_evicted": 0,
               "cache_swept": 0,
-              "cache_failed": 0
+              "cache_failed": 0,
+              "results_evicted": 0,
+              "results_swept": 0,
+              "results_failed": 0
             },
             "x-conformance-unknown": true
           }
@@ -219,7 +252,10 @@
               "pins_removed": 0,
               "cache_evicted": 0,
               "cache_swept": 0,
-              "cache_failed": 0
+              "cache_failed": 0,
+              "results_evicted": 0,
+              "results_swept": 0,
+              "results_failed": 0
             }
           }
         }

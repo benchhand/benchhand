@@ -33,6 +33,11 @@ def _show(envelope: Envelope) -> str:
         cache.append(f"swept {counts['cache_swept']} left-over cache folders")
     if counts["cache_failed"]:
         cache.append(f"couldn't remove {counts['cache_failed']} cache folders")
+    cache.append(f"evicted {counts['results_evicted']} result-cache entries")
+    if counts["results_swept"]:
+        cache.append(f"swept {counts['results_swept']} left-over result-cache folders")
+    if counts["results_failed"]:
+        cache.append(f"couldn't remove {counts['results_failed']} result-cache folders")
     large = f"moved {counts['large_quarantined']} large files to the quarantine, deleted {counts['large_deleted']}"
     if counts["large_restored"]:
         large += f", put back {counts['large_restored']}"
