@@ -725,3 +725,194 @@ def test_an_interface_that_names_an_occurrence_the_request_lacks_is_refused(make
 
     assert output["invalid"]["code"] == "kernel.query_invalid"
     assert "ghost" in output["invalid"]["message"]
+
+
+def _chain_scene(world: World) -> dict[str, Any]:
+    """A chain: an ``arm`` on ``j-arm`` about the X axis through the origin, a ``tip`` on ``j-tip`` below it about the
+    X axis through (0, 50, 0), a ``cap`` fixed to the tip, a ``post`` the tip meets past about 40 deg, and a ``far``
+    block no side comes near. The base is a speck out of the way."""
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, 1, -1), (2, 48, 2)),
+        "TST-0003": box((-1, 51, -1), (2, 20, 2)),
+        "TST-0004": box((-1, 72, -1), (2, 3, 2)),
+        "TST-0005": box((-1, 60, 8), (2, 2, 2)),
+        "TST-0006": box((-100, -100, -100), (5, 5, 5)),
+    }
+    revolute = {"type": "revolute", "axis": [1, 0, 0], "nominal": 0}
+    return {
+        "operation": "joint_sweep",
+        "geometry": [world.part(pn, shape) for pn, shape in parts.items()],
+        "occurrences": [
+            {"occurrence": name, "pn": pn, "placement": IDENTITY}
+            for name, pn in zip(("base", "arm", "tip", "cap", "post", "far"), parts, strict=True)
+        ],
+        "joints": [
+            {
+                "joint": "j-arm",
+                **revolute,
+                "parent": "base",
+                "child": "arm",
+                "origin": [0, 0, 0],
+                "range": [-5, 5],
+            },
+            {
+                "joint": "j-tip",
+                **revolute,
+                "parent": "arm",
+                "child": "tip",
+                "origin": [0, 50, 0],
+                "range": [-30, 60],
+            },
+            {
+                "joint": "j-cap",
+                "type": "fixed",
+                "parent": "tip",
+                "child": "cap",
+                "axis": [1, 0, 0],
+                "origin": [0, 0, 0],
+                "nominal": 0,
+                "range": [0, 0],
+            },
+        ],
+    }
+
+
+@pytest.fixture(scope="module")
+def chain(make_world: Any) -> dict[str, Any]:
+    """The chain's request, its world and the subjects of a sweep of every joint."""
+    world = make_world()
+    request = _chain_scene(world)
+    return {"world": world, "request": request, "full": _sweep(world, request)}
+
+
+def test_the_chain_s_tip_collides_with_the_post_and_every_other_side_passes(chain: dict[str, Any]) -> None:
+    full = chain["full"]
+
+    assert {name: each["status"] for name, each in full.items()} == {
+        "j-arm/low": "pass",
+        "j-arm/high": "pass",
+        "j-tip/low": "pass",
+        "j-tip/high": "fail",
+        "j-cap": "not_applicable",
+    }
+    assert (full["j-tip/high"]["collision"]["a"], full["j-tip/high"]["collision"]["b"]) == ("tip", "post")
+
+
+@pytest.mark.parametrize("subset", [["j-tip"], ["j-cap", "j-arm"]], ids=["below", "above-and-fixed"])
+def test_a_sweep_of_a_joint_subset_gives_the_subjects_of_the_full_sweep_for_those_joints(
+    chain: dict[str, Any], subset: list[str]
+) -> None:
+    """The kernel still poses the scene from the whole joint table: each subject of the subset is the one a sweep of
+    every joint gives, moving, engaged and envelope included, in the joint table's order, and no other joint's."""
+    world, request, full = chain["world"], chain["request"], chain["full"]
+
+    found = world.values({**request, "sweep": subset})["subjects"]
+
+    expected = [each for name, each in full.items() if name.split("/")[0] in subset]
+    assert found == expected
+
+
+def test_a_sweep_naming_a_joint_the_table_doesn_t_hold_is_refused_as_a_malformed_query(
+    chain: dict[str, Any],
+) -> None:
+    output = chain["world"].inspect({**chain["request"], "sweep": ["j-arm", "j-none"]}).result["output"]
+
+    assert output["invalid"] == {
+        "code": "kernel.query_invalid",
+        "message": "the sweep names the joint j-none, which the joints don't hold",
+    }
+
+
+def test_each_side_names_what_moved_and_the_static_occurrences_it_engaged(chain: dict[str, Any]) -> None:
+    """A side moves the occurrences that ride on its joint or below it, in the request's order. The post the tip
+    meets is engaged; the far block, which only ever clears by a box gap, never is, nor is anything that moves."""
+    full = chain["full"]
+
+    assert {name: each.get("moving") for name, each in full.items()} == {
+        "j-arm/low": ["arm", "tip", "cap"],
+        "j-arm/high": ["arm", "tip", "cap"],
+        "j-tip/low": ["tip", "cap"],
+        "j-tip/high": ["tip", "cap"],
+        "j-cap": None,
+    }
+    assert "post" in full["j-tip/high"]["engaged"]
+    for name, each in full.items():
+        if name != "j-cap":
+            assert not {"far", *each["moving"]} & set(each["engaged"]), name
+
+
+def _inside(box_: tuple[Any, Any], envelope: list[dict[str, list[float]]]) -> bool:
+    low, high = box_
+    return any(
+        all(each["min"][k] <= low[k] and high[k] <= each["max"][k] for k in range(3)) for each in envelope
+    )
+
+
+def test_every_box_a_moving_occurrence_takes_at_a_pose_of_a_side_lies_inside_its_envelope(
+    chain: dict[str, Any],
+) -> None:
+    """Every pose of each side on the grid of 1/64 of a step, which holds every sample the kernel takes, up to its
+    last sample: the kinematic model poses the moving occurrences as the kernel does, and each one's OCCT box there
+    lies inside one of the side's envelope boxes. The far block's box meets none of them."""
+    from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import inspection, measure
+    from benchhand_kernel.kinematics import Kinematics
+
+    world, request, full = chain["world"], chain["request"], chain["full"]
+    parts = inspection.Parts(KernelJointSweepInput.model_validate(request).geometry, world.work)
+    pn = {each["occurrence"]: each["pn"] for each in request["occurrences"]}
+    table = {
+        each["joint"]: ProjectJoint.model_validate({key: each[key] for key in each if key != "joint"})
+        for each in request["joints"]
+    }
+    model = Kinematics(
+        table, {each["occurrence"]: tuple(each["placement"]) for each in request["occurrences"]}
+    )
+    far = measure.box(measure.placed(parts.shape(pn["far"]), IDENTITY))
+    far_box = (far.CornerMin().Coord(), far.CornerMax().Coord())
+
+    for name, subject in full.items():
+        if "side" not in subject:
+            continue
+        envelope = subject["envelope"]
+        assert 1 <= len(envelope) <= 64, name
+        last = subject["collision"]["pose"] if subject["status"] == "fail" else subject["measured"]
+        sign = -1 if subject["side"] == "low" else 1
+        for step in range(round(last * 64) + 1):
+            placed = model.placements({subject["joint"]: sign * step * FLOOR})
+            for path in subject["moving"]:
+                found = measure.box(measure.placed(parts.shape(pn[path]), placed[path]))
+                corners = (found.CornerMin().Coord(), found.CornerMax().Coord())
+                assert _inside(corners, envelope), (name, path, step * FLOOR)
+        assert not any(
+            all(far_box[0][k] <= each["max"][k] and each["min"][k] <= far_box[1][k] for k in range(3))
+            for each in envelope
+        ), name
+
+
+def test_a_side_of_more_first_steps_than_64_joins_consecutive_ones_into_at_most_64_envelope_boxes(
+    make_world: Any,
+) -> None:
+    """The fork's arm turns 100 deg each way, certified one sample a degree: 100 first-step intervals a side, joined
+    two by two into 50 boxes that hold its box at nominal and at the end."""
+    world = make_world()
+    parts = {
+        "TST-0001": box((100, 100, 100), (1, 1, 1)),
+        "TST-0002": box((-1, -2, -1), (2, 102, 2)),
+        "TST-0003": box((1.2, -3, -3), (1, 6, 6)),
+    }
+    across = IDENTITY.copy()
+    across[3] = -3.4
+    plates = [
+        {"occurrence": "plate-1", "pn": "TST-0003", "placement": IDENTITY},
+        {"occurrence": "plate-2", "pn": "TST-0003", "placement": across},
+    ]
+
+    subjects = _sweep(world, _arm_scene(world, parts, plates, [-100, 100]))
+
+    for name in ("j-001/low", "j-001/high"):
+        side = subjects[name]
+        assert (side["status"], side["samples"], len(side["envelope"])) == ("pass", 101, 50), name
+        assert _inside(((-1, -2, -1), (1, 100, 1)), side["envelope"]), name

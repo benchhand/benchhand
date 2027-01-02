@@ -60,11 +60,20 @@
   ``sweep.fit_boundary`` when a sample is, else with ``sweep.clearance_unbounded`` when some interval has no bound. A
   side with any travel at all has its end sampled and bounded. A fixed joint is ``not_applicable``. Nothing is
   guessed: no interval is certified without a bound, and no overlap is dropped without a region.
+- **Reuse.** A request's ``sweep`` names the joints to sweep; the scene is still posed from the whole joint table,
+  so a joint's subjects are the same as in a sweep of every joint. Each swept side also gives ``moving``, its moving
+  occurrences, ``engaged``, each static occurrence whose box met a moving one at a sample or that took an exact
+  distance or a halving, and ``envelope``: at most ``MAX_ENVELOPE`` world boxes, each the union over consecutive
+  first-step intervals walked of the moving occurrences' boxes at the samples in them, grown by the interval's motion
+  bound and ``CLEAR_SLACK_MM``. A static occurrence whose box stays outside it meets no moving box at a sample and
+  can't meet one between samples, so it takes no distance and no halving and can't change the side's result (result
+  cache design §4, §5.6).
 
 The kernel needs python-fcl and pin for it: the build123d provider has both and the cadquery provider neither."""
 
 from __future__ import annotations
 
+import bisect
 import importlib.util
 import itertools
 import math
@@ -99,6 +108,8 @@ CUT_INSET_MM: Final = 2 * fit_region.REGION_TOLERANCE_MM
 much again for the bounds of a component, which may reach that far past the component itself."""
 MAX_UNBOUNDED: Final = 64
 """The most uncertified intervals a result lists, and the most it halves before it stops looking for more."""
+MAX_ENVELOPE: Final = 64
+"""The most boxes a side's swept envelope holds: consecutive first-step intervals share one past that."""
 COLLISION: Final = "sweep.collision"
 FIT_BOUNDARY: Final = "sweep.fit_boundary"
 UNBOUNDED: Final = "sweep.clearance_unbounded"
@@ -575,6 +586,10 @@ class Side:
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
         self._motions: dict[tuple[float, float, str], Motion] = {}
         self._fcl = run.fcl or collision.CollisionModel(self.scene.shape_of)
+        self.engaged: set[str] = set()
+        """The static occurrences the side took an exact distance or overlap with, or halved an interval for."""
+        self.walked: list[tuple[float, float]] = []
+        """The first-step intervals the walk entered, from nominal out."""
 
     def value(self, travel: float) -> float:
         """The joint value ``travel`` from nominal on this side."""
@@ -599,6 +614,7 @@ class Side:
         self.samples += 1
         pose = self.pose(travel)
         meeting = [each for each in pairs if pose.meet(each)]
+        self.engaged.update(each.other for each in meeting)
         edge = None
         for pair in collision.nearest_first(meeting, lambda each: self._mesh(each, pose)):
             found_overlap = measure.overlap(pose.shape(pair.moving), pose.shape(pair.other))
@@ -620,6 +636,7 @@ class Side:
     def _far(self, pair: Pair, key: tuple[int, int], travel: float, bound: float) -> bool:
         """Whether the piece ``key`` of the pair's bounds is farther than ``bound`` at ``travel``."""
         cached = (travel, pair.moving, pair.other, *key)
+        self.engaged.add(pair.other)
         if cached not in self._apart:
             self._apart[cached] = self.pose(travel).apart(pair, pair.bounds[key[0]][key[1]])
         return self._apart[cached] - CLEAR_SLACK_MM > bound
@@ -683,6 +700,7 @@ class Side:
         if not open_:
             found.clear(start, end)
             return None
+        self.engaged.update(each.other for each in open_)
         if (end - start) / 2 < FLOOR - 1e-12 or len(found.gaps) >= MAX_UNBOUNDED:
             found.gaps.extend(Gap(each.moving, each.other, start, end) for each in open_)
             return None
@@ -702,8 +720,54 @@ class Side:
         for start, end in itertools.pairwise(stops):
             if found.hit is not None:
                 break
+            self.walked.append((start, end))
             found.hit = self.certify(start, end, self.pairs, found) or self.sample(end, self.pairs, found)
         return found
+
+    def envelope(self) -> list[dict[str, list[float]]] | None:
+        """The side's swept envelope once it is walked: at most ``MAX_ENVELOPE`` world boxes, each the union over
+        consecutive first-step intervals of what ``_spans`` holds for each. None when a motion has no bound."""
+        spans = self._spans()
+        if spans is None:
+            return None
+        size = -(-len(spans) // MAX_ENVELOPE)
+        boxes = []
+        for first in range(0, len(spans), size):
+            chunk = spans[first : first + size]
+            low = [min(each[0][axis] for each in chunk) for axis in range(3)]
+            high = [max(each[1][axis] for each in chunk) for axis in range(3)]
+            if not all(math.isfinite(value) for value in (*low, *high)):
+                return None
+            boxes.append({"min": low, "max": high})
+        return boxes
+
+    def _spans(self) -> list[tuple[list[float], list[float]]] | None:
+        """For each first-step interval walked, or for nominal alone when none was, the box that holds every moving
+        occurrence over it: its box at every sample taken in it, and for the interval and each part of it a clearance
+        bound was taken over, its boxes at both ends grown by its motion bound there, each with ``CLEAR_SLACK_MM``. A
+        pose between two samples puts each point of an occurrence within that bound of its place at the nearer one,
+        so the box holds every box the occurrence takes at a pose of the interval and every region a bound of the
+        side reads a static box against. None when a motion has no bound."""
+        walked = self.walked or [(0.0, 0.0)]
+        spans = [([math.inf] * 3, [-math.inf] * 3) for _ in walked]
+        starts = [start for start, _ in walked]
+        for start, end in self.walked:
+            for path in self.moving:
+                self._motion(path, start, end)
+        held = [(travel, travel, path, CLEAR_SLACK_MM) for travel in self._poses for path in self.moving]
+        for (first, last, path), motion in self._motions.items():
+            grow = motion.strays(*_corners(self.pose(first).box(path)))
+            if math.isinf(grow):
+                return None
+            held.extend((first, each, path, grow + CLEAR_SLACK_MM) for each in (first, last))
+        for at, travel, path, grow in held:
+            index = max(bisect.bisect_right(starts, at) - 1, 0)
+            low, high = spans[index]
+            box = _corners(self.pose(travel).box(path))
+            for axis in range(3):
+                low[axis] = min(low[axis], box[0][axis] - grow)
+                high[axis] = max(high[axis], box[1][axis] + grow)
+        return spans
 
 
 def _qualified(fits: Sequence[Fit], joint: Joint, scene: Scene) -> list[Fit]:
@@ -817,7 +881,8 @@ def _gap_row(gap: Gap) -> dict[str, Any]:
 
 def _subject(side: Side, found: Outcome, left_out: list[dict[str, Any]]) -> dict[str, Any]:
     """The result of one side: the hit with the travel certified before it, or the intervals left unbounded, or the
-    authored travel."""
+    authored travel, with what the side moved, what it engaged and its swept envelope."""
+    order = list(side.scene.nominal)
     record: dict[str, Any] = {
         "joint": side.joint.ident,
         "side": side.side,
@@ -825,7 +890,12 @@ def _subject(side: Side, found: Outcome, left_out: list[dict[str, Any]]) -> dict
         "deflection_mm": collision.DEFLECTION_MM,
         "samples": side.samples,
         "left_out": left_out,
+        "moving": [path for path in order if path in side.moving],
+        "engaged": [path for path in order if path in side.engaged],
     }
+    envelope = side.envelope()
+    if envelope is not None:
+        record["envelope"] = envelope
     if found.hit is not None:
         hit = found.hit
         collided = {"pose": hit.pose, "a": hit.moving, "b": hit.other, "overlap_mm3": hit.volume_mm3}
@@ -869,6 +939,18 @@ def _joint_subjects(each: Any, scene: Scene, model: Any, fits: Sequence[Fit]) ->
     return subjects
 
 
+def _chosen(request: Any) -> list[Any]:
+    """The joints of the request to sweep, in ``joints``' order: those ``sweep`` names, or every joint without it.
+    ``SweepError`` for a name the joint table doesn't hold."""
+    if request.sweep is None:
+        return list(request.joints)
+    wanted = set(request.sweep)
+    missing = sorted(wanted - {each.joint for each in request.joints})
+    if missing:
+        raise SweepError(f"the sweep names the joint {missing[0]}, which the joints don't hold")
+    return [each for each in request.joints if each.joint in wanted]
+
+
 def joint_sweep(
     request: Any,
     shape_of: Callable[[str], Any],
@@ -876,12 +958,14 @@ def joint_sweep(
 ) -> dict[str, Any]:
     """The ``values`` of a ``joint_sweep`` result for ``request``, whose parts' shapes ``shape_of`` gives by part
     number in their own frame, and their features by id ``features_of``, None when the request names no features
-    file. ``SweepError`` for a request that can't be answered."""
+    file. Only the joints the request's ``sweep`` names are swept, when it names any, over the whole joint table.
+    ``SweepError`` for a request that can't be answered."""
     _admit(request)
     scene = Scene(request, shape_of)
     model = _kinematics(request, scene)
+    chosen = _chosen(request)
     fits = _fits(request, scene, features_of)
     subjects: list[dict[str, Any]] = []
-    for each in request.joints:
+    for each in chosen:
         subjects.extend(_joint_subjects(each, scene, model, fits))
     return {"subjects": subjects}

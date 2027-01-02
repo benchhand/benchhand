@@ -825,6 +825,17 @@ def test_a_joint_sweep_is_refused_where_the_environment_lacks_python_fcl_and_pin
     assert output["invalid"] == {"code": "kernel.query_invalid", "message": inspection.NO_SWEEP}
 
 
+def test_the_provider_lists_sweep_reuse_only_where_its_environment_can_sweep(world: World) -> None:
+    """``sweep-reuse`` says ``joint_sweep`` honours ``sweep`` and gives each side's ``moving``, ``engaged`` and
+    ``envelope`` (provider protocol 2.38.0): the build123d environment lists it, the cadquery one, which sweeps
+    nothing, doesn't."""
+    with provider(world.base, world.base / "tmp", (*FEATURES, "sweep-reuse")) as host:
+        optional = host.initialized.result["features"]["optional"]
+
+    assert ("sweep-reuse" in optional) is sweep.AVAILABLE
+    assert sweep.AVAILABLE is (SUITE == "build123d")
+
+
 def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an_implicit_pair(
     world: World,
 ) -> None:
