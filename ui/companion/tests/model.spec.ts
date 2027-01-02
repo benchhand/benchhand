@@ -33,13 +33,21 @@ async function checksWith(version: string, extra: { subject: string; status: str
   return { body: JSON.stringify(body) };
 }
 
-/** Open `query` on `site` and wait for every pane's model. */
+/** Open `query` on `site` and wait for every pane's model to load and be painted: the state the viewer sets once it
+ * has, under the test's own timeout. The first draw compiles the detailed render's shaders on software GL, which can
+ * take seconds, so no wait of its own bounds it. */
 async function open(page: Page, site: Site, query: string, panes = 1): Promise<void> {
   await page.goto(`${site.url}?${query}`);
-  await expect(page.locator("#views")).not.toHaveAttribute("aria-busy", "true", { timeout: 30_000 });
-  await expect(page.locator("#views canvas")).toHaveCount(panes);
-  // The first draw of a page compiles the detailed render's shaders on software GL, which can take seconds.
-  await expect.poll(() => painted(page), { timeout: 30_000 }).toMatchObject({ count: expect.any(Number) });
+  await page.waitForFunction((n) => {
+    const canvases = [...document.querySelectorAll<HTMLCanvasElement>("#views canvas")];
+    const busy = document.querySelector("#views")?.getAttribute("aria-busy") === "true";
+    return !busy && canvases.length === n && canvases.every((c) => c.dataset.paint !== undefined);
+  }, panes);
+}
+
+/** Wait until the model's pixels show, for the tests that pick by them: the first frame is drawn after the paint. */
+async function drawnOnScreen(page: Page): Promise<void> {
+  await expect.poll(() => painted(page), { timeout: 0 }).toMatchObject({ count: expect.any(Number) });
 }
 
 interface Painted {
@@ -131,6 +139,7 @@ test("a right-drag pans the model and opens no menu, a left-drag turns it, the w
 }) => {
   // bhn-id487.
   await open(page, lamp, "version=0.2.0&compare=none");
+  await drawnOnScreen(page);
   await page.evaluate(() => {
     const w = window as unknown as { menus: boolean[] };
     w.menus = [];
@@ -204,6 +213,7 @@ for (const { name, query, panes } of LABEL_MODES) {
   }) => {
     // bhn-nl41r, bhn-hrfod.
     await open(page, lamp, query, panes);
+    await drawnOnScreen(page);
     const label = page.locator('#callouts .callout[data-pn="LMP-0004"]').first();
     await expect(label).toBeVisible();
     await page.mouse.wheel(0, 600); // move away, so the frame has something to do
@@ -376,6 +386,7 @@ test("in overlay a removed part stands where it was, and a click on it picks it"
   // Review of PR #1814: 0.6.0 removes DLT-0101, placed at (-34, 8, 20) mm; DLT-0001 sits at the origin. The removed
   // part is in no list of 0.6.0's parts, so Hide all leaves it alone, drawn see-through.
   await open(page, latch, "version=0.6.0&compare=0.2.0&mode=overlay");
+  await drawnOnScreen(page);
   await page.locator("#parts-fold-toggle").click();
   await page.locator('[data-key="fold:hide-all"]').click();
   await settle(page);

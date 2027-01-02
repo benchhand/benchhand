@@ -209,8 +209,9 @@ export const copy = {
       change: "Change",
       kind: "Kind",
       tip: "Color the parts by the worst result of their checks (Status), their change against the compared version (Change) or whether they are made, bought or a stand-in (Kind). Off keeps each part's material. Your choice lasts until you close the tab.",
-      legend: (mode: string) => `Shaded by ${mode.toLowerCase()}`,
+      surfaces: "Surface",
       none: "No check",
+      unavailable: "Result not shown",
       names: {
         added: "Added",
         changed: "Changed",
@@ -264,6 +265,7 @@ export const copy = {
       warn: "Warning",
       pass: "All checks passed",
       select: "Selected",
+      outlines: "Outline",
       withheld: "Check colors are hidden because the record couldn't be refreshed, so its checks may be out of date.",
       unplaced: (n: number) =>
         `No part is marked passed: ${n} ${n === 1 ? "check" : "checks"} that didn't pass can't be placed on a part of the model. See the Checks tab.`,

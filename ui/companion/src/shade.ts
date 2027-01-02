@@ -13,12 +13,14 @@ import type { Shade } from "./state";
 
 export type ChangeCategory = "added" | "changed" | "removed" | "same";
 export type KindCategory = "made" | "bought" | "standIn";
-/** A part's category under a shade. `none` is a part the shade has no fact of: no check names it. */
-export type ShadeCategory = ResultMark | "none" | ChangeCategory | KindCategory;
+/** A part's category under a shade. `none` is a part no check names; `unavailable` a part whose results can't be
+ * shown: its build's checks weren't read, the record can't be read again, or its passes are withheld while a result
+ * names no part. */
+export type ShadeCategory = ResultMark | "unavailable" | "none" | ChangeCategory | KindCategory;
 
 /** Each mode's categories, in the legend's order. */
 export const CATEGORIES: Record<Exclude<Shade, "off">, readonly ShadeCategory[]> = {
-  status: ["fail", "unknown", "warn", "pass", "none"],
+  status: ["fail", "unknown", "warn", "pass", "unavailable", "none"],
   change: ["added", "changed", "removed", "same"],
   kind: ["made", "bought", "standIn"],
 };
@@ -26,6 +28,8 @@ export const CATEGORIES: Record<Exclude<Shade, "off">, readonly ShadeCategory[]>
 /** What the viewer knows of one part in one pane. */
 export interface PartFacts {
   mark?: ResultMark | undefined;
+  /** Whether its results could be read and shown: false makes a part with no mark `unavailable`, not `none`. */
+  known?: boolean | undefined;
   /** Its change against the compared version; undefined with no compare, or where the compare gave no answer. */
   change?: ChangeCategory | "uncompared" | undefined;
   /** Its occurrence role in the GLB (contracts/viewer/glb-extras), else its record's supply. */
@@ -36,7 +40,7 @@ const STAND_IN = new Set(["existing", "context", "tooling"]);
 
 /** A part's category under `shade`, or null when the shade gives it no colour (`off`, or a change not compared). */
 export function categoryOf(shade: Shade, facts: PartFacts): ShadeCategory | null {
-  if (shade === "status") return facts.mark ?? "none";
+  if (shade === "status") return facts.mark ?? (facts.known === false ? "unavailable" : "none");
   if (shade === "change") return facts.change && facts.change !== "uncompared" ? facts.change : null;
   if (shade === "kind") return facts.role === "buy" ? "bought" : STAND_IN.has(facts.role ?? "") ? "standIn" : "made";
   return null;

@@ -23,11 +23,12 @@ import { STATUS_KIND } from "./status";
 
 /** A label's kind: the compare's change of its part, or `same` for a part labelled without a compare. */
 export type LabelKind = Change | "same";
-/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title. On
- * the Checks tab `results` holds the part's check mark in each pane, which its label names beside its part number. */
-export type LabelPart =
-  | PartChange
-  | { pn: string; change: "same"; title: string; note?: string; results?: readonly (ResultMark | undefined)[] };
+/** A part that gets a label: a part the compare changed, or a part with no change to say, labelled by its title.
+ * `results` holds the result its label names in each pane beside its part number: on the Checks tab its check mark,
+ * and on every other tab a failure. */
+export type LabelPart = (PartChange | { pn: string; change: "same"; title: string; note?: string }) & {
+  results?: readonly (ResultMark | undefined)[];
+};
 /** What a click on a label asks for: select the part, adding it with `add`, and frame it. */
 export type OnPick = (pn: string, add: boolean) => void;
 import { isHidden, isSelected, state } from "./state";
@@ -258,7 +259,7 @@ export function setLabels(views: View[], parts: LabelPart[], side: boolean, onPi
       if (!side && p.change === "removed" && state.mode !== "overlay") continue;
       const box = new THREE.Box3();
       for (const m of meshes) box.expandByObject(m);
-      const result = p.change === "same" ? p.results?.[i] : undefined;
+      const result = p.results?.[i];
       const e = entryEl(
         {
           pn: p.pn,
@@ -657,9 +658,11 @@ function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SV
   pane.order = pane.order ?? { left: [], right: [] };
   pane.order.left = order(left, pane.order.left);
   pane.order.right = order(right, pane.order.right);
-  // Keep the bottom-left legend and bottom-right tools clear.
+  // Keep the bottom-left legend and bottom-right tools clear, and the pane's version tag at its top left.
   const bottom = r.height - 56;
-  targets(left, EDGE, bottom);
+  const tag = pane.view.container.querySelector<HTMLElement>(".tag");
+  const below = tag?.offsetHeight ? tag.offsetTop + tag.offsetHeight + GAP : EDGE;
+  targets(left, below, bottom);
   targets(right, EDGE, bottom);
   for (const e of [...left, ...right]) {
     if (e.right !== e.wasRight) {
@@ -667,7 +670,7 @@ function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SV
       e.wasRight = e.right;
     }
   }
-  settleColumn(left, EDGE, ctx.dt, ctx.hold);
+  settleColumn(left, below, ctx.dt, ctx.hold);
   settleColumn(right, EDGE, ctx.dt, ctx.hold);
   const marks: SVGElement[] = [];
   for (const e of live) {

@@ -46,6 +46,7 @@ import {
   dress,
   type Look,
   loadScene,
+  occurrenceOf,
   type MadeOfPart,
   type Drawn,
   type PaintSpec,
@@ -60,13 +61,31 @@ let stage: Stage | null = null;
 let rec: RecordModel | null = null;
 let changes = new Map<string, PartChange>(); // PN -> the change
 let same = new Set<string>(); // PNs the compare judged unchanged
-let checksNow: readonly CheckResult[] = []; // the shown version's check results
-/** The check results and part titles of the build the compare pane shows side by side, or null when none was read:
- * that pane is then painted by no check. */
+/** The shown version's check results, or null when they weren't read: its parts then have no known result. */
+let checksNow: readonly CheckResult[] | null = null;
+/** The check results and part titles of the build whose model stands for the compared version (side by side's
+ * first pane, and the overlay's removed parts), or null when none was read: those parts then have no known result. */
 type BaseChecks = { results: readonly CheckResult[]; titles: Map<string, string> } | null;
 let checksBase: BaseChecks = null;
-/** Each pane's marks at the last paint, each from the build that pane shows. */
-let viewMarks: ResultMarks[] = [];
+/** Where a piece of geometry comes from: the version whose model drew it, that build's check marks (null while they
+ * can't be read) and whether it is the compared or shown version's own model, which the compare describes. A model
+ * that stands in for an unbuilt version is not. */
+interface Source {
+  version: string;
+  marks: ResultMarks | null;
+  own: boolean;
+}
+/** Each pane's sources at the last paint: its own model's, and in overlay the compared model's, whose removed parts
+ * it borrows. */
+interface PaneSource {
+  main: Source;
+  borrowed: Source | null;
+}
+let paneSources: PaneSource[] = [];
+/** The parts the overlay draws from the compared version's model (its removed parts), and that model's instance
+ * paths (instance path -> PN), which place its pair results. */
+let borrowed = new Set<string>();
+let borrowedOccurrences: ReadonlyMap<string, string> = new Map();
 /** The legend kinds the last paint drew, over every pane. */
 let drawnKinds = new Set<string>();
 /** Parts the framing leaves out. The record names none yet: the roles of a GLB's parts (M6.3a) will. */
@@ -126,6 +145,7 @@ const shadeColours = (): Record<ShadeCategory, string | undefined> => ({
   warn: cssVar("--color-warn"),
   pass: cssVar("--color-pass"),
   none: undefined,
+  unavailable: undefined,
   added: cssVar("--shade-added"),
   changed: cssVar("--shade-changed"),
   removed: cssVar("--shade-removed"),
@@ -134,8 +154,9 @@ const shadeColours = (): Record<ShadeCategory, string | undefined> => ({
   bought: cssVar("--shade-bought"),
   standIn: cssVar("--shade-stand-in"),
 });
-/** Each shown part's Shade by category from the last paint, over every pane, the shown version's pane last. */
-let shadeSeen = new Map<string, ShadeCategory | null>();
+/** The Shade by category each shown part's surface showed at the last paint, on one row per build's geometry: each
+ * pane's own model, and the overlay's removed parts, from the compared version's. */
+let shadeSeen = new Map<string, { version: string; parts: Map<string, ShadeCategory | null> }>();
 
 /** What the compare says of a part: its change, `same` when the compare judged it unchanged, `uncompared` when it
  * could not judge it. Null with no compare. */
@@ -165,56 +186,102 @@ const STAND_IN_OPACITY = 0.55;
 const isStandIn = (pn: string, view: View | undefined = stage?.views.at(-1)): boolean =>
   STAND_IN_ROLES.has(view?.roles.get(pn) ?? "");
 
-const NO_MARKS: ResultMarks = { marks: new Map(), unplaced: 0 };
-/** A pane's check marks, from the build it shows: the compare pane of side by side takes the compared build's own
- * results, or none. While the record can't be read again no pane takes any, as the Checks tab shows no tally. */
-function marksOf(v: View, index: number, side: boolean): ResultMarks {
-  if (state.stale) return NO_MARKS;
-  if (side && index === 0)
-    return checksBase ? resultMarks(checksBase.results, new Set(checksBase.titles.keys()), v.occurrences) : NO_MARKS;
-  return resultMarks(checksNow, new Set(titles.keys()), v.occurrences);
+/** The marks of one build's results over its parts, or null while they can't be read: not read, or the record can't
+ * be read again, as the Checks tab then shows no tally. */
+const marksFrom = (
+  results: readonly CheckResult[] | null | undefined,
+  parts: Iterable<string>,
+  occurrences: ReadonlyMap<string, string>,
+): ResultMarks | null => (state.stale || !results ? null : resultMarks(results, new Set(parts), occurrences));
+
+/** The model that stands for the compared version at the last draw: its version and whether it is that version's own
+ * (not the nearest built one's). */
+let standIn: { version: string; own: boolean } | null = null;
+
+/** Where one pane's geometry comes from. Side by side's first pane draws the compared version's model, with that
+ * build's results; the other pane the shown version's, with its own, and in overlay the compared model's removed
+ * parts with the compared build's results. */
+function paneSource(v: View, index: number, side: boolean): PaneSource {
+  const base = (occurrences: ReadonlyMap<string, string>): Source | null =>
+    standIn && {
+      ...standIn,
+      marks: marksFrom(checksBase?.results, checksBase?.titles.keys() ?? [], occurrences),
+    };
+  const shown: Source = {
+    version: state.version,
+    marks: marksFrom(checksNow, titles.keys(), v.occurrences),
+    own: true,
+  };
+  if (side && index === 0) return { main: base(v.occurrences) ?? shown, borrowed: null };
+  return { main: shown, borrowed: borrowed.size ? base(borrowedOccurrences) : null };
+}
+const sourceOf = (src: PaneSource, pn: string): Source => (src.borrowed && borrowed.has(pn) ? src.borrowed : src.main);
+/** A part's check mark in a pane, from the build whose model drew its geometry there. */
+const markIn = (src: PaneSource, pn: string): ResultMark | undefined => sourceOf(src, pn).marks?.marks.get(pn);
+
+/** One pane as the paint sees it: its view, its place (0 is the compared version in side by side) and its sources. */
+interface Pane {
+  v: View;
+  index: number;
+  side: boolean;
+  src: PaneSource;
 }
 
-/** What a part is painted as, for `data-paint` and the legend: its check mark on Checks, else its compare kind, else
- * `standIn` or nothing. */
-function paintKind(pn: string, v: View, marks: Map<string, ResultMark>): ResultMark | CompareKind | "standIn" | null {
-  if (state.tab === "checks") return marks.get(pn) ?? null;
-  return compareKind(pn) ?? (isStandIn(pn, v) ? "standIn" : null);
+/** What a part is painted as, for `data-paint` and the legend: its check mark on Checks, and a failure on every tab,
+ * else its compare kind, else `standIn` or nothing. */
+function paintKind(pn: string, pane: Pane): ResultMark | CompareKind | "standIn" | null {
+  const mark = markIn(pane.src, pn);
+  if (state.tab === "checks") return mark ?? null;
+  if (mark === "fail") return mark;
+  return compareKind(pn) ?? (isStandIn(pn, pane.v) ? "standIn" : null);
 }
 
-/** A part's paint from the open tab and the compare alone, whatever the selection. A status (a check's mark, a change)
- * is a tint, which outlines the part and keeps its own material; a fade (the ghost, a stand-in) is a colour. */
-function ownPaint(viewIndex: number, side: boolean, c: Colours, v: View, marks: Map<string, ResultMark>): Look {
+/** A part's paint from the compare alone. A change is a tint, which outlines the part and keeps its own material; a
+ * fade (the ghost, a stand-in) is a colour. */
+function comparePaint(pn: string, pane: Pane, c: Colours, see: number): PaintSpec | null {
+  const kind = compareKind(pn);
+  if (!kind) return see < 1 ? { color: c.standIn, opacity: see } : null;
+  if (pane.side && pane.index === 0 && kind === "added") return { color: c.ghost, opacity: 0.2 };
+  if (kind === "uncompared") return { tint: c.uncompared, opacity: 0.45 * see };
+  return { tint: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
+}
+
+/** A part's paint from the open tab, its check and the compare, whatever the selection. On Checks the tint is its
+ * check's mark; on any other tab a known failure keeps the failure tint over its change's, so leaving Checks never
+ * hides it, and a failed part never takes the colour a pass shares with an addition. */
+function ownPaint(pane: Pane, c: Colours): Look {
   return (pn) => {
     if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
-    const see = isStandIn(pn, v) ? STAND_IN_OPACITY : 1;
-    if (state.tab === "checks") {
-      const mark = marks.get(pn);
-      return mark ? { tint: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
-    }
-    const kind = compareKind(pn);
-    if (!kind) return see < 1 ? { color: c.standIn, opacity: see } : null;
-    if (side && viewIndex === 0 && kind === "added") return { color: c.ghost, opacity: 0.2 };
-    if (kind === "uncompared") return { tint: c.uncompared, opacity: 0.45 * see };
-    return { tint: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
+    const see = isStandIn(pn, pane.v) ? STAND_IN_OPACITY : 1;
+    const mark = markIn(pane.src, pn);
+    if (state.tab === "checks") return mark ? { tint: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
+    const paint = comparePaint(pn, pane, c, see);
+    return mark === "fail" ? { ...paint, tint: c.fail } : paint;
   };
 }
 
-/** What one pane knows of a part for Shade by: its check mark, its change and its role. */
-function factsOf(pn: string, v: View, marks: Map<string, ResultMark>): PartFacts {
-  const kind = compareKind(pn);
+/** What one pane knows of a part for Shade by: its check mark, whether its results could be read, its change and its
+ * role. A change shades only geometry the compare describes: the compared or shown version's own model, and never an
+ * addition in the compared version's pane, which keeps its ghost. */
+function factsOf(pn: string, pane: Pane): PartFacts {
+  const from = sourceOf(pane.src, pn);
+  const kind = compareKind(pn) ?? undefined;
+  const ghost = pane.side && pane.index === 0 && kind === "added";
   return {
-    mark: marks.get(pn),
-    change: kind ?? undefined,
-    role: v.roles.get(pn) ?? (madeNow.get(pn) ?? madeBase.get(pn))?.supply,
+    mark: from.marks?.marks.get(pn),
+    known: !!from.marks && !from.marks.withheld.has(pn),
+    change: from.own && !ghost ? kind : undefined,
+    role: pane.v.roles.get(pn) ?? (madeNow.get(pn) ?? madeBase.get(pn))?.supply,
   };
 }
+const shadeOf = (pn: string, pane: Pane): ShadeCategory | null =>
+  reference.has(pn) ? null : categoryOf(state.shade, factsOf(pn, pane));
 
-/** The paint for one part, in one view (0 is the compared version in side by side). The selection is a cue of its own
- * over the part's paint: a selected part keeps its status and its see-through look. */
-function look(viewIndex: number, side: boolean, v: View, marks: Map<string, ResultMark>): Look {
+/** The paint for one part, in one pane. The selection is a cue of its own over the part's paint: a selected part keeps
+ * its status, its shade and its see-through look. */
+function look(pane: Pane): Look {
   const c = paintColours();
-  const own = ownPaint(viewIndex, side, c, v, marks);
+  const own = ownPaint(pane, c);
   const shades = shadeColours();
   const marking = state.selectColour && state.selected.length > 0;
   return (pn): PaintSpec | null | undefined => {
@@ -222,7 +289,7 @@ function look(viewIndex: number, side: boolean, v: View, marks: Map<string, Resu
     const mine = own(pn);
     const chosen = marking && isSelected(pn);
     const paint = chosen ? { ...mine, select: c.select } : marking && !mine ? { color: c.ghost, opacity: 0.35 } : mine;
-    const category = reference.has(pn) ? null : categoryOf(state.shade, factsOf(pn, v, marks));
+    const category = shadeOf(pn, pane);
     const colour = category ? shades[category] : undefined;
     const spec = colour ? { ...paint, shade: colour } : paint;
     if (!state.xray) return spec;
@@ -231,24 +298,30 @@ function look(viewIndex: number, side: boolean, v: View, marks: Map<string, Resu
 }
 
 /** The parts that get a label: with a compare and off Checks, the parts it changed; otherwise every part, by title.
- * On Checks each label names the part's mark in each pane. `all` false keeps only the parts a check marks: their
- * labels show with the labels off, so a result is never shown by colour alone. */
+ * On Checks each label names the part's mark in each pane, and on every other tab a known failure, each from the build
+ * whose model drew the part there. `all` false keeps only the parts whose label names a result: they show with the
+ * labels off, so a result is never shown by colour alone, and a failure never goes unnamed. */
 function labelParts(views: View[], all: boolean): LabelPart[] {
   const note = (pn: string) => (isStandIn(pn) ? { note: copy.fold.standIn } : {});
-  if (state.base && state.tab !== "checks")
-    return all ? [...changes.values()].map((p) => ({ ...p, ...note(p.pn) })) : [];
   const checks = state.tab === "checks";
-  const pns = new Set(views.flatMap((v) => [...v.parts.keys()]));
-  return [...pns]
-    .filter((pn) => !reference.has(pn))
-    .map((pn) => ({
-      pn,
-      change: "same" as const,
-      title: titles.get(pn) ?? "",
-      ...note(pn),
-      ...(checks ? { results: views.map((_, i) => viewMarks[i]?.marks.get(pn)) } : {}),
-    }))
-    .filter((p) => all || p.results?.some(Boolean));
+  const results = (pn: string) =>
+    views.map((_, i) => {
+      const src = paneSources[i];
+      const mark = src ? markIn(src, pn) : undefined;
+      return checks || mark === "fail" ? mark : undefined;
+    });
+  const plain = (pn: string) => ({ pn, change: "same" as const, title: titles.get(pn) ?? "", ...note(pn) });
+  const shown = [...new Set(views.flatMap((v) => [...v.parts.keys()]))].filter((pn) => !reference.has(pn));
+  const listed: LabelPart[] =
+    state.base && !checks
+      ? [...changes.values(), ...shown.filter((pn) => !changes.has(pn)).map(plain)].map((p) => ({
+          ...p,
+          ...note(p.pn),
+        }))
+      : shown.map(plain);
+  return listed
+    .map((p) => ({ ...p, results: results(p.pn) }))
+    .filter((p) => p.results.some(Boolean) || (all && (p.change !== "same" || !state.base || checks)));
 }
 
 /** Select a part from its label and frame it: the label says which part, the camera goes to it. A plain click
@@ -307,15 +380,24 @@ function paintedAs(kind: keyof Colours | null, mark: string | undefined, c: Colo
   return kind && mark === c[kind] ? kind : "other";
 }
 
+/** Whether the shade a part was given is the one its surface shows: a category with no colour keeps the material. */
+const shadeShows = (category: ShadeCategory, drawn: Drawn, shades: ReturnType<typeof shadeColours>): boolean => {
+  const colour = shades[category];
+  return colour === undefined || drawn.shade === colour;
+};
+
 /** Paint one view, and say on its canvas what it drew, so the paint can be read without reading pixels: `data-tinted`
  * the parts whose compare status shows there, as `PN:change`; `data-paint` every shown part by the legend's kind of
- * the cue it shows; `data-cue` where a status shows, as `PN:hull`, `PN:edges` or `PN:paint`; and `data-select` the
- * parts the selection glow shows on. A hidden part is not listed. */
+ * the cue it shows; `data-cue` where a status shows, as `PN:hull`, `PN:edges` or `PN:paint`; `data-select` the parts
+ * the selection glow shows on; and `data-shade` each part by the Shade by category its surface shows. A hidden part is
+ * not listed. */
 function paintView(v: View, index: number, side: boolean): void {
   const c = paintColours();
-  const marks = marksOf(v, index, side);
-  viewMarks[index] = marks;
-  const paint = look(index, side, v, marks.marks);
+  const shades = shadeColours();
+  const src = paneSource(v, index, side);
+  paneSources[index] = src;
+  const pane: Pane = { v, index, side, src };
+  const paint = look(pane);
   const specs = new Map<string, PaintSpec | null | undefined>();
   const drawn = v.paint((pn) => {
     const spec = paint(pn);
@@ -329,14 +411,19 @@ function paintView(v: View, index: number, side: boolean): void {
   const shaded: string[] = [];
   const opacity: string[] = [];
   for (const [pn, d] of drawn) {
-    const category = reference.has(pn) ? null : categoryOf(state.shade, factsOf(pn, v, marks.marks));
-    shadeSeen.set(pn, category);
+    const category = shadeOf(pn, pane);
+    if (category && shadeShows(category, d, shades)) {
+      shaded.push(`${pn}:${category}`);
+      const row = `${index}:${sourceOf(src, pn) === src.borrowed ? "borrowed" : "main"}`;
+      const seen = shadeSeen.get(row) ?? { version: sourceOf(src, pn).version, parts: new Map() };
+      seen.parts.set(pn, category);
+      shadeSeen.set(row, seen);
+    }
     opacity.push(`${pn}:${specs.get(pn)?.opacity ?? 1}`);
-    if (category) shaded.push(`${pn}:${category}`);
     const mark = markOf(specs.get(pn), d);
     const kind = changes.get(pn)?.change;
     if (kind && state.base && state.tab !== "checks" && d.tint === c[kind]) tinted.push(`${pn}:${kind}`);
-    const as = paintedAs(paintKind(pn, v, marks.marks), mark, c);
+    const as = paintedAs(paintKind(pn, pane), mark, c);
     painted.push(`${pn}:${as}`);
     drawnKinds.add(as);
     if (d.on) cues.push(`${pn}:${d.on}`);
@@ -363,7 +450,7 @@ function repaint(): void {
   for (const v of views) applyLights(v);
   drawnKinds = new Set();
   shadeSeen = new Map();
-  viewMarks = [];
+  paneSources = [];
   for (const [i, v] of views.entries()) paintView(v, i, side);
   drawLegend();
   refreshLabels();
@@ -371,48 +458,79 @@ function repaint(): void {
   drawPartsFold();
 }
 
+/** A legend group of keys, named for a screen reader alone (the legend shows no title); null when it has none. */
+const legendGroup = (cls: string, items: HTMLElement[], attrs: Record<string, unknown> = {}) =>
+  items.length ? h(`span.legend-group.${cls}`, { role: "group", ...attrs }, items) : null;
+
 function drawLegend(): void {
   const el = document.getElementById("legend");
   if (!el) return;
   const swatch = (kind: string, words: string) =>
-    h(`span.swatch.swatch-${kind}`, {}, h("span.chip", { "aria-hidden": "true" }), words);
+    h(`span.swatch.swatch-${kind}`, { dataset: { key: kind } }, h("span.chip", { "aria-hidden": "true" }), words);
   const p = copy.viewer.paint;
   // The legend names the colours the last paint drew on the shown parts, in every pane, and no other.
   const kinds = drawnKinds;
   const order = ["fail", "unknown", "warn", "pass", "changed", "added", "removed", "same", "uncompared"] as const;
-  const items: HTMLElement[] = order.filter((k) => kinds.has(k)).map((k) => swatch(k, p[k]));
+  const mode = state.shade;
+  const shaded = mode !== "off";
+  // With a shade on, a status or change the shade counts is one key, the shade's, which stands for its fill and its
+  // outline both; only the outline cues the shade doesn't count keep a key, a ring chip with no words of its own.
+  const counted = new Set<string>(shaded ? CATEGORIES[mode] : []);
+  const cues = order.filter((k) => kinds.has(k) && !counted.has(k)).map((k) => swatch(k, p[k]));
   // A stand-in takes its own colour only where nothing else paints it; elsewhere its label and the parts list say so.
-  if (kinds.has("standIn")) items.push(swatch("stand-in", p.standIn));
-  if (kinds.has("selected")) items.unshift(swatch("select", p.select));
-  fill(el, [shadeLegend(), ...items, ...checksNotes()]);
+  const rest = [
+    ...(kinds.has("selected") ? [swatch("select", p.select)] : []),
+    ...(kinds.has("standIn") ? [swatch("stand-in", p.standIn)] : []),
+  ];
+  fill(el, [
+    shadeLegend(),
+    legendGroup(shaded ? "legend-outlines" : "legend-cues", cues, shaded ? { "aria-label": p.outlines } : {}),
+    ...rest,
+    ...checksNotes(),
+  ]);
 }
 
-/** The Shade by legend: each category of the mode with its colour and how many shown parts fall in it. */
+/** The Shade by legend: each category of the mode that any shown surface falls in, with its colour and how many shown
+ * parts' surfaces show it; a failure's count always, at 0 too. Side by side, and the overlay's removed parts, count each
+ * build's geometry on a row of its own, named by its version. */
 function shadeLegend(): HTMLElement | null {
   const mode = state.shade;
   if (mode === "off") return null;
   const t = copy.viewer.shade;
-  const counts = countsOf(mode, shadeSeen);
+  if (mode === "change" && !state.base)
+    return legendGroup("shade-legend", [h("span.legend-note", {}, t.needsCompare)], {
+      id: "shade-legend",
+      "aria-label": t.surfaces,
+    });
   const word = (c: ShadeCategory): string =>
-    mode === "status" ? (c === "none" ? t.none : copy.status[STATUS_KIND[c as ResultMark]]) : (t.names[c] ?? c);
-  const items =
-    mode === "change" && !state.base
-      ? [h("span.legend-note", {}, t.needsCompare)]
-      : CATEGORIES[mode].map((c) =>
-          h(
-            `span.swatch.swatch-shade-${c}`,
-            { dataset: { shade: c, count: String(counts.get(c) ?? 0) } },
-            h("span.chip", { "aria-hidden": "true" }),
-            word(c),
-            h("span.shade-count", {}, String(counts.get(c) ?? 0)),
-          ),
-        );
-  return h(
-    "span.shade-legend",
-    { id: "shade-legend", role: "group", "aria-label": t.legend(t[mode]) },
-    h("span.shade-title", {}, t.legend(t[mode])),
-    items,
-  );
+    mode === "status"
+      ? c === "none" || c === "unavailable"
+        ? t[c]
+        : copy.status[STATUS_KIND[c as ResultMark]]
+      : (t.names[c] ?? c);
+  const rows = [...shadeSeen.values()];
+  const named = rows.length > 1;
+  const row = (seen: { version: string; parts: Map<string, ShadeCategory | null> }) => {
+    const counts = countsOf(mode, seen.parts);
+    const items = CATEGORIES[mode]
+      .filter((c) => (counts.get(c) ?? 0) > 0 || c === "fail")
+      .map((c) =>
+        h(
+          `span.swatch.swatch-shade-${c}`,
+          { dataset: { shade: c, count: String(counts.get(c) ?? 0), version: seen.version } },
+          h("span.chip", { "aria-hidden": "true" }),
+          word(c),
+          h("span.shade-count", {}, String(counts.get(c) ?? 0)),
+        ),
+      );
+    return h(
+      "span.shade-row",
+      { dataset: { version: seen.version } },
+      named ? h("span.shade-version", {}, seen.version) : null,
+      items,
+    );
+  };
+  return legendGroup("shade-legend", rows.map(row), { id: "shade-legend", "aria-label": t.surfaces });
 }
 
 /** On Checks, why a part the colours leave out has none: the record couldn't be read again, a result names no part, or
@@ -423,9 +541,10 @@ function checksNotes(): HTMLElement[] {
   const note = (words: string) => h("span.legend-note", {}, words);
   if (state.stale) return [note(p.withheld)];
   const out: HTMLElement[] = [];
-  const unplaced = Math.max(0, ...viewMarks.map((m) => m.unplaced));
+  const sources = paneSources.flatMap((s) => [s.main, ...(s.borrowed ? [s.borrowed] : [])]);
+  const unplaced = Math.max(0, ...sources.map((s) => s.marks?.unplaced ?? 0));
   if (unplaced) out.push(note(p.unplaced(unplaced)));
-  if (state.mode === "side" && viewMarks.length > 1 && !checksBase) out.push(note(p.noBaseChecks));
+  if (standIn && !checksBase && (paneSources.length > 1 || borrowed.size > 0)) out.push(note(p.noBaseChecks));
   return out;
 }
 
@@ -606,13 +725,12 @@ function syncFull(): void {
   fill(b, icon(on ? "minimize" : "maximize"));
   for (const v of stage?.views ?? []) v.resize();
 }
-/** "N hidden" with Show all, while any part is hidden, and how many of them fail a check of the shown build: a
- * hidden failure is never out of sight and out of mind. */
+/** "N hidden" with Show all, while any part is hidden, and how many of them fail a check of a build whose model shows
+ * (either pane of side by side, and the compared build for the overlay's removed parts): a hidden failure is never out
+ * of sight and out of mind. */
 function hiddenNote(): (HTMLElement | null)[] {
   if (!state.hidden.length) return [];
-  const view = stage?.views.at(-1);
-  const marks = state.stale ? NO_MARKS : resultMarks(checksNow, new Set(titles.keys()), view?.occurrences);
-  const failed = state.hidden.filter((pn) => marks.marks.get(pn) === "fail").length;
+  const failed = state.hidden.filter((pn) => paneSources.some((src) => markIn(src, pn) === "fail")).length;
   return [
     h("span.hidden-count", {}, icon("eye-off"), copy.viewer.hiddenCount(state.hidden.length)),
     failed ? h("span.hidden-failed", { id: "hidden-failed" }, status("fail", copy.viewer.hiddenFailed(failed))) : null,
@@ -757,7 +875,8 @@ interface PaintData {
   changes: Map<string, PartChange>;
   same: Set<string>;
   titles: Map<string, string>;
-  checks: readonly CheckResult[];
+  /** The shown build's results, or null when they weren't read. */
+  checks: readonly CheckResult[] | null;
   base: BaseChecks;
   /** What each part is made of, in the shown version and in the compared one whose model is drawn. */
   madeNow: Map<string, ServePartRow>;
@@ -767,15 +886,15 @@ const noPaint = (): PaintData => ({
   changes: new Map(),
   same: new Set(),
   titles: new Map(),
-  checks: [],
+  checks: null,
   base: null,
   madeNow: new Map(),
   madeBase: new Map(),
 });
 const byPart = (rows: readonly ServePartRow[]): Map<string, ServePartRow> => new Map(rows.map((p) => [p.pn, p]));
 
-/** The check results and part titles of the build the compare pane shows, or null when they can't be read: that
- * pane then shows no check, and the rest of the viewer still paints. */
+/** The check results and part titles of the build whose model stands for the compared version, or null when they
+ * can't be read: its parts then have no known result, and the rest of the viewer still paints. */
 async function baseChecks(v: ServeVersion): Promise<BaseChecks> {
   try {
     const [results, parts] = await Promise.all([keptChecks(v), getParts(v.version)]);
@@ -791,14 +910,14 @@ async function baseChecks(v: ServeVersion): Promise<BaseChecks> {
 async function readPaint(
   cur: ServeVersion,
   want: ServeVersion | null,
-  sideBase: ServeVersion | null,
+  baseModel: ServeVersion | null,
   withModel: ServeVersion | null,
 ): Promise<PaintData> {
   const [changed, parts, checks, base, baseParts] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
     hasModel(cur) ? keptChecks(cur) : null,
-    sideBase ? baseChecks(sideBase) : null,
+    baseModel ? baseChecks(baseModel) : null,
     // The compared model's parts only give their look: a part the read misses is drawn in the neutral look.
     withModel ? getParts(withModel.version).catch(() => null) : null,
   ]);
@@ -807,7 +926,7 @@ async function readPaint(
     changes: new Map((changed?.parts ?? []).map((p) => [p.pn, p])),
     same: new Set(changed?.same ?? []),
     titles,
-    checks: checks ?? [],
+    checks,
     base,
     madeNow: byPart(parts.parts),
     madeBase: byPart(baseParts?.parts ?? []),
@@ -831,9 +950,10 @@ export async function drawViewer(force = false): Promise<void> {
   const gen = drawn;
   let paintFailure: string | null = null;
   let data: PaintData;
-  const sideBase = mode === "side" && withModel && hasModel(cur) ? withModel : null;
+  // Side by side and the overlay both draw the compared model's geometry, so both read that build's results.
+  const baseModel = mode !== "single" && withModel && hasModel(cur) ? withModel : null;
   try {
-    data = await readPaint(cur, want, sideBase, withModel);
+    data = await readPaint(cur, want, baseModel, withModel);
   } catch (err) {
     paintFailure = err instanceof Error ? err.message : String(err);
     data = noPaint();
@@ -841,6 +961,9 @@ export async function drawViewer(force = false): Promise<void> {
   // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
   ({ changes, same, titles, checks: checksNow, base: checksBase, madeNow, madeBase } = data);
+  standIn = baseModel ? { version: baseModel.version, own: baseModel === want } : null;
+  borrowed = new Set();
+  borrowedOccurrences = new Map();
   clearLabels();
   const built = hasModel(cur);
   keepFocus(host(), () =>
@@ -937,7 +1060,7 @@ async function loadViews(
     }),
   );
   if (gen !== drawn) return;
-  if (overlayBase) await overlayRemoved(current, overlayBase);
+  if (overlayBase) await overlayRemoved(gen, current, overlayBase);
   if (gen !== drawn) return;
   // Frame the product's own parts once; a later load keeps the camera (the hot-swap rule).
   const sideBySide = sideBase !== null;
@@ -952,11 +1075,19 @@ const madeIn =
   (pn) =>
     rows.get(pn) ?? madeNow.get(pn) ?? madeBase.get(pn);
 
-async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
+/** Bring the compared model's removed parts into the overlay, and keep which parts they are and that model's instance
+ * paths, so their results come from the compared build, whose geometry they are. */
+async function overlayRemoved(gen: number, on: Stage, base: ServeVersion): Promise<void> {
   const view = on.views[0];
   if (!view) return;
   const root = await loadScene(modelUrl(base.version));
+  if (gen !== drawn) return;
   root.updateMatrixWorld(true);
+  const occurrences = new Map<string, string>();
+  root.traverse((o) => {
+    const mark = occurrenceOf(o);
+    if (mark) occurrences.set(mark.occurrence, mark.pn);
+  });
   // Each removed part's own node comes across whole, with its world transform and its part number's name, so it sits
   // where it was, a click on it finds its part, and its label frames it there.
   const keep: THREE.Object3D[] = [];
@@ -964,6 +1095,8 @@ async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
     const pn = partOf(o);
     if (pn && changes.get(pn)?.change === "removed" && partOf(o.parent) !== pn) keep.push(o);
   });
+  borrowed = new Set(keep.flatMap((o) => partOf(o) ?? []));
+  borrowedOccurrences = occurrences;
   for (const node of keep) {
     view.scene.attach(node);
     node.traverse((o) => {
@@ -1028,7 +1161,9 @@ export function initViewer(record: RecordModel): void {
   subscribe((_s, patch) => {
     if ("version" in patch || "base" in patch || "mode" in patch || "preview" in patch) {
       void drawViewer();
-    } else if (["tab", "selected", "labels", "hidden", "selectColour", "xray", "stale", "shade"].some((k) => k in patch)) {
+    } else if (
+      ["tab", "selected", "labels", "hidden", "selectColour", "xray", "stale", "shade"].some((k) => k in patch)
+    ) {
       const added = patch.selected?.find((pn) => !prevSelected.includes(pn));
       if (added && !isHidden(added) && !fromViewer) stage?.focus(added);
       repaint();

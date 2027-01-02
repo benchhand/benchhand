@@ -63,6 +63,14 @@ export function roleOf(object: THREE.Object3D | null): string | null {
 
 /** The roles whose geometry stands in for a part the product doesn't make: a bought part's vendor shape, a part that
  * already exists, and the environment the product is checked against. They are drawn in the stand-in style. */
+/** A GLB node's occurrence mark (contracts/viewer/glb-extras): its instance path and its part number, or null. */
+export function occurrenceOf(o: THREE.Object3D): { occurrence: string; pn: string } | null {
+  const mark = (o.userData as { benchhand?: { kind?: unknown; pn?: unknown; occurrence?: unknown } }).benchhand;
+  return mark?.kind === "occurrence" && typeof mark.pn === "string" && typeof mark.occurrence === "string"
+    ? { occurrence: mark.occurrence, pn: mark.pn }
+    : null;
+}
+
 export const STAND_IN_ROLES: ReadonlySet<string> = new Set(["buy", "existing", "context", "tooling"]);
 
 /** How one part is drawn: a colour and an opacity, or hidden; `dim` fades the part's own colour toward it. `tint` is a
@@ -83,6 +91,8 @@ export interface PaintSpec {
 export interface Drawn {
   tint?: string;
   on?: "hull" | "edges" | "paint";
+  /** The Shade by colour its surface shows. */
+  shade?: string;
   selected: boolean;
 }
 export type Look = (pn: string) => PaintSpec | null | undefined;
@@ -252,9 +262,8 @@ export class View {
     faces: Map<THREE.Object3D, { pn: string; meshes: PartMesh[] }>,
     madeOf: MadeOfPart,
   ): void {
-    const mark = (o.userData as { benchhand?: { kind?: unknown; pn?: unknown; occurrence?: unknown } }).benchhand;
-    if (mark?.kind === "occurrence" && typeof mark.pn === "string" && typeof mark.occurrence === "string")
-      this.occurrences.set(mark.occurrence, mark.pn);
+    const mark = occurrenceOf(o);
+    if (mark) this.occurrences.set(mark.occurrence, mark.pn);
     const pn = partOf(o);
     if (o instanceof THREE.Line || o instanceof THREE.Points) {
       if (pn) this.edges.set(pn, [...(this.edges.get(pn) ?? []), o]);
@@ -300,8 +309,9 @@ export class View {
 
   /** Say on the canvas what the scene holds, so a test reads the look without reading pixels: each shown part's own
    * material colour (`data-materials`, `PN:#rrggbb`), the parts drawn with a curved face shaded smooth
-   * (`data-smooth`), with a silhouette outline (`data-outlined`) and with dark edge lines (`data-edged`), and the parts
-   * that cast a shadow on the ground (`data-casters`). */
+   * (`data-smooth`), with a silhouette outline (`data-outlined`) and with dark edge lines (`data-edged`), the parts
+   * that cast a shadow on the ground (`data-casters`), and the parts drawn in their own material now, with no paint
+   * over it (`data-own`). */
   private describe(): void {
     const shown = [...this.parts].filter(([, meshes]) => meshes.some((m) => m.visible));
     const list = (test: (pn: string, meshes: PartMesh[]) => boolean) =>
@@ -322,6 +332,7 @@ export class View {
       .sort()
       .join(" ");
     data.smooth = list((_, meshes) => meshes.some((m) => curvedSmooth(m.geometry)));
+    data.own = list((_, meshes) => meshes.every((m) => m.material === baseOf(m)));
     data.outlined = list((pn) => (this.outlines.get(pn) ?? []).some((h) => h.visible));
     data.edged = list((pn) => (this.edges.get(pn) ?? []).some((l) => l.visible));
     const shadows = this.renderer.shadowMap.enabled && this.key.castShadow && this.ground.parent === this.scene;
@@ -341,7 +352,11 @@ export class View {
       ? this.outline(pn, meshes, visible, opaque, tint)
       : this.previewCue(pn, meshes, visible, spec);
     if (!visible) return null;
-    return { ...(tint && on ? { tint, on } : {}), selected: !!spec?.select };
+    return {
+      ...(tint && on ? { tint, on } : {}),
+      ...(spec?.shade ? { shade: spec.shade } : {}),
+      selected: !!spec?.select,
+    };
   }
 
   /** A part's status in the detailed render: its hull outline in the status colour while the part is opaque. A
@@ -459,17 +474,19 @@ function materialFor(spec: PaintSpec, base: THREE.Material): THREE.MeshStandardM
   m.opacity = opacity;
   m.depthWrite = opacity >= 1;
   // The selection takes over most of the surface and glows: it reads at a glance, and the status stays on the outline.
-  if (spec.select) m.color.lerp(new THREE.Color(spec.select), SELECT_GLOW.blend);
+  // Over a shade it only glows, so the surface keeps the shade the legend counts it under.
+  if (spec.select && !spec.shade) m.color.lerp(new THREE.Color(spec.select), SELECT_GLOW.blend);
   m.emissive = new THREE.Color(spec.select ?? 0);
   m.emissiveIntensity = spec.select ? SELECT_GLOW.detail : 0;
   return m;
 }
 
-/** The fast preview's material for one paint spec: the selection colour with its glow, else the shade, else the
- * status colour, else the fade, painted over the part's own, as the preview always drew it. */
+/** The fast preview's material for one paint spec: the shade, else the selection colour, else the status colour, else
+ * the fade, painted over the part's own, and the selection's glow over that. A shade stays on the surface under the
+ * selection, so the legend's count of it holds. */
 function previewMaterial(spec: PaintSpec, base: THREE.Material): THREE.MeshStandardMaterial {
   const color = base instanceof THREE.MeshStandardMaterial ? base.color.clone() : new THREE.Color(0x999999);
-  const paint = spec.select ?? spec.shade ?? spec.tint ?? spec.color;
+  const paint = spec.shade ?? spec.select ?? spec.tint ?? spec.color;
   if (paint) color.set(paint);
   if (spec.dim) color.lerp(new THREE.Color(spec.dim), 0.4);
   const opacity = spec.opacity ?? 1;
