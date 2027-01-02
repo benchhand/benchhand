@@ -510,7 +510,7 @@ reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load throu
 [[module]]
 path = "tests/test_lamp_mixed_record.py"
 disposition = "keep"
-reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed record loads, each part names its own process (fdm base and head, sheet links), the project names a machine for each, and the sheet parts are DC01 hinted to the press brake's punch and die, which are tools of flatmat's catalogue"
+reason = "new v8 test module (bead bhn-4lbpl): the lamp-mixed record loads, each part names its own process (fdm base and head, sheet links), the project names a machine for each, and the sheet parts are DC01 hinted to the press brake's punch and die, which are tools of flatmat's catalogue; the printed parts' drawing blocks are lamp-fdm-full's, LMP-0004's end view included, so the head's sheet draws"
 
 [[module]]
 path = "tests/test_limit_measure.py"
