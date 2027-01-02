@@ -189,7 +189,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, get_args
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, sweep_admission
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.process.check_result_schema import (
     CheckResult,
@@ -2493,6 +2493,10 @@ def _sweep(
     if reply.output is None:
         return _unswept(joints, reply, built)
     built.served.add(reply.provider)
+    gap = sweep_cache.reply_gap(asked, reply.output.values.subjects)
+    if gap is not None:  # as a reply with no usable output: no side is stored or judged from a hit
+        why = f"{reply.provider} gave no usable sweep: {gap}"
+        return sweeping.not_run(joints, why, {"code": REPLY_INVALID})
     if reply.reply is not None:
         _store_sides(built, call, (scene, documents), reply.reply)
     return _merged(joints, request, reply.output.values.subjects, hits, built)
@@ -2537,8 +2541,17 @@ def _reused_sides(
     scene: sweep_cache.SweepScene,
 ) -> sweep_cache.SweepHits:
     """Each side of ``documents`` the result cache holds a verified entry of whose near set still holds, unless the
-    build is ``fresh`` or the sweep provider's lock no longer holds the bytes its runtime key came from."""
-    if built.reuse is None or call.fresh or not documents or _sweep_lock_stale(built):
+    build is ``fresh``, the kernel refuses the whole request by its admission rule
+    (:mod:`benchhand_contracts.sweep_admission`), so a rebuild reads the refusal a fresh one does, or the sweep
+    provider's lock no longer holds the bytes its runtime key came from."""
+    if (
+        built.reuse is None
+        or call.fresh
+        or not documents
+        or sweep_admission.why_refused(scene.request) is not None
+    ):
+        return sweep_cache.SweepHits()
+    if _sweep_lock_stale(built):
         return sweep_cache.SweepHits()
     found = sweep_cache.looked_up(sweep_cache.result_cache_of(built.reuse.cache), documents, scene)
     built.findings.extend(found.findings)

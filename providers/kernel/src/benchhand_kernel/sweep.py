@@ -87,7 +87,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from benchhand_contracts import fit_region
+from benchhand_contracts import fit_region, sweep_admission
 from benchhand_provider import framing
 
 from benchhand_kernel import collision, fit_surface, measure, placement
@@ -104,10 +104,8 @@ CLEAR_SLACK_MM: Final = 1e-6
 MOTION_SLACK_MM: Final = 1e-9
 """What the motion between two samples is padded by: the rounding of reading it from the two placements, whose
 numbers are at most ``MAX_MAGNITUDE``."""
-MAX_MAGNITUDE: Final = 1e6
-"""The largest magnitude, in mm or deg, of a number of a placement or of a joint's ``axis``, ``origin``, ``nominal``
-or ``range`` that a sweep admits. A float's spacing there is about 1e-10, many
-orders under the 1/64 mm or deg a sweep resolves."""
+MAX_MAGNITUDE: Final = sweep_admission.MAX_MAGNITUDE
+"""The largest magnitude, in mm or deg, of a number a sweep admits (``benchhand_contracts.sweep_admission``)."""
 MAX_TURN: Final = math.pi / 2
 """The largest turn between two samples whose arc the chord bounds; a sweep's steps of at most 1 deg never reach it."""
 CUT_INSET_MM: Final = 2 * fit_region.REGION_TOLERANCE_MM
@@ -134,22 +132,17 @@ class SweepError(ValueError):
 
 def bounded(values: Sequence[float], what: str) -> None:
     """Refuse ``values`` when a number is beyond ``MAX_MAGNITUDE`` in magnitude, naming ``what`` holds it."""
-    if not all(abs(each) <= MAX_MAGNITUDE for each in values):
-        raise SweepError(
-            f"{what} holds a number beyond {MAX_MAGNITUDE:g} in magnitude, the most a sweep admits"
-        )
+    why = sweep_admission.beyond(values, what)
+    if why is not None:
+        raise SweepError(why)
 
 
 def _admit(request: Any) -> None:
-    """Refuse a request with a number beyond ``MAX_MAGNITUDE``. This is the kernel's admission rule, not a rule of the
-    wire: the contract bounds none of these numbers, so a request past it reaches here and reads ``unknown`` on the
-    host, never ``pass``."""
-    for each in request.occurrences:
-        bounded(each.placement, f"the placement of {each.occurrence}")
-    for each in request.joints:
-        for name in ("axis", "origin", "range"):
-            bounded(getattr(each, name), f"the {name} of joint {each.joint}")
-        bounded((each.nominal,), f"the nominal of joint {each.joint}")
+    """Refuse a request with a number beyond ``MAX_MAGNITUDE``, by the rule the core's result cache reads too
+    (``benchhand_contracts.sweep_admission``), so it never answers a request this refuses from a cached side."""
+    why = sweep_admission.why_refused(request)
+    if why is not None:
+        raise SweepError(why)
 
 
 @dataclass(frozen=True)

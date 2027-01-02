@@ -88,6 +88,7 @@ __all__ = [
     "near_of",
     "producer_of",
     "receipt_rows",
+    "reply_gap",
     "result_cache_of",
     "side_documents",
     "store_swept",
@@ -429,13 +430,42 @@ def subset(request: KernelJointSweepInput, hits: SweepHits) -> KernelJointSweepI
     return request.model_copy(update={"sweep": left})
 
 
+def reply_gap(asked: KernelJointSweepInput, subjects: Sequence[SweepSubject]) -> str | None:
+    """Why ``subjects``, a reply whose coverage is ``pass``, don't answer ``asked``, the request sent: a subject given
+    twice, or a joint the request's ``sweep`` names, each of the table's without one, with no subject, or a moving
+    one with a side missing; None when they answer it. A provider sent the whole table answers more, which stands."""
+    seen: set[tuple[str, str | None]] = set()
+    for each in subjects:
+        side = _side_of(each)
+        if (each.joint, side) in seen:
+            return f"it gave {_label(each.joint, side)} twice"
+        seen.add((each.joint, side))
+    named = None if asked.sweep is None else frozenset(asked.sweep)
+    for joint in asked.joints:
+        if named is not None and joint.joint not in named:
+            continue
+        wanted = [(joint.joint, side) for side in SWEEP_SIDES] if _moves(joint) else [(joint.joint, None)]
+        missing = next((each for each in wanted if each not in seen), None)
+        if missing is not None:
+            return f"it gave no subject for {_label(*missing)}"
+    return None
+
+
+def _label(joint: str, side: str | None) -> str:
+    return joint if side is None else f"{joint}/{side}"
+
+
+def _side_of(subject: SweepSubject) -> str | None:
+    return getattr(getattr(subject, "side", None), "value", None)
+
+
 def merged(
     request: KernelJointSweepInput, fresh: Sequence[SweepSubject] | None, hits: SweepHits
 ) -> tuple[list[SweepSubject], dict[Side, Hit]]:
     """Each subject in the table's order, the reply's ``fresh`` one where it gave one, else the hit's; each fixed
     joint ``not_applicable`` when no request went out (``fresh`` None). The fresh subjects of no joint of the table
     follow, so the judge reads them too. Also the hits the subjects came from."""
-    given = {(each.joint, getattr(getattr(each, "side", None), "value", None)): each for each in fresh or ()}
+    given = {(each.joint, _side_of(each)): each for each in fresh or ()}
     subjects: list[SweepSubject] = []
     used: dict[Side, Hit] = {}
     for joint in request.joints:
@@ -528,24 +558,20 @@ def store_swept(
                 )
     findings = []
     for done in store_sweep_sides(cache, reply, keyed, produced):
-        message = _STORE_WARNINGS.get(done.outcome)
-        if message is not None:
-            findings.append(warning(message[0], producer_of(done.key), message[1]))
+        if done.outcome == "failed":
+            findings.append(warning(STORE_FAILED, producer_of(done.key), _FAILED_MESSAGE))
+        elif done.outcome == "conflict":
+            findings.append(warning(STORE_CONFLICT, producer_of(done.key), _CONFLICT_MESSAGE))
     return findings
 
 
-_STORE_WARNINGS: Final = {
-    "failed": (
-        STORE_FAILED,
-        "a joint sweep side couldn't be stored in the result cache, so the next build sweeps it again",
-    ),
-    "conflict": (
-        STORE_CONFLICT,
-        "a joint sweep side's result-cache entry holds another sweep of the same inputs, so it is marked not "
-        "reusable and the next build sweeps it again",
-    ),
-}
-"""The warning of each store outcome a build reports: its code and message."""
+_FAILED_MESSAGE: Final = (
+    "a joint sweep side couldn't be stored in the result cache, so the next build sweeps it again"
+)
+_CONFLICT_MESSAGE: Final = (
+    "a joint sweep side's result-cache entry holds another sweep of the same inputs, so it is marked not reusable "
+    "and the next build sweeps it again"
+)
 
 
 def _raw_subjects(reply: HookOutcome) -> list[dict[str, Any]]:

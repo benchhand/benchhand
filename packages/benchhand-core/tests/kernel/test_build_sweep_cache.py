@@ -10,8 +10,9 @@ head), and a static ``shelf``, a contact's end, and ``post`` is built by the rea
 and result caches in the repository's common dir. The kernel is ``test_build_reuse``'s stand-in, whose STEP is a
 digest of what the part's build reads, and whose ``joint_sweep`` is :class:`Sweeper`: a geometric stand-in that gives
 each side an envelope round its joint's world origin, engages each static occurrence whose placed record box meets
-it, collides with the shelf or the post when its box meets it, and leaves out each contact whose static end lies at
-x < 500. It honours the request's ``sweep`` and records each request, so a test reads which sides a build swept."""
+it, collides with the shelf or the post when its box meets it, and leaves out each fit whose stated regions all
+hold its joint's world origin, as the kernel's ``_qualified`` does. It refuses a request the kernel's admission rule refuses, honours the request's ``sweep`` and records each
+request, so a test reads which sides a build swept."""
 
 from __future__ import annotations
 
@@ -25,7 +26,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from benchhand_contracts import violations
+from benchhand_contracts import sweep_admission, violations
 from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
 from benchhand_core.kernel.assemble_stage import HostKernel
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
@@ -65,8 +66,10 @@ CONTACT = """
 [IF-009]
 kind = "contact"
 a = { occ = "head", feature = "seat" }
-b = { occ = "shelf", feature = "knurl" }
+b = { occ = "shelf", feature = "knurl", region = { min = [-650, -10, 30], max = [-630, 10, 50] } }
 """
+"""A contact of the head with the shelf whose region, in the shelf's frame, holds j-003's world origin where the shelf
+stands, so j-003's sweep leaves it out."""
 HEAD = ["head", "head-bushing", "head-insert"]
 MOVING = {"j-arm": ["upper-link", *HEAD], "j-003": HEAD}
 """What moves with each joint, as the kernel's rule gives it: the core computes it on its own."""
@@ -88,15 +91,19 @@ class Accessing(Accessor):
 @dataclass
 class Sweeper:
     """The geometric ``joint_sweep`` stand-in. ``moving`` overrides what a joint reports it moved, ``engaged`` adds an
-    occurrence a joint reports engaged, and ``coverage`` is the reply's coverage."""
+    occurrence a joint reports engaged, ``coverage`` is the reply's coverage, and ``tamper`` rewrites its subjects."""
 
     moving: dict[str, list[str]] = field(default_factory=dict)
     engaged: dict[str, list[str]] = field(default_factory=dict)
     coverage: str = "pass"
+    tamper: Callable[[list[dict[str, Any]]], list[dict[str, Any]]] | None = None
     requests: list[KernelJointSweepInput] = field(default_factory=list)
 
     def __call__(self, request: KernelJointSweepInput) -> KernelSweep:
         self.requests.append(request)
+        refused = sweep_admission.why_refused(request)
+        if refused is not None:  # as the kernel's ``refused``: the whole request, with nothing swept
+            return sweep_of("kernel-build123d", _refusal(refused))
         placed = {each.occurrence: each.placement for each in request.occurrences}
         named = request.sweep or [each.joint for each in request.joints]
         subjects: list[dict[str, Any]] = []
@@ -116,6 +123,8 @@ class Sweeper:
                 subjects.append(
                     self._side(joint.joint, side, abs(end - joint.nominal), centre, (placed, fits))
                 )
+        if self.tamper is not None:
+            subjects = self.tamper(subjects)
         output = {
             "operation": "joint_sweep",
             "kernel": {"name": "build123d", "version": "0.13.0"},
@@ -133,14 +142,14 @@ class Sweeper:
         scene: tuple[dict[str, Any], list[Any]],
     ) -> dict[str, Any]:
         placed, fits = scene
-        y = (0.0, 50.0) if side == "low" else (-50.0, 0.0)
+        y = (centre[1], centre[1] + 50) if side == "low" else (centre[1] - 50, centre[1])
         low, high = [centre[0] - 50, y[0], centre[2] - 50], [centre[0] + 50, y[1], centre[2] + 50]
         static = [path for path in placed if path not in MOVING[joint]]
         met = [path for path in static if _meets(_box(placed[path]), (low, high))]
         left_out = [
             each.model_dump(mode="json", by_alias=True, exclude_none=True)
             for each in fits
-            if any(end in static and placed[end][3] < 500 for end in (each.a, each.b))
+            if _qualified(each, placed, centre)
         ]
         subject: dict[str, Any] = {
             "joint": joint,
@@ -166,6 +175,36 @@ class Sweeper:
                 "collision": collision,
             }
         return subject
+
+
+def _qualified(fit: Any, placed: Mapping[str, list[float]], centre: list[float]) -> bool:
+    """Whether ``fit``'s stated regions, each in its end's frame, all hold ``centre``: a fit with none explains
+    nothing."""
+    regions = [
+        (end, region) for end, region in ((fit.a, fit.a_region), (fit.b, fit.b_region)) if region is not None
+    ]
+    return bool(regions) and all(
+        all(
+            low <= value <= high
+            for value, low, high in zip(_local(placed[end], centre), region.min, region.max, strict=True)
+        )
+        for end, region in regions
+    )
+
+
+def _local(matrix: list[float], point: list[float]) -> list[float]:
+    """``point`` in the frame ``matrix``, a rigid 4x4 row-major placement, places."""
+    moved = [point[row] - matrix[4 * row + 3] for row in range(3)]
+    return [sum(matrix[4 * row + column] * moved[row] for row in range(3)) for column in range(3)]
+
+
+def _refusal(why: str) -> HookOutcome:
+    output = {
+        "operation": "joint_sweep",
+        "kernel": {"name": "build123d", "version": "0.13.0"},
+        "invalid": {"code": "kernel.query_invalid", "message": why},
+    }
+    return HookOutcome("fail", f"kernel.query_invalid: {why}", {"output": output})
 
 
 def _placed_point(matrix: list[float], point: list[float]) -> list[float]:
@@ -240,6 +279,11 @@ def _asked(sweeper: Sweeper) -> list[str] | None:
     return None if last is None else [each for each in last if each in MOVING]
 
 
+def _reasons(done: BuildDone) -> dict[str, str | None]:
+    """Each moving joint side's result reason."""
+    return {subject: each.get("reason") for subject, each in _swept(done).items() if subject in SIDES}
+
+
 def _receipt(done: BuildDone) -> dict[str, Any]:
     return json.loads((done.job.folder / "receipt.json").read_bytes())
 
@@ -280,15 +324,19 @@ def test_a_rebuild_reuses_every_side_sends_no_sweep_and_judges_each_as_a_fresh_r
     assert "reused_results" not in _receipt(built)
 
 
-def test_a_fresh_build_reuses_nothing_and_still_stores(lamp: World) -> None:
+def test_a_fresh_build_reuses_nothing_and_stores_what_the_next_build_reuses(lamp: World) -> None:
     version = _save(lamp, "0.1.0")
-    _build(lamp, version, Sweeper())
-    sweeper = Sweeper()
-    done = _build(lamp, version, sweeper, fresh=True)
-
-    assert sweeper.requests[0].sweep is None
+    fresh = Sweeper()
+    done = _build(lamp, version, fresh, fresh=True)
+    assert fresh.requests[0].sweep is None
     assert _reused(done) == [] and "reused_results" not in _receipt(done)
-    assert len(_sweep_entries(lamp)) == 4
+
+    sweeper = Sweeper()
+    again = _build(lamp, version, sweeper, fresh=False)
+    assert sweeper.requests == [] and _reused(again) == sorted(SIDES)
+
+    warm = Sweeper()
+    assert _reused(_build(lamp, version, warm, fresh=True)) == [] and warm.requests[0].sweep is None
 
 
 def test_a_new_head_reruns_both_joints_it_rides_on(lamp: World) -> None:
@@ -327,35 +375,56 @@ def test_a_post_moved_into_the_path_reruns_that_side_and_fails(lamp: World) -> N
     assert _reused(done) == ["j-003/high", "j-003/low"]
 
 
-def test_a_remote_parent_frame_flipped_under_a_fixed_child_misses(lamp: World) -> None:
-    """#1863 review: the head keeps its world placement, and its parent, the upper link, moves far from every
-    envelope, which takes j-003's axis into the post's way. The parent frame is keyed, so j-003 is swept again. The
-    upper link's fit with the head is taken out, so no fit end is what tells."""
+def test_a_parent_frame_turned_under_a_fixed_child_misses(lamp: World) -> None:
+    """#1863 review, as the #1917 review asked, with a turn the kernel poses: the upper link, j-003's parent, turns a
+    quarter about z while the head, j-003's child, keeps its nominal placement. j-003's origin, in the upper link's
+    frame, turns into the post's way, far from every envelope the first build stored, so only the keyed parent frame
+    tells. The upper link's fit with the head is made a fastened one, so no fit end is what tells."""
     _edit(lamp.folder / "interfaces.toml", '[IF-006]\nkind = "fit"', '[IF-006]\nkind = "fastened"')
-    _edit(lamp.folder / "assembly.toml", "at = [2000, 0, 0]", "at = [360, 0, 540]")
+    _edit(lamp.folder / "assembly.toml", "at = [2000, 0, 0]", "at = [0, 380, 40]")
     first = _build(lamp, _save(lamp, "0.1.0"), Sweeper())
     assert _swept(first)["j-003/low"]["status"] == "pass"
-    _edit(lamp.folder / "assembly.toml", 'pn = "LMP-0003"\n', 'pn = "LMP-0003"\nat = [0, 0, 500]\n')
+    turned = 'pn = "LMP-0003"\nrot = { axis = [0, 0, 1], deg = 90 }\n'
+    _edit(lamp.folder / "assembly.toml", 'pn = "LMP-0003"\n', turned)
     sweeper = Sweeper()
     done = _build(lamp, _save(lamp, "0.2.0"), sweeper)
 
-    assert _asked(sweeper) is None
+    assert _asked(sweeper) is None  # j-arm too: the upper link moves with it
     assert _swept(done)["j-003/low"]["status"] == "fail"
+    assert "post" in _swept(done)["j-003/low"]["message"]
     assert "j-003/low" not in _reused(done)
 
 
 def test_a_far_fit_end_moved_misses_as_its_fresh_sweep_leaves_the_fit_out(lamp: World) -> None:
-    """#1863 review: the shelf, the static end of a contact with the head, moves from one far place to another.
-    No envelope meets it, but it decides what the sweep leaves out, so it is keyed and j-003 is swept again."""
+    """#1863 review, with the region the #1917 review asked for: the shelf, the static end of a contact with the
+    head, moves from one far place to another. No envelope meets it, but its region then no longer holds j-003's
+    origin, so the kernel no longer leaves the contact out: the fit end is keyed and j-003 is swept again."""
     first = _build(lamp, _save(lamp, "0.1.0"), Sweeper())
-    assert _swept(first)["j-003/low"]["report"]["left_out"] == ["IF-006"]
+    assert _swept(first)["j-003/low"]["report"]["left_out"] == ["IF-009"]
     _edit(lamp.folder / "assembly.toml", "at = [1000, 0, 0]", "at = [0, 200, 0]")
     sweeper = Sweeper()
     done = _build(lamp, _save(lamp, "0.2.0"), sweeper)
 
     assert _asked(sweeper) is None  # a fit end of j-arm too, through the head
-    assert _swept(done)["j-003/low"]["report"]["left_out"] == ["IF-006", "IF-009"]
+    assert _swept(done)["j-003/low"]["report"].get("left_out", []) == []
     assert _reused(done) == []
+
+
+def test_a_far_post_the_kernel_refuses_reuses_no_side_as_a_fresh_build(lamp: World) -> None:
+    """#1917 review: the post, far from every envelope and in no key, moves past the kernel's admission rule, which
+    refuses the whole request. A rebuild asks the kernel as a fresh build does, and reads the same refusal."""
+    _build(lamp, _save(lamp, "0.1.0"), Sweeper())
+    _edit(lamp.folder / "assembly.toml", "at = [2000, 0, 0]", "at = [1_000_001, 0, 0]")
+    version = _save(lamp, "0.2.0")
+    normal, fresh = Sweeper(), Sweeper()
+    built = _build(lamp, version, normal)
+    rebuilt = _build(lamp, version, fresh, fresh=True)
+
+    assert len(normal.requests) == 1 and len(fresh.requests) == 1
+    for done in (built, rebuilt):
+        assert _reasons(done) == dict.fromkeys(SIDES, "sweep.not_run")
+        assert _reused(done) == [] and "reused_results" not in _receipt(done)
+    assert _verdicts(built) == _verdicts(rebuilt)
 
 
 def test_a_reply_that_isnt_a_pass_stores_nothing(lamp: World) -> None:
@@ -365,6 +434,78 @@ def test_a_reply_that_isnt_a_pass_stores_nothing(lamp: World) -> None:
     sweeper = Sweeper()
     _build(lamp, version, sweeper)
     assert sweeper.requests[0].sweep is None
+
+
+def test_a_subset_reply_that_isnt_a_pass_credits_no_hit(lamp: World) -> None:
+    """A warm cache, and a new base that sends j-arm alone: its reply times out, so every side is ``sweep.not_run``
+    and no hit of j-003 is credited."""
+    _build(lamp, _save(lamp, "0.1.0"), Sweeper())
+    with (lamp.folder / "parts/LMP-0001/model.py").open("a") as model:
+        model.write("# a new base\n")
+    sweeper = Sweeper(coverage="unknown")
+    done = _build(lamp, _save(lamp, "0.2.0"), sweeper)
+
+    assert _asked(sweeper) == ["j-arm"]
+    assert _reasons(done) == dict.fromkeys(SIDES, "sweep.not_run")
+    assert _reused(done) == [] and "reused_results" not in _receipt(done)
+
+
+@pytest.mark.parametrize(
+    ("tamper", "why"),
+    [
+        (lambda subjects: [], "it gave no subject for"),
+        (lambda subjects: [*subjects, subjects[0]], "twice"),
+        (
+            lambda subjects: [each for each in subjects if each.get("side") != "high"],
+            "it gave no subject for j-arm/high",
+        ),
+    ],
+    ids=["empty", "repeated", "a-side-missing"],
+)
+def test_a_pass_reply_that_doesnt_answer_the_request_credits_and_stores_nothing(
+    lamp: World, tamper: Callable[[list[dict[str, Any]]], list[dict[str, Any]]], why: str
+) -> None:
+    """#1917 review: a warm cache, and a new base that sends j-arm alone, whose ``pass`` reply leaves a side out or
+    gives one twice. Every side is ``sweep.not_run`` as for a reply with no usable output, no hit of j-003 is
+    credited, and nothing is stored."""
+    _build(lamp, _save(lamp, "0.1.0"), Sweeper())
+    entries = {each: each.read_bytes() for each in _sweep_entries(lamp)}
+    with (lamp.folder / "parts/LMP-0001/model.py").open("a") as model:
+        model.write("# a new base\n")
+    sweeper = Sweeper(tamper=tamper)
+    done = _build(lamp, _save(lamp, "0.2.0"), sweeper)
+
+    assert _asked(sweeper) == ["j-arm"]
+    assert _reasons(done) == dict.fromkeys(SIDES, "sweep.not_run")
+    assert all(why in each["message"] for subject, each in _swept(done).items() if subject in SIDES)
+    assert _reused(done) == [] and "reused_results" not in _receipt(done)
+    assert {each: each.read_bytes() for each in _sweep_entries(lamp)} == entries
+
+
+STAND = """
+[occurrence.stand]
+pn = "LMP-0008"
+parent = "base_sub"
+at = [{x}, 0, 0]
+"""
+
+
+@pytest.mark.parametrize(
+    ("x", "asked"), [(50.05, ["j-arm"]), (50.2, [])], ids=["within-the-margin", "past-the-margin"]
+)
+def test_a_new_static_part_at_the_envelope_boundary(lamp: World, x: float, asked: list[str]) -> None:
+    """A new static part whose box starts just past j-arm's envelope, at x = 50: within :data:`MARGIN_MM` it is near,
+    so j-arm is swept again though the stand-in engages nothing there; past it, every side is reused."""
+    _build(lamp, _save(lamp, "0.1.0"), Sweeper())
+    with (lamp.folder / "assembly.toml").open("a") as assembly:
+        assembly.write(STAND.format(x=x))
+    sweeper = Sweeper()
+    done = _build(lamp, _save(lamp, "0.2.0"), sweeper)
+
+    assert (_asked(sweeper) if sweeper.requests else []) == asked
+    assert _reused(done) == sorted(
+        set(SIDES) - {f"{joint}/{side}" for joint in asked for side in ("low", "high")}
+    )
 
 
 @pytest.mark.parametrize(
