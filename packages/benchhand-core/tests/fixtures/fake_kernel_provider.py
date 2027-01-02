@@ -216,6 +216,12 @@ def _part_values(asked: dict[str, Any]) -> list[dict[str, Any]]:
 def inspect(params: HookParamsBase, ctx: Context) -> HookResultBase:
     assert isinstance(params.input, dict)
     operation = params.input["operation"]
+    stalled = None if GATES is None else GATES / f"{operation}.deaf"
+    if (
+        stalled is not None and stalled.is_fifo()
+    ):  # an operation the kernel can't stop, as OCCT's strict Boolean
+        _announce(stalled)  # says it arrived, then ignores the cancel, as a deaf ``parts`` request does
+        time.sleep(STALL_SECONDS)
     folders = Path(ctx.out_dir).parts
     measured = "process" in folders or (operation == "inspect" and "plates" in folders)
     if operation in {"inspect", "wall_thickness", "mass_props"} and measured:

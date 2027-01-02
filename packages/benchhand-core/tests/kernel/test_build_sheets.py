@@ -1547,7 +1547,7 @@ class _Lease:
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         return None
 
-    def call(self, _hook: str, _params: dict[str, Any]) -> SimpleNamespace:
+    def call(self, _hook: str, _params: dict[str, Any], **_options: Any) -> SimpleNamespace:
         return SimpleNamespace(
             result=lambda _timeout: self._outcome, uses=(), dispatched=True, cancel=lambda: None
         )

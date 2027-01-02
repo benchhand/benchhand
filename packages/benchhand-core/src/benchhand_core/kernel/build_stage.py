@@ -260,12 +260,13 @@ class HostPartsKernel:
                 "input": dict(stage),
             }
             sent = None if clock is None else clock.since_start()
-            pending = lease.call(hook, params)
+            watch = None if clock is None else _SlotWait(clock)
+            pending = lease.call(hook, params, watch=watch)
             outcome = self._wait(pending)
             if not pending.dispatched:
                 self._unsent(lease)
         if clock is not None and leased is not None and sent is not None:
-            _timed(clock, (name, _asked(hook, stage)), (leased, sent), pending.uses)
+            _timed(clock, (name, _asked(hook, stage)), (leased, sent, watch), pending.uses)
         self._used(name, pending.uses, dispatched=pending.dispatched)
         if not pending.dispatched and outcome.failure is not None:
             return outcome.failure
@@ -387,18 +388,49 @@ def _asked(hook: str, stage: Mapping[str, Any] | None) -> str:
     return f"{hook} {operation}" if isinstance(operation, str) else hook
 
 
+class _SlotWait:
+    """When one request of the build waited for a slot of its provider, and when it took one, on the build's
+    ``clock`` (``Connection.call``'s ``watch``; bead bhn-1zdp5)."""
+
+    def __init__(self, clock: StageClock) -> None:
+        self._clock = clock
+        self.waited = False
+        self.sent_at: float | None = None
+
+    def queued(self) -> None:
+        self.waited = True
+
+    def sent(self) -> None:
+        self.waited = True
+        self.sent_at = self._clock.since_start()
+
+
 def _timed(
-    clock: StageClock, asked: tuple[str, str], at: tuple[float, float], uses: Sequence[ProviderUse]
+    clock: StageClock,
+    asked: tuple[str, str],
+    at: tuple[float, float, _SlotWait | None],
+    uses: Sequence[ProviderUse],
 ) -> None:
     """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
-    provider process started for it (its import of the kernel included), and ``request``, from the send to the
+    provider process started for it (its import of the kernel included); ``request_wait``, from the send to the slot
+    it took, or to its end when it never took one, when it waited for one behind another request of its shared
+    provider, another build's too (bead bhn-1zdp5); and ``request``, from the send, or the slot it waited for, to the
     reply, on ``<provider> <hook>``, with the operation of an inspection (``kernel-build123d kernel/inspect
-    joint_sweep``), so the time of each check's request is told apart."""
+    joint_sweep``), so the time of each check's request is told apart. A request that never took the slot it waited
+    for has no ``request``: it never ran."""
     name, hook = asked
-    leased, sent = at
+    leased, sent, watch = at
     if any(use.name == name and use.started for use in uses):
         clock.add("provider_start", name, leased, sent - leased)
-    clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent)
+    ended = clock.since_start()
+    detail = f"{name} {hook}"
+    if watch is None or not watch.waited:
+        clock.add("request", detail, sent, ended - sent)
+        return
+    ran = watch.sent_at
+    clock.add("request_wait", detail, sent, (ended if ran is None else ran) - sent)
+    if ran is not None:
+        clock.add("request", detail, ran, ended - ran)
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:

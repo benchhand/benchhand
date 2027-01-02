@@ -22,6 +22,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.8.0",
+      note: """
+        `model/build.schema.json` moves from 0.7.0 to 0.8.0 (owner's 277 s clamp export, where a build's request waited for its shared kernel process behind another build's; bead `bhn-1zdp5`). `BuildStageName` gains `request_wait`: one provider request's wait for a slot of its provider, from the send to the slot it took, or to its end when it never took one, as when the host killed the process it waited on for another request's cancel, with the same `detail` as its `request` stage. A request that waited has its `request` stage from the slot it took to its reply, and one that never took a slot has none. A request that took a slot at once has no `request_wait` stage, and its `request` stage runs from the send as before. The job's log writes a `request_wait` stage as an `end` line alone, with its seconds. Migration note: a consumer that reads `BuildPayload.stages` may meet the new stage name; one that adds a request's time adds its `request_wait` to its `request`.
+        """,
+    },
+    #{
       version: "0.7.0",
       note: """
         `model/build.schema.json` moves from 0.6.0 to 0.7.0 (owner, 2027-01-02: iterate inside any stage; bead `bhn-fv377`). `BuildInput` gains the optional `supersede`, true when absent: a build of the project's newest mainline version cancels each queued or running build this server started of an older mainline version of the same project, and the pending answer carries the info finding `build.superseded` for each, which says whether this cancel stopped it, another cancel came first, or it was past its commit point. A build `project.open` started on its own (its idempotency key starts with `open-attach:`) neither supersedes nor is superseded, and neither is a build started of a version that was not the newest mainline one then, such as a hotfix, whatever is saved after it. `supersede: false` keeps older builds running, for a comparison. `BuildPayload` gains the optional `superseded_by`, a `BuildSupersededBy` that names the job and version of the build that cancelled this one: only a build whose cancel by that build was the one accepted carries it, and a cancelled build is never credited. Migration note: a consumer that reads `BuildPayload` may ignore `superseded_by`; a caller that wants an older build to run on passes `supersede: false`.
@@ -90,7 +96,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.8.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -195,12 +201,13 @@ model BuildStage {
   reused_from?: Process.CheckResult.CheckResultReusedFrom;
 }
 
-/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) */
+/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too (request_wait), one provider request (request), from the slot it waited for when it waited, one side of one joint's sweep (sweep) and one batch of interference pairs (interference), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) */
 union BuildStageName {
   "parts",
   "kernel",
   "part",
   "provider_start",
+  "request_wait",
   "request",
   "process",
   "plates",

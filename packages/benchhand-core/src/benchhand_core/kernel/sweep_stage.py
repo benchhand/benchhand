@@ -36,13 +36,13 @@ from benchhand_core.kernel.link import KernelReply
 from benchhand_core.kernel.replies import answer_inspect
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
-from benchhand_core.providers.deadlines import DEADLINE_KEY
-from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT
+from benchhand_core.providers.deadlines import passed_deadline
 from benchhand_core.record.finding import error
 
 __all__ = [
     "SWEEP_HOOK",
     "SWEEP_KERNEL",
+    "SWEEP_OPERATION",
     "SWEEP_OUT",
     "KernelSweep",
     "SweepKernel",
@@ -55,7 +55,7 @@ SWEEP_KERNEL = KernelName.build123d
 SWEEP_HOOK = "kernel/inspect"
 SWEEP_OUT = "sweep"
 """The sweep's output folder in the job directory, fresh for its one request. The sweep writes no file."""
-_OPERATION = "joint_sweep"
+SWEEP_OPERATION = "joint_sweep"
 _INSPECT_OUTPUT = contract_id("provider/protocol.schema.json#/$defs/KernelInspectOutput")
 
 
@@ -81,7 +81,7 @@ class SweepKernel(Protocol):
 
 def sweep_of(name: str, outcome: HookOutcome | ProviderFailure) -> KernelSweep:
     """The sweep's result from the hook's ``outcome`` on the provider ``name``."""
-    output, finding, deadline = inspection_of(name, outcome, _OPERATION, KernelJointSweepOutput)
+    output, finding, deadline = inspection_of(name, outcome, SWEEP_OPERATION, KernelJointSweepOutput)
     return KernelSweep(name, output, finding, deadline)
 
 
@@ -99,7 +99,7 @@ def inspection_of[T: BaseModel](
     ``unknown`` too, for an operation whose subjects each say what they leave unknown, so the caller reads them one
     by one. The third is the seconds of the deadline the call passed, when that is why there is no output."""
     hooked = failed(outcome) if isinstance(outcome, ProviderFailure) else outcome
-    deadline = _deadline(hooked.failure)
+    deadline = passed_deadline(hooked.failure)
     raw: Any = (hooked.result or {}).get("output") if hooked.failure is None else None
     if raw is not None and violations(_INSPECT_OUTPUT, raw):
         return None, _invalid(name, operation), None
@@ -111,14 +111,6 @@ def inspection_of[T: BaseModel](
     if answer.output is None and answer.findings:
         return None, answer.findings[0], deadline
     return None, _invalid(name, operation), None
-
-
-def _deadline(failure: ProviderFailure | None) -> float | None:
-    """The seconds of the deadline ``failure`` is the passing of, else None."""
-    if failure is None or failure.diagnostic != PROVIDER_TIMEOUT:
-        return None
-    seconds = (failure.detail or {}).get(DEADLINE_KEY)
-    return float(seconds) if isinstance(seconds, int | float) and not isinstance(seconds, bool) else None
 
 
 def _invalid(name: str, operation: str) -> Finding:

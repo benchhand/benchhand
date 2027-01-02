@@ -54,12 +54,13 @@ from benchhand_core.project.job import Job
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.artifacts import VerifiedArtifact
-from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.host import PinnedDistribution, Preflight
 from project.save_support import H2D_TOML, World, saved, world
 
 from kernel.test_build_job import MADE, unlink_after_checks
 from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel, _resolved
+from kernel.test_build_sweep import timed_out
 
 PROVIDER = "kernel-cadquery"
 """The provider of the kernel the lamp's parts build on, which measures them."""
@@ -595,6 +596,41 @@ def test_a_measurement_whose_reply_isn_t_a_pass_and_an_open_mesh_credit_nothing(
         each for each in _json(folder / "checks.json")["checks"] if each["check"] == "outputs_present"
     )
     assert present["report"]["missing"] == ["env/lock.txt", "print/LMP-0001.stl", "print/LMP-0004.stl"]
+
+
+@dataclass
+class _SlowWall(ProcessFake):
+    """:class:`ProcessFake` whose ``wall_thickness`` the host stopped at its deadline of 300 s, as on a thread."""
+
+    def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
+        if hook == "kernel/inspect" and stage.get("operation") == "wall_thickness":
+            self.requests.append((name, out_dir, json.loads(json.dumps(stage)), hook))
+            return failed(timed_out(name))
+        return super().request(name, out_dir, stage, hook)
+
+
+def test_a_measurement_the_host_stopped_at_its_deadline_is_a_timeout_of_its_part_naming_the_operation(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """Bead bhn-kfh1w: each part's ``wall_thickness`` ran past its deadline and the host stopped it. Each part's
+    finding is the timeout, about that part, naming the operation, the hook, the deadline and the setting that
+    raises it, and its ``fdm.min_feature`` reads ``unknown``, never a pass."""
+    project, version, _ = lamp
+
+    kernel = _SlowWall()
+
+    done = _built(project, version, kernel)
+
+    found = _fdm(done)
+    assert {found[("fdm.min_feature", pn)] for pn in MADE} == {("unknown", "measurement.missing")}
+    timeouts = [each for each in done.findings if each.code == "infra.provider.timeout"]
+    assert sorted(str(each.subject) for each in timeouts) == sorted(MADE), done.findings
+    [name] = {name for name, _, asked, _ in kernel.requests if asked.get("operation") == "wall_thickness"}
+    for each in timeouts:
+        assert each.message.startswith(
+            f"the wall_thickness request of {name}:kernel/inspect passed its deadline of 300 s; to allow longer, set "
+            f'[providers.timeouts] "{name}:kernel/inspect" = <seconds> in benchhand.toml'
+        ), each.message
 
 
 def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_hints(

@@ -26,6 +26,7 @@ from benchhand_core.kernel.sweep_stage import KernelSweep, sweep_of
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import HookRequest, _timeout_of, _Waiter
+from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
@@ -183,37 +184,45 @@ def test_a_sweep_the_kernel_refuses_leaves_each_side_unknown_and_the_build_goes_
     assert (done.job.folder / "receipt.json").is_file()
 
 
-def test_a_sweep_that_passed_its_hook_deadline_names_the_provider_the_hook_the_deadline_and_the_key_to_raise(
+def timed_out(provider: str, seconds: float = 300.0) -> ProviderFailure:
+    """The failure the host's own timer gives a ``kernel/inspect`` request of ``provider`` it stopped at its deadline
+    of ``seconds``, the 300 s default unless given."""
+    waiter = _Waiter(
+        HookRequest("kernel", "inspect", {}), Future(), None, None, f"{provider}:kernel/inspect", seconds
+    )
+    return _timeout_of(waiter)
+
+
+def test_a_sweep_that_passed_its_hook_deadline_is_a_timeout_naming_the_operation_the_deadline_and_the_key_to_raise(
     lamp: tuple[World, str],
 ) -> None:
-    """The hook's own timeout failure, as the host's timer makes it for the 300 s default, reaches each side's
-    ``sweep.not_run``: the message opens with the setting to raise, and the report holds the same facts."""
+    """The hook's own timeout failure, as the host's timer makes it for the 300 s default, reaches each side as
+    ``sweep.timeout``, never ``sweep.not_run`` (bead bhn-kfh1w): the message opens with the operation, the hook, the
+    deadline and the setting to raise, and the report holds the same facts."""
     project, version = lamp
-    waiter = _Waiter(
-        HookRequest("kernel", "inspect", {}), Future(), None, None, "kernel-build123d:kernel/inspect", 300.0
-    )
-    kernel = FakeKernel(swept=lambda _request: sweep_of("kernel-build123d", _timeout_of(waiter)))
+    kernel = FakeKernel(swept=lambda _request: sweep_of("kernel-build123d", timed_out("kernel-build123d")))
 
     done = _build(project, version, kernel)
 
     assert not done.failed, done.errors
     found = _swept(done)
     assert {subject: _outcome(each) for subject, each in found.items()} == {
-        "j-003/low": ("unknown", "sweep.not_run", None),
-        "j-003/high": ("unknown", "sweep.not_run", None),
+        "j-003/low": ("unknown", "sweep.timeout", None),
+        "j-003/high": ("unknown", "sweep.timeout", None),
         **FIXED,
     }
     assert found["j-003/low"]["report"] == {
         "code": "infra.provider.timeout",
         "provider": "kernel-build123d",
         "hook": "kernel/inspect",
+        "operation": "joint_sweep",
         "deadline_s": 300.0,
         "setting": "kernel-build123d:kernel/inspect",
     }
     assert found["j-003/low"]["message"].startswith(
-        "j-003/low wasn't swept: the hook kernel-build123d:kernel/inspect passed its deadline of 300 s; to allow "
-        'longer, set [providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in benchhand.toml, at '
-        "most 4800. "
+        "j-003/low wasn't swept: the joint_sweep request of kernel-build123d:kernel/inspect passed its deadline of "
+        '300 s; to allow longer, set [providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in '
+        "benchhand.toml, at most 4800. "
     )
 
 

@@ -47,7 +47,7 @@ from benchhand_core.middleware import CallContext, ChainSlots, ServerSession, Su
 from benchhand_core.project.open import Opened, open_project
 from benchhand_core.project.store import Store, find_store
 from benchhand_core.project.ulid import new_ulid
-from benchhand_core.providers import InputRoots, ProviderHost, builtin, residency
+from benchhand_core.providers import InputRoots, ProviderHost, builtin, negotiation, residency
 from benchhand_core.providers import deadlines as deadlines_module
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import HookOutcome
@@ -127,8 +127,13 @@ def _paths(tmp_path: Path) -> ConfigPaths:
     )
 
 
-def _host(
-    tmp_path: Path, folder: Path, wrong: str | None, sweep: str | None = None, shipped: Shipped | None = None
+def _host(  # noqa: PLR0913 - the fixture provider's inputs, each read by name
+    tmp_path: Path,
+    folder: Path,
+    wrong: str | None,
+    sweep: str | None = None,
+    shipped: Shipped | None = None,
+    settings: str = "",
 ) -> ProviderHost:
     command = (sys.executable, str(FIXTURE), PROVIDER, *(() if wrong is None else (wrong,)))
     sweeper = (sys.executable, str(FIXTURE), SWEEPER, *(() if sweep is None else (sweep,)))
@@ -136,7 +141,7 @@ def _host(
     write_manifest(tmp_path / "user" / "kernel", PROVIDER, hooks=hooks, command=command)
     write_manifest(tmp_path / "user" / "sweep", SWEEPER, hooks=hooks, command=sweeper)
     listing = listed("kernel/benchhand-provider.toml", "sweep/benchhand-provider.toml")
-    (tmp_path / "user" / "benchhand.toml").write_text(listing)
+    (tmp_path / "user" / "benchhand.toml").write_text(listing + settings)
     for name in ("site", "builtin", "home"):
         (tmp_path / name).mkdir(exist_ok=True)
     builtin = tmp_path / "builtin" if shipped is None else shipped.root
@@ -177,6 +182,8 @@ class Server:
     sweep: str | None = None
     """How the sweeper's ``joint_sweep`` reply is wrong, as ``wrong`` says the kernel's."""
     shipped: Shipped | None = None
+    settings: str = ""
+    """More of the user's ``benchhand.toml``, after the table that lists the fixture's manifests."""
     result_bound: int = RESULT_BOUND_BYTES
     """The chain's ``envelope.result_bound_bytes``: the contract's default unless a case asks for another."""
     session_id: str = "session"
@@ -191,7 +198,7 @@ class Server:
         return self.tmp_path / "builtin" if self.shipped is None else self.shipped.root
 
     def start(self) -> Server:
-        self.host = _host(self.tmp_path, self.folder, self.wrong, self.sweep, self.shipped)
+        self.host = _host(self.tmp_path, self.folder, self.wrong, self.sweep, self.shipped, self.settings)
         self.service = JobService(self.folder, grace_seconds=0.5)
         inputs = HostInputs(
             project_root=self.folder, session=ServerSession(), jobs=Port(self.service), providers=self.host
@@ -1633,3 +1640,170 @@ def test_a_leased_provider_that_doesnt_declare_the_export_hook_leaves_the_docume
     assert not (job / DOCUMENT_ROLE).exists()
     receipt = json.loads((job / "receipt.json").read_bytes())
     assert DOCUMENT_ROLE not in {row["role"] for row in receipt["outputs"]}
+
+
+# ---- a build queued behind another build's request on their shared provider (bead bhn-1zdp5) and a deadline kill
+# named as one (bead bhn-kfh1w), through the real provider host ----------------------------------------------------
+
+QUEUED_DEADLINE_S = 250
+"""The deadline the user's settings give the kernel's ``kernel/build``, apart from every other timer's seconds, so
+the test counts the arming of each build's request."""
+SWEEP_DEADLINE_S = 1
+"""The deadline the user's settings give the sweeper's ``kernel/inspect``, the only one the test's clock moves past."""
+
+
+class Arms(list[float]):
+    """The seconds of each host timer as :class:`ProviderClock` installs it, and a wait for them."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._added = threading.Condition()
+
+    def append(self, seconds: float) -> None:
+        with self._added:
+            super().append(seconds)
+            self._added.notify_all()
+
+    def wait_for(self, seconds: float, times: int) -> bool:
+        """Whether a timer of ``seconds`` was installed ``times`` times, within the test's wait."""
+        with self._added:
+            return self._added.wait_for(lambda: self.count(seconds) >= times, WAIT_SECONDS)
+
+
+def _arrival(pipe: Path) -> dict[str, Any]:
+    """The pid and group the gated fixture kernel writes to the named pipe ``pipe`` as a request arrives."""
+    told: list[str] = []
+    reader = threading.Thread(target=lambda: told.append(pipe.read_text(encoding="utf-8")), daemon=True)
+    reader.start()
+    reader.join(WAIT_SECONDS)
+    assert told, f"no request arrived at {pipe.name}"
+    return json.loads(told[0])
+
+
+def _release(pipe: Path) -> None:
+    """Open the named pipe ``pipe`` for writing and close it, so the request held on it answers."""
+    writer = threading.Thread(target=lambda: pipe.write_bytes(b""), daemon=True)
+    writer.start()
+    writer.join(WAIT_SECONDS)
+    assert not writer.is_alive(), f"no request waited at {pipe.name}"
+
+
+def test_a_build_queued_behind_a_cancelled_builds_request_on_their_shared_provider_reports_its_wait_and_succeeds(
+    tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-1zdp5 (the owner's 277 s clamp export): two builds share one kernel process that takes one request
+    at a time. The first build's request holds the slot and ignores the protocol's cancel; the second's waits for the
+    slot. The first build is cancelled while the second still has its deadline, and once the cancel grace runs out
+    the host kills the group. The second build's request, never sent to that process, goes to a fresh one and its
+    build succeeds; its payload and log report the slot wait as a ``request_wait`` stage of its own, apart from the
+    request's run. The host's timers run on a clock the test moves, and each request says where it is through the
+    fixture's named pipes."""
+    work_clock, provider_clock = ReadClock(), ProviderClock()
+    provider_clock.armed = arms = Arms()
+    monkeypatch.setattr(thread_work, "monotonic", work_clock, raising=False)
+    monkeypatch.setattr(residency, "Deadlines", provider_clock.deadlines)
+    monkeypatch.setattr(negotiation, "MAX_IN_FLIGHT_CAP", 1)  # one slot, as the real kernel declares
+    provider_clock.install.set()
+    gates = tmp_path / "gates"
+    gates.mkdir()
+    deaf, queued = MADE
+    for name in (f"{deaf}.deaf", f"{queued}.arrived", f"{queued}.release"):
+        os.mkfifo(gates / name)
+    settings = f'[providers.timeouts]\n"{PROVIDER}:kernel/build" = {QUEUED_DEADLINE_S}\n'
+    server = Server(tmp_path, lamp[0].folder, lamp[1], wrong=f"gated={gates}", settings=settings).start()
+    answers: list[dict[str, Any]] = []
+    try:
+        stopped = server.build({"version": server.version, "parts": [deaf]})
+        stalled = _arrival(gates / f"{deaf}.deaf")
+        kept = server.build({"version": server.version, "parts": [queued]})
+        assert arms.wait_for(QUEUED_DEADLINE_S, 2), "the second build's request never called for a slot"
+        cancel = threading.Thread(
+            target=lambda: answers.append(server.call("jobs.cancel", {"job_id": stopped})), daemon=True
+        )
+        cancel.start()
+        assert provider_clock.installed.wait(WAIT_SECONDS), "the cancel never armed its grace"
+        provider_clock.advance(CANCEL_GRACE_SECONDS)
+        arrived = _arrival(gates / f"{queued}.arrived")
+        _release(gates / f"{queued}.release")
+        cancel.join(WAIT_SECONDS)
+        handle = server.finished(kept)
+        result = server.call("jobs.result", {"job_id": kept})
+    finally:
+        provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
+        server.close()
+
+    assert arrived["pid"] != stalled["pid"]  # never sent to the process the cancel killed
+    assert not _group_alive(stalled["group"])
+    [cancelled] = answers
+    assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
+    payload = result["payload"]["result"]["payload"]
+    assert (handle["payload"]["status"], payload["parts"]) == (
+        "succeeded",
+        [{"pn": queued, "state": "built"}],
+    ), result
+    request = f"{PROVIDER} kernel/build"
+    timed = [
+        each
+        for each in payload["stages"]
+        if each["stage"] in ("request_wait", "provider_start", "request")
+        and each["detail"] in (request, PROVIDER)
+    ]
+    assert [(each["stage"], each["detail"]) for each in timed] == [
+        ("request_wait", request),
+        ("provider_start", PROVIDER),
+        ("request", request),
+    ], payload["stages"]
+    wait, start, _ = timed
+    assert wait["offset_s"] + wait["seconds"] <= start["offset_s"] + 0.001, (
+        timed
+    )  # over before the fresh start
+    [log_file] = (server.folder / ".benchhand").rglob(f"{kept}.log")
+    log = log_file.read_text(encoding="utf-8")
+    assert f" stage request_wait {request} end " in log, log
+
+
+def test_a_sweep_the_host_killed_at_its_deadline_is_a_timeout_that_names_the_operation_and_the_deadline(
+    tmp_path: Path, lamp: tuple[World, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-kfh1w: the sweeper's ``joint_sweep`` runs past its deadline and ignores the protocol's cancel, as
+    OCCT's strict Boolean on a modelled thread does, so the host kills its group at the end of the cancel grace.
+    Each swept side is ``sweep.timeout``, never ``sweep.not_run``: its message names the operation, the hook, the
+    deadline and the setting that raises it, and its report holds them. The host's timers run on a clock the test
+    moves, and the sweep says it arrived through the fixture's named pipe."""
+    provider_clock = ProviderClock()
+    monkeypatch.setattr(residency, "Deadlines", provider_clock.deadlines)
+    provider_clock.install.set()
+    gates = tmp_path / "gates"
+    gates.mkdir()
+    os.mkfifo(gates / "joint_sweep.deaf")
+    settings = f'[providers.timeouts]\n"{SWEEPER}:kernel/inspect" = {SWEEP_DEADLINE_S}\n'
+    server = Server(tmp_path, lamp[0].folder, lamp[1], sweep=f"gated={gates}", settings=settings).start()
+    try:
+        job_id = server.build({"version": server.version})
+        stalled = _arrival(gates / "joint_sweep.deaf")
+        provider_clock.advance(SWEEP_DEADLINE_S)
+        assert provider_clock.installed.wait(WAIT_SECONDS), "the deadline never cancelled the sweep"
+        provider_clock.advance(CANCEL_GRACE_SECONDS)
+        finished = server.finished(job_id)
+        checks = json.loads((server.job_dir(job_id) / "checks.json").read_bytes())["checks"]
+    finally:
+        provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
+        server.close()
+
+    assert not _group_alive(stalled["group"])
+    assert finished["payload"]["status"] == "succeeded", finished
+    swept = {each["subject"]: each for each in checks if each["check"] == "joint_sweep"}
+    for side in ("j-003/low", "j-003/high"):
+        assert (swept[side]["status"], swept[side]["reason"]) == ("unknown", "sweep.timeout"), swept[side]
+        assert swept[side]["message"].startswith(
+            f"{side} wasn't swept: the joint_sweep request of {SWEEPER}:kernel/inspect passed its deadline of "
+            f"{SWEEP_DEADLINE_S} s;"
+        ), swept[side]
+        assert swept[side]["report"] == {
+            "code": "infra.provider.timeout",
+            "provider": SWEEPER,
+            "hook": "kernel/inspect",
+            "operation": "joint_sweep",
+            "deadline_s": float(SWEEP_DEADLINE_S),
+            "setting": f"{SWEEPER}:kernel/inspect",
+        }, swept[side]

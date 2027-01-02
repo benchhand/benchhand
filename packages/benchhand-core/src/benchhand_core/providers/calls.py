@@ -45,6 +45,7 @@ from benchhand_core.providers.connection import (
     HookRequest,
     McpLogSink,
     ProgressCallback,
+    SlotWatch,
     snapshot_params,
 )
 from benchhand_core.providers.deadlines import Deadlines
@@ -291,16 +292,17 @@ def call_hook(
     return PendingCall(outcome=missing_hook(request.kind, request.hook_id))
 
 
-def send_hook(
+def send_hook(  # noqa: PLR0913 - the request and its keyword-only options, each read by name
     connection: Connection,
     request: HookRequest,
     progress: ProgressCallback | None,
     *,
     reply_headroom: float | None = None,
     budget_cap: float | None = None,
+    watch: SlotWatch | None = None,
 ) -> Future[HookOutcome]:
-    """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
-    sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`,
+    """`connection.call` with the host's outcome as the future's value, `watch` hearing its wait for a slot. Raises
+    a `ProviderFailure`, with nothing sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`,
     `kernel_parameters.py`, `density.py`, `render_input.py`). One snapshot of the params is what is checked, what is sent and what the result's artifacts are
     verified against; with `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which
     names no artifact."""
@@ -323,6 +325,7 @@ def send_hook(
         ),
         reply_headroom=reply_headroom,
         budget_cap=budget_cap,
+        watch=watch,
     )
 
 

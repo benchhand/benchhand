@@ -33,13 +33,14 @@ export type BuildStage = {
   reused_from?: CheckResultReusedFrom;
 };
 /**
- * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
+ * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too (request_wait), one provider request (request), from the slot it waited for when it waited, one side of one joint's sweep (sweep) and one batch of interference pairs (interference), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
  */
 export type BuildStageName =
   | "parts"
   | "kernel"
   | "part"
   | "provider_start"
+  | "request_wait"
   | "request"
   | "process"
   | "plates"
