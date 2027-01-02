@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1569,21 +1570,39 @@ class Arms(list[float]):
 
 
 def _arrival(pipe: Path) -> dict[str, Any]:
-    """The pid and group the gated fixture kernel writes to the named pipe ``pipe`` as a request arrives."""
-    told: list[str] = []
-    reader = threading.Thread(target=lambda: told.append(pipe.read_text(encoding="utf-8")), daemon=True)
-    reader.start()
-    reader.join(WAIT_SECONDS)
-    assert told, f"no request arrived at {pipe.name}"
-    return json.loads(told[0])
+    """The pid and group the gated fixture kernel writes to the named pipe ``pipe`` as a request arrives, read
+    within the test's wait. The pipe is opened without blocking and closed whatever comes: a wait that ends with no
+    writer leaves nothing behind."""
+    fd = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)  # a reader's open never waits for a writer
+    told = b""
+    try:
+        while True:  # until the fixture has written and closed its end
+            readable, _, _ = select.select([fd], [], [], WAIT_SECONDS)
+            assert readable, f"no request arrived at {pipe.name}"
+            chunk = os.read(fd, 4096)
+            if not chunk:
+                break
+            told += chunk
+    finally:
+        os.close(fd)
+    return json.loads(told)
 
 
 def _release(pipe: Path) -> None:
-    """Open the named pipe ``pipe`` for writing and close it, so the request held on it answers."""
-    writer = threading.Thread(target=lambda: pipe.write_bytes(b""), daemon=True)
-    writer.start()
-    writer.join(WAIT_SECONDS)
-    assert not writer.is_alive(), f"no request waited at {pipe.name}"
+    """Open the named pipe ``pipe`` for writing and close it, so the request held on it answers: within the test's
+    wait, with nothing left open when no request waits there."""
+
+    fd: list[int] = []
+
+    def opened() -> bool:
+        try:
+            fd.append(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        except OSError:  # refused while the fixture has no reader on it
+            return False
+        return True
+
+    assert poll(opened, WAIT_SECONDS), f"no request waited at {pipe.name}"
+    os.close(fd[0])
 
 
 def test_a_build_queued_behind_a_cancelled_builds_request_on_their_shared_provider_reports_its_wait_and_succeeds(
@@ -1609,30 +1628,29 @@ def test_a_build_queued_behind_a_cancelled_builds_request_on_their_shared_provid
         os.mkfifo(gates / name)
     settings = f'[providers.timeouts]\n"{PROVIDER}:kernel/build" = {QUEUED_DEADLINE_S}\n'
     server = Server(tmp_path, lamp[0].folder, lamp[1], wrong=f"gated={gates}", settings=settings).start()
-    answers: list[dict[str, Any]] = []
+    calls = ThreadPoolExecutor(1)
     try:
         stopped = server.build({"version": server.version, "parts": [deaf]})
         stalled = _arrival(gates / f"{deaf}.deaf")
         kept = server.build({"version": server.version, "parts": [queued]})
         assert arms.wait_for(QUEUED_DEADLINE_S, 2), "the second build's request never called for a slot"
-        cancel = threading.Thread(
-            target=lambda: answers.append(server.call("jobs.cancel", {"job_id": stopped})), daemon=True
-        )
-        cancel.start()
+        cancel = calls.submit(
+            server.call, "jobs.cancel", {"job_id": stopped}
+        )  # its error reaches this thread
         assert provider_clock.installed.wait(WAIT_SECONDS), "the cancel never armed its grace"
         provider_clock.advance(CANCEL_GRACE_SECONDS)
         arrived = _arrival(gates / f"{queued}.arrived")
         _release(gates / f"{queued}.release")
-        cancel.join(WAIT_SECONDS)
+        cancelled = cancel.result(WAIT_SECONDS)
         handle = server.finished(kept)
         result = server.call("jobs.result", {"job_id": kept})
     finally:
         provider_clock.advance(WAIT_SECONDS * 100)  # every host timer is due, so the close never waits on one
         server.close()
+        calls.shutdown(wait=False, cancel_futures=True)
 
     assert arrived["pid"] != stalled["pid"]  # never sent to the process the cancel killed
     assert not _group_alive(stalled["group"])
-    [cancelled] = answers
     assert (cancelled["status"], cancelled["payload"]["status"]) == ("ok", "cancelled"), cancelled
     payload = result["payload"]["result"]["payload"]
     assert (handle["payload"]["status"], payload["parts"]) == (
