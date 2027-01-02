@@ -30,7 +30,6 @@ from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorChec
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
-from benchhand_core.env.solvers import PartUnreadable, has_load_cases
 from benchhand_core.project import system_git
 from benchhand_core.project.read import TOML_CAP_BYTES
 from benchhand_core.providers.discovery import select_fix
@@ -509,6 +508,10 @@ class FeaSolverCheck:
         available = _FEA_AVAILABLE.format(solver=solver)
         if self._root is None:
             return _FEA_NOTHING_OPEN.format(available=available)
+        # Imported here: env.solvers reaches freecad.install through env.freecad_download, and freecad.install imports
+        # the env package, whose init imports this module (bhn-gduyp).
+        from benchhand_core.env.solvers import PartUnreadable, has_load_cases  # noqa: PLC0415
+
         try:
             cases = has_load_cases(self._root, self._opener(self._root))
         except (PartUnreadable, OSError):
