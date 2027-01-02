@@ -1802,6 +1802,19 @@ class KernelSupportUnclassifiedReason(Enum):
     ambiguous = "ambiguous"
 
 
+class EnvelopeItem(ContractModel):
+    """
+    Axis-aligned bounds, in mm
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    min: Annotated[list[float], Field(max_length=3, min_length=3)]
+    max: Annotated[list[float], Field(max_length=3, min_length=3)]
+
+
 class KernelSweepSide(Enum):
     """
     The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum
@@ -4301,7 +4314,7 @@ class KernelSupportUnclassified(ContractModel):
 
 class KernelSweepRun(ContractModel):
     """
-    What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
+    What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one. A provider that lists the feature `sweep-reuse` also gives the side's `moving`, `engaged` and `envelope` (provider protocol 2.38.0), which let the host reuse the side while no occurrence they leave out changes
     """
 
     model_config = ConfigDict(
@@ -4320,6 +4333,40 @@ class KernelSweepRun(ContractModel):
     The poses whose interference the kernel took, the halved ones included
     """
     left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    moving: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+    """
+    engaged: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    """
+    envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
+    """
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    """
 
 
 class KernelSweepPass(ContractModel):
@@ -4339,6 +4386,40 @@ class KernelSweepPass(ContractModel):
     The poses whose interference the kernel took, the halved ones included
     """
     left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    moving: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+    """
+    engaged: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    """
+    envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
+    """
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    """
     status: Literal["pass"]
     measured: Annotated[float, Field(ge=0.0)]
     """
@@ -4363,6 +4444,40 @@ class KernelSweepFail(ContractModel):
     The poses whose interference the kernel took, the halved ones included
     """
     left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    moving: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+    """
+    engaged: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    """
+    envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
+    """
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    """
     status: Literal["fail"]
     reason: Literal["sweep.collision"]
     measured: Annotated[float, Field(ge=0.0)]
@@ -4389,6 +4504,40 @@ class KernelSweepUnknown(ContractModel):
     The poses whose interference the kernel took, the halved ones included
     """
     left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    moving: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+    """
+    engaged: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    """
+    envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
+    """
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    """
     status: Literal["unknown"]
     reason: Literal["sweep.clearance_unbounded"]
     unbounded: Annotated[list[UnboundedItem], Field(max_length=64, min_length=1)]
@@ -4418,6 +4567,40 @@ class KernelSweepBoundary(ContractModel):
     The poses whose interference the kernel took, the halved ones included
     """
     left_out: Annotated[list[KernelSweepFit], Field(max_length=10000)]
+    moving: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+    """
+    engaged: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    max_length=16704, pattern=r"^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
+                ),
+            ]
+        ]
+        | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+    """
+    envelope: Annotated[list[EnvelopeItem] | None, Field(max_length=64)] = None
+    """
+    The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+    """
     status: Literal["unknown"]
     reason: Literal["sweep.fit_boundary"]
     boundary: Annotated[list[BoundaryItem], Field(max_length=64, min_length=1)]
@@ -5051,6 +5234,49 @@ class DynamicsHoldOutput(ContractModel):
     drift: Annotated[list[DynamicsDrift], Field(max_length=64, min_length=1)]
 
 
+class Component4(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    volume_mm3: Annotated[float, Field(ge=0.0)]
+    bbox: Bbox
+    """
+    Axis-aligned bounds, in mm
+    """
+    surfaces: Annotated[list[KernelSurfaceReading] | None, Field(max_length=64)] = None
+    """
+    The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0)
+    """
+
+
+class Items(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    a: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    b: Annotated[str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")]
+    """
+    The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
+    """
+    overlap_mm3: Annotated[float, Field(ge=0.0)]
+    """
+    The volume of every component together
+    """
+    components: Annotated[list[Component4], Field(max_length=256)]
+    """
+    The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b)
+    """
+    fits: Annotated[list[KernelSurfaceFit] | None, Field(max_length=64)] = None
+    """
+    Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0)
+    """
+
+
 class InitializeResult(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -5279,6 +5505,13 @@ class KernelJointSweepInput(ContractModel):
     features: KernelFileRef | None = None
     """
     A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve
+    """
+    sweep: Annotated[
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_-]*$")]] | None,
+        Field(max_length=5000, min_length=1),
+    ] = None
+    """
+    The joints to sweep, by id, each a joint of `joints` and each once (provider protocol 2.38.0; bead `bhn-2nzqh`). The kernel still poses the scene from the whole joint table, and gives the subjects of these joints alone, in `joints`' order. A provider lists the feature `sweep-reuse` to be sent it. Absent, every joint
     """
 
 

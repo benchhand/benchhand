@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.output.schema.json",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
     "version": "0.10.0"
   },
   "x-payload": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -1412,6 +1412,43 @@
               "seconds": 63.1
             }
           ]
+        },
+        {
+          "job_id": "01JDQ6A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.10.0",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+          "parts": [
+            {
+              "pn": "SCL-0004",
+              "state": "built"
+            }
+          ],
+          "assembly": "built",
+          "stages": [
+            {
+              "stage": "sweep",
+              "detail": "j-arm/low",
+              "offset_s": 41.2,
+              "seconds": 28.4
+            },
+            {
+              "stage": "interference",
+              "detail": "31 pairs",
+              "offset_s": 69.6,
+              "seconds": 1.1
+            },
+            {
+              "stage": "fea",
+              "detail": "SCL-0003 tilt_left",
+              "offset_s": 70.7,
+              "seconds": 0,
+              "reused_from": {
+                "version": "0.9.1",
+                "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+              }
+            }
+          ]
         }
       ]
     },
@@ -1443,11 +1480,15 @@
           "description": "How long the stage took, in seconds",
           "type": "number",
           "minimum": 0
+        },
+        "reused_from": {
+          "description": "On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0",
+          "$ref": "#/$defs/process.check-result.CheckResultReusedFrom"
         }
       }
     },
     "model.build.BuildStageName": {
-      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)",
+      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)",
       "enum": [
         "parts",
         "kernel",
@@ -1462,7 +1503,40 @@
         "export",
         "drawings",
         "finish",
-        "attach"
+        "attach",
+        "sweep",
+        "interference"
+      ]
+    },
+    "process.check-result.CheckResultReusedFrom": {
+      "description": "Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "version_commit",
+        "job"
+      ],
+      "properties": {
+        "version": {
+          "description": "The saved version that build read, such as 0.9.1",
+          "$ref": "#/$defs/store.manifest.ManifestSemver"
+        },
+        "version_commit": {
+          "description": "That version's commit, the build's identity",
+          "$ref": "#/$defs/store.manifest.CommitId"
+        },
+        "job": {
+          "description": "The build job that ran it",
+          "$ref": "#/$defs/jobs.job.JobId"
+        }
+      },
+      "examples": [
+        {
+          "version": "0.9.1",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+          "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+        }
       ]
     },
     "provider.protocol.AbsPath": {

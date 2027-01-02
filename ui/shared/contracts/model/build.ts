@@ -10,7 +10,7 @@ export type BuildPartState = "built" | "reused" | "failed" | "cancelled" | "not_
  */
 export type BuildAttachOutcome = "attached" | "kept" | "failed";
 /**
- * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)
+ * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
  */
 export type BuildStageName =
   | "parts"
@@ -26,7 +26,9 @@ export type BuildStageName =
   | "export"
   | "drawings"
   | "finish"
-  | "attach";
+  | "attach"
+  | "sweep"
+  | "interference";
 /**
  * The state of a build's assembly request
  */
@@ -57,6 +59,10 @@ export interface BuildInput {
    * The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
    */
   idempotency_key?: string;
+  /**
+   * true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false
+   */
+  fresh?: boolean;
 }
 /**
  * The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged
@@ -150,6 +156,24 @@ export interface BuildStage {
    * How long the stage took, in seconds
    */
   seconds: number;
+  reused_from?: CheckResultReusedFrom;
+}
+/**
+ * On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0
+ */
+export interface CheckResultReusedFrom {
+  /**
+   * The saved version that build read, such as 0.9.1
+   */
+  version: string;
+  /**
+   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
+   */
+  version_commit: string;
+  /**
+   * The build job that ran it
+   */
+  job: string;
 }
 /**
  * A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed

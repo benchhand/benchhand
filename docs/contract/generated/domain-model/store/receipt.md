@@ -22,8 +22,11 @@ Relationships in diagram 1:
 | ReceiptReusedPart | association via `key_document` | part-key (store/part-key) | 1 |
 | ReceiptPart | inheritance (the source is the parent) | ReceiptReusedPart | — |
 | receipt | composition via `parts` | ReceiptPart | 0..5000 |
+| ReceiptReusedResult | association via `key_document` | result-key (store/result-key) | 1 |
+| ReceiptReusedResult | association via `reused_from` | CheckResultReusedFrom (process/check-result) | 1 |
+| receipt | composition via `reused_results` | ReceiptReusedResult | 0..100000 |
 
-Types of other contracts, drawn as stubs: [`store/part-key`](part-key.md).
+Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md), [`store/part-key`](part-key.md), [`store/result-key`](result-key.md).
 
 ## Types
 
@@ -38,6 +41,7 @@ Types of other contracts, drawn as stubs: [`store/part-key`](part-key.md).
 | `expected` | `ReceiptExpected[0..100000]` | yes | Each pair of the build's expected set, in its order, at most 100,000 |
 | `outputs` | `ReceiptOutput[0..100000]` | yes | Each planned output that holds bytes, in the plan's order, then the STEP of each other built part, a part not made, in its kernel's folder, then the features document of each built part in its kernel's folder, then each other file a reused part's entry gave, in its kernel's folder, then the assembly's scene STEP and GLB in the assemble stage's folder, at most 100,000 |
 | `parts` | `ReceiptPart[0..5000]` | yes | One row for each part the build built or reused, in part-number order, at most 5,000 |
+| `reused_results` | `ReceiptReusedResult[0..100000]` | no | One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one |
 
 ### `BuildRecipe`
 
@@ -67,7 +71,7 @@ One output a build wrote: its role, the path in the build tree, what it belongs 
 | `subject` | `string` | yes | The part number or project the output belongs to |
 | `sha256` | `Sha256` | yes |  |
 | `size` | `integer` | yes | The file's size in bytes, 1 or more: a role with no bytes isn't an output |
-| `producer` | `string` | yes | The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/\<key> for an output a reused part's part-cache entry gave |
+| `producer` | `string` | yes | The provider that wrote the file, such as kernel-build123d, benchhand for the core, part-cache/\<key> for an output a reused part's part-cache entry gave, or result-cache/fea/\<key> for the picture a reused load case's entry gave |
 
 ### `ReceiptPart` «abstract»
 
@@ -102,3 +106,24 @@ A part whose outputs came from a part-cache entry: its key, its whole key docume
 | `entry` | `string` | yes | The part-cache entry the part's outputs came from, part-cache/\<key> |
 | `measurements_sha256` | `Sha256` | yes | The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs |
 | `process_sha256` | `Sha256` | no | The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none |
+
+### `ReceiptReusedResult`
+
+One result whose output came from a result-cache entry: its kind, key and whole key document, the entry, the payload the lookup verified and the build that ran it, so the key recomputes from the version's source after the entry is evicted. Its entry is in the folder of its kind, and its key document is of that kind. The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `kind` | `ReceiptReusedKind = sweep\|pair\|fea` | yes |  |
+| `key` | `Sha256` | yes | The sha256 of the RFC 8785 bytes of the key document's typed form, a sweep side's near left out |
+| `key_document` | `result-key` | yes |  |
+| `entry` | `string` | yes | The entry it came from, result-cache/\<kind>/\<key> |
+| `payload_sha256` | `Sha256` | yes | The sha256 of the entry's payload, which the lookup verified |
+| `reused_from` | `CheckResultReusedFrom` | yes |  |
+
+## Enums
+
+Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
+
+| Enum | Values | Description |
+|---|---|---|
+| `ReceiptReusedKind` | `sweep`, `pair`, `fea` | What a reused result is: one side of a joint's sweep, one interference pair or one load case |

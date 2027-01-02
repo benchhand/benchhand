@@ -3,10 +3,22 @@
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
-from . import part_key_schema
+from . import part_key_schema, result_key_schema
+from ..process import check_result_schema
+
+
+class ReceiptReusedKind(Enum):
+    """
+    What a reused result is: one side of a joint's sweep, one interference pair or one load case
+    """
+
+    sweep = "sweep"
+    pair = "pair"
+    fea = "fea"
 
 
 class ReceiptExpected(ContractModel):
@@ -74,9 +86,15 @@ class ReceiptOutput(ContractModel):
     """
     The file's size in bytes, 1 or more: a role with no bytes isn't an output
     """
-    producer: Annotated[str, Field(max_length=75, pattern="^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$")]
+    producer: Annotated[
+        str,
+        Field(
+            max_length=81,
+            pattern="^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64}|result-cache/fea/[0-9a-f]{64})$",
+        ),
+    ]
     """
-    The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave
+    The provider that wrote the file, such as kernel-build123d, benchhand for the core, part-cache/<key> for an output a reused part's part-cache entry gave, or result-cache/fea/<key> for the picture a reused load case's entry gave
     """
 
 
@@ -150,6 +168,154 @@ class ReceiptReusedPart(ContractModel):
     """
 
 
+class ReceiptReusedResult(ContractModel):
+    """
+    One result whose output came from a result-cache entry: its kind, key and whole key document, the entry, the payload the lookup verified and the build that ran it, so the key recomputes from the version's source after the entry is evicted. Its entry is in the folder of its kind, and its key document is of that kind. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: ReceiptReusedKind
+    key: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the RFC 8785 bytes of the key document's typed form, a sweep side's near left out
+    """
+    key_document: Annotated[
+        result_key_schema.SweepSideKeyDocument
+        | result_key_schema.PairKeyDocument
+        | result_key_schema.FeaCaseKeyDocument,
+        Field(
+            discriminator="schema_",
+            examples=[
+                {
+                    "schema": "benchhand.sweep-side-key/1",
+                    "kind": "sweep",
+                    "joint": {
+                        "joint": "j-head",
+                        "type": "revolute",
+                        "parent": "arm-upper",
+                        "child": "head",
+                        "axis": [0, 1, 0],
+                        "origin": [0, 0, 180],
+                        "nominal": 0,
+                        "range": [-60, 60],
+                    },
+                    "side": "low",
+                    "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
+                    "chain": [
+                        {
+                            "joint": "j-head",
+                            "type": "revolute",
+                            "parent": "arm-upper",
+                            "child": "head",
+                            "axis": [0, 1, 0],
+                            "origin": [0, 0, 180],
+                            "nominal": 0,
+                        }
+                    ],
+                    "moving": [
+                        {
+                            "occurrence": "head",
+                            "pn": "SCL-0004",
+                            "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 180, 0, 0, 0, 1],
+                            "step_sha256": "2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e",
+                        }
+                    ],
+                    "fits": [],
+                    "features": {},
+                    "near": [
+                        {
+                            "occurrence": "arm-upper",
+                            "pn": "SCL-0003",
+                            "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                            "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+                        }
+                    ],
+                    "provider": {
+                        "name": "kernel-build123d",
+                        "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+                        "launch": "00000000000000000000000000000000000000000000000000000000000000c2",
+                    },
+                    "benchhand_version": "0.10.0",
+                },
+                {
+                    "schema": "benchhand.pair-key/1",
+                    "kind": "pair",
+                    "a": {
+                        "occurrence": "arm-upper",
+                        "pn": "SCL-0003",
+                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+                        "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+                        "chain": [
+                            {
+                                "joint": "j-arm",
+                                "type": "revolute",
+                                "parent": "clamp",
+                                "child": "arm-upper",
+                                "axis": [0, 1, 0],
+                                "origin": [0, 0, 40],
+                                "nominal": 0,
+                            }
+                        ],
+                    },
+                    "b": {
+                        "occurrence": "shelf",
+                        "pn": "SCL-0202",
+                        "placement": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -20, 0, 0, 0, 1],
+                        "step_sha256": "6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c",
+                        "chain": [],
+                    },
+                    "fits": [],
+                    "features": {},
+                    "provider": {
+                        "name": "kernel-build123d",
+                        "runtime_key": "00000000000000000000000000000000000000000000000000000000000000b2",
+                        "launch": "00000000000000000000000000000000000000000000000000000000000000c2",
+                    },
+                    "benchhand_version": "0.10.0",
+                },
+                {
+                    "schema": "benchhand.fea-case-key/1",
+                    "kind": "fea",
+                    "pn": "SCL-0003",
+                    "load_case": {
+                        "id": "tilt_left",
+                        "fixed": ["pivot_bore"],
+                        "forces": [{"feature": "head_mount", "n": [-5, 0, -10]}],
+                    },
+                    "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+                    "features_sha256": "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+                    "diagonal_mm": 212.5,
+                    "mechanical": {"e_mpa": 2000, "nu": 0.35, "strength_mpa": 40},
+                    "provider": {
+                        "name": "solver-calculix",
+                        "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
+                        "launch": "00000000000000000000000000000000000000000000000000000000000000e2",
+                    },
+                    "tools_key": "00000000000000000000000000000000000000000000000000000000000000f2",
+                    "images": True,
+                    "benchhand_version": "0.10.0",
+                },
+            ],
+            title="ResultKeyDocument",
+        ),
+    ]
+    """
+    Provisional: everything the kernel or the solver reads for one cached result, a sweep side, an interference pair or a load case, told apart by schema and kind. Its key is the sha256 of the RFC 8785 bytes of its typed form, as store/part-key defines the typed form, a sweep side's near left out. It never holds a version name, a commit, a job path, a time or a check setting: the result cache holds raw output, which the checks judge again
+    """
+    entry: Annotated[str, Field(max_length=83, pattern="^result-cache/(sweep|pair|fea)/[0-9a-f]{64}$")]
+    """
+    The entry it came from, result-cache/<kind>/<key>
+    """
+    payload_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the entry's payload, which the lookup verified
+    """
+    reused_from: check_result_schema.CheckResultReusedFrom
+
+
 class BuildReceipt(ContractModel):
     """
     Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)
@@ -187,4 +353,8 @@ class BuildReceipt(ContractModel):
     ]
     """
     One row for each part the build built or reused, in part-number order, at most 5,000
+    """
+    reused_results: Annotated[list[ReceiptReusedResult] | None, Field(max_length=100000)] = None
+    """
+    One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one
     """

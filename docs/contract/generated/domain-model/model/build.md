@@ -23,7 +23,10 @@ Relationships in diagram 2:
 | BuildPartRow | composition via `error` | BuildPartError | 0..1 |
 | BuildPayload | composition via `parts` | BuildPartRow | 1..5000 |
 | BuildPayload | composition via `attach` | BuildAttach | 0..1 |
+| BuildStage | association via `reused_from` | CheckResultReusedFrom (process/check-result) | 0..1 |
 | BuildPayload | composition via `stages` | BuildStage | 0..10000 |
+
+Types of other contracts, drawn as stubs: [`process/check-result`](../process/check-result.md).
 
 ## Types
 
@@ -37,6 +40,7 @@ In diagram 1.
 | `parts` | `pn[1..5000]` | no | The parts to build, at least one and at most 5,000, each once; absent builds every part of the record |
 | `kernel` | `KernelName = cadquery\|build123d` | no | The kernel every part's model.py must declare; absent takes each part's own (FR-008) |
 | `idempotency_key` | `IdempotencyKey` | no | The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064) |
+| `fresh` | `boolean` | no | true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false |
 
 ### `BuildPayload`
 
@@ -103,6 +107,7 @@ One timed stage of a build: its name, what it ran on, when it started after the 
 | `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook |
 | `offset_s` | `number` | yes | Seconds from the build's start to the stage's |
 | `seconds` | `number` | yes | How long the stage took, in seconds |
+| `reused_from` | `CheckResultReusedFrom` | no | On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0 |
 
 ## Enums
 
@@ -110,7 +115,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `BuildStageName` | `parts`, `kernel`, `part`, `provider_start`, `request`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish`, `attach` | A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request) |
+| `BuildStageName` | `parts`, `kernel`, `part`, `provider_start`, `request`, `process`, `plates`, `assemble`, `checks`, `fea`, `export`, `drawings`, `finish`, `attach`, `sweep`, `interference` | A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) |
 | `BuildAttachOutcome` | `attached`, `kept`, `failed` | What became of a build of every part at its attach |
 | `BuildPartState` | `built`, `reused`, `failed`, `cancelled`, `not_run` | A part's state at the end of a build |
 | `BuildAssemblyState` | `built`, `reused`, `not_run` | The state of a build's assembly request |

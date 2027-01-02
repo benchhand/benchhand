@@ -342,6 +342,8 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`store/release-manifest`](store/release-manifest.md) |
 | [`store/release-tag`](store/release-tag.md) |
 | [`store/replay`](store/replay.md) |
+| [`store/result-cache-entry`](store/result-cache-entry.md) |
+| [`store/result-key`](store/result-key.md) |
 | [`store/result`](store/result.md) |
 | [`store/save-result`](store/save-result.md) |
 | [`store/slot-check`](store/slot-check.md) |

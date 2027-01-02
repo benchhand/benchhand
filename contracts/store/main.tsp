@@ -30,6 +30,8 @@ import "./recovered.tsp";
 import "./release-manifest.tsp";
 import "./release-tag.tsp";
 import "./replay.tsp";
+import "./result-cache-entry.tsp";
+import "./result-key.tsp";
 import "./result.tsp";
 import "./save-result.tsp";
 import "./slot-check.tsp";

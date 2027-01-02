@@ -168,6 +168,216 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/store/receipt.schema.json#/$defs/ReceiptReusedResult",
+      "valid": [
+        {
+          "kind": "fea",
+          "key": "5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+          "key_document": {
+            "schema": "benchhand.fea-case-key/1",
+            "kind": "fea",
+            "pn": "SCL-0003",
+            "load_case": {
+              "id": "tilt_left",
+              "fixed": [
+                "pivot_bore"
+              ],
+              "forces": [
+                {
+                  "feature": "head_mount",
+                  "n": [
+                    -5,
+                    0,
+                    -10
+                  ]
+                }
+              ]
+            },
+            "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+            "features_sha256": "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+            "diagonal_mm": 212.5,
+            "mechanical": {
+              "e_mpa": 2000,
+              "nu": 0.35,
+              "strength_mpa": 40
+            },
+            "provider": {
+              "name": "solver-calculix",
+              "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
+              "launch": "00000000000000000000000000000000000000000000000000000000000000e2"
+            },
+            "images": false,
+            "benchhand_version": "0.10.0"
+          },
+          "entry": "result-cache/fea/5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+          "payload_sha256": "f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5",
+          "reused_from": {
+            "version": "0.9.1",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "key": "5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "key_document": {
+              "schema": "benchhand.fea-case-key/1",
+              "kind": "fea",
+              "pn": "SCL-0003",
+              "load_case": {
+                "id": "tilt_left",
+                "fixed": [
+                  "pivot_bore"
+                ],
+                "forces": [
+                  {
+                    "feature": "head_mount",
+                    "n": [
+                      -5,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              },
+              "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+              "features_sha256": "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+              "diagonal_mm": 212.5,
+              "mechanical": {
+                "e_mpa": 2000,
+                "nu": 0.35,
+                "strength_mpa": 40
+              },
+              "provider": {
+                "name": "solver-calculix",
+                "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
+                "launch": "00000000000000000000000000000000000000000000000000000000000000e2"
+              },
+              "images": false,
+              "benchhand_version": "0.10.0"
+            },
+            "entry": "result-cache/fea/5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "payload_sha256": "f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "fea",
+            "key": "5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "key_document": {
+              "schema": "benchhand.fea-case-key/1",
+              "kind": "fea",
+              "pn": "SCL-0003",
+              "load_case": {
+                "id": "tilt_left",
+                "fixed": [
+                  "pivot_bore"
+                ],
+                "forces": [
+                  {
+                    "feature": "head_mount",
+                    "n": [
+                      -5,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              },
+              "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+              "features_sha256": "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+              "diagonal_mm": 212.5,
+              "mechanical": {
+                "e_mpa": 2000,
+                "nu": 0.35,
+                "strength_mpa": 40
+              },
+              "provider": {
+                "name": "solver-calculix",
+                "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
+                "launch": "00000000000000000000000000000000000000000000000000000000000000e2"
+              },
+              "images": false,
+              "benchhand_version": "0.10.0"
+            },
+            "entry": "result-cache/fea/5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "payload_sha256": "f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "key": "5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "key_document": {
+              "schema": "benchhand.fea-case-key/1",
+              "kind": "fea",
+              "pn": "SCL-0003",
+              "load_case": {
+                "id": "tilt_left",
+                "fixed": [
+                  "pivot_bore"
+                ],
+                "forces": [
+                  {
+                    "feature": "head_mount",
+                    "n": [
+                      -5,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              },
+              "step_sha256": "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+              "features_sha256": "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+              "diagonal_mm": 212.5,
+              "mechanical": {
+                "e_mpa": 2000,
+                "nu": 0.35,
+                "strength_mpa": 40
+              },
+              "provider": {
+                "name": "solver-calculix",
+                "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
+                "launch": "00000000000000000000000000000000000000000000000000000000000000e2"
+              },
+              "images": false,
+              "benchhand_version": "0.10.0"
+            },
+            "entry": "result-cache/fea/5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+            "payload_sha256": "f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            }
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/store/receipt.schema.json#/$defs/ReceiptBuiltPart",
       "valid": [
         {

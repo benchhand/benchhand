@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/model.build.input.schema.json",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/model/build.schema.json",
-    "version": "0.5.0"
+    "version": "0.6.0"
   },
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
@@ -36,6 +36,10 @@
     "idempotency_key": {
       "description": "The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)",
       "$ref": "#/$defs/jobs.job.IdempotencyKey"
+    },
+    "fresh": {
+      "description": "true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false",
+      "type": "boolean"
     }
   },
   "examples": [
@@ -50,6 +54,10 @@
       ],
       "kernel": "build123d",
       "idempotency_key": "build:2026-12-18:01"
+    },
+    {
+      "version": "0.10.0",
+      "fresh": true
     }
   ],
   "$defs": {

@@ -8,11 +8,12 @@ from typing import Annotated
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
+from ..process import check_result_schema
 
 
 class BuildStageName(Enum):
     """
-    A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)
+    A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
     """
 
     parts = "parts"
@@ -29,6 +30,8 @@ class BuildStageName(Enum):
     drawings = "drawings"
     finish = "finish"
     attach = "attach"
+    sweep = "sweep"
+    interference = "interference"
 
 
 class BuildAttachOutcome(Enum):
@@ -99,29 +102,9 @@ class BuildInput(ContractModel):
     """
     The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
     """
-
-
-class BuildStage(ContractModel):
+    fresh: bool | None = None
     """
-    One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    stage: BuildStageName
-    detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
-    """
-    What the stage ran on: a provider, a part number, or a provider and its hook
-    """
-    offset_s: Annotated[float, Field(ge=0.0)]
-    """
-    Seconds from the build's start to the stage's
-    """
-    seconds: Annotated[float, Field(ge=0.0)]
-    """
-    How long the stage took, in seconds
+    true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false
     """
 
 
@@ -171,6 +154,34 @@ class BuildPartError(ContractModel):
     A file path relative to the project root, with / separators, no .. segment and no drive letter
     """
     line: Annotated[int | None, Field(ge=1)] = None
+
+
+class BuildStage(ContractModel):
+    """
+    One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: BuildStageName
+    detail: Annotated[str | None, Field(max_length=200, min_length=1)] = None
+    """
+    What the stage ran on: a provider, a part number, or a provider and its hook
+    """
+    offset_s: Annotated[float, Field(ge=0.0)]
+    """
+    Seconds from the build's start to the stage's
+    """
+    seconds: Annotated[float, Field(ge=0.0)]
+    """
+    How long the stage took, in seconds
+    """
+    reused_from: check_result_schema.CheckResultReusedFrom | None = None
+    """
+    On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0
+    """
 
 
 class BuildPartRow(ContractModel):

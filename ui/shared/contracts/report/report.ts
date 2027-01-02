@@ -747,6 +747,7 @@ export interface CheckResult {
   report?: {
     [k: string]: unknown;
   };
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)
@@ -924,6 +925,23 @@ export interface CheckResultLimit {
     | "per_K";
 }
 /**
+ * The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record
+ */
+export interface CheckResultReusedFrom {
+  /**
+   * The saved version that build read, such as 0.9.1
+   */
+  version: string;
+  /**
+   * That version's commit, the build's identity
+   */
+  version_commit: string;
+  /**
+   * The build job that ran it
+   */
+  job: string;
+}
+/**
  * The matched result of fea.stiffness on the case
  */
 export interface CheckResult1 {
@@ -1008,6 +1026,7 @@ export interface CheckResult1 {
   report?: {
     [k: string]: unknown;
   };
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * The matched joint_sweep result of one side of a joint, or of a fixed joint, or of the project when a flow list names joint_sweep and the record has no joint. The result's measured is the travel the sweep certified, in the joint's unit, and it is absent when none was; a requirement's verdict on it is not here
@@ -1108,6 +1127,7 @@ export interface CheckResult2 {
   report?: {
     [k: string]: unknown;
   };
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * The matched mount result of a fixed joint, or of the project when a flow list names mount and no joint declares one. The result's message is the report line: whether the mount point lies on both parts, within the tolerance, and what it misses otherwise; it measures no quantity
@@ -1383,6 +1403,7 @@ export interface CheckResult3 {
   report?: {
     [k: string]: unknown;
   };
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * Provisional: one check's result on one subject. not_applicable needs a reason, and a limit needs the measured value it bounds. The object is closed (design-v8.3 §2 Check results)
@@ -1469,6 +1490,7 @@ export interface CheckResult4 {
   report?: {
     [k: string]: unknown;
   };
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * One sheet part: its matched sheet results, what a release needs of each, and, as far as its checks judged them, its flat pattern, its K and flatmat's proposed bend order
