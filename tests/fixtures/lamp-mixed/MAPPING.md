@@ -168,6 +168,11 @@ engraving, LMP-0001's third note names the text the fixture engraves, `LP`, not 
 states `basis = "full_diameter"`, the record intent the lead's ruling D10 gives it (batch D2, #1595), as the kernel
 suite's `REFERENCE_BLOCKS` state it: without it, the length keeps square ends the cable entry doesn't have.
 
+LMP-0004's `views` add `end`, an orthographic view normal to `neck_end`, as `lamp-fdm-full`'s do and for the same
+reason (its MAPPING.md, Drawing; PR #1776 review r1): without it the layer refuses the head's sheet, `shade_profile`'s
+cones unseen, and the release ships no `drawings/LMP-0004.pdf`. `tests/test_lamp_mixed_record.py` pins both printed
+parts' `[drawing]` tables to `lamp-fdm-full`'s.
+
 The layer doesn't draw every item of the blocks yet (bead bhn-hdcaj.36). `tests/_rc_sheets.py` lists each one with
 the batch that owns it, and the rc.10 acceptance (`tests/test_acceptance_rc10.py`) holds that list to what the
 installed wheels draw.

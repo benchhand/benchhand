@@ -15,7 +15,7 @@ requires-python = ">=3.12"
 dependencies = ["benchhand-provider", "flatmat==0.2.1"]
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-xdist==3.8.0"]
+dev = ["pytest>=8.3", "pytest-xdist==3.9.0"]
 
 [tool.uv.sources]
 benchhand-provider = { path = "../../packages/benchhand-provider" }

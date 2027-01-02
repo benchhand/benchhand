@@ -683,10 +683,16 @@ def _lamp_build(candidate: Candidate, tmp_path: Path, fixture: Path = LAMP) -> t
 @pytest.fixture(scope="module")
 def lamp_built(candidate: Candidate, tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], Path]:
     """One build of lamp-fdm through the installed candidate, for the module's lamp cases: the ``jobs.result`` payload
-    and the job folder. Each case reads it and changes nothing."""
+    and the job folder. Each case reads it and changes nothing, and each carries ``LAMP_BUILT_GROUP``."""
     return _lamp_build(candidate, tmp_path_factory.mktemp("lamp"))
 
 
+LAMP_BUILT_GROUP = pytest.mark.xdist_group("release-providers-lamp")
+"""The ``--dist loadgroup`` group of ``lamp_built``'s cases: they share one worker, so the module builds lamp-fdm once
+rather than once on each worker that takes one of them."""
+
+
+@LAMP_BUILT_GROUP
 def test_an_installed_candidate_builds_lamp_fdm_unpatched_on_cadquery_with_its_viewer_report_and_print_files(
     lamp_built: tuple[dict[str, Any], Path],
 ) -> None:
@@ -761,6 +767,7 @@ def _placed_parts(plate: Path) -> list[str]:
     return sorted(named[each] for each in ids if each is not None)
 
 
+@LAMP_BUILT_GROUP
 def test_an_installed_candidate_lays_the_lamp_s_printed_parts_on_one_plate_of_the_h2d_and_publishes_its_files(
     lamp_built: tuple[dict[str, Any], Path],
 ) -> None:
@@ -780,6 +787,7 @@ def test_an_installed_candidate_lays_the_lamp_s_printed_parts_on_one_plate_of_th
     assert _placed_parts(job / PLATES[0]) == sorted(LAMP_MADE)
 
 
+@LAMP_BUILT_GROUP
 def test_an_installed_candidate_names_the_plate_and_its_files_in_each_printed_part_s_print_readback(
     lamp_built: tuple[dict[str, Any], Path],
 ) -> None:
@@ -961,6 +969,10 @@ def lamp_fea(
     return [_lamp_build(candidate, tmp_path_factory.mktemp(f"fea{run}"), LAMP_FEA) for run in (1, 2)]
 
 
+LAMP_FEA_GROUP = pytest.mark.xdist_group("release-providers-lamp-fea")
+"""The ``--dist loadgroup`` group of ``lamp_fea``'s cases, for the same reason as ``LAMP_BUILT_GROUP``."""
+
+
 pytestmark_fea = pytest.mark.skipif(
     os.environ.get(LAMP_FEA_OPT_IN) != "1" or None in SOLVER_TOOLS.values(),
     reason=f"needs {LAMP_FEA_OPT_IN}=1 and a gmsh and a ccx on PATH, as qualification gives the bundle's",
@@ -968,6 +980,7 @@ pytestmark_fea = pytest.mark.skipif(
 
 
 @pytestmark_fea
+@LAMP_FEA_GROUP
 def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_fea_converged_with_measured_or_unknown_not_converged(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
@@ -989,6 +1002,7 @@ def test_an_installed_candidate_records_fea_strength_and_stiffness_of_lamp_fdm_f
 
 
 @pytestmark_fea
+@LAMP_FEA_GROUP
 def test_two_clean_builds_of_lamp_fdm_fea_on_one_host_give_identical_numbers(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
@@ -1017,6 +1031,7 @@ FEA_PICTURE = "analysis/LMP-0001/head.png"
 
 
 @pytestmark_fea
+@LAMP_FEA_GROUP
 def test_an_installed_candidate_publishes_the_picture_of_lamp_fdm_fea_s_load_case_and_it_says_what_its_study_found(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:
@@ -1047,6 +1062,7 @@ def test_an_installed_candidate_publishes_the_picture_of_lamp_fdm_fea_s_load_cas
 
 
 @pytestmark_fea
+@LAMP_FEA_GROUP
 def test_an_installed_candidate_lists_the_picture_of_lamp_fdm_fea_s_load_case_in_its_report(
     lamp_fea: list[tuple[dict[str, Any], Path]],
 ) -> None:

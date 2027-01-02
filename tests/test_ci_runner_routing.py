@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -727,6 +728,63 @@ def test_the_provider_conformance_legs_run_every_kernel_test_file_once(tmp_path:
     assert sorted(conformance) == sorted(name for name, suite in SUITES.items() if suite.manifest)
     assert calls.count(["task", "kernel-lock", "--", "--check"]) == 1
     assert calls.count(["task", "provider-conformance"]) == 1
+
+
+def wheels_leg_pytest_calls(tmp_path: Path, heavy: str) -> dict[str, tuple[list[str], list[str]]]:
+    """Run, for each leg of `wheels`' matrix, its wheel-test step and then the task it calls with the Taskfile's own
+    commands, with `run_recorded`'s stubs; return each leg's one `uv run pytest` call and the arguments the step gave
+    the task."""
+    job = JOBS["wheels"]
+    step = next(step for step in job["steps"] if step.get("name") == "Built wheels run outside the checkout")
+    found = {}
+    for leg in job["strategy"]["matrix"]["include"]:
+        context = {
+            "needs.changes.outputs.heavy": heavy,
+            "matrix.leg": leg["leg"],
+            "matrix.tests": leg["tests"],
+        }
+        # BENCHHAND_BUILD_SPEED, a path under `runner.temp`, is no whole expression and left out: the step only passes it on.
+        env = {
+            name: context[expression_body(value)]
+            for name, value in step["env"].items()
+            if re.fullmatch(r"\$\{\{ [^}]+ \}\}", value)
+        }
+        [task] = run_recorded(tmp_path / leg["leg"], [step["run"]], env)
+        assert task[:3] == ["task", "test-wheel" if heavy == "true" else "test-wheel-no-heavy", "--"], task
+        arguments = " ".join(shlex.quote(argument) for argument in task[3:])
+        commands = [
+            command.replace("{{.CLI_ARGS}}", arguments) for command in taskfile_support.commands(task[1])
+        ]
+        [pytest_call] = run_recorded(tmp_path / f"{leg['leg']}-task", commands, {})
+        found[leg["leg"]] = pytest_call, task[3:]
+    return found
+
+
+@pytest.mark.parametrize("heavy", ["true", "false"])
+def test_the_wheels_legs_together_run_every_wheel_test_once(tmp_path: Path, heavy: str) -> None:
+    """`wheels` runs as matrix legs (bhn-nightly run 53277680985). Each leg's pytest call takes the tier's marker, the
+    legs that name test paths name each once, and the one leg that names none ignores exactly those: every wheel test
+    runs in one leg and no test list is kept by hand."""
+    calls = wheels_leg_pytest_calls(tmp_path, heavy)
+
+    marker = "wheel" if heavy == "true" else "wheel and not heavy"
+    named: dict[str, list[str]] = {}
+    ignored: dict[str, list[str]] = {}
+    for leg, (call, given) in calls.items():
+        assert call[:3] == ["uv", "run", "pytest"] and call[call.index("-m") + 1] == marker, (leg, call)
+        assert call[call.index("--dist") + 1] == "loadgroup", (leg, call)
+        assert given and call[-len(given) :] == given, (leg, call, given)
+        named[leg] = [argument for argument in given if not argument.startswith("-")]
+        ignored[leg] = [
+            argument.removeprefix("--ignore=") for argument in given if argument.startswith("--ignore=")
+        ]
+        assert len(named[leg]) + len(ignored[leg]) == len(given), (leg, given)
+    [rest] = [leg for leg, paths in named.items() if not paths]
+    paths = [path for leg, listed in named.items() if leg != rest for path in listed]
+    assert len(calls) >= 2
+    assert sorted(ignored[rest]) == sorted(paths) and len(set(paths)) == len(paths)
+    assert all(not ignored[leg] for leg in calls if leg != rest)
+    assert all((ROOT / path).is_file() for path in paths), paths
 
 
 def test_a_dispatch_run_runs_every_job_and_check_a_merge_group_gates_on(tmp_path: Path) -> None:

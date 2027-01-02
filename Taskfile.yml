@@ -800,19 +800,25 @@ tasks:
   # tmp_path; a module whose module-scoped fixture builds the wheels once
   # carries an `xdist_group`, so `--dist loadgroup` keeps it on one worker.
   # `--durations=25` names the slow tests that the wheels job's
-  # timeout-minutes is sized from.
+  # timeout-minutes is sized from. Arguments after `--` go to pytest, such as
+  # the test paths or `--ignore` of a `wheels` matrix leg:
+  # `task test-wheel -- tests/test_acceptance_journey.py`.
   test-wheel:
     desc: Tests that build a wheel and install it in a fresh venv, 4 at once.
     cmds:
-      - uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25
+      - |
+        set -- {{.CLI_ARGS}}
+        uv run pytest --timeout=0 -m wheel -n 4 --dist loadgroup --durations=25 "$@"
 
   # `test-wheel` without the `heavy` tests (tests/heavy-tests.txt): the `wheels` job on a run without the heavy tier,
   # which is a pull request without `ci:heavy`, a merge group, or a nightly for which `nightly-since` reports
-  # `changed=false`.
+  # `changed=false`. Arguments after `--` go to pytest, as for `test-wheel`.
   test-wheel-no-heavy:
     desc: The wheel tests without the heavy ones, 4 at once.
     cmds:
-      - uv run pytest --timeout=0 -m "wheel and not heavy" -n 4 --dist loadgroup --durations=25
+      - |
+        set -- {{.CLI_ARGS}}
+        uv run pytest --timeout=0 -m "wheel and not heavy" -n 4 --dist loadgroup --durations=25 "$@"
 
   # The conformance kit's provider half against every built-in provider (each manifest under
   # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
