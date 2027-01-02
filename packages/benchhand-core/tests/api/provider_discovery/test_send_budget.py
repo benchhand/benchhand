@@ -17,10 +17,12 @@ from typing import Any
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.residency as residency_module
 import pytest
-from benchhand_core.providers import DeadlinePolicy, Deadlines, ProviderHost
+from benchhand_core.kernel.build_stage import HostPartsKernel
+from benchhand_core.kernel.stage_times import StageClock
+from benchhand_core.providers import DeadlinePolicy, Deadlines, ProviderFailure, ProviderHost
 from job_support import wait_until
 
-from api.host_support import call_lease
+from api.host_support import call_lease, call_report
 from api.provider_host.support import Clock
 
 from .support import SYNTHETIC, WAIT_SECONDS, host_of, listed, write_manifest
@@ -353,3 +355,47 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
     assert last_full
     assert 0 < budget < began[0] + (FAR_SECONDS - HEADROOM) - last_full[-1]
+
+
+def test_a_queued_request_whose_deadline_passes_after_its_slot_and_before_its_first_byte_has_no_run_stage(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1888 review r1 (P1): the build's request queues behind another request of the provider's one slot. That
+    request answers, the slot goes to the queued one, and its frame is held before its first byte while the clock
+    reaches its deadline. It ends ``provider-timeout`` with nothing sent, and its build reports the wait alone, as a
+    ``request_wait`` of the whole 6 s from the call to the deadline: it has no ``request`` stage, as it never ran."""
+    clock = controlled_clock(monkeypatch)
+    out_dir = tmp_path / "project" / "out" / "queued"
+    held = HeldWrite(monkeypatch, json.dumps(str(out_dir)).encode())
+    host = seam_host(tmp_path, site, project=SHORT)
+    report = call_report(host)
+    kernel = HostPartsKernel(host, report, lambda: False)
+    calls = ThreadPoolExecutor(1)
+    try:
+        with call_lease(host, "synth") as lease:
+            first = lease.call("kernel/build", params_of("first", hold="first"))
+            assert wait_until(lambda: len(received_builds(tmp_path)) == 1, WAIT_SECONDS)
+            clock.advance(1.0)  # the queued request's deadline is due a second after the first's
+            kernel.stages = stages = StageClock(clock=lambda: clock.now)
+            queued = calls.submit(kernel.request, "synth", out_dir, {"part": "p1"})
+            # the queued request's deadline, armed as it waits for the slot, a second after the first's
+            assert wait_until(lambda: clock.deadlines.armed_for.count(6.0) == 2, WAIT_SECONDS)
+            assert clock.armed(6.0)
+            (tmp_path / "release" / "first").touch()
+            assert first.result(WAIT_SECONDS).coverage == "pass"
+            assert held.writing.wait(WAIT_SECONDS)  # it took the slot; its frame waits before its first byte
+            clock.advance(6.0)
+            assert clock.acted(6.0)  # its deadline stopped it, still unsent
+            held.go.set()
+            outcome = queued.result(WAIT_SECONDS)
+    finally:
+        held.go.set()
+        calls.shutdown()
+        kernel.release_kept()
+        host.close()
+    failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
+    assert failure is not None and failure.code == "infra.provider.timeout", outcome
+    assert sent_out_dirs(tmp_path) == ["/project/out/first"]  # the provider never heard of it
+    assert [(each.stage, each.detail, each.offset_s, each.seconds) for each in stages.times()] == [
+        ("request_wait", "synth kernel/build", 0.0, 6.0)
+    ]
