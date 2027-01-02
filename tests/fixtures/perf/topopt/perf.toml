@@ -1,0 +1,55 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/topopt (tools/perf/corpus.py): a slab's build with its FEA, then analysis.topopt on it, which
+# meshes the design space with solver-calculix and runs topopt-scikit's density iterations as a job.
+[perf]
+title = "Topology optimisation of a bracket"
+tools = ["project.open", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result", "analysis.topopt"]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "fea", "finish", "attach"]
+checks = ["fea.stiffness"]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "The design space", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+# Each case is solved: a host whose solver the providers can't find reads fea.solver_missing, not pass.
+oracle = [
+  { event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } },
+  { record = { glob = ".benchhand/tmp/job-${job}/checks.json", where = [{ pointer = "/checks", has = { check = "fea.stiffness", subject = "TOP-0001/hang", status = "pass" } }] } },
+]
+
+[[steps]]
+id = "topopt"
+[[steps.calls]]
+tool = "analysis.topopt"
+arguments = { version = "${version}", build_job = "${job}", part = "TOP-0001", size_mm = 5, volume_fraction = 0.4, filter_radius_mm = 7.5, max_iterations = 40 }
+bind = { topopt = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${topopt}" }
+wait_job = 3600
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]

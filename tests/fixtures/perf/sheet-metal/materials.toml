@@ -1,0 +1,11 @@
+# DC01 cold-rolled steel. The figures are EN 10130's: Rm 270 to 410 MPa, so the top of the range.
+[dc01]
+name = "DC01"
+density_g_cm3 = 7.85
+
+[dc01.sheet]
+rm_mpa = 410
+min_r_over_t = 0.5
+min_r_over_t_along_grain = 1.0
+hem_allowed = true
+source = { kind = "standard", ref = "EN 10130, DC01: Rm 270 to 410 MPa", date = "2026-12-22" }

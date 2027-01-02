@@ -1,0 +1,9 @@
+[project]
+title = "Hinge with a pressed pin"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "build123d"

@@ -1,0 +1,9 @@
+[project]
+title = "Arm under three loads"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "cadquery"

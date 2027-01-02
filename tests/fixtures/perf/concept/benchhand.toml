@@ -1,0 +1,9 @@
+[project]
+title = "Control knob"
+units = "mm"
+
+[machines]
+fdm = "h2d"
+
+[build]
+kernel = "build123d"

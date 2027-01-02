@@ -1,0 +1,28 @@
+title = "Hollow arm"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+length = 120.0
+side = 16.0
+wall = 2.0
+
+[hints.fdm]
+orientation = "as-modelled"
+
+[[load_case]]
+id = "down"
+fixed = ["root"]
+forces = [{ feature = "tip", n = [0.0, 0.0, -20.0] }]
+
+[[load_case]]
+id = "side"
+fixed = ["root"]
+forces = [{ feature = "tip", n = [0.0, 15.0, 0.0] }]
+
+[[load_case]]
+id = "pull"
+fixed = ["root"]
+forces = [{ feature = "tip", n = [200.0, 0.0, 0.0] }]

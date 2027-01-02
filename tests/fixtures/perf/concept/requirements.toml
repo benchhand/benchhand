@@ -1,0 +1,4 @@
+[REQ-001]
+text = "The knob shall turn a 6 mm D shaft and give a grip a gloved hand can turn."
+priority = "must"
+criteria = "Inspect the bore and the flutes against the shaft and a gloved hand."

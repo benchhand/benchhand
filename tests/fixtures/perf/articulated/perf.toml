@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/articulated (tools/perf/corpus.py): a hinge whose revolute joint the build sweeps, whose pressed
+# pin is an interference pair its interface explains, and whose pin punch the build backs out along its approach.
+[perf]
+title = "Hinge: sweep, press fit, tool reach"
+tools = [
+  "project.open", "machine.new", "machine.list", "machine.show", "version.save", "model.build", "jobs.status",
+  "jobs.result", "model.interference",
+]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "finish", "attach"]
+checks = ["joint_sweep", "no_interference", "assembly.tool_reach"]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "machine.list"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "machine.show"
+arguments = { id = "h2d" }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "The hinge", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+# The hinge is clear: the arm sweeps its whole travel, the only overlap is the pin's press fit, which IF-001
+# explains, and the punch backs out clear.
+oracle = [
+  { event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } },
+  { record = { glob = ".benchhand/tmp/job-${job}/checks.json", where = [
+    { pointer = "/checks", has = { check = "joint_sweep", subject = "j-001/low", status = "pass" } },
+    { pointer = "/checks", has = { check = "joint_sweep", subject = "j-001/high", status = "pass" } },
+    { pointer = "/checks", has = { check = "no_interference", subject = "base+pin", status = "pass" } },
+    { pointer = "/checks", has = { check = "no_interference", subject = "base+arm", status = "pass" } },
+    { pointer = "/checks", has = { check = "no_interference", subject = "arm+pin", status = "pass" } },
+    { pointer = "/checks", has = { check = "assembly.tool_reach", subject = "press_pin", status = "pass" } },
+  ] } },
+]
+
+[[steps]]
+id = "inspect"
+[[steps.calls]]
+tool = "model.interference"
+arguments = { version = "${version}" }
+oracle = [{ event = { status = "ok" } }]

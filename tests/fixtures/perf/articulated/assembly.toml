@@ -1,0 +1,54 @@
+# articulated (bead bhn-zgpoc): a hinge. The pin is pressed into the base's bushing, the arm turns on it through
+# -80 to 80 degrees, and the punch that presses the pin, ART-0004's
+# envelope, backs out along +x. Every part sits at the zero pose.
+[occurrence.base]
+pn = "ART-0001"
+role = "product"
+
+[occurrence.arm]
+pn = "ART-0002"
+role = "product"
+
+[occurrence.pin]
+pn = "ART-0003"
+role = "product"
+
+[joint.j-001]
+type = "revolute"
+parent = "base"
+child = "arm"
+axis = [1, 0, 0]
+origin = [0, 0, 0]
+nominal = 0
+range = [-80, 80]
+
+[joint.j-002]
+type = "fixed"
+parent = "base"
+child = "pin"
+axis = [1, 0, 0]
+origin = [0, 0, 0]
+nominal = 0
+range = [0, 0]
+
+[[operation]]
+id = "place_arm"
+kind = "place"
+part = "ART-0002"
+into = "ART-0001"
+interface = "IF-002"
+direction = [0, 0, -1]
+acceptance = { kind = "engaged", features = ["knuckle_face"] }
+retained_by = { status = "unknown", reason = "the pin that holds the arm goes in at the next step" }
+instructions = ["Set the arm's knuckles either side of the base's bushing, in line with its bore"]
+
+[[operation]]
+id = "press_pin"
+kind = "press_fit"
+part = "ART-0003"
+into = "ART-0001"
+interface = "IF-001"
+direction = [-1, 0, 0]
+acceptance = { kind = "flush", features = ["pin_end", "bushing_face"] }
+instructions = ["Press the pin through the arm's knuckles into the base's bushing until its end is flush"]
+tool_access = [{ tool = "pin punch", approach = [-1, 0, 0], envelope_part = "ART-0004", reach = { status = "known", value = { value = 20, units = "mm" }, basis = "supplier_typical", sources = [{ kind = "datasheet", reference = "punch set TDS", url = "https://example.com/punch.pdf", accessed = "2027-01-02" }] } }]

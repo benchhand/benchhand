@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of the corpus's threaded project (tools/perf/corpus.py): tests/fixtures/threaded-fdm as it is, a rod
+# and a tapped block whose modelled V threads are long helical B-spline faces, slow to check and to mesh.
+[perf]
+title = "Threaded rod and tapped block"
+project = "threaded-fdm"
+tools = ["project.open", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result", "model.measure", "env.doctor"]
+flow_stages = ["ground"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "finish", "attach"]
+checks = ["readback", "fdm.fits_build_volume", "fdm.print_readback"]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "env.doctor"
+arguments = {}
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "Threaded parts", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]
+
+[[steps]]
+id = "inspect"
+[[steps.calls]]
+tool = "model.measure"
+arguments = { version = "${version}", from = { pn = "TAP-0001" }, to = { point = [0, 0, 100] } }
+oracle = [{ event = { status = "ok" } }]

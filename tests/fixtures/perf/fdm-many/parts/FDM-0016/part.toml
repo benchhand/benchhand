@@ -1,0 +1,16 @@
+title = "Slotted boss 4"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+kernel = "build123d"
+
+[parameters]
+outer_r = 18.0
+height = 16.0
+bore_r = 5.5
+spokes = 6
+slot_w = 2.0
+
+[hints.fdm]
+orientation = "as-modelled"

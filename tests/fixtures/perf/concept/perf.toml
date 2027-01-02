@@ -1,0 +1,98 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/concept (tools/perf/corpus.py): the flow from ground to layout, with a concept exploration of
+# three variants, the choice proposed and approved as a decision, a loop back to specify and forward again, and the
+# chosen knob's build.
+[perf]
+title = "A concept round of three variants"
+tools = [
+  "project.open", "flow.guide", "flow.advance", "flow.loop_back", "record.write_exploration", "record.write_decision",
+  "record.approve_decision", "record.read", "machine.new", "version.save", "model.build", "jobs.status", "jobs.result",
+]
+flow_stages = ["ground", "intent", "specify", "concept", "layout"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "finish", "attach"]
+checks = ["readback", "fdm.fits_build_volume"]
+
+[[steps]]
+id = "brief"
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "intent" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "intent" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "specify" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "specify" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "concept" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "concept" }] } }]
+[[steps.calls]]
+tool = "flow.guide"
+arguments = { role = "cad-concept-designer" }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "explore"
+[[steps.calls]]
+tool = "record.write_exploration"
+arguments = { op_id = "${ulid}", action = "create", title = "Knob grip", question = "How the knob gives a grip" }
+bind = { exploration = "/payload/exploration" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.write_exploration"
+arguments = { op_id = "${ulid}", action = "add_round", exploration = "${exploration}", round = { title = "Grip study", stage = "concept", concepts = [{ id = "fluted", label = "Fluted rim", status = "open" }, { id = "knurled", label = "Knurled rim", status = "open" }, { id = "winged", label = "Two wings", status = "open" }] } }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.write_decision"
+arguments = { op_id = "${ulid}", title = "The fluted rim", body = "Proposed from the grip study. The user's words, \"Go with the fluted rim\", go here once they give them." }
+bind = { decision = "/payload/decision", decision_sha256 = "/payload/decision_sha256", decision_path = "/payload/path" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.read"
+arguments = { path = "${decision_path}" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.approve_decision"
+arguments = { op_id = "${ulid}", id = "${decision}", decision_sha256 = "${decision_sha256}", status = "accepted", by = "Perf Owner", channel = "chat", quote = "Go with the fluted rim" }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "loop"
+[[steps.calls]]
+tool = "flow.loop_back"
+arguments = { op_id = "${ulid}", stage = "specify", reason = "The grip needs a requirement for gloved hands" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "concept" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "layout" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "layout" }] } }]
+
+[[steps]]
+id = "build"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "The chosen knob", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]

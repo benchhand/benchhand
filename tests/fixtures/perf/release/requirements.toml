@@ -1,0 +1,4 @@
+[REQ-001]
+text = "The cover shall sit on the spacer over a 12 mm shaft."
+priority = "must"
+criteria = "Inspect the cover's hole and the spacer's bore against a 12 mm shaft."

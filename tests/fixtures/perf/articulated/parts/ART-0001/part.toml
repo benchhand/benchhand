@@ -1,0 +1,13 @@
+title = "Hinge base"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+half = 10.0
+outer_r = 5.0
+bore_r = 2.49
+
+[hints.fdm]
+orientation = "as-modelled"

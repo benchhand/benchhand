@@ -1,0 +1,15 @@
+title = "Hinge arm"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+knuckle_from = 10.5
+knuckle_to = 14.0
+outer_r = 5.0
+bore_r = 2.6
+plate_from = 6.0
+
+[hints.fdm]
+orientation = "as-modelled"

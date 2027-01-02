@@ -1,0 +1,159 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The manifest of perf/release (tools/perf/corpus.py): two printed parts taken through every stage of the flow, built,
+# changed and built again, then released from the second version: prepared, approved with a waiver of each waivable
+# pair, composed into its bundle and verified, and the first version restored.
+[perf]
+title = "Two parts to a release bundle"
+tools = [
+  "project.open", "flow.advance", "machine.new", "machine.edit", "version.save", "model.build", "jobs.status",
+  "jobs.result", "record.read", "record.edit", "version.diff", "model.diff", "release.prepare", "release.approve",
+  "release.compose", "version.verify", "version.restore",
+]
+flow_stages = ["ground", "intent", "specify", "concept", "layout", "parts", "detail", "bom", "analysis", "critique", "reconcile", "design_freeze", "release"]
+build_stages = ["parts", "kernel", "part", "provider_start", "request", "process", "plates", "assemble", "checks", "export", "finish", "attach"]
+checks = ["readback", "outputs_present", "cad.document"]
+
+[[steps]]
+id = "flow"
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "intent" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "intent" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "specify" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "specify" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "concept" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "concept" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "layout" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "layout" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "parts" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "parts" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "detail" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "detail" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "bom" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "bom" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "analysis" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "analysis" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "critique" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "critique" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "reconcile" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "reconcile" }] } }]
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "design_freeze" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "design_freeze" }] } }]
+
+[[steps]]
+id = "machine"
+[[steps.calls]]
+tool = "machine.new"
+arguments = { process = "fdm", id = "h2d", fields = { build_volume_mm = [325, 320, 325], nozzle_mm = [0.4], hotend_max_c = 350 } }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "machine.edit"
+arguments = { id = "h2d", fields = { bed_max_c = 110 } }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "first"
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "The first cover", op_id = "${ulid}" }
+bind = { first = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${first}" }
+bind = { first_job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${first_job}" }
+wait_job = 3600
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]
+
+[[steps]]
+id = "change"
+[[steps.calls]]
+tool = "record.read"
+arguments = { path = "parts/REL-0002/part.toml" }
+bind = { cover_text = "/payload/text", cover_sha256 = "/payload/sha256" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "record.edit"
+arguments = { path = "parts/REL-0002/part.toml", start = "${cover_sha256}" }
+text_from = { binding = "cover_text", old = "\nthickness = 4.0\n", new = "\nthickness = 5.0\n" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "version.save"
+arguments = { message = "A thicker cover", op_id = "${ulid}" }
+bind = { version = "/payload/version" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "version.diff"
+arguments = { from = "${first}", to = "${version}" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "model.build"
+arguments = { version = "${version}" }
+bind = { job = "/job/jobId" }
+oracle = [{ event = { status = "pending" } }]
+[[steps.calls]]
+tool = "jobs.result"
+arguments = { job_id = "${job}" }
+wait_job = 3600
+stages = true
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/job/status", equals = "succeeded" }] } }]
+[[steps.calls]]
+tool = "model.diff"
+arguments = { a = "${first}", b = "${version}" }
+oracle = [{ event = { status = "ok" } }]
+
+[[steps]]
+id = "release"
+[[steps.calls]]
+tool = "flow.advance"
+arguments = { op_id = "${ulid}", to = "release" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/payload/stage", equals = "release" }] } }]
+[[steps.calls]]
+tool = "release.prepare"
+arguments = { version = "${version}" }
+bind = { view_sha256 = "/payload/view_sha256", waivable = "/payload/view/waivable" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "release.approve"
+arguments = { version = "${version}", view_sha256 = "${view_sha256}", by = "Perf Owner", channel = "chat", quote = "Release it with those waivers" }
+waive_all = { binding = "waivable", reason = "accepted for the performance corpus" }
+oracle = [{ event = { status = "ok" } }]
+[[steps.calls]]
+tool = "release.compose"
+arguments = { version = "${version}" }
+oracle = [{ event = { status = "ok", finding = { code = "release.unsigned" } } }]
+[[steps.calls]]
+tool = "version.verify"
+arguments = { version = "${version}" }
+oracle = [{ event = { status = "ok", where = [{ pointer = "/verdict", equals = "pass" }] } }]
+[[steps.calls]]
+tool = "version.restore"
+arguments = { version = "${first}", op_id = "${ulid}" }
+oracle = [{ event = { status = "ok" } }]

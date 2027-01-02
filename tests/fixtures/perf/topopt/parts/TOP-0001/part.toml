@@ -1,0 +1,18 @@
+title = "Wall bracket design space"
+supply = "make"
+material = "petg"
+process = "fdm"
+model = "model.py"
+
+[parameters]
+length = 100.0
+depth = 50.0
+thickness = 10.0
+
+[hints.fdm]
+orientation = "as-modelled"
+
+[[load_case]]
+id = "hang"
+fixed = ["wall"]
+forces = [{ feature = "end", n = [0.0, -80.0, 0.0] }]
