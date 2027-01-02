@@ -47,6 +47,9 @@ async function addVersion(): Promise<void> {
 }
 
 test("the band says Live while the stream is open and shows a build in progress", async ({ page }) => {
+  // Live follows the event stream's open event, not the model: the fast preview keeps the detailed render's shader
+  // start, seconds on software GL, out of this test.
+  await page.addInitScript(() => sessionStorage.setItem("bh.preview", "on"));
   await page.goto(site.url);
   await expect(page.locator(".live")).toContainText("Live");
   await expect.poll(() => site.streams()).toBe(1);

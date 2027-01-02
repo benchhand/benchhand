@@ -78,6 +78,9 @@ for (const size of WIDTHS) {
     });
 
     test(`the keyboard reaches every control in order, each with a focus ring: ${at}`, async ({ page }) => {
+      // It checks the controls, not the picture: the fast preview spares software GL the detailed render's shader
+      // start on every view, and its toggle is in the bar either way.
+      await page.addInitScript(() => sessionStorage.setItem("bh.preview", "on"));
       await page.setViewportSize(size);
       const walks: Record<string, { missing: string[]; noRing: string[] }> = {};
       for (const view of VIEWS) {
@@ -100,10 +103,91 @@ test.describe("with reduced motion asked for", () => {
     test(`no animation or transition runs on any view, at rest or after a pointer, key or toggle: ${size.width} px`, async ({
       page,
     }) => {
+      // It checks the controls, not the picture: the fast preview spares software GL the detailed render's shader
+      // start on every view, and its toggle is in the bar either way.
+      await page.addInitScript(() => sessionStorage.setItem("bh.preview", "on"));
       expect(await onEveryView(page, size, "light", () => moving(page))).toEqual({});
     });
   }
 });
+
+// The matrix above runs the fast preview; the detailed render, the default, gets one phone case of each.
+const PHONE = WIDTHS[3];
+test(`the keyboard reaches every viewer control in order, each with a focus ring, in the detailed render: ${PHONE.width} px`, async ({
+  page,
+}) => {
+  await page.setViewportSize(PHONE);
+  await page.goto(`${site.url}?tab=changes`);
+  await settled(page);
+  await expect(page.locator("#preview-toggle")).toHaveAttribute("aria-pressed", "false");
+  const walk = await tabWalk(page);
+  expect(walk.stops.filter((s, i) => walk.reached[i] !== s)).toEqual([]);
+  expect(walk.noRing).toEqual([]);
+});
+
+test.describe("with reduced motion asked for, in the detailed render", () => {
+  test.use({ reducedMotion: "reduce" });
+  test.beforeEach(({ page }) => watchMotion(page));
+  test(`no animation or transition runs on the model, at rest or after a pointer, key or toggle: ${PHONE.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await page.goto(`${site.url}?tab=changes`);
+    await settled(page);
+    await expect(page.locator("#preview-toggle")).toHaveAttribute("aria-pressed", "false");
+    expect(await moving(page)).toEqual([]);
+  });
+});
+
+/** The boxes on screen that overlap a pane's version tag: a control, a label or the legend, by what each is. */
+async function onTags(page: Page, also: string[] = []): Promise<string[]> {
+  return page.evaluate((extra) => {
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" ? r : null;
+    };
+    const tags = [...document.querySelectorAll(".view .tag")].flatMap((el) => {
+      const r = shown(el);
+      return r ? [{ name: el.textContent ?? "", r }] : [];
+    });
+    const others = [
+      ...document.querySelectorAll(
+        ["#viewer button", "#viewer select", "#viewer summary", "#legend", ".callout", ...extra].join(", "),
+      ),
+    ];
+    const meets = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    return tags.flatMap(({ name, r }) =>
+      others.flatMap((el) => {
+        const o = shown(el);
+        const what = el.id || el.getAttribute("data-key") || el.className;
+        return o && meets(r, o) ? [`${name} meets ${what}`] : [];
+      }),
+    );
+  }, also);
+}
+
+for (const size of [WIDTHS[0], { width: 390, height: 844 }])
+  for (const mode of ["side", "overlay"]) {
+    test(`no pane's version tag meets a control, a label or the legend, ${mode}: ${size.width} px`, async ({
+      page,
+    }) => {
+      // Shade by status gives the legend its most keys; every part's label shows.
+      await page.addInitScript(() => sessionStorage.setItem("bh.shade", "status"));
+      await page.setViewportSize(size);
+      await page.goto(`${site.url}?version=0.6.0&compare=0.2.0&mode=${mode}&tab=checks`);
+      await settled(page);
+      await expect(page.locator("#shade-legend")).toBeVisible();
+      // Side by side shows a tag in each pane; the overlay shows none.
+      await expect(page.locator(".view .tag:visible")).toHaveCount(mode === "side" ? 2 : 0);
+      await expect.poll(() => onTags(page)).toEqual([]);
+      if (size.width < 720) return;
+      // The parts foldout opens below the first pane's tag.
+      await page.locator("#parts-fold-toggle").click();
+      await expect(page.locator(".parts-fold")).toBeVisible();
+      expect(await onTags(page, [".parts-fold"])).toEqual([]);
+    });
+  }
 
 interface Box {
   left: number;

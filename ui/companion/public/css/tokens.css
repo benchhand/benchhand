@@ -106,6 +106,16 @@
   --color-unverified: #00707a;
   --color-select: #0b4aa2;
 
+  /* Shade by (viewer.ts): a part's surface by its change or its kind, from the Okabe-Ito set, which stays apart under
+     every common colour-blindness and from the status colours. The same in every theme. */
+  --shade-added: #0072b2;
+  --shade-changed: #e69f00;
+  --shade-removed: #cc79a7;
+  --shade-same: #bbbbbb;
+  --shade-made: #56b4e9;
+  --shade-bought: #cc79a7;
+  --shade-stand-in: #bbbbbb;
+
   /* Tints behind state text. */
   --color-fail-tint: #fbe3e3;
   --color-warn-tint: #f6ecd6;

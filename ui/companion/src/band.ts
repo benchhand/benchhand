@@ -177,7 +177,8 @@ const phaseTitle = (phase: Phase) =>
 const PAGE_OF: Partial<Record<Phase, Page>> = { brief: "brief", design: "design", develop: "develop" };
 
 /** The flow's timeline: the phases that hold a stage of the flow, each with its stages in flow order as its steps, the
- * current one marked. A phase with no stage in this flow is left out, unless it has a page of its own to open. */
+ * current one marked. A phase with no stage in this flow is left out, unless it has a page of its own to open. A phase
+ * with one stage shows no row of steps: the phase names where the flow is, and a lone step would only repeat it. */
 function phases(flow: ServeFlow | null) {
   const at = flow ? currentStage(flow) : undefined;
   const p = copy.phases;
@@ -197,7 +198,7 @@ function phases(flow: ServeFlow | null) {
             `li.phase${here ? ".is-current" : ""}`,
             { "data-phase": phase, "aria-current": here ? "step" : null },
             page ? pageLink(page, title, p.openTip(title), phaseTitle(phase)) : phaseTitle(phase),
-            stages.length
+            stages.length > 1
               ? h(
                   "ol.phase-stages",
                   {},
