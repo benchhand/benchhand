@@ -167,27 +167,93 @@ async function onTags(page: Page, also: string[] = []): Promise<string[]> {
   }, also);
 }
 
-for (const size of [WIDTHS[0], { width: 390, height: 844 }])
-  for (const mode of ["side", "overlay"]) {
-    test(`no pane's version tag meets a control, a label or the legend, ${mode}: ${size.width} px`, async ({
-      page,
-    }) => {
-      // Shade by status gives the legend its most keys; every part's label shows.
-      await page.addInitScript(() => sessionStorage.setItem("bh.shade", "status"));
-      await page.setViewportSize(size);
-      await page.goto(`${site.url}?version=0.6.0&compare=0.2.0&mode=${mode}&tab=checks`);
-      await settled(page);
-      await expect(page.locator("#shade-legend")).toBeVisible();
-      // Side by side shows a tag in each pane; the overlay shows none.
-      await expect(page.locator(".view .tag:visible")).toHaveCount(mode === "side" ? 2 : 0);
-      await expect.poll(() => onTags(page)).toEqual([]);
-      if (size.width < 720) return;
-      // The parts foldout opens below the first pane's tag.
-      await page.locator("#parts-fold-toggle").click();
-      await expect(page.locator(".parts-fold")).toBeVisible();
-      expect(await onTags(page, [".parts-fold"])).toEqual([]);
-    });
-  }
+for (const mode of ["side", "overlay"]) {
+  const size = WIDTHS[0];
+  test(`no pane's version tag meets a control, a label or the legend, ${mode}: ${size.width} px`, async ({ page }) => {
+    // Shade by status gives the legend its most keys; every part's label shows.
+    await page.addInitScript(() => sessionStorage.setItem("bh.shade", "status"));
+    await page.setViewportSize(size);
+    await page.goto(`${site.url}?version=0.6.0&compare=0.2.0&mode=${mode}&tab=checks`);
+    await settled(page);
+    await expect(page.locator("#shade-legend")).toBeVisible();
+    // Side by side shows a tag in each pane; the overlay shows none.
+    await expect(page.locator(".view .tag:visible")).toHaveCount(mode === "side" ? 2 : 0);
+    await expect.poll(() => onTags(page)).toEqual([]);
+    // The parts foldout opens below the first pane's tag.
+    await page.locator("#parts-fold-toggle").click();
+    await expect(page.locator(".parts-fold")).toBeVisible();
+    expect(await onTags(page, [".parts-fold"])).toEqual([]);
+  });
+}
+
+/** Every pair of the things over or around the model that meet: the version tags, the part labels, the tools, the
+ * legend and the Parts list, by what each is. A label that has left the pane (inert, hidden) is out of the count. */
+async function crowded(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const groups = {
+      tag: ".view .tag",
+      label: "#callouts .callout",
+      tools: ".viewer-tools",
+      legend: "#legend",
+      parts: ".parts-fold",
+    };
+    const items = Object.entries(groups).flatMap(([group, sel]) =>
+      [...document.querySelectorAll<HTMLElement>(sel)].flatMap((el, i) => {
+        const r = el.getBoundingClientRect();
+        const on = r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" && !el.inert;
+        return on ? [{ name: `${group} ${el.dataset.pn ?? el.textContent?.trim().slice(0, 8) ?? i}`, group, r }] : [];
+      }),
+    );
+    const meets = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    return items.flatMap((a, i) =>
+      items
+        .slice(i + 1)
+        .flatMap((b) =>
+          (a.group === b.group && a.group !== "label") || !meets(a.r, b.r) ? [] : [`${a.name} meets ${b.name}`],
+        ),
+    );
+  });
+}
+
+// bhn-hl0si, bhn-oj2ht: on a narrow model column (a phone, 768 px) the stacked panes are short, and nothing may sit
+// on another or leave the model no room: the tags, the labels, the tools, the legend and the open Parts list.
+for (const size of [
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+])
+  for (const mode of ["side", "overlay"])
+    for (const fold of ["shut", "open"])
+      test(`on a narrow model column nothing over the model meets anything else, ${mode}, Parts ${fold}: ${size.width} px`, async ({
+        page,
+      }) => {
+        await page.addInitScript(() => sessionStorage.setItem("bh.shade", "status"));
+        await page.setViewportSize(size);
+        await page.goto(`${site.url}?version=0.6.0&compare=0.2.0&mode=${mode}&tab=checks`);
+        await settled(page);
+        await expect(page.locator("#shade-legend")).toBeVisible();
+        await expect(page.locator(".view .tag:visible")).toHaveCount(mode === "side" ? 2 : 0);
+        if (fold === "open") {
+          await page.locator("#parts-fold-toggle").click();
+          await expect(page.locator(".parts-fold")).toBeVisible();
+        }
+        await expect.poll(() => crowded(page)).toEqual([]);
+        // Each pane keeps room for the model: at least 8rem (128 px at the phone's root size) tall, all of it in the
+        // stage.
+        const panes = await page.evaluate(() => {
+          const stage = document.querySelector("#viewer .stage")?.getBoundingClientRect();
+          return [...document.querySelectorAll(".view")].map((v) => {
+            const r = v.getBoundingClientRect();
+            const inside = !!stage && r.top >= stage.top - 1 && r.bottom <= stage.bottom + 1;
+            return { height: Math.round(r.height), inside };
+          });
+        });
+        expect(panes).toHaveLength(mode === "side" ? 2 : 1);
+        for (const p of panes) {
+          expect(p.inside).toBe(true);
+          expect(p.height).toBeGreaterThanOrEqual(128);
+        }
+      });
 
 interface Box {
   left: number;

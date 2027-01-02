@@ -242,34 +242,44 @@ test("the Fast preview toggle works from the keyboard and holds for the tab's se
   await expect(other.locator("#views canvas").first()).toHaveAttribute("data-look", "detail");
 });
 
+const NARROW = [
+  { width: 390, height: 844, parts: "shut" },
+  { width: 390, height: 844, parts: "open" },
+  { width: 768, height: 1024, parts: "open" },
+] as const;
 for (const look of LOOKS)
-  test(`side by side on a phone, every part that fails is named by a label inside its pane: ${look}`, async ({
-    page,
-  }) => {
-    // bhn-pn11j: the stacked panes are short, and a label that runs past the clip goes out of sight and of the tab
-    // order. 0.1.0 fails the knob and the set screw; 0.2.0 the set screw.
-    await page.setViewportSize({ width: 390, height: 844 });
-    await open(page, "version=0.2.0&compare=0.1.0&mode=side", look);
-    const failing = async (version: string) => {
-      const rows = ((await fixture(`checks/${version}`, "knob")) as { checks: { checks: CheckRow[] } }).checks.checks;
-      return [...new Set(rows.filter((r) => r.status === "fail").map((r) => r.subject))].sort();
-    };
-    const named = (pane: number) =>
-      page.evaluate((i) => {
-        const box = document.querySelectorAll("#views .view")[i]?.getBoundingClientRect();
-        if (!box) return ["no pane"];
-        return [...document.querySelectorAll<HTMLElement>("#callouts .callout")]
-          .filter((el) => {
-            const r = el.getBoundingClientRect();
-            const inside = r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.left >= box.left - 1;
-            return inside && !el.inert && el.querySelector(".status-fail");
-          })
-          .map((el) => el.dataset.pn ?? "")
-          .sort();
-      }, pane);
-    await expect.poll(() => named(0)).toEqual(await failing("0.1.0"));
-    await expect.poll(() => named(1)).toEqual(await failing("0.2.0"));
-  });
+  for (const { parts, ...size } of NARROW)
+    test(`side by side on a narrow model column, every part that fails is named by a label inside its pane: ${look}, Parts ${parts}, ${size.width} px`, async ({
+      page,
+    }) => {
+      // bhn-pn11j: the stacked panes are short, the shorter with the Parts list open under them, and a label that runs
+      // past the clip goes out of sight and of the tab order. 0.1.0 fails the knob and the set screw; 0.2.0 the set screw.
+      await page.setViewportSize(size);
+      await open(page, "version=0.2.0&compare=0.1.0&mode=side", look);
+      if (parts === "open") {
+        await page.locator("#parts-fold-toggle").click();
+        await expect(page.locator(".parts-fold")).toBeVisible();
+      }
+      const failing = async (version: string) => {
+        const rows = ((await fixture(`checks/${version}`, "knob")) as { checks: { checks: CheckRow[] } }).checks.checks;
+        return [...new Set(rows.filter((r) => r.status === "fail").map((r) => r.subject))].sort();
+      };
+      const named = (pane: number) =>
+        page.evaluate((i) => {
+          const box = document.querySelectorAll("#views .view")[i]?.getBoundingClientRect();
+          if (!box) return ["no pane"];
+          return [...document.querySelectorAll<HTMLElement>("#callouts .callout")]
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              const inside = r.top >= box.top - 1 && r.bottom <= box.bottom + 1 && r.left >= box.left - 1;
+              return inside && !el.inert && el.querySelector(".status-fail");
+            })
+            .map((el) => el.dataset.pn ?? "")
+            .sort();
+        }, pane);
+      await expect.poll(() => named(0)).toEqual(await failing("0.1.0"));
+      await expect.poll(() => named(1)).toEqual(await failing("0.2.0"));
+    });
 
 // ---- Shade by ----
 

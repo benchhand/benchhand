@@ -627,6 +627,25 @@ p.row-head > * + * { margin-left: var(--space-2); }
 .fold-row.no-geometry .fold-note { color: var(--color-warn); }
 .fold-eye[aria-pressed="false"] { color: var(--color-ink-muted); }
 .fold-empty { margin: 0; padding: var(--space-3); }
+/* A narrow model column (a phone, a tablet's 768 px, a record column dragged wide), up to 600 px: nothing but the
+ * labels and each pane's version tag sits over the model. The stage is a column: the panes, side by side stacked one
+ * over the other, then the open Parts list, then the tools, and the legend under them at the full width. */
+.viewer { container: viewer / inline-size; }
+@container viewer (max-width: 37.5rem) {
+  div.stage { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto auto; }
+  div.stage > .views { position: relative; inset: auto; grid-row: 1; }
+  .views.side { grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(0, 1fr); }
+  .views.side .view + .view { border-left: 0; border-top: var(--kit-rule) solid var(--color-line-strong); }
+  div.stage > .parts-fold-host { grid-row: 2; }
+  div.stage .parts-fold, .views.side ~ .parts-fold-host .parts-fold {
+    position: static; width: auto; max-height: 14rem; border-width: var(--line-1) 0 0; border-color: var(--color-line-strong); box-shadow: none;
+  }
+  div.stage > .viewer-tools {
+    grid-row: 3; position: static; justify-content: flex-end; align-items: center; padding: var(--space-1) var(--space-2);
+    background: var(--color-surface); border-top: var(--line-1) solid var(--color-line-strong);
+  }
+  div.stage > .legend { grid-row: 4; position: static; max-width: none; border-width: var(--line-1) 0 0; border-radius: 0; }
+}
 /* Full screen: the viewer column fills the screen with its bar, labels and tools. */
 .viewer-col:fullscreen { background: var(--color-viewer); width: 100vw; height: 100vh; }
 
@@ -738,19 +757,13 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .seg { padding: 0 var(--space-2); }
   .viewer-bar .select { width: 5.5rem; }
   [data-key="mode:side"], details.camera, #full-toggle { display: none; }
-  .views.side { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
-  .views.side .view + .view { border-left: 0; border-top: var(--kit-rule) solid var(--color-line-strong); }
-  .viewer-tools { right: var(--space-2); bottom: var(--space-2); }
-  /* On a phone the legend sits above the tools, as wide as the pane, so it stays short. */
-  .legend { left: var(--space-2); bottom: calc(var(--space-2) + var(--size-target) + var(--space-1)); max-width: calc(100% - 2 * var(--space-2)); }
-  /* Side by side stacks the panes on a phone, and a legend over them would cover the lower pane and its version tag: it
-     takes a row of its own under the panes instead, and the tools stay over the lower pane. */
-  div.stage:has(> .views.side) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
-  div.stage:has(> .views.side) > .views { position: relative; inset: auto; grid-row: 1; grid-column: 1; }
-  div.stage:has(> .views.side) > .viewer-tools {
-    position: relative; right: auto; bottom: auto; grid-row: 1; grid-column: 1; align-self: end; justify-self: end; margin: var(--space-2);
-  }
-  div.stage:has(> .views.side) > .legend { position: static; grid-row: 2; max-width: none; border-radius: 0; border-width: var(--line-1) 0 0; }
+  /* Side by side, with the Parts list open or with Shade by's counts, the stage no longer fits the model's share of the screen: the model
+     takes the height its panes need and the workbench scrolls, the record under it (the stage's own rules are in the
+     narrow viewer's container query below). */
+  .workbench:not([data-sheet="full"]):has(.views.side, .parts-fold, .shade-legend) { grid-template-rows: max-content minmax(20rem, 1fr); overflow-y: auto; }
+  .workbench:not([data-sheet="full"]):has(.views.side, .parts-fold, .shade-legend) :is(.viewer-col, .viewer) { grid-template-rows: auto; }
+  .workbench:not([data-sheet="full"]):has(.parts-fold, .shade-legend) .views:not(.side) { min-height: 16rem; }
+  .views.side { grid-template-rows: repeat(2, 14rem); }
   .timeline { padding: var(--space-1) var(--space-3) var(--space-2); }
   .step { flex-basis: 2.75rem; }
 
