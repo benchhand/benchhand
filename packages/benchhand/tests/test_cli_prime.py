@@ -77,6 +77,20 @@ def test_prime_with_a_topic_gives_that_topic(project: Path, capsys: pytest.Captu
     assert answer["payload"]["text"].startswith("# Requirements")
 
 
+def test_prime_parts_shows_a_model_that_imports_by_name_and_says_why_not_a_star(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Bead bhn-xsy5u: an agent's editor can't resolve the kernel, which lives in benchhand's environment, so a
+    star-imported model has every name flagged as undefined. The part designer's guide says to import by name, and its
+    example does."""
+    code, answer = _json(["prime", "parts", "--project", str(project)], capsys)
+    assert (code, answer["status"]) == (0, "ok")
+    text = answer["payload"]["text"]
+    assert "never with `*`" in text
+    assert "from build123d import Box, Part, Pos" in text
+    assert "import *" not in text
+
+
 def test_prime_outside_a_project_gives_the_map_and_no_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
