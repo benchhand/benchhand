@@ -17,6 +17,7 @@ import os
 import shutil
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
 from pathlib import Path
@@ -535,16 +536,16 @@ def test_a_file_another_process_holds_locked_gives_the_warning_at_once_and_no_li
     assert lines_in(project / AUDIT_PATH) == []
 
 
-class _WatchedLock:
-    """A lock that says, through ``settled``, when a thread has to wait for it."""
+class _ObservedLock:
+    """The audit folder's own lock, with ``blocked`` set when a thread finds it held and has to wait."""
 
-    def __init__(self, settled: threading.Event) -> None:
-        self._inner = threading.Lock()
-        self._settled = settled
+    def __init__(self, inner: threading.Lock, blocked: threading.Event) -> None:
+        self._inner = inner
+        self._blocked = blocked
 
     def __enter__(self) -> None:
         if not self._inner.acquire(blocking=False):
-            self._settled.set()
+            self._blocked.set()
             self._inner.acquire()
 
     def __exit__(
@@ -559,37 +560,46 @@ class _WatchedLock:
 def test_two_calls_of_one_process_that_end_at_once_both_write_their_line(
     project: Path, day: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A job's end and the commit of another call of the same server land together (bead bhn-o3ujq): the second
-    thread waits for the first one's append, and never reads the first one's ``flock`` as another process's."""
-    settled = threading.Event()
-    monkeypatch.setattr(audit_module, "_APPEND_LOCK", _WatchedLock(settled))
+    """A job's end and the commit of another call of the same server land together (bead bhn-o3ujq). The first
+    call holds the day file's real ``flock`` while the second commits: the second waits for the folder's own lock
+    and then writes, and never reads the first one's ``flock`` as another process's."""
+    folder = project / AUDIT_PATH
+    folder.mkdir(parents=True)
+    (folder / day).touch()
     chain = chain_of(bound("example.read"))
-    real = audit_module._append_line
+    second_reached = threading.Event()  # the second call waits for the folder's lock, or has tried the flock
+    started: list[threading.Thread] = []
     second: list[Any] = []
+    real_lock = audit_module._directory_lock
+    real_flock = fcntl.flock
+
+    def observed_lock(descriptor: int) -> Any:
+        return _ObservedLock(real_lock(descriptor), second_reached)
 
     def second_call() -> None:
-        try:
-            second.append(chain.call("example.read", encoded({}), context(project)))
-        finally:
-            settled.set()  # a second call that didn't wait for the first one has ended without it
+        second.append(chain.call("example.read", encoded({}), replace(context(project), call_id="call-2")))
 
-    started: list[threading.Thread] = []
+    def flock(descriptor: int, operation: int) -> None:
+        if started:  # the second call's own attempt: taken, or refused by the first one's lock
+            try:
+                real_flock(descriptor, operation)
+            finally:
+                second_reached.set()
+            return
+        real_flock(descriptor, operation)  # the first call now holds the day file's lock
+        started.append(threading.Thread(target=second_call))
+        started[0].start()
+        second_reached.wait(timeout=30)
 
-    def append_while_the_second_call_commits(*args: Any, **kwargs: Any) -> bool:
-        if not started:  # the first append only: the second call's own append goes through
-            started.append(threading.Thread(target=second_call))
-            started[0].start()
-            settled.wait()
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(audit_module, "_append_line", append_while_the_second_call_commits)
+    monkeypatch.setattr(audit_module, "_directory_lock", observed_lock)
+    monkeypatch.setattr(fcntl, "flock", flock)
 
     first = chain.call("example.read", encoded({}), context(project))
-    started[0].join()
+    started[0].join(timeout=30)
 
     assert first.findings == []
     assert second[0].findings == []
-    assert len(entries_in(project / AUDIT_PATH)) == 2
+    assert sorted(entry["call_id"] for entry in entries_in(folder)) == ["call-1", "call-2"]
 
 
 def _aged(folder: Path, name: str, days: float) -> Path:

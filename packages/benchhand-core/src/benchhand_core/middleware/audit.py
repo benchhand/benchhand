@@ -15,10 +15,13 @@ parts: once it has that many, a line that needs a new one is dropped with the wa
 
 Each append opens the file, takes ``fcntl.flock(LOCK_EX | LOCK_NB)`` on it and never waits: a file another process
 holds locked gives the warning below and no line, so the best-effort audit never stalls a tool (FR-068). The
-threads of one process take ``_APPEND_LOCK`` first, one append at a time: a ``flock`` conflicts between two opens of
-one file, so without it a job that ends while another call of the same server commits (a start and its job's end, a
-poll and a job's end) would read the other's lock as "another process" and lose its line. The append under that lock
-opens, reads one byte and writes once, and waits for no other process, so the wait is as short as an append. Under
+threads of one process take the lock of the audit folder first (``_directory_lock``), one at a time per folder: a
+``flock`` conflicts between two opens of one file, so without it a job that ends while another call of the same
+server commits (a start and its job's end, a poll and a job's end) would read the other's lock as "another
+process" and lose its line. The folder is found, and made when missing, before that lock is taken, so slow
+storage under one project never holds up another's. What runs under the lock is the folder's first pruning, the
+scan of the day's files, the retention pruning of a rotation and the append itself, and it waits for no other
+process, so a thread waits as long as one such pass of its own folder. Under
 the lock the step reads the file's last byte with ``os.pread`` and writes a newline first when the file doesn't
 end in one, so a torn tail from any process or an earlier run stays one unreadable line and never joins the entry.
 It then computes the size the file would have, that newline included: a size past the rotation size means the
@@ -86,8 +89,19 @@ _SECONDS_PER_DAY = 86_400
 MAX_PARTS_PER_DAY = 1000
 """The most files one UTC day may hold. It bounds the audit folder whatever ``rotate_bytes`` says."""
 
-_APPEND_LOCK = threading.Lock()
-"""Held for the length of one append, so the threads of this process never meet at a file's ``flock``."""
+_DIRECTORY_LOCKS: dict[tuple[int, int], threading.Lock] = {}
+_DIRECTORY_LOCKS_GUARD = threading.Lock()
+
+
+def _directory_lock(descriptor: int) -> threading.Lock:
+    """The lock of the audit folder open at ``descriptor``, by its device and inode. Held for one pass of the
+    folder (its first pruning, the scan, a rotation's pruning and the append), so the threads of this process
+    never meet at a file's ``flock``, while another folder's threads go on. One lock is kept per folder seen."""
+    status = os.fstat(descriptor)
+    with _DIRECTORY_LOCKS_GUARD:
+        return _DIRECTORY_LOCKS.setdefault((status.st_dev, status.st_ino), threading.Lock())
+
+
 _LOCKED = "another process holds the audit file's lock"
 _PARTIAL = "the append wrote only part of the line"
 _TOO_LARGE = "the entry is larger than the audit rotation size"
@@ -130,8 +144,7 @@ class AuditStep:
         ended = datetime.now(UTC)
         line = audit_entry(call, ended).to_wire_json().encode("utf-8") + b"\n"
         try:
-            with _APPEND_LOCK:
-                self._append(call, f"{ended:%Y-%m-%d}", line)
+            self._append(call, f"{ended:%Y-%m-%d}", line)
         except _NotWritten as failed:
             call.add_finding(_not_written(failed.why))
         except InsideRefusedError:
@@ -146,9 +159,11 @@ class AuditStep:
     def _append(self, call: CallState, day: str, line: bytes) -> None:
         """Append ``line`` to the audit file of the UTC ``day``: the day's latest file while the line fits the
         rotation size, else the day's next file, after removing the files past retention. All of it goes through
-        the audit folder's held descriptor."""
+        the audit folder's held descriptor. The folder is opened, and made when missing, outside the folder's
+        lock; the rest of the pass runs under it."""
         with open_zone(call.context, AUDIT_FOLDER, refused=call.refused_folder) as zone:
-            self._append_at(call, zone.path, zone.descriptor, day, line)
+            with _directory_lock(zone.descriptor):
+                self._append_at(call, zone.path, zone.descriptor, day, line)
 
     def _rotate(self) -> int:
         """The rotation size of this call: the limit in force for it (``config.in_force``), else the step's own."""
