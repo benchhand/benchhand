@@ -1424,7 +1424,7 @@ class _Board:
     views: dict[str, View]
     features: dict[str, Feature]
     primitives: list[Primitive]
-    strokes: list[lint.Stroke]
+    strokes: lint.Painted
     geometry: list[Segment]
 
     def clashes(self, part: Layout) -> bool:
@@ -1502,7 +1502,7 @@ def place(
     bhn-jgkqe): each one that has none is left off the board, and the rest are still placed."""
     centre = [*_centre_lines(views, features, annotations), *fixed]
     painted = lint.strokes(views.values()) + list(strokes)
-    board = _Board(views, features, centre, painted, _geometry(views) + [s for s, _ in strokes])
+    board = _Board(views, features, centre, lint.Painted(painted), _geometry(views) + [s for s, _ in strokes])
     chosen: list[Place] = []
     unplaced: list[Item] = []
     for item in _items(annotations, views, features):

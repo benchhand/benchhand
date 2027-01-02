@@ -47,6 +47,7 @@ from benchhand_kernel.drawing.extension import ON_GEOMETRY_MM
 from benchhand_kernel.drawing.findings import DETAIL_LABEL, OVER_BUDGET, TABLE_INVALID, UNSUPPORTED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, distance_to_segment
 from benchhand_kernel.drawing.layout import LEADER_ANGLES, along_view, leader_direction
+from benchhand_kernel.drawing.memo import ShapeMemo
 from benchhand_kernel.drawing.plan import View
 from benchhand_kernel.drawing.resolved import AxisFeature, Feature, PlaneFeature, Vector, cross, dot
 from benchhand_kernel.drawing.views import MAX_SVG_BYTES, draw_view
@@ -89,8 +90,18 @@ def _reach(shape: bd.Shape) -> float:
     return 2 * shape.bounding_box().diagonal + 1.0
 
 
+RAYS_CLEAR = ShapeMemo(limit=8)
+"""Each ray's answer by the part, its start and its direction, which a layout at another scale asks again (bead
+bhn-dqwa3)."""
+
+
 def _ray_clear(shape: bd.Shape, start: bd.Vector, direction: Vector) -> bool:
     """Whether a ray from ``start`` toward the viewer along ``direction`` meets no material of the part."""
+    key = (start.X, start.Y, start.Z, *direction)
+    return RAYS_CLEAR.get(shape, key, lambda: _ray_met_nothing(shape, start, direction))
+
+
+def _ray_met_nothing(shape: bd.Shape, start: bd.Vector, direction: Vector) -> bool:
     reach = _reach(shape)
     met = shape.intersect(bd.Edge.make_line(start, start + bd.Vector(*direction) * reach))
     return met is None or sum(e.length for e in met.edges()) <= RAY_MET_MM

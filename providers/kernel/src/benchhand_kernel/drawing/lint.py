@@ -18,11 +18,13 @@ annotations'."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import math
+from collections.abc import Iterable, Iterator, Sequence
 
 from benchhand_kernel.drawing.findings import Finding
 from benchhand_kernel.drawing.geometry import (
     EPSILON_MM,
+    ROUNDOFF,
     Box,
     Point,
     Segment,
@@ -165,9 +167,66 @@ def crossed_findings(solid: Text | Rect, crossing: Iterable[Line]) -> list[Findi
     return found
 
 
-def geometry_findings(solid: Text | Rect, painted: Sequence[Stroke]) -> list[Finding]:
+CELL_MM = 20.0
+"""The side of a cell of ``Painted``'s grid."""
+MAX_CELLS = 4096
+"""The most cells a stroke's extent is filed in; a longer one is tested against every box."""
+
+
+class Painted:
+    """The view geometry as painted, filed by the grid cells its strokes' extents lie in, so a box is tested only
+    against the strokes whose extents come within ``covers``' shortcut of it (bead bhn-dqwa3). A stroke left out is
+    one whose extent is apart from the box on an axis by more than the widest stroke's reach and the largest
+    roundoff slack of any stroke and the box, which ``covers`` answers False for by its own shortcut, so each box
+    reads as it reads against every stroke."""
+
+    def __init__(self, strokes: Iterable[Stroke]) -> None:
+        self.strokes = list(strokes)
+        self._cells: dict[tuple[int, int], list[int]] = {}
+        self._always: list[int] = []
+        self._reach = max((width / 2 - EPSILON_MM for _, width in self.strokes), default=0.0)
+        self._scale = 0.0
+        for index, (s, width) in enumerate(self.strokes):
+            values = (s.a.x, s.a.y, s.b.x, s.b.y)
+            if not all(math.isfinite(v) for v in (*values, width)):
+                self._always.append(index)
+                continue
+            self._scale = max(self._scale, *(abs(v) for v in values))
+            xs, ys = (
+                _cells(min(s.a.x, s.b.x), max(s.a.x, s.b.x)),
+                _cells(min(s.a.y, s.b.y), max(s.a.y, s.b.y)),
+            )
+            if len(xs) * len(ys) > MAX_CELLS:
+                self._always.append(index)
+                continue
+            for x in xs:
+                for y in ys:
+                    self._cells.setdefault((x, y), []).append(index)
+
+    def near(self, box: Box) -> Iterator[Stroke]:
+        """The strokes ``covers`` may find painting into ``box``, in their order."""
+        corners = (box.x0, box.y0, box.x1, box.y1)
+        if not all(math.isfinite(v) for v in corners):
+            yield from self.strokes
+            return
+        scale = max(self._scale, *(abs(v) for v in corners), abs(self._reach), EPSILON_MM)
+        far = self._reach + ROUNDOFF * (1.0 + scale)
+        found = set(self._always)
+        for x in _cells(box.x0 - far, box.x1 + far):
+            for y in _cells(box.y0 - far, box.y1 + far):
+                found.update(self._cells.get((x, y), ()))
+        for index in sorted(found):
+            yield self.strokes[index]
+
+
+def _cells(low: float, high: float) -> range:
+    return range(math.floor(low / CELL_MM), math.floor(high / CELL_MM) + 1)
+
+
+def geometry_findings(solid: Text | Rect, painted: Sequence[Stroke] | Painted) -> list[Finding]:
     box = painted_box(solid)
-    if any(covers(s, width, box) for s, width in painted):
+    near = painted.near(box) if isinstance(painted, Painted) else painted
+    if any(covers(s, width, box) for s, width in near):
         return [Finding("overlap.geometry", f"{name(solid)} lies over the view geometry")]
     return []
 
@@ -178,9 +237,10 @@ def box_findings(
     """Every solid against the solids after it, the view geometry and every annotation line, in the spike's
     order."""
     found: list[Finding] = []
+    filed = Painted(painted)
     for index, first in enumerate(placed):
         found += pair_findings([first], placed[index + 1 :])
-        found += geometry_findings(first, painted)
+        found += geometry_findings(first, filed)
         found += crossed_findings(first, crossing)
     return found
 

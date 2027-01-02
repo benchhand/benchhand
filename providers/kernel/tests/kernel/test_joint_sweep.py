@@ -1073,3 +1073,62 @@ def test_a_static_part_the_lookup_reads_as_clear_of_a_side_s_envelope_by_its_rec
         assert not _meets(record, primed[name]["envelope"], margin), name
         assert fresh[name] == primed[name], name
         assert fresh[name]["engaged"] == [], name
+
+
+def _carried_and_exact(
+    request: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, Any], dict[str, Any], int, int]:
+    """The values of one sweep as shipped and of the same sweep that takes every exact distance, with no distance
+    carried from an earlier sample (the walk before bead bhn-l1x22), and the exact distances each took."""
+    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
+    from benchhand_kernel import inspection, measure, sweep
+
+    parsed = KernelJointSweepInput.model_validate(request)
+    shape = inspection.Parts(parsed.geometry, world.work).shape
+    exact = measure.distance
+    calls = [0]
+
+    def counted(*args: Any, **kwargs: Any) -> float:
+        calls[0] += 1
+        return exact(*args, **kwargs)
+
+    monkeypatch.setattr(measure, "distance", counted)
+    carried = sweep.joint_sweep(parsed, shape, reuse_budget=1 << 30)
+    carried_calls, calls[0] = calls[0], 0
+    with monkeypatch.context() as patched:
+        patched.setattr(sweep.Side, "_carried", lambda *_: -math.inf)
+        every = sweep.joint_sweep(parsed, shape, reuse_budget=1 << 30)
+    return carried, every, carried_calls, calls[0]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "fewer"),
+    [("hinge-sweep", True), ("hinge-sweep-clear", True), ("hinge-sweep-lug", False), ("slider-sweep", True)],
+)
+def test_a_distance_carried_from_an_earlier_sample_gives_the_subjects_every_exact_distance_gives(
+    fixture: str, fewer: bool, make_world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-l1x22: a pair whose last exact distance, less the most its moving occurrence moved since, still
+    clears the bound takes no exact distance there. Every subject of each sweep fixture, its ``engaged`` and envelope
+    included, is what the walk that measures every distance gives, with fewer exact distances taken where a pair
+    stays apart by more than a step's motion (``fewer``); the lug's pairs stay within it, so it takes them all."""
+    world = make_world()
+    carried, every, carried_calls, every_calls = _carried_and_exact(
+        _fixture_request(world, fixture), world, monkeypatch
+    )
+
+    assert carried == every
+    assert (carried_calls < every_calls) == fewer, (carried_calls, every_calls)
+
+
+def test_the_chain_s_subjects_are_the_same_with_a_distance_carried(
+    chain: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chain's joints, revolute ones among them, each sweep its moving occurrences past static ones it stays
+    near: the carried distance changes no subject there either."""
+    carried, every, carried_calls, every_calls = _carried_and_exact(
+        chain["request"], chain["world"], monkeypatch
+    )
+
+    assert carried == every
+    assert carried_calls <= every_calls
