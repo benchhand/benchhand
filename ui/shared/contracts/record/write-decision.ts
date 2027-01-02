@@ -2,7 +2,7 @@
 // Source: contracts/record/write-decision.tsp
 
 /**
- * Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
+ * Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions, review and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one; review replaces the one it has. The payload is RecordWriteDecisionPayload
  */
 export interface RecordWriteDecisionArguments {
   /**
@@ -59,6 +59,7 @@ export interface RecordWriteDecisionArguments {
    * @maxItems 100
    */
   dispositions?: ProjectDisposition[];
+  review?: ProjectDecisionReview;
   /**
    * The file name's slug, lowercase letters and digits joined by -
    */
@@ -76,6 +77,19 @@ export interface ProjectDisposition {
    * How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
    */
   disposition: "resolved" | "declined" | "accepted_risk";
+}
+/**
+ * A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved
+ */
+export interface ProjectDecisionReview {
+  /**
+   * A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
+   */
+  version: string;
+  /**
+   * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
+   */
+  reviewer: "mechanical" | "manufacturing";
 }
 /**
  * What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)

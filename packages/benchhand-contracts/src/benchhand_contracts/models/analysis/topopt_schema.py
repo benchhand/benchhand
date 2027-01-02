@@ -8,6 +8,7 @@ from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..solver import topopt_schema
 from ..envelope import envelope_schema
+from ..model import build_schema
 
 
 class AnalysisTopoptInput(ContractModel):
@@ -71,7 +72,7 @@ class AnalysisTopoptInput(ContractModel):
 
 class AnalysisTopoptPayload(ContractModel):
     """
-    The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check
+    The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check. A run a newer version's job cancelled publishes no field: its payload names that job in superseded_by, and field, record_path, record and next_action are required only without it
     """
 
     model_config = ConfigDict(
@@ -99,16 +100,20 @@ class AnalysisTopoptPayload(ContractModel):
     """
     A part number, such as LMP-0001
     """
-    field: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    field: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
     """
     The field, a VTU with one density per volume element, below .benchhand/cache/topopt/
     """
-    record_path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
+    record_path: Annotated[str | None, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")] = None
     """
     The record beside the field
     """
-    record: topopt_schema.TopoptRecord
-    next_action: envelope_schema.EnvelopeNextAction
+    record: topopt_schema.TopoptRecord | None = None
+    next_action: envelope_schema.EnvelopeNextAction | None = None
     """
     The remodel loop's next call: model the part from the field, save a version and build it with model.build
+    """
+    superseded_by: build_schema.BuildSupersededBy | None = None
+    """
+    The job of a newer mainline version, a model.build or an analysis.topopt, whose cancel stopped this run before it published a field. Absent on a run no newer job cancelled
     """

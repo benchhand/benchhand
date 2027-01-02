@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/analysis.topopt.input.schema.json",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/analysis/topopt.schema.json",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "title": "analysis.topopt arguments, provisional",
   "description": "Provisional: the arguments of analysis.topopt, a topology run on the made part part of the build build_job of the saved version version. The load cases and the material come from that version",

@@ -47,12 +47,10 @@ nothing and the job fails each part with the host's own ``provider.unselected``.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import json
 import os
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -91,7 +89,14 @@ from benchhand_core.project.job import saved_commit
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error, info
-from benchhand_core.tools.build_running import Builds, Running, Superseder, newest_mainline
+from benchhand_core.tools.build_running import (
+    Builds,
+    Running,
+    SupersedableWork,
+    Superseder,
+    newest_mainline,
+    running_of,
+)
 from benchhand_core.tools.jobs_tools import refused_envelope, uncredited_build
 from benchhand_core.tools.ports import OPEN_BUILD_KEY_PREFIX
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
@@ -106,7 +111,7 @@ _NO_PROJECT = "model.build runs in an open project, and this call names none"
 _JOBS = "Call model.build on a surface that runs jobs, such as the MCP server."
 
 
-class _Building:
+class _Building(SupersedableWork):
     """The work of one build job: ``arguments`` built in ``opened`` on the host's kernel providers, reported to the
     job's own ``report``."""
 
@@ -118,17 +123,6 @@ class _Building:
         self._host = host
         self._report = report
         self._context = contextvars.copy_context()
-        self._work: ThreadWork | None = None
-
-    def superseding(self, by: Superseder) -> AbstractContextManager[None]:
-        """Offer ``by`` as the reason of a cancel the job service accepts while this holds (``Running.supersede``):
-        bound with the acceptance under the work's own gate."""
-        return contextlib.nullcontext() if self._work is None else self._work.offering(by)
-
-    def superseded_by(self) -> Superseder | None:
-        """The newer build whose cancel the job service accepted first, else None."""
-        reason = None if self._work is None else self._work.cancel_reason
-        return reason if isinstance(reason, Superseder) else None
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
         def run(work: ThreadWork) -> Callable[[], tuple[bytes | None, int]]:
@@ -346,8 +340,9 @@ def model_build_body(
 ) -> ToolBody:
     """The body of ``model.build`` over the run's job service ``jobs`` and provider host ``host``. A server whose
     session ``project.open`` bound after start has no host of the start: ``hosts`` gives the host of the bound
-    project, made once. A call for a build this body's server already runs follows that job (``Running``)."""
-    running = Running()
+    project, made once. A call for a build this body's server already runs follows that job (``Running``), in the
+    registry ``analysis.topopt`` shares over ``jobs`` (``running_of``)."""
+    running = running_of(jobs)
 
     def body(call: CallState) -> Envelope:
         arguments = call.input

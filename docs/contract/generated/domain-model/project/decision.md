@@ -15,9 +15,19 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | decision | composition via `dispositions` | ProjectDisposition | 0..100 |
+| decision | composition via `review` | ProjectDecisionReview | 0..1 |
 | decision | composition via `approval` | ProjectDecisionApproval | 0..1 |
 
 ## Types
+
+### `ProjectDecisionReview`
+
+The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `ProjectReviewedVersion` | yes |  |
+| `reviewer` | `ProjectReviewer = mechanical\|manufacturing` | yes |  |
 
 ### `decision`
 
@@ -31,6 +41,7 @@ Relationships in diagram 1:
 | `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow for a loop back, at most 100 |
 | `findings` | `ProjectFindingId[0..100]` | no | The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6) |
 | `dispositions` | `ProjectDisposition[0..100]` | no | The dispositions it records, one for each finding it answers, at most 100 |
+| `review` | `ProjectDecisionReview` | no |  |
 | `approval` | `ProjectDecisionApproval` | no |  |
 
 ### `ProjectDisposition`
@@ -62,6 +73,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `ProjectReviewer` | `mechanical`, `manufacturing` | Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer) |
 | `ProjectDispositionKind` | `resolved`, `declined`, `accepted_risk` | How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk) |
 | `ProjectApprovalBySource` | `call`, `config`, `git` | Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository) |
 | `ProjectDecisionStatus` | `proposed`, `accepted`, `rejected` | A decision's status: proposed, accepted or rejected |

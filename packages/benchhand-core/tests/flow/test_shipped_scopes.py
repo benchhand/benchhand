@@ -35,7 +35,7 @@ def _shipped_conditions() -> list[tuple[str, str]]:
 def test_every_shipped_condition_checks_as_bool_against_the_flow_condition_scope() -> None:
     host = CelHost({ScopeSlot.flow_condition: CONDITION_SCOPE})
     conditions = _shipped_conditions()
-    assert len(conditions) == 13
+    assert len(conditions) == 15
     for pointer, text in conditions:
         result = host.check(ScopeSlot.flow_condition, text)
         assert (result.issues, result.output_type) == ((), "bool"), pointer

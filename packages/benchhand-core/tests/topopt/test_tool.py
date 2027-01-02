@@ -144,8 +144,9 @@ class Server:
 
 
 @contextmanager
-def _serving(root: Path, built: Built) -> Iterator[Server]:
-    """A server over ``built``, set up in the new folder ``root``, closed as the block ends."""
+def _serving(root: Path, built: Built, flags: tuple[str, ...] = ()) -> Iterator[Server]:
+    """A server over ``built``, set up in the new folder ``root``, with the feature ``flags`` on, closed as the
+    block ends."""
     root.mkdir()
     host = solver_host(root, "ok", built.folder)
     service = JobService(built.folder, grace_seconds=0.5)
@@ -153,7 +154,7 @@ def _serving(root: Path, built: Built) -> Iterator[Server]:
         project_root=built.folder, session=ServerSession(), jobs=Port(service), providers=host
     )
     _registry, chain = build_chain(
-        inputs, defined_flags=SHIPPED_FLAGS, enabled_flags=(), slots=ChainSlots(providers=host)
+        inputs, defined_flags=SHIPPED_FLAGS, enabled_flags=flags, slots=ChainSlots(providers=host)
     )
     paths = ConfigPaths(
         user_file=root / "user" / "benchhand.toml", project_file=root / "none.toml", home=root

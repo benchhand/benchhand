@@ -32,6 +32,22 @@
               "disposition": "accepted_risk"
             }
           ]
+        },
+        {
+          "id": "DR-006",
+          "title": "Mechanical review of 0.4.0",
+          "status": "proposed",
+          "date": "2027-01-02",
+          "affects": [
+            "LMP-0002"
+          ],
+          "findings": [
+            "M0100-01"
+          ],
+          "review": {
+            "version": "0.4.0",
+            "reviewer": "mechanical"
+          }
         }
       ],
       "invalid": [
@@ -150,6 +166,69 @@
                 "disposition": "accepted_risk"
               }
             ]
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "title": "Mechanical review of 0.4.0",
+            "status": "proposed",
+            "date": "2027-01-02",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "reviewer": "mechanical"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "DR-006",
+            "title": "Mechanical review of 0.4.0",
+            "status": "proposed",
+            "date": "2027-01-02",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "reviewer": "mechanical"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "title": "Mechanical review of 0.4.0",
+            "status": "proposed",
+            "date": "2027-01-02",
+            "affects": [
+              "LMP-0002"
+            ],
+            "findings": [
+              "M0100-01"
+            ],
+            "review": {
+              "version": "0.4.0",
+              "reviewer": "mechanical"
+            }
           }
         }
       ]

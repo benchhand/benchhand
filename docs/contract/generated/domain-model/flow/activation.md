@@ -46,6 +46,7 @@ Relationships in diagram 2:
 | FlowConditionActivation | composition via `build` | FlowBuildFacts | 0..1 |
 | FlowRequirementResults | composition via `items` | FlowRequirementResult | 0..* |
 | FlowConditionActivation | composition via `requirements` | FlowRequirementResults | 1 |
+| FlowDecisionResult | association via `review` | ProjectDecisionReview (project/decision) | 0..1 |
 | FlowDecisions | composition via `items` | FlowDecisionResult | 0..* |
 | FlowConditionActivation | composition via `decisions` | FlowDecisions | 1 |
 | FlowConditionActivation | composition via `rules` | FlowRuleOutputs | 1 |
@@ -179,7 +180,7 @@ Relationships in diagram 9:
 | DesignParameterFacts | association via `parameters` | parameter_spec (record/part) | 0..* |
 | DesignParametersActivation | composition via `part` | DesignParameterFacts | 1 |
 
-Types of other contracts, drawn as stubs: [`record/common`](../record/common.md), [`record/manufacturing-findings`](../record/manufacturing-findings.md), [`record/part`](../record/part.md), [`record/product`](../record/product.md).
+Types of other contracts, drawn as stubs: [`project/decision`](../project/decision.md), [`record/common`](../record/common.md), [`record/manufacturing-findings`](../record/manufacturing-findings.md), [`record/part`](../record/part.md), [`record/product`](../record/product.md).
 
 ## Types
 
@@ -430,6 +431,7 @@ One decision, with the status it reads as
 |---|---|---|---|
 | `id` | `ProjectDecisionId` | yes |  |
 | `status` | `ProjectDecisionStatus = proposed\|accepted\|rejected` | yes |  |
+| `review` | `ProjectDecisionReview` | no | The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale |
 
 ### `FlowRuleOutputs`
 

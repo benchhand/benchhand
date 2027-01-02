@@ -9,6 +9,15 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
+class ProjectReviewer(Enum):
+    """
+    Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
+    """
+
+    mechanical = "mechanical"
+    manufacturing = "manufacturing"
+
+
 class ProjectDispositionKind(Enum):
     """
     How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk)
@@ -67,6 +76,24 @@ class ProjectApprovalChannel(Enum):
 
     chat = "chat"
     app = "app"
+
+
+class ProjectDecisionReview(ContractModel):
+    """
+    The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[
+        str, Field(max_length=64, pattern="^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+    ]
+    """
+    A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
+    """
+    reviewer: ProjectReviewer
 
 
 class ProjectDisposition(ContractModel):
@@ -189,4 +216,5 @@ class DecisionFile(ContractModel):
     """
     The dispositions it records, one for each finding it answers, at most 100
     """
+    review: ProjectDecisionReview | None = None
     approval: ProjectDecisionApproval | None = None

@@ -4,6 +4,13 @@ direction: right
 "aggregate__model_build__BuildPayload": {
   class: aggregate
   label: "BuildPayload"
+  "model_build__BuildSupersededBy": {
+    class: owned
+    label: "BuildSupersededBy  «type»"
+    shape: sql_table
+    "job_id": "JobId" { constraint: "req" }
+    "version": "ManifestSemver" { constraint: "req" }
+  }
   "model_build__BuildPayload": {
     class: owned
     label: "BuildPayload  «type»"
@@ -52,13 +59,6 @@ direction: right
     "seconds": "number" { constraint: "req" }
     "source": "const reused"
     "reused_from": "CheckResultReusedFrom"
-  }
-  "model_build__BuildSupersededBy": {
-    class: owned
-    label: "BuildSupersededBy  «type»"
-    shape: sql_table
-    "job_id": "JobId" { constraint: "req" }
-    "version": "ManifestSemver" { constraint: "req" }
   }
 }
 "stub__process_check_result__CheckResultReusedFrom": {
