@@ -332,7 +332,7 @@ def _registry(tmp_path: Path) -> tuple[build_running.Running, dict[str, _Work]]:
     """A registry with a running build ``job-build`` and a running topology run ``job-run``, both of 0.1.0."""
     running = build_running.Running()
     works = {job_id: _Work(tmp_path, job_id) for job_id in ("job-build", "job-run")}
-    builds = build_running.Builds(tmp_path, "a" * 40, None, None)
+    builds = build_running.Builds(tmp_path, "a" * 40, None, None, False)
     service = _Service(works)
     service.status = lambda job_id: SimpleNamespace(job_id=job_id, status=JobStatus.running)  # type: ignore[attr-defined]
     running.admitted(build_running.Admitted("job-build", tmp_path, "0.1.0", works["job-build"], True, builds))
