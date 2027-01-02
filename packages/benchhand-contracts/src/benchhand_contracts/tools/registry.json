@@ -633,11 +633,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "input_schema": "model.build.input.schema.json",
       "output_schema": "model.build.output.schema.json"
@@ -976,7 +976,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.37.0"
+        "version": "2.38.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -1004,7 +1004,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "2.37.0"
+        "version": "2.38.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"

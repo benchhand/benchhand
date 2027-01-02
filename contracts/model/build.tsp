@@ -8,6 +8,7 @@
 import "@typespec/json-schema";
 import "../common/finding.tsp";
 import "../jobs/job.tsp";
+import "../process/check-result.tsp";
 import "../provider/protocol.tsp";
 import "../record/common.tsp";
 import "../store/manifest.tsp";
@@ -20,6 +21,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.6.0",
+      note: """
+        `model/build.schema.json` moves from 0.5.1 to 0.6.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildInput` gains the optional `fresh`: `true` runs every sweep side, interference pair and load case of the build and looks none of them up in the result cache (`store/result-cache-entry`), though it stores what it finds, and the part cache is still used; a release takes only a build with none reused. `BuildStageName` gains `sweep`, one side of one joint's sweep, and `interference`, one batch of pairs. `BuildStage` gains the optional `source`, `reused` alone, and `reused_from`, a `process/check-result` `CheckResultReusedFrom`, which come together: on a `sweep`, `interference` or `fea` row whose output the result cache gave, the version, commit and job that ran it, and such a row's `seconds` must be 0. No build sets either yet. Migration note: a client that sends no `fresh` sees no change; a consumer that reads `BuildPayload` may ignore the new stage names and `reused_from`.
+        """,
+    },
     #{
       version: "0.5.1",
       note: """
@@ -77,7 +84,7 @@ const ModelBuildTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008) */
 @summary("model.build arguments, provisional")
 @id("${ID_PREFIX}model/build.schema.json")
-@extension("x-version", "0.5.1")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelBuildTool)
 @extension("x-tool-payload", BuildPayload)
@@ -96,6 +103,9 @@ model BuildInput {
 
   /** The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064) */
   idempotency_key?: Jobs.Job.IdempotencyKey;
+
+  /** true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false */
+  fresh?: boolean;
 }
 
 /** The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged */
@@ -125,7 +135,25 @@ model BuildPayload {
   stages?: BuildStage[];
 }
 
-/** One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds */
+/** One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0 */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["source"] },
+      then: #{
+        properties: #{
+          stage: #{ `enum`: #["sweep", "interference", "fea"] },
+          seconds: #{ `const`: 0 },
+        },
+      },
+    }
+  ]
+)
+@extension(
+  "dependentRequired",
+  #{ source: #["reused_from"], reused_from: #["source"] }
+)
 model BuildStage {
   stage: BuildStageName;
 
@@ -141,9 +169,15 @@ model BuildStage {
   /** How long the stage took, in seconds */
   @minValue(0)
   seconds: float64;
+
+  /** reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it */
+  source?: "reused";
+
+  /** The version, commit and job that ran a reused row's output; it and source come together */
+  reused_from?: Process.CheckResult.CheckResultReusedFrom;
 }
 
-/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request) */
+/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) */
 union BuildStageName {
   "parts",
   "kernel",
@@ -159,6 +193,8 @@ union BuildStageName {
   "drawings",
   "finish",
   "attach",
+  "sweep",
+  "interference",
 }
 
 /** A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed */
@@ -262,6 +298,7 @@ model BuildPartError {
     idempotency_key: "build:2026-12-18:01",
   }
 );
+@@example(BuildInput, #{ version: "0.10.0", fresh: true });
 @@example(
   BuildPayload,
   #{
@@ -334,6 +371,37 @@ model BuildPartError {
       },
       #{ stage: "parts", offset_s: 0.01, seconds: 9.31 },
       #{ stage: "process", offset_s: 9.32, seconds: 63.1 }
+    ],
+  }
+);
+@@example(
+  BuildPayload,
+  #{
+    job_id: "01JDQ6A1B2C3D4E5F6G7H8J9K0",
+    version: "0.10.0",
+    version_commit: "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+    parts: #[#{ pn: "SCL-0004", state: "built" }],
+    assembly: "built",
+    stages: #[
+      #{ stage: "sweep", detail: "j-arm/low", offset_s: 41.2, seconds: 28.4 },
+      #{
+        stage: "interference",
+        detail: "31 pairs",
+        offset_s: 69.6,
+        seconds: 1.1,
+      },
+      #{
+        stage: "fea",
+        detail: "SCL-0003 tilt_left",
+        offset_s: 70.7,
+        seconds: 0,
+        source: "reused",
+        reused_from: #{
+          version: "0.9.1",
+          version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+          job: "01JDQ4A1B2C3D4E5F6G7H8J9K0",
+        },
+      }
     ],
   }
 );

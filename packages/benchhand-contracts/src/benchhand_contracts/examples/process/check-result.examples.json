@@ -25,6 +25,19 @@
         },
         {
           "milestone": "build",
+          "check": "no_interference",
+          "subject": "arm-upper|shelf",
+          "status": "pass",
+          "message": "arm-upper and shelf don't overlap",
+          "source": "reused",
+          "reused_from": {
+            "version": "0.9.1",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+          }
+        },
+        {
+          "milestone": "build",
           "check": "fdm.min_feature",
           "subject": "LMP-0004",
           "status": "unknown",
@@ -122,6 +135,60 @@
           "mutation": "remove-property",
           "pointer": "/milestone",
           "instance": {
+            "check": "no_interference",
+            "subject": "arm-upper|shelf",
+            "status": "pass",
+            "message": "arm-upper and shelf don't overlap",
+            "source": "reused",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "milestone": "build",
+            "check": "no_interference",
+            "subject": "arm-upper|shelf",
+            "status": "pass",
+            "message": "arm-upper and shelf don't overlap",
+            "source": "reused",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/milestone",
+          "instance": {
+            "milestone": 12345,
+            "check": "no_interference",
+            "subject": "arm-upper|shelf",
+            "status": "pass",
+            "message": "arm-upper and shelf don't overlap",
+            "source": "reused",
+            "reused_from": {
+              "version": "0.9.1",
+              "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+              "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+            }
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/milestone",
+          "instance": {
             "check": "fdm.min_feature",
             "subject": "LMP-0004",
             "status": "unknown",
@@ -142,7 +209,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
@@ -168,7 +235,7 @@
           }
         },
         {
-          "example": 1,
+          "example": 2,
           "mutation": "wrong-type",
           "pointer": "/milestone",
           "instance": {
@@ -190,6 +257,48 @@
               "unit": "mm"
             },
             "message": "no thin wall was found (the thinnest wall measured is 1.2 mm, over 400 sample points), but walls between the sample points weren't measured, so a thin wall isn't ruled out. Check the thin areas in your slicer's preview, and waive fdm.min_feature at release only if they print as intended"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/process/check-result.schema.json#/$defs/CheckResultReusedFrom",
+      "valid": [
+        {
+          "version": "0.9.1",
+          "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+          "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.9.1",
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+            "job": "01JFZ8Q4K3V7X2M9N5P6R8S0TA"
           }
         }
       ]

@@ -1991,6 +1991,13 @@ export interface KernelJointSweepInput {
    */
   fits?: KernelSweepFit[];
   features?: KernelFileRef4;
+  /**
+   * The joints to sweep, by id, each a joint of `joints` and each once (provider protocol 2.38.0; bead `bhn-2nzqh`). The kernel still poses the scene from the whole joint table, and gives the subjects of these joints alone, in `joints`' order. A provider lists the feature `sweep-reuse` to be sent it. Absent, every joint
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  sweep?: [KernelSlug, ...KernelSlug[]];
 }
 /**
  * A `fit` or `contact` interface between the occurrences `a` and `b`. Where its regions all contain a joint's `origin`, the pair touches at every pose by design, as a pin does in its bushing, and only those regions are left out of that joint's clearance bound. A region is a box in the frame of its end's occurrence, in mm; an interface without one leaves nothing out
@@ -3401,6 +3408,37 @@ export interface KernelSweepPass {
    * @maxItems 10000
    */
   left_out: KernelSweepFit[];
+  /**
+   * The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  moving?: KernelInstancePath[];
+  /**
+   * The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  engaged?: KernelInstancePath[];
+  /**
+   * The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+   *
+   * @maxItems 64
+   *
+   * Items: Axis-aligned bounds, in mm
+   */
+  envelope?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  }[];
   status: "pass";
   /**
    * The authored travel, |end of the range - nominal|
@@ -3420,6 +3458,37 @@ export interface KernelSweepFail {
    * @maxItems 10000
    */
   left_out: KernelSweepFit[];
+  /**
+   * The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  moving?: KernelInstancePath[];
+  /**
+   * The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  engaged?: KernelInstancePath[];
+  /**
+   * The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+   *
+   * @maxItems 64
+   *
+   * Items: Axis-aligned bounds, in mm
+   */
+  envelope?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  }[];
   status: "fail";
   reason: "sweep.collision";
   /**
@@ -3458,6 +3527,37 @@ export interface KernelSweepBoundary {
    * @maxItems 10000
    */
   left_out: KernelSweepFit[];
+  /**
+   * The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  moving?: KernelInstancePath[];
+  /**
+   * The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  engaged?: KernelInstancePath[];
+  /**
+   * The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+   *
+   * @maxItems 64
+   *
+   * Items: Axis-aligned bounds, in mm
+   */
+  envelope?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  }[];
   status: "unknown";
   reason: "sweep.fit_boundary";
   /**
@@ -3520,6 +3620,37 @@ export interface KernelSweepUnknown {
    * @maxItems 10000
    */
   left_out: KernelSweepFit[];
+  /**
+   * The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  moving?: KernelInstancePath[];
+  /**
+   * The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  engaged?: KernelInstancePath[];
+  /**
+   * The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+   *
+   * @maxItems 64
+   *
+   * Items: Axis-aligned bounds, in mm
+   */
+  envelope?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  }[];
   status: "unknown";
   reason: "sweep.clearance_unbounded";
   /**
@@ -5911,7 +6042,7 @@ export interface KernelWallRaysOutside1 {
   up: number;
 }
 /**
- * What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one
+ * What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one. A provider that lists the feature `sweep-reuse` also gives the side's `moving`, `engaged` and `envelope` (provider protocol 2.38.0), which let the host reuse the side while no occurrence they leave out changes
  */
 export interface KernelSweepRun {
   joint: KernelSlug;
@@ -5926,6 +6057,37 @@ export interface KernelSweepRun {
    * @maxItems 10000
    */
   left_out: KernelSweepFit[];
+  /**
+   * The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  moving?: KernelInstancePath[];
+  /**
+   * The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)
+   *
+   * @maxItems 5000
+   */
+  engaged?: KernelInstancePath[];
+  /**
+   * The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused
+   *
+   * @maxItems 64
+   *
+   * Items: Axis-aligned bounds, in mm
+   */
+  envelope?: {
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    min: [number, number, number];
+    /**
+     * @minItems 3
+     * @maxItems 3
+     */
+    max: [number, number, number];
+  }[];
 }
 /**
  * What every reach records: its id, `base_placement`, the world placement of the reach's `base` as the request places it, which places the envelope at the engaged pose, and `envelope_mm`, the bounds in the world frame of the envelope placed there, in mm

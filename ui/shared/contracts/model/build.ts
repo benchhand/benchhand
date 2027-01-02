@@ -10,7 +10,30 @@ export type BuildPartState = "built" | "reused" | "failed" | "cancelled" | "not_
  */
 export type BuildAttachOutcome = "attached" | "kept" | "failed";
 /**
- * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)
+ * One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0
+ */
+export type BuildStage = {
+  stage: BuildStageName;
+  /**
+   * What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep
+   */
+  detail?: string;
+  /**
+   * Seconds from the build's start to the stage's
+   */
+  offset_s: number;
+  /**
+   * How long the stage took, in seconds
+   */
+  seconds: number;
+  /**
+   * reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it
+   */
+  source?: "reused";
+  reused_from?: CheckResultReusedFrom;
+};
+/**
+ * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
  */
 export type BuildStageName =
   | "parts"
@@ -26,7 +49,9 @@ export type BuildStageName =
   | "export"
   | "drawings"
   | "finish"
-  | "attach";
+  | "attach"
+  | "sweep"
+  | "interference";
 /**
  * The state of a build's assembly request
  */
@@ -57,6 +82,10 @@ export interface BuildInput {
    * The caller's idempotency key for this build, by spec 004's IdempotencyKey rules. A re-run under it after failed, cancelled or interrupted starts a fresh build (FR-064)
    */
   idempotency_key?: string;
+  /**
+   * true runs every sweep side, interference pair and load case and reuses none from the result cache, though it stores what it finds; the part cache is still used. A release takes only a build that reused no result. Absent, false
+   */
+  fresh?: boolean;
 }
 /**
  * The result of a build, the parent job's finalised payload, whether the call waited or not (FR-016, FR-057, FR-064). job_id names the parent job and its staging folder. parts holds one row per requested part, in request order. A failed or cancelled build carries the same payload in its error envelope, and nothing is staged
@@ -134,22 +163,21 @@ export interface BuildAttach {
   build_commit: string;
 }
 /**
- * One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+ * The version, commit and job that ran a reused row's output; it and source come together
  */
-export interface BuildStage {
-  stage: BuildStageName;
+export interface CheckResultReusedFrom {
   /**
-   * What the stage ran on: a provider, a part number, or a provider and its hook, with the operation of a kernel/inspect request after it, such as kernel-build123d kernel/inspect joint_sweep
+   * The saved version that build read, such as 0.9.1
    */
-  detail?: string;
+  version: string;
   /**
-   * Seconds from the build's start to the stage's
+   * A git commit id: SHA-1 (40 hex digits) or SHA-256 (64)
    */
-  offset_s: number;
+  version_commit: string;
   /**
-   * How long the stage took, in seconds
+   * The build job that ran it
    */
-  seconds: number;
+  job: string;
 }
 /**
  * A build's attach: outcome attached when this build's commit is now <P>/builds/<version_commit>, kept when a valid build of the version was there already and this one was discarded, failed when the build was recorded under <P>/build-failed/<version_commit>/<ulid>, so builds/ stays free for a retry. ref is that ref, and build_commit the commit it names: an if binds the outcome failed to a build-failed ref and any other outcome to a builds ref. The object is closed

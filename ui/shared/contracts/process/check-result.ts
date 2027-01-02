@@ -49,6 +49,11 @@ export interface CheckResult {
   report?: {
     [k: string]: unknown;
   };
+  /**
+   * reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads
+   */
+  source?: "reused";
+  reused_from?: CheckResultReusedFrom;
 }
 /**
  * The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)
@@ -176,4 +181,38 @@ export interface CheckResultLimit {
     | "W_m_K"
     | "um_m_K"
     | "per_K";
+}
+/**
+ * The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record
+ */
+export interface CheckResultReusedFrom {
+  /**
+   * The saved version that build read, such as 0.9.1
+   */
+  version: string;
+  /**
+   * That version's commit, the build's identity
+   */
+  version_commit: string;
+  /**
+   * The build job that ran it
+   */
+  job: string;
+}
+/**
+ * Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed
+ */
+export interface CheckResultReusedFrom1 {
+  /**
+   * The saved version that build read, such as 0.9.1
+   */
+  version: string;
+  /**
+   * That version's commit, the build's identity
+   */
+  version_commit: string;
+  /**
+   * The build job that ran it
+   */
+  job: string;
 }

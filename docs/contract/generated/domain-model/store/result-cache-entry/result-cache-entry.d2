@@ -1,0 +1,136 @@
+...@../../classes
+direction: right
+
+"aggregate__store_result_cache_entry": {
+  class: aggregate
+  label: "result-cache-entry"
+  "store_result_cache_entry": {
+    class: union
+    label: "result-cache-entry  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "store_result_cache_entry__SweepSideCacheEntry": {
+    class: owned
+    label: "SweepSideCacheEntry  «type»"
+    shape: sql_table
+    "format": "const benchhand.result-cache-entry/1" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "payload_sha256": "Sha256" { constraint: "req" }
+    "reusable": "boolean" { constraint: "req" }
+    "produced": "ResultCacheProduced" { constraint: "req" }
+    "kind": "const sweep" { constraint: "req" }
+    "key_document": "SweepSideKeyDocument" { constraint: "req" }
+    "payload": "any" { constraint: "req" }
+  }
+  "store_result_cache_entry__SweepSideCacheEntry__payload": {
+    class: owned
+    label: "SweepSideCacheEntry.payload  «type»"
+    shape: sql_table
+    "subject": "any"
+  }
+  "store_result_cache_entry__SweepSideCacheEntry__payload__subject": {
+    class: owned
+    label: "SweepSideCacheEntry.payload.subject  «type»"
+    shape: sql_table
+    "moving": "any[1..*]" { constraint: "req" }
+    "engaged": "any[]" { constraint: "req" }
+    "envelope": "any[1..*]" { constraint: "req" }
+  }
+  "store_result_cache_entry__PairCacheEntry": {
+    class: owned
+    label: "PairCacheEntry  «type»"
+    shape: sql_table
+    "format": "const benchhand.result-cache-entry/1" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "payload_sha256": "Sha256" { constraint: "req" }
+    "reusable": "boolean" { constraint: "req" }
+    "produced": "ResultCacheProduced" { constraint: "req" }
+    "kind": "const pair" { constraint: "req" }
+    "key_document": "PairKeyDocument" { constraint: "req" }
+    "payload": "ResultCachePairPayload" { constraint: "req" }
+  }
+  "store_result_cache_entry__ResultCachePairPayload": {
+    class: owned
+    label: "ResultCachePairPayload  «type»"
+    shape: sql_table
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "pair": "items" { constraint: "req" }
+  }
+  "store_result_cache_entry__FeaCaseCacheEntry": {
+    class: owned
+    label: "FeaCaseCacheEntry  «type»"
+    shape: sql_table
+    "format": "const benchhand.result-cache-entry/1" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "payload_sha256": "Sha256" { constraint: "req" }
+    "reusable": "boolean" { constraint: "req" }
+    "produced": "ResultCacheProduced" { constraint: "req" }
+    "kind": "const fea" { constraint: "req" }
+    "key_document": "FeaCaseKeyDocument" { constraint: "req" }
+    "payload": "any" { constraint: "req" }
+  }
+  "store_result_cache_entry__FeaCaseCacheEntry__payload": {
+    class: owned
+    label: "FeaCaseCacheEntry.payload  «type»"
+    shape: sql_table
+    "report": "any"
+  }
+  "store_result_cache_entry__FeaCaseCacheEntry__payload__report": {
+    class: owned
+    label: "FeaCaseCacheEntry.payload.report  «type»"
+    shape: sql_table
+    "status": "const converged"
+  }
+}
+"store_result_cache_entry__ResultCacheProduced": {
+  class: owned
+  label: "ResultCacheProduced  «type»"
+  shape: sql_table
+  "version": "ManifestSemver" { constraint: "req" }
+  "version_commit": "CommitId" { constraint: "req" }
+  "job": "JobId" { constraint: "req" }
+  "at": "UtcTimestamp" { constraint: "req" }
+}
+"stub__provider_protocol__KernelIdentity": {
+  class: stub
+  label: "KernelIdentity\n(provider/protocol)"
+  link: "../../provider/protocol/kernelbuildoutput.svg"
+}
+"stub__provider_protocol____defs_KernelInterferenceOutput_properties_values_properties_pairs_items": {
+  class: stub
+  label: "items\n(provider/protocol)"
+  link: "../../provider/protocol/solverdensityinput.svg"
+}
+"stub__store_result_key__FeaCaseKeyDocument": {
+  class: stub
+  label: "FeaCaseKeyDocument\n(store/result-key)"
+  link: "../result-key/result-key.svg"
+}
+"stub__store_result_key__PairKeyDocument": {
+  class: stub
+  label: "PairKeyDocument\n(store/result-key)"
+  link: "../result-key/result-key.svg"
+}
+"stub__store_result_key__SweepSideKeyDocument": {
+  class: stub
+  label: "SweepSideKeyDocument\n(store/result-key)"
+  link: "../result-key/result-key.svg"
+}
+
+"aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry" -> "aggregate__store_result_cache_entry"."store_result_cache_entry": { class: inheritance }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__PairCacheEntry" -> "aggregate__store_result_cache_entry"."store_result_cache_entry": { class: inheritance }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry" -> "aggregate__store_result_cache_entry"."store_result_cache_entry": { class: inheritance }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry"."produced" -> "store_result_cache_entry__ResultCacheProduced": "produced [1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry"."key_document" -> "stub__store_result_key__SweepSideKeyDocument": "key_document [1]" { class: association }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry__payload"."subject" -> "aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry__payload__subject": "subject [0..1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry"."payload" -> "aggregate__store_result_cache_entry"."store_result_cache_entry__SweepSideCacheEntry__payload": "payload [1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__PairCacheEntry"."produced" -> "store_result_cache_entry__ResultCacheProduced": "produced [1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__PairCacheEntry"."key_document" -> "stub__store_result_key__PairKeyDocument": "key_document [1]" { class: association }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__ResultCachePairPayload"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: association }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__ResultCachePairPayload"."pair" -> "stub__provider_protocol____defs_KernelInterferenceOutput_properties_values_properties_pairs_items": "pair [1]" { class: association }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__PairCacheEntry"."payload" -> "aggregate__store_result_cache_entry"."store_result_cache_entry__ResultCachePairPayload": "payload [1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry"."produced" -> "store_result_cache_entry__ResultCacheProduced": "produced [1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry"."key_document" -> "stub__store_result_key__FeaCaseKeyDocument": "key_document [1]" { class: association }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry__payload"."report" -> "aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry__payload__report": "report [0..1]" { class: composition }
+"aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry"."payload" -> "aggregate__store_result_cache_entry"."store_result_cache_entry__FeaCaseCacheEntry__payload": "payload [1]" { class: composition }

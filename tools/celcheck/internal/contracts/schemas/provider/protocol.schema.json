@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.37.0",
+  "x-version": "2.38.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -4264,6 +4264,16 @@
         "features": {
           "description": "A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve",
           "$ref": "#/$defs/KernelFileRef"
+        },
+        "sweep": {
+          "description": "The joints to sweep, by id, each a joint of `joints` and each once (provider protocol 2.38.0; bead `bhn-2nzqh`). The kernel still poses the scene from the whole joint table, and gives the subjects of these joints alone, in `joints`' order. A provider lists the feature `sweep-reuse` to be sent it. Absent, every joint",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KernelSlug"
+          },
+          "maxItems": 5000,
+          "minItems": 1,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -4390,6 +4400,9 @@
                 ]
               }
             }
+          ],
+          "sweep": [
+            "j-001"
           ]
         }
       ]
@@ -7407,7 +7420,7 @@
       ]
     },
     "KernelSweepRun": {
-      "description": "What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one",
+      "description": "What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one. A provider that lists the feature `sweep-reuse` also gives the side's `moving`, `engaged` and `envelope` (provider protocol 2.38.0), which let the host reuse the side while no occurrence they leave out changes",
       "type": "object",
       "properties": {
         "joint": {
@@ -7433,6 +7446,56 @@
           "maxItems": 10000,
           "items": {
             "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "moving": {
+          "description": "The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "engaged": {
+          "description": "The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "envelope": {
+          "description": "The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "description": "Axis-aligned bounds, in mm",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
           }
         }
       },
@@ -7517,6 +7580,56 @@
             "$ref": "#/$defs/KernelSweepFit"
           }
         },
+        "moving": {
+          "description": "The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "engaged": {
+          "description": "The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "envelope": {
+          "description": "The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "description": "Axis-aligned bounds, in mm",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          }
+        },
         "status": {
           "const": "pass"
         },
@@ -7566,6 +7679,48 @@
           ],
           "status": "pass",
           "measured": 45
+        },
+        {
+          "joint": "j-001",
+          "side": "low",
+          "unit": "deg",
+          "deflection_mm": 0.05,
+          "samples": 46,
+          "left_out": [],
+          "moving": [
+            "moving"
+          ],
+          "engaged": [
+            "fixed"
+          ],
+          "envelope": [
+            {
+              "min": [
+                -15.1,
+                -20.3,
+                -4.6
+              ],
+              "max": [
+                15.1,
+                4.6,
+                12.8
+              ]
+            },
+            {
+              "min": [
+                -15.1,
+                -31.9,
+                -4.6
+              ],
+              "max": [
+                15.1,
+                -14.2,
+                24.7
+              ]
+            }
+          ],
+          "status": "pass",
+          "measured": 45
         }
       ]
     },
@@ -7595,6 +7750,56 @@
           "maxItems": 10000,
           "items": {
             "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "moving": {
+          "description": "The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "engaged": {
+          "description": "The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "envelope": {
+          "description": "The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "description": "Axis-aligned bounds, in mm",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
           }
         },
         "status": {
@@ -7718,6 +7923,56 @@
             "$ref": "#/$defs/KernelSweepFit"
           }
         },
+        "moving": {
+          "description": "The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "engaged": {
+          "description": "The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "envelope": {
+          "description": "The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "description": "Axis-aligned bounds, in mm",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
+          }
+        },
         "status": {
           "const": "unknown"
         },
@@ -7837,6 +8092,56 @@
           "maxItems": 10000,
           "items": {
             "$ref": "#/$defs/KernelSweepFit"
+          }
+        },
+        "moving": {
+          "description": "The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "engaged": {
+          "description": "The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0)",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/KernelInstancePath"
+          },
+          "uniqueItems": true
+        },
+        "envelope": {
+          "description": "The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "description": "Axis-aligned bounds, in mm",
+            "type": "object",
+            "properties": {
+              "min": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              },
+              "max": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 3,
+                "minItems": 3
+              }
+            },
+            "required": [
+              "min",
+              "max"
+            ],
+            "additionalProperties": false
           }
         },
         "status": {
