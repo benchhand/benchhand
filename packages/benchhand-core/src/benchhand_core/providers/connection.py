@@ -382,6 +382,10 @@ class Connection:
             cap=budget_cap,
         )
         waiter.due = self._deadlines.now() + seconds  # before the wait for a slot, which counts against it
+        waiter.queued_at = time.monotonic()
+        waiter.future.add_done_callback(
+            lambda _done: connection_requests.measured(self._manifest.name, waiter)
+        )
         admitted = self._admit(waiter)
         self._arm(waiter)
         if admitted:

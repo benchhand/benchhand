@@ -52,6 +52,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 )
 from benchhand_contracts.models.jobs.tools_schema import JobResult
 
+from benchhand_core import telemetry
 from benchhand_core.jobs import service_journal, service_lifecycle, service_reads
 from benchhand_core.jobs.changes import JOB_CHANGES
 from benchhand_core.jobs.database import JobsDatabaseFile, LockHold
@@ -166,6 +167,13 @@ def _ended(entry: JobJournalEntry, code: int | None, *, cancelled: bool) -> JobJ
     else:
         status, error = JobStatus.failed, _describe_exit(code)
     return _revised(entry, status=status, exit_code=code, error=error, finished_at=_now())
+
+
+def _counted(entry: JobJournalEntry) -> JobJournalEntry:
+    """``entry``, a job's final row, once its end is counted by kind and status
+    (:func:`~benchhand_core.telemetry.job_ended`)."""
+    telemetry.job_ended(entry.kind, entry.status.value)
+    return entry
 
 
 def _describe_exit(code: int) -> str:
@@ -711,11 +719,11 @@ class JobService:
                 raise
             job.work = None
             unread = _status_unread(job.entry, error, cancelled=job.cancelled)
-            self._record(job, self._finalised(job, unread))
+            self._record(job, _counted(self._finalised(job, unread)))
             self._prune_after_final()
             return _handle_of(job)
         job.work = None
-        self._record(job, self._finalised(job, _ended(job.entry, code, cancelled=job.cancelled)))
+        self._record(job, _counted(self._finalised(job, _ended(job.entry, code, cancelled=job.cancelled))))
         self._prune_after_final()
         return _handle_of(job)
 

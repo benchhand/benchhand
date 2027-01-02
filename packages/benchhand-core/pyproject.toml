@@ -25,6 +25,9 @@ dependencies = [
   # (design-v8.7 §5 Decisions, step 4). typer already brings it into the installed benchhand, through rich.
   "markdown-it-py>=4.4,<5",
   "typst==0.15.2",
+  # The metrics API only (ADR-0035): the core records to it, and without an SDK every call is a no-op. The app
+  # package sets the SDK up (`benchhand.metrics`); the import contract keeps the SDK out of the core.
+  "opentelemetry-api==1.46.2",
 ]
 
 [tool.uv.sources]

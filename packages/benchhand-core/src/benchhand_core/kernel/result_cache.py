@@ -95,6 +95,7 @@ from benchhand_contracts.models.store.result_key_schema import (
 from benchhand_contracts.schema_ids import contract_id
 from pydantic import BaseModel, ValidationError
 
+from benchhand_core import telemetry
 from benchhand_core.kernel.cache_folder import (
     ENTRY_FILE,
     EVICT_PREFIX,
@@ -397,6 +398,14 @@ def _sweep_bound(document: SweepSideKeyDocument, subject: Any) -> bool:
 
 
 def _lookup(cache: ResultCache, document: KeyDocument, admits: Callable[[Hit], bool] | None) -> Hit | Miss:
+    """The entry :func:`_found` gives, counted as a hit or a miss of its kind
+    (:func:`~benchhand_core.telemetry.cache_lookup`)."""
+    found = _found(cache, document, admits)
+    telemetry.cache_lookup(_kind_of(document), hit=isinstance(found, Hit))
+    return found
+
+
+def _found(cache: ResultCache, document: KeyDocument, admits: Callable[[Hit], bool] | None) -> Hit | Miss:
     kind, subject = _kind_of(document), _subject(document)
     try:
         key = result_key(document)

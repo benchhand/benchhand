@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2027 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+id: no-import-otel-sdk-in-libraries
+valid:
+  - from opentelemetry import metrics
+  - import opentelemetry.metrics
+  - from opentelemetry.metrics import Meter
+  - import opentelemetry_sdk_notes
+  - importlib.import_module("opentelemetry.metrics")
+invalid:
+  - import opentelemetry.sdk
+  - import opentelemetry.sdk.metrics as sdk
+  - from opentelemetry.sdk.metrics import MeterProvider
+  - from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+  - |
+    def late():
+        from opentelemetry.sdk import metrics
+  - importlib.import_module("opentelemetry.sdk.metrics")
+  - __import__("opentelemetry.exporter")

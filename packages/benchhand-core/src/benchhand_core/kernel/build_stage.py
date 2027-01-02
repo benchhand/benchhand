@@ -397,8 +397,8 @@ def _timed(
     name, hook = asked
     leased, sent = at
     if any(use.name == name and use.started for use in uses):
-        clock.add("provider_start", name, leased, sent - leased)
-    clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent)
+        clock.add("provider_start", name, leased, sent - leased, provider=name)
+    clock.add("request", f"{name} {hook}", sent, clock.since_start() - sent, provider=name)
 
 
 def _outdated(name: str, asked: dict[str, Any], features: frozenset[str]) -> dict[str, Finding]:

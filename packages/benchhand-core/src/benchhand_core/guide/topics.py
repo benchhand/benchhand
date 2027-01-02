@@ -88,6 +88,11 @@ CROSS_TOPICS = (
         "companion", "before you show the user a version in the viewer", ("guides/topics/companion.md",)
     ),
     CrossTopic("paging", "when a reply comes back in part, or a job runs", ("guides/topics/paging.md",)),
+    CrossTopic(
+        "performance",
+        "when a build is slow, or you need where its time went",
+        ("guides/topics/performance.md",),
+    ),
 )
 """The cross-cutting topics, in the order the map and ``--list`` give them."""
 

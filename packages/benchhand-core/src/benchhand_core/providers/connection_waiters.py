@@ -92,6 +92,8 @@ class _Waiter:
     on_result: Callable[[Any], Any] | None = None
     headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
     cap: float | None = None  # the most the send budget may be
+    queued_at: float = 0.0  # when the call was made, on the monotonic clock, for its metrics
+    sent_at: float | None = None  # when its first byte went out, on the monotonic clock; None while unsent
 
 
 @dataclass
