@@ -11,6 +11,8 @@
 
 const LABELS_KEY = "bh.labels";
 const SELECT_KEY = "bh.selectColour";
+const DETAIL_KEY = "bh.detail";
+const LOOPED_KEY = "bh.loopedBack";
 
 function stored(key: string): boolean {
   try {
@@ -24,6 +26,24 @@ function store(key: string, on: boolean): void {
     localStorage.setItem(key, on ? "on" : "off");
   } catch {
     /* private mode: the choice lasts the session */
+  }
+}
+
+/** A choice that lasts the browser session (sessionStorage): on (true), off (false), or null when none is made. */
+function sessionChoice(key: string): boolean | null {
+  try {
+    const v = sessionStorage.getItem(key);
+    return v === "on" ? true : v === "off" ? false : null;
+  } catch {
+    return null;
+  }
+}
+function storeSession(key: string, on: boolean | null): void {
+  try {
+    if (on === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, on ? "on" : "off");
+  } catch {
+    /* storage refused: the choice lasts the page */
   }
 }
 
@@ -52,6 +72,8 @@ export interface State {
   hidden: string[]; // part numbers left out of the model
   selectColour: boolean; // paint selected parts in the selection colour
   labels: boolean; // part labels on the model
+  detail: boolean | null; // the owner's look for this session: detailed (true) or fast (false); null follows the work
+  loopedBack: boolean; // the flow went back to an earlier stage this session, and has not moved on since
   pending: { version: string } | null; // while the agent builds
   ready: string | null; // a released version the owner has not moved to yet
   follow: boolean; // move to each new version as it is released
@@ -77,6 +99,8 @@ export const state: State = {
   hidden: readHidden(),
   selectColour: stored(SELECT_KEY),
   labels: stored(LABELS_KEY),
+  detail: sessionChoice(DETAIL_KEY),
+  loopedBack: sessionChoice(LOOPED_KEY) ?? false,
   pending: null,
   ready: null,
   follow: true,
@@ -119,6 +143,8 @@ export function set(patch: Patch): void {
   Object.assign(state, values);
   if (patch.labels !== undefined) store(LABELS_KEY, patch.labels);
   if (patch.selectColour !== undefined) store(SELECT_KEY, patch.selectColour);
+  if ("detail" in patch) storeSession(DETAIL_KEY, patch.detail ?? null);
+  if (patch.loopedBack !== undefined) storeSession(LOOPED_KEY, patch.loopedBack || null);
   if ("hidden" in patch) writeHash();
   if (["version", "base", "noCompare", "mode", "tab", "page"].some((k) => k in patch)) writeQuery();
   for (const fn of listeners) fn(state, patch);

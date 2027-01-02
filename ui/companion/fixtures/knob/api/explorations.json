@@ -1,0 +1,16 @@
+{
+  "version": "0.2.0",
+  "explorations": [
+    {
+      "id": "EX-001",
+      "path": "explorations/EX-001-grip",
+      "file": {
+        "id": "EX-001",
+        "title": "Grip",
+        "question": "How does a finger find the knob's edge?"
+      },
+      "rounds": 1,
+      "first_version": "0.1.0"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "pn": "KNB-0101",
+  "part": {
+    "title": "Set screw M3x5",
+    "supply": "buy",
+    "material": "steel"
+  },
+  "entities": []
+}

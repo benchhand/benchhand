@@ -9,6 +9,21 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { type GLTF, GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import {
+  appearanceOf,
+  EDGE_COLOUR,
+  edgeMaterial,
+  faceMaterial,
+  groundPlane,
+  hullOf,
+  type MadeOf,
+  OUTLINE_PX,
+  outlineMaterial,
+  placeGround,
+  roomLight,
+  smooth,
+  TINT,
+} from "./look";
 import { fetchRecord, isLocalUrl, LIMITS, recordUrl } from "./url";
 
 // A URL a GLB names for a buffer or an image goes through the same origin rule as the GLB itself (url.ts): the
@@ -49,16 +64,19 @@ export function roleOf(object: THREE.Object3D | null): string | null {
  * already exists, and the environment the product is checked against. They are drawn in the stand-in style. */
 export const STAND_IN_ROLES: ReadonlySet<string> = new Set(["buy", "existing", "context", "tooling"]);
 
-/** How one part is drawn: a colour and an opacity, a glow, or hidden; `dim` fades the part's own colour toward it. */
+/** How one part is drawn: a colour and an opacity, or hidden; `dim` fades the part's own colour toward it. `tint` is a
+ * status colour: it never repaints the part, but washes its own material with the colour and draws its outline in it
+ * (look.ts). */
 export interface PaintSpec {
   color?: string;
   opacity?: number;
   visible?: boolean;
-  emissive?: string;
-  glow?: number;
+  tint?: string;
   dim?: string;
 }
 export type Look = (pn: string) => PaintSpec | null | undefined;
+/** What the record says each part is made of, by part number: the look of its own material. */
+export type MadeOfPart = (pn: string) => MadeOf | undefined;
 
 /** A mesh with the material the GLB gave it, kept so a part can return to its own paint. */
 export type PartMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
@@ -67,6 +85,53 @@ const baseOf = (mesh: PartMesh): THREE.Material => {
   if (!base) throw new Error("a part mesh lost its own material");
   return base;
 };
+
+/** Give a part's face mesh its look: smooth normals at its own tessellation and the material of what it is made of,
+ * kept as its own paint. */
+export function dress(mesh: PartMesh, pn: string, madeOf: MadeOfPart): void {
+  smooth(mesh.geometry);
+  mesh.userData.pn = pn;
+  mesh.userData.base = faceMaterial(appearanceOf(madeOf(pn)));
+  mesh.material = mesh.userData.base as THREE.Material;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+}
+
+const outlines = new Map<string, THREE.ShaderMaterial>();
+const bufferSize = new THREE.Vector2();
+/** The outline material of a status colour, or the plain silhouette's. */
+function outlineFor(tint: string | undefined): THREE.ShaderMaterial {
+  const key = tint ?? "";
+  let m = outlines.get(key);
+  if (!m) {
+    m = outlineMaterial(tint ?? EDGE_COLOUR, tint ? OUTLINE_PX.status : OUTLINE_PX.plain);
+    outlines.set(key, m);
+  }
+  return m;
+}
+
+/** A hull that draws one occurrence's outline, beside its face meshes and in their frame. It is never picked and
+ * casts no shadow. */
+function outlineOf(faces: PartMesh[]): THREE.Mesh | null {
+  const first = faces[0];
+  const geometry = hullOf(faces);
+  if (!first?.parent || !geometry) return null;
+  const hull = new THREE.Mesh(geometry, outlineFor(undefined));
+  hull.name = "outline";
+  hull.position.copy(first.position);
+  hull.quaternion.copy(first.quaternion);
+  hull.scale.copy(first.scale);
+  hull.raycast = () => {};
+  hull.onBeforeRender = (renderer, _scene, _camera, _geometry, material) => {
+    const m = material as THREE.ShaderMaterial;
+    renderer.getDrawingBufferSize(bufferSize);
+    m.uniforms.resolution?.value.copy(bufferSize);
+    if (m.uniforms.scale) m.uniforms.scale.value = renderer.getPixelRatio();
+    m.uniformsNeedUpdate = true;
+  };
+  first.parent.add(hull);
+  return hull;
+}
 
 export class View {
   readonly container: HTMLElement;
@@ -81,10 +146,21 @@ export class View {
   roles = new Map<string, string>();
   /** Each occurrence's instance path -> its part, from its occurrence mark: a pair result names its two paths. */
   occurrences = new Map<string, string>();
+  /** Each part's outline hulls, one per occurrence, which show with its faces while they are opaque. */
+  outlines = new Map<string, THREE.Mesh[]>();
+  /** The key light, and in the detailed render the ground its shadow falls on. */
+  readonly key = new THREE.DirectionalLight(0xffffff, 1.6);
+  readonly ground = groundPlane();
+  /** The fast preview's fill light; the detailed render is lit by the room instead. */
+  readonly fill = new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2);
+  /** Which look the view draws: the detailed render, or the fast preview (the GLB's own paint, flat, unlit by the
+   * room, no outline and no shadow). */
+  readonly detail: boolean;
 
-  constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string) {
+  constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string, detail = false) {
     this.container = container;
     this.camera = camera;
+    this.detail = detail;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -92,16 +168,34 @@ export class View {
     el.tabIndex = 0;
     el.setAttribute("role", "application");
     el.setAttribute("aria-roledescription", "3D view");
+    // Which look the view draws, so a test can read it without reading pixels.
+    el.dataset.look = detail ? "detail" : "preview";
     el.setAttribute(
       "aria-label",
       `${label}. Arrow keys orbit, Shift with the arrows pans, plus and minus zoom, 0 resets.`,
     );
     container.append(el);
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.2));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
-    key.position.set(1, 2, 1.5);
-    this.scene.add(key);
+    this.key.name = "key";
+    this.scene.add(this.key, this.key.target);
+    if (detail) this.light();
+    else {
+      this.key.position.set(1, 2, 1.5);
+      this.scene.add(this.fill);
+    }
     new ResizeObserver(() => this.resize()).observe(container);
+  }
+
+  /** The detailed render's light: soft light from the room on every side, and the key light from above casting the
+   * model's shadow on the ground. */
+  private light(): void {
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.scene.environment = roomLight(this.renderer);
+    this.key.castShadow = true;
+    this.key.shadow.mapSize.set(2048, 2048);
+    this.key.shadow.radius = 4;
+    this.scene.add(this.ground);
   }
 
   resize(): void {
@@ -112,8 +206,9 @@ export class View {
     this.camera.updateProjectionMatrix();
   }
 
-  /** Load a GLB into this view, replacing the last one. The camera is shared and left where it is. */
-  async load(url: string): Promise<THREE.Object3D> {
+  /** Load a GLB into this view, replacing the last one. The detailed render dresses each part in the look of what
+   * `madeOf` says it is made of, and outlines it. The camera is shared and left where it is. */
+  async load(url: string, madeOf: MadeOfPart = () => undefined): Promise<THREE.Object3D> {
     const gltf = await loadModel(url);
     if (this.root) this.scene.remove(this.root);
     this.root = gltf.scene;
@@ -121,38 +216,90 @@ export class View {
     this.edges = new Map();
     this.roles = new Map();
     this.occurrences = new Map();
-    this.root.traverse((o) => {
-      const mark = (o.userData as { benchhand?: { kind?: unknown; pn?: unknown; occurrence?: unknown } }).benchhand;
-      if (mark?.kind === "occurrence" && typeof mark.pn === "string" && typeof mark.occurrence === "string")
-        this.occurrences.set(mark.occurrence, mark.pn);
-      const pn = partOf(o);
-      if (o instanceof THREE.Line || o instanceof THREE.Points) {
-        if (pn) this.edges.set(pn, [...(this.edges.get(pn) ?? []), o]);
-        return;
-      }
-      if (!(o instanceof THREE.Mesh)) return;
-      const mesh = o as PartMesh;
-      mesh.userData.pn = pn;
-      mesh.userData.base = mesh.material;
-      if (!pn) return;
-      this.parts.set(pn, [...(this.parts.get(pn) ?? []), mesh]);
-      const role = roleOf(mesh);
-      if (role) this.roles.set(pn, role);
-    });
+    this.outlines = new Map();
+    const faces = new Map<THREE.Object3D, { pn: string; meshes: PartMesh[] }>();
+    this.root.traverse((o) => this.collect(o, faces, madeOf));
     this.scene.add(this.root);
+    if (!this.detail) return this.root;
+    this.addOutlines(faces.values());
+    this.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    for (const meshes of this.parts.values()) for (const m of meshes) box.expandByObject(m);
+    placeGround(this.ground, this.key, box);
     return this.root;
   }
 
-  /** Paint every mesh: `look(pn)` returns a paint spec, or null for the GLB's own material. */
+  /** Take one node of a loaded GLB: its occurrence mark, its edge lines, or a part's face mesh, which is dressed and
+   * kept with the other faces of its occurrence in `faces`. */
+  private collect(
+    o: THREE.Object3D,
+    faces: Map<THREE.Object3D, { pn: string; meshes: PartMesh[] }>,
+    madeOf: MadeOfPart,
+  ): void {
+    const mark = (o.userData as { benchhand?: { kind?: unknown; pn?: unknown; occurrence?: unknown } }).benchhand;
+    if (mark?.kind === "occurrence" && typeof mark.pn === "string" && typeof mark.occurrence === "string")
+      this.occurrences.set(mark.occurrence, mark.pn);
+    const pn = partOf(o);
+    if (o instanceof THREE.Line || o instanceof THREE.Points) {
+      if (pn) this.edges.set(pn, [...(this.edges.get(pn) ?? []), o]);
+      if (this.detail) o.material = edgeMaterial();
+      return;
+    }
+    if (!(o instanceof THREE.Mesh)) return;
+    const mesh = o as PartMesh;
+    mesh.userData.pn = pn;
+    mesh.userData.base = mesh.material;
+    if (!pn) return;
+    if (this.detail) dress(mesh, pn, madeOf);
+    this.parts.set(pn, [...(this.parts.get(pn) ?? []), mesh]);
+    const at = mesh.parent ?? mesh;
+    const group = faces.get(at) ?? { pn, meshes: [] };
+    group.meshes.push(mesh);
+    faces.set(at, group);
+    const role = roleOf(mesh);
+    if (role) this.roles.set(pn, role);
+  }
+
+  /** One outline hull for each occurrence's faces. */
+  private addOutlines(groups: Iterable<{ pn: string; meshes: PartMesh[] }>): void {
+    for (const { pn, meshes } of groups) {
+      const hull = outlineOf(meshes);
+      if (hull) this.outlines.set(pn, [...(this.outlines.get(pn) ?? []), hull]);
+    }
+  }
+
+  /** Paint every mesh: `look(pn)` returns a paint spec, or null for the part's own material. A see-through part casts
+   * no shadow. */
   paint(look: Look): void {
-    for (const [pn, meshes] of this.parts) {
-      const spec = look(pn);
-      for (const mesh of meshes) {
-        mesh.visible = spec?.visible ?? true;
-        const own = !spec || (!spec.color && !spec.dim && spec.opacity === undefined);
-        mesh.material = own || !spec ? baseOf(mesh) : materialFor(spec, baseOf(mesh));
-      }
-      for (const line of this.edges.get(pn) ?? []) line.visible = spec?.visible ?? true;
+    for (const [pn, meshes] of this.parts) this.paintPart(pn, meshes, look(pn));
+  }
+
+  private paintPart(pn: string, meshes: PartMesh[], spec: PaintSpec | null | undefined): void {
+    const visible = spec?.visible ?? true;
+    const opaque = (spec?.opacity ?? 1) >= 1;
+    const paints = this.detail ? materialFor : previewMaterial;
+    const paintOf = ownPaint(spec) ? baseOf : (mesh: PartMesh) => paints(spec ?? {}, baseOf(mesh));
+    for (const mesh of meshes) {
+      mesh.visible = visible;
+      mesh.castShadow = opaque;
+      mesh.material = paintOf(mesh);
+    }
+    if (this.detail) this.outline(pn, visible, opaque, spec?.tint);
+    else for (const line of this.edges.get(pn) ?? []) line.visible = visible;
+  }
+
+  /** A part's outline in the detailed render: its hull, in `tint` or the plain silhouette's colour, while the part is
+   * shown and opaque, and its edge lines while it is shown. A see-through part draws no hull, which would show through
+   * it, so its status colours its edge lines instead. */
+  private outline(pn: string, visible: boolean, opaque: boolean, tint: string | undefined): void {
+    for (const hull of this.outlines.get(pn) ?? []) {
+      hull.visible = visible && opaque;
+      hull.material = outlineFor(tint);
+    }
+    const lines = edgeMaterial(!opaque && tint ? tint : EDGE_COLOUR);
+    for (const line of this.edges.get(pn) ?? []) {
+      line.visible = visible;
+      (line as THREE.Line).material = lines;
     }
   }
 
@@ -166,22 +313,54 @@ export class View {
   }
 }
 
-/** A material for one paint spec. `dim` names a colour the part's own colour fades toward. */
+const painted = new Map<string, THREE.MeshStandardMaterial>();
+/** Whether a spec leaves a part in its own material: no spec, or one that only shows or hides it. */
+const ownPaint = (spec: PaintSpec | null | undefined): boolean =>
+  !spec || (!spec.color && !spec.dim && !spec.tint && spec.opacity === undefined);
+/** A material for one paint spec over a part's own material, made once for each pair. `color` replaces the colour,
+ * `dim` fades it toward its colour, `tint` washes the material with a status colour, and `opacity` below 1 makes it
+ * see-through. The own material's metal and roughness stay. */
 function materialFor(spec: PaintSpec, base: THREE.Material): THREE.MeshStandardMaterial {
-  const baseColor = base instanceof THREE.MeshStandardMaterial ? base.color.clone() : new THREE.Color(0x999999);
-  const color = spec.color ? new THREE.Color(spec.color) : baseColor;
+  const key = `${base.uuid}|${spec.color ?? ""}|${spec.dim ?? ""}|${spec.tint ?? ""}|${spec.opacity ?? 1}`;
+  const known = painted.get(key);
+  if (known) return known;
+  const m =
+    base instanceof THREE.MeshStandardMaterial
+      ? base.clone()
+      : new THREE.MeshStandardMaterial({ color: 0x999999, metalness: 0.1, roughness: 0.7 });
+  if (spec.color) m.color.set(spec.color);
+  if (spec.dim) m.color.lerp(new THREE.Color(spec.dim), 0.4);
+  const opacity = spec.opacity ?? 1;
+  m.transparent = opacity < 1;
+  m.opacity = opacity;
+  m.depthWrite = opacity >= 1;
+  m.emissive = new THREE.Color(spec.tint ?? 0);
+  m.emissiveIntensity = spec.tint ? TINT : 0;
+  painted.set(key, m);
+  return m;
+}
+
+/** The fast preview's material for one paint spec: the colour of its status or fade painted over the part's own, as
+ * the preview always drew it. Made once for each pair. */
+function previewMaterial(spec: PaintSpec, base: THREE.Material): THREE.MeshStandardMaterial {
+  const key = `preview|${base.uuid}|${spec.color ?? ""}|${spec.dim ?? ""}|${spec.tint ?? ""}|${spec.opacity ?? 1}`;
+  const known = painted.get(key);
+  if (known) return known;
+  const color = base instanceof THREE.MeshStandardMaterial ? base.color.clone() : new THREE.Color(0x999999);
+  const paint = spec.tint ?? spec.color;
+  if (paint) color.set(paint);
   if (spec.dim) color.lerp(new THREE.Color(spec.dim), 0.4);
   const opacity = spec.opacity ?? 1;
-  return new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshStandardMaterial({
     color,
     transparent: opacity < 1,
     opacity,
     depthWrite: opacity >= 1,
     metalness: 0.1,
     roughness: 0.7,
-    emissive: spec.emissive ? new THREE.Color(spec.emissive) : new THREE.Color(0),
-    emissiveIntensity: spec.emissive ? (spec.glow ?? 0.35) : 0,
   });
+  painted.set(key, m);
+  return m;
 }
 
 /** Load a GLB scene without a renderer (the overlay's removed parts). */
@@ -199,6 +378,7 @@ const SWAP_KEYS: ReadonlySet<PropertyKey> = new Set(["ctrlKey", "metaKey", "shif
 /** Keep each button to its own action whatever key is held: the left drag always turns and the right always pans.
  * OrbitControls swaps them under Shift, Ctrl or Cmd; its mouse-down handler sees the press with those keys up. */
 function holdButtons(controls: OrbitControls): void {
+  // SAFETY: OrbitControls keeps its mouse-down handler as `_onMouseDown`; the override only wraps it.
   const inner = controls as unknown as { _onMouseDown: (e: PointerEvent) => void };
   const own = inner._onMouseDown;
   inner._onMouseDown = (e) =>
@@ -221,6 +401,8 @@ export class Stage {
   fitted = false;
   target = new THREE.Vector3();
   allControls: OrbitControls[] = [];
+  /** Whether the views `setViews` makes draw the detailed render, or the fast preview. */
+  detail = false;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -251,7 +433,7 @@ export class Stage {
       tag.textContent = label;
       cell.append(tag);
       this.host.append(cell);
-      return new View(cell, this.camera, `3D view, ${label}`);
+      return new View(cell, this.camera, `3D view, ${label}`, this.detail);
     });
     for (const v of this.views) v.renderer.domElement.addEventListener("keydown", (e) => this.key(e));
     // One orbit control per view, all on the shared camera and one shared target, so a drag in either view

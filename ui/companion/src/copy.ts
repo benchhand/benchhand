@@ -201,6 +201,9 @@ export const copy = {
     labelsShort: "Labels",
     labelsTip: "Part labels on the model, on or off (L)",
     selectShort: "Highlight",
+    detailShort: "Detail",
+    detailTip:
+      "Detail draws each part in its material, smooth, with outlines and a ground shadow. Off, a faster preview. The preview is the default while you iterate: a build is running, a newer version is waiting, or the flow went back a stage. Detail is the default for a settled version. Your choice lasts this session.",
     full: "Full screen",
     fullOn: "Full screen (F)",
     fullOff: "Leave full screen (F or Esc)",

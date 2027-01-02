@@ -1,0 +1,32 @@
+{
+  "version": "0.1.0",
+  "parts": [
+    {
+      "pn": "KNB-0001",
+      "title": "Knob",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm"
+    },
+    {
+      "pn": "KNB-0002",
+      "title": "Shaft",
+      "supply": "make",
+      "material": "aluminium_6061",
+      "process": "cnc"
+    },
+    {
+      "pn": "KNB-0003",
+      "title": "Base",
+      "supply": "make",
+      "material": "pla",
+      "process": "fdm"
+    },
+    {
+      "pn": "KNB-0101",
+      "title": "Set screw M3x5",
+      "supply": "buy",
+      "material": "steel"
+    }
+  ]
+}

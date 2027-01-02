@@ -78,6 +78,8 @@ for (const size of WIDTHS) {
     });
 
     test(`the keyboard reaches every control in order, each with a focus ring: ${at}`, async ({ page }) => {
+      // It opens every view in turn, and software GL takes seconds to start the detailed render of each.
+      test.slow();
       await page.setViewportSize(size);
       const walks: Record<string, { missing: string[]; noRing: string[] }> = {};
       for (const view of VIEWS) {

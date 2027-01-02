@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 
 // The fixture generator: one project spec in, the bodies `benchhand serve` answers with (contracts/serve/) out, and a
-// binary glTF of boxes for each version with a kept build. The specs are in make-fixtures.mjs. The output is the same
-// bytes every time (no clock, no random numbers).
+// binary glTF of boxes, or of turned parts, for each version with a kept build. The specs are in make-fixtures.mjs.
+// The output is the same bytes every time (no clock, no random numbers).
 
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -121,11 +121,139 @@ function boxEdges([w, h, d]) {
  * `context` for equipment the product is checked against. */
 const roleOf = (part) => part.role ?? part.supply;
 
+// ---- Turned parts, in the shape the kernel writes a part: one primitive per B-rep face, positions only, and one LINES
+// primitive per B-rep edge, with no material (providers/kernel/src/benchhand_kernel/glb.py). ----
+
+/** Points around the axis of a turned part: every circle is cut into this many steps. */
+const TURNS = 32;
+/** Steps along a fillet's arc. */
+const ARC_STEPS = 6;
+
+/** The (r, y) points of one profile segment, in mm: a `line` from `from` to `to`, or an `arc` round `centre` of
+ * `radius` from angle `from` to `to`, in degrees. */
+function segmentPoints(seg) {
+  if (seg.kind === "line") return [seg.from, seg.to];
+  const out = [];
+  for (let i = 0; i <= ARC_STEPS; i += 1) {
+    const a = ((seg.from + ((seg.to - seg.from) * i) / ARC_STEPS) * Math.PI) / 180;
+    out.push([seg.centre[0] + seg.radius * Math.cos(a), seg.centre[1] + seg.radius * Math.sin(a)]);
+  }
+  return out;
+}
+
+/** A profile point turned to angle step `j`, in metres. Every face computes a shared point the same way, so two faces
+ * that meet hold the same coordinates there, as the kernel's do. */
+const turned = ([r, y], j, M) => {
+  const a = (2 * Math.PI * j) / TURNS;
+  return [round(r * Math.cos(a)) * M, round(y) * M, round(-r * Math.sin(a)) * M];
+};
+
+/** The triangles of one face of a turned part, wound so their normal points away from the axis side the profile
+ * leaves on its left. */
+function turnedFace(points, M) {
+  const position = [];
+  for (const p of points) for (let j = 0; j < TURNS; j += 1) position.push(...turned(p, j, M));
+  const at = (i, j) => i * TURNS + (j % TURNS);
+  const index = [];
+  for (let i = 0; i + 1 < points.length; i += 1) {
+    const [[r0, y0], [r1, y1]] = [points[i], points[i + 1]];
+    if (r0 === 0 && r1 === 0) continue;
+    // The outward normal of the profile segment, turned to the quad's middle angle.
+    const [nr, ny] = [y1 - y0, -(r1 - r0)];
+    for (let j = 0; j < TURNS; j += 1) {
+      const a = (2 * Math.PI * (j + 0.5)) / TURNS;
+      const want = [nr * Math.cos(a), ny, -nr * Math.sin(a)];
+      const quad = [
+        [at(i, j), at(i + 1, j), at(i + 1, j + 1)],
+        [at(i, j), at(i + 1, j + 1), at(i, j + 1)],
+      ];
+      for (const tri of quad) {
+        const [pa, pb, pc] = tri.map((k) => position.slice(k * 3, k * 3 + 3));
+        const u = pb.map((v, k) => v - pa[k]);
+        const w = pc.map((v, k) => v - pa[k]);
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        if (Math.hypot(...n) === 0) continue;
+        const facing = n[0] * want[0] + n[1] * want[1] + n[2] * want[2];
+        index.push(...(facing >= 0 ? tri : [tri[0], tri[2], tri[1]]));
+      }
+    }
+  }
+  return { position, index };
+}
+
+/** The circle a profile point turns into, as line-segment pairs: a B-rep edge where two faces meet. */
+function turnedEdge(point, M) {
+  const position = [];
+  for (let j = 0; j < TURNS; j += 1) position.push(...turned(point, j, M));
+  const index = [];
+  for (let j = 0; j < TURNS; j += 1) index.push(j, (j + 1) % TURNS);
+  return { position, index };
+}
+
+/** A turned part: one face per profile segment, and an edge circle at each point where two segments meet off the
+ * axis. */
+function turnedPart(profile, M) {
+  const faces = profile.map((seg) => turnedFace(segmentPoints(seg), M));
+  const edges = [];
+  for (let i = 0; i + 1 < profile.length; i += 1) {
+    const joint = segmentPoints(profile[i]).at(-1);
+    if (joint[0] > 0) edges.push(turnedEdge(joint, M));
+  }
+  return { faces, edges };
+}
+
+const bounds = (position) => {
+  const min = [Infinity, Infinity, Infinity];
+  const max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < position.length; i += 3)
+    for (let k = 0; k < 3; k += 1) {
+      min[k] = Math.min(min[k], position[i + k]);
+      max[k] = Math.max(max[k], position[i + k]);
+    }
+  return { min, max };
+};
+
+/** Write a turned part's faces and edges into the GLB being built, and give its occurrence node's index. `profile(n)`
+ * is the part's profile in version `n`, and `rotation` an optional quaternion of its occurrence. */
+function turnedNode(pn, part, n, { push, accessors, meshes, nodes }, M) {
+  const shape = turnedPart(part.profile(n), M);
+  const primitive = (g, mode) => {
+    const at = accessors.length;
+    const { min, max } = bounds(g.position);
+    accessors.push(
+      {
+        bufferView: push(new Float32Array(g.position), 34962),
+        componentType: 5126,
+        count: g.position.length / 3,
+        type: "VEC3",
+        min,
+        max,
+      },
+      { bufferView: push(new Uint16Array(g.index), 34963), componentType: 5123, count: g.index.length, type: "SCALAR" },
+    );
+    return { attributes: { POSITION: at }, indices: at + 1, mode };
+  };
+  meshes.push({ name: "faces", primitives: shape.faces.map((f) => primitive(f, 4)) });
+  nodes.push({ name: "faces", mesh: meshes.length - 1 });
+  const faces = nodes.length - 1;
+  meshes.push({ name: "edges", primitives: shape.edges.map((e) => primitive(e, 1)) });
+  nodes.push({ name: "edges", mesh: meshes.length - 1 });
+  const occurrence = part.occurrence ?? pn.toLowerCase();
+  nodes.push({
+    name: `${pn}@${occurrence}`,
+    translation: part.at.map((v) => v * M),
+    ...(part.rotation ? { rotation: part.rotation } : {}),
+    children: [faces, nodes.length - 1],
+    extras: { benchhand: { kind: "occurrence", pn, occurrence, role: roleOf(part), hidden: false } },
+  });
+  return nodes.length - 1;
+}
+
 /** A version's GLB in the shape the kernel's assemble stage writes it: in metres, one `assembly` group, and per
  * placed part an occurrence node `<PN>@<occurrence>` with its `extras.benchhand` mark (kind, pn, role, hidden), whose
  * children are its `faces` (triangles) and its `edges` (lines). A part marked `noModel` is left out, as the real
  * lamp-fdm-full build leaves out its existing upper link. */
-function glb(PARTS, pns) {
+function glb(PARTS, pns, n) {
   const chunks = [];
   const views = [];
   const accessors = [];
@@ -146,6 +274,10 @@ function glb(PARTS, pns) {
   for (const pn of pns) {
     const part = PARTS[pn];
     if (part.noModel) continue;
+    if (part.profile) {
+      occurrences.push(turnedNode(pn, part, n, { push, accessors, meshes, nodes }, M));
+      continue;
+    }
     const size = part.size.map((v) => v * M);
     const g = boxGeometry(size);
     const e = boxEdges(size);
@@ -211,7 +343,7 @@ function glb(PARTS, pns) {
       scenes: [{ nodes: [nodes.length - 1] }],
       nodes,
       meshes,
-      materials,
+      ...(materials.length ? { materials } : {}),
       accessors,
       bufferViews: views,
       buffers: [{ byteLength: bin.length }],
@@ -312,7 +444,9 @@ const countsOf = (rows) => {
 
 /**
  * Write `spec` below `root`. A spec holds:
- * - `PARTS`: by part number, `title`, `supply` (make, buy or existing), `color`, `size` and `at` of its box;
+ * - `PARTS`: by part number, `title`, `supply` (make, buy or existing), `color`, `size` and `at` of its box, and
+ *   optionally `material` and `process` (a made part's default to petg and fdm), and a turned part's `profile(n)` in
+ *   version `n` and its `rotation`, which replace the box with faces in the kernel's own GLB shape;
  * - `VERSIONS`: `n`, `parts` and `model` (a kept build, so a model and check rows);
  * - `PARAMS`: by part, each parameter's value, or a list of its value in each version;
  * - `checkRows(n)`, `project`, `flow`, `messageOf(n)`;
@@ -346,8 +480,9 @@ export async function generate(spec, root) {
     version: labelOf(n),
     parts: VERSIONS[n - 1].parts.map((pn) => {
       const p = PARTS[pn];
-      if (p.supply === "make") return { pn, title: p.title, supply: "make", material: "petg", process: "fdm" };
-      return { pn, title: p.title, supply: p.supply };
+      if (p.supply === "make")
+        return { pn, title: p.title, supply: "make", material: p.material ?? "petg", process: p.process ?? "fdm" };
+      return { pn, title: p.title, supply: p.supply, ...(p.material ? { material: p.material } : {}) };
     }),
   });
 
@@ -480,7 +615,7 @@ export async function generate(spec, root) {
         build_commit: hash(v.n, "c"),
         checks: { format: "benchhand.checks/1", version_commit: hash(v.n, "b"), checks: checkRows(v.n) },
       });
-      await out(`data/glb/${labelOf(v.n)}.glb`, glb(PARTS, v.parts));
+      await out(`data/glb/${labelOf(v.n)}.glb`, glb(PARTS, v.parts, v.n));
     }
   }
   for (let a = 1; a <= VERSIONS.length; a += 1)

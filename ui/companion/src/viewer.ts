@@ -35,7 +35,18 @@ import {
 } from "./record";
 import { isHidden, isSelected, picked, set, state, subscribe } from "./state";
 import { show } from "./timeline";
-import { type Look, loadScene, type PaintSpec, partOf, STAND_IN_ROLES, Stage, type View } from "./stage";
+import {
+  dress,
+  type Look,
+  loadScene,
+  type MadeOfPart,
+  type PaintSpec,
+  type PartMesh,
+  partOf,
+  STAND_IN_ROLES,
+  Stage,
+  type View,
+} from "./stage";
 
 let stage: Stage | null = null;
 let rec: RecordModel | null = null;
@@ -53,6 +64,10 @@ let drawnKinds = new Set<string>();
 /** Parts the framing leaves out. The record names none yet: the roles of a GLB's parts (M6.3a) will. */
 const reference: Set<string> = new Set();
 let titles = new Map<string, string>(); // PN -> title, from the shown version's parts, in the record's order
+/** What each part is made of, by part number: the shown version's rows, and the compared version's. A part's own
+ * look comes from the version its geometry is drawn from. */
+let madeNow = new Map<string, ServePartRow>();
+let madeBase = new Map<string, ServePartRow>();
 let loadedKey = "";
 /** The newest draw. A draw that resumes after a newer one started leaves the viewer to it. */
 let drawn = 0;
@@ -102,6 +117,15 @@ function compareKind(pn: string): CompareKind | null {
   return changes.get(pn)?.change ?? (same.has(pn) ? "same" : "uncompared");
 }
 
+/** Whether the work is iterating, in any stage: a build is running, a newer version is waiting to be shown, or the
+ * flow went back to an earlier stage. The model then draws the fast preview unless the owner asks for detail. */
+const iterating = (): boolean => state.pending !== null || state.ready !== null || state.loopedBack;
+/** Whether the model draws the detailed render: the owner's choice for this session, or else detail only for a settled
+ * version, one with no newer version in flight and no loop back. */
+export function detailed(): boolean {
+  return state.detail ?? !iterating();
+}
+
 /** The opacity a stand-in is drawn at: see-through, so it reads as a shape standing in for a part, never as one. */
 const STAND_IN_OPACITY = 0.55;
 /** Whether a part's geometry in a view (by default the shown version's) is a stand-in, by that view's own roles. */
@@ -125,20 +149,21 @@ function paintKind(pn: string, v: View, marks: Map<string, ResultMark>): ResultM
   return compareKind(pn) ?? (isStandIn(pn, v) ? "standIn" : null);
 }
 
-/** A part's paint from the open tab and the compare alone, whatever the selection. */
+/** A part's paint from the open tab and the compare alone, whatever the selection. A status (a check's mark, a change)
+ * is a tint, which keeps the part's own material; a fade (the ghost, a stand-in) is a colour. */
 function ownPaint(viewIndex: number, side: boolean, c: Colours, v: View, marks: Map<string, ResultMark>): Look {
   return (pn) => {
     if (reference.has(pn)) return { color: c.ghost, opacity: 0.25 };
     const see = isStandIn(pn, v) ? STAND_IN_OPACITY : 1;
     if (state.tab === "checks") {
       const mark = marks.get(pn);
-      return mark ? { color: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
+      return mark ? { tint: c[mark], opacity: see } : { dim: c.ghost, opacity: see };
     }
     const kind = compareKind(pn);
     if (!kind) return see < 1 ? { color: c.standIn, opacity: see } : null;
     if (side && viewIndex === 0 && kind === "added") return { color: c.ghost, opacity: 0.2 };
-    if (kind === "uncompared") return { color: c.uncompared, opacity: 0.45 * see };
-    return { color: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
+    if (kind === "uncompared") return { tint: c.uncompared, opacity: 0.45 * see };
+    return { tint: c[kind], opacity: (kind === "removed" ? 0.5 : 1) * see };
   };
 }
 
@@ -151,12 +176,7 @@ function look(viewIndex: number, side: boolean, v: View, marks: Map<string, Resu
   return (pn): PaintSpec | null | undefined => {
     if (isHidden(pn)) return { visible: false };
     if (marking && isSelected(pn))
-      return {
-        color: c.select,
-        emissive: c.select,
-        glow: 0.3,
-        ...(isStandIn(pn, v) ? { opacity: STAND_IN_OPACITY } : {}),
-      };
+      return { tint: c.select, ...(isStandIn(pn, v) ? { opacity: STAND_IN_OPACITY } : {}) };
     const paint = own(pn);
     return marking && !paint ? { color: c.ghost, opacity: 0.35 } : paint;
   };
@@ -196,10 +216,14 @@ function refreshLabels(): void {
   else clearLabels();
 }
 
-/** The lights for the theme: on the dark viewer the model gets a brighter key and fill and a rim light from
- * behind, so its mid-tone holds at least 3:1 against the background. */
-const LIGHTS = { light: { hemi: 2.2, key: 1.6, rim: 0 }, dark: { hemi: 3.6, key: 3.0, rim: 1.4 } };
-function applyLights(view: { scene: THREE.Scene }): void {
+/** The light for the theme, in each look. The detailed render sets the room light's strength, the key light's, a rim
+ * light from behind and the shadow's depth; the fast preview a fill and a key light and the rim. On the dark viewer
+ * the model gets more of each, so its mid-tone holds at least 3:1 against the background. */
+const LIGHTS = {
+  light: { room: 0.9, fill: 2.2, key: 1.5, keyFast: 1.6, rim: 0, rimFast: 0, shadow: 0.2 },
+  dark: { room: 1.4, fill: 3.6, key: 2.4, keyFast: 3.0, rim: 1.2, rimFast: 1.4, shadow: 0.35 },
+};
+function applyLights(view: View): void {
   const theme = document.documentElement.dataset.theme;
   const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
   const lights = LIGHTS[dark ? "dark" : "light"];
@@ -210,19 +234,23 @@ function applyLights(view: { scene: THREE.Scene }): void {
     rim.position.set(-1.2, 0.8, -1.6);
     view.scene.add(rim);
   }
-  for (const o of view.scene.children) {
-    if (o instanceof THREE.HemisphereLight) o.intensity = lights.hemi;
-    else if (o instanceof THREE.DirectionalLight && o !== rim) o.intensity = lights.key;
-  }
-  rim.intensity = lights.rim;
+  rim.intensity = view.detail ? lights.rim : lights.rimFast;
+  view.fill.intensity = lights.fill;
+  view.key.intensity = view.detail ? lights.key : lights.keyFast;
+  view.scene.environmentIntensity = lights.room;
+  (view.ground.material as THREE.ShadowMaterial).opacity = lights.shadow;
 }
 
-/** The legend kind whose colour a part is drawn in: `selected` for the selection colour, `own` for the GLB's own
- * paint, and `other` for a colour no legend entry names, which would be a bug. */
+/** The colour a spec marks a part with: its status tint, or the colour it is faded to. */
+const markOf = (spec: PaintSpec | null | undefined): string | undefined => spec?.tint ?? spec?.color;
+
+/** The legend kind whose colour a part is drawn in: `selected` for the selection colour, `own` for the part's own
+ * material, and `other` for a colour no legend entry names, which would be a bug. */
 function paintedAs(kind: keyof Colours | null, spec: PaintSpec | null | undefined, c: Colours): string {
-  if (!spec?.color) return "own";
-  if (spec.color === c.select) return "selected";
-  return kind && spec.color === c[kind] ? kind : "other";
+  const mark = markOf(spec);
+  if (!mark) return "own";
+  if (mark === c.select) return "selected";
+  return kind && mark === c[kind] ? kind : "other";
 }
 
 /** Paint one view, and say in its canvas's `data-tinted` which parts the compare tints there, as `PN:change`, so the
@@ -237,7 +265,7 @@ function paintView(v: View, index: number, side: boolean): void {
   v.paint((pn) => {
     const spec = paint(pn);
     const kind = changes.get(pn)?.change;
-    if (kind && state.base && state.tab !== "checks" && spec?.color === c[kind]) tinted.push(`${pn}:${kind}`);
+    if (kind && state.base && state.tab !== "checks" && markOf(spec) === c[kind]) tinted.push(`${pn}:${kind}`);
     if (spec?.visible !== false) {
       const as = paintedAs(paintKind(pn, v, marks.marks), spec, c);
       painted.push(`${pn}:${as}`);
@@ -368,6 +396,23 @@ function labelsToggle() {
     h("span", {}, copy.viewer.labelsShort),
   );
 }
+/** The detailed render on or off, for the rest of the session; until the owner chooses, the look follows the work
+ * (`detailed`). */
+function detailToggle() {
+  return h(
+    "button.btn.btn-icon",
+    {
+      type: "button",
+      id: "detail-toggle",
+      "data-key": "detail",
+      "aria-pressed": String(detailed()),
+      "aria-label": copy.viewer.detailShort,
+      title: copy.viewer.detailTip,
+      onClick: () => set({ detail: !detailed() }),
+    },
+    icon("paintbrush"),
+  );
+}
 /** The selection colour on or off, remembered in localStorage. Off, a selection shows in the panel only. */
 function selectToggle() {
   return h(
@@ -435,6 +480,7 @@ function drawViewControls(): void {
     labels.setAttribute("aria-pressed", String(state.labels));
   }
   document.getElementById("select-toggle")?.setAttribute("aria-pressed", String(state.selectColour));
+  document.getElementById("detail-toggle")?.setAttribute("aria-pressed", String(detailed()));
   const note = document.getElementById("hidden-note");
   if (note) keepFocus(note, () => fill(note, hiddenNote()));
 }
@@ -515,6 +561,7 @@ function stageBody(cur: ServeVersion) {
         "div.viewer-tools",
         {},
         partsFoldToggle(),
+        detailToggle(),
         iconButton("scan-search", copy.viewer.fit, { "data-key": "fit", onClick: () => stage?.fit(true, reference) }),
         cameraPad(),
         fullToggle(),
@@ -552,8 +599,20 @@ interface PaintData {
   titles: Map<string, string>;
   checks: readonly CheckResult[];
   base: BaseChecks;
+  /** What each part is made of, in the shown version and in the compared one whose model is drawn. */
+  madeNow: Map<string, ServePartRow>;
+  madeBase: Map<string, ServePartRow>;
 }
-const noPaint = (): PaintData => ({ changes: new Map(), same: new Set(), titles: new Map(), checks: [], base: null });
+const noPaint = (): PaintData => ({
+  changes: new Map(),
+  same: new Set(),
+  titles: new Map(),
+  checks: [],
+  base: null,
+  madeNow: new Map(),
+  madeBase: new Map(),
+});
+const byPart = (rows: readonly ServePartRow[]): Map<string, ServePartRow> => new Map(rows.map((p) => [p.pn, p]));
 
 /** The check results and part titles of the build the compare pane shows, or null when they can't be read: that
  * pane then shows no check, and the rest of the viewer still paints. */
@@ -573,12 +632,15 @@ async function readPaint(
   cur: ServeVersion,
   want: ServeVersion | null,
   sideBase: ServeVersion | null,
+  withModel: ServeVersion | null,
 ): Promise<PaintData> {
-  const [changed, parts, checks, base] = await Promise.all([
+  const [changed, parts, checks, base, baseParts] = await Promise.all([
     want ? changesBetween(model(), want, cur) : null,
     getParts(cur.version),
     hasModel(cur) ? getChecks(cur.version) : null,
     sideBase ? baseChecks(sideBase) : null,
+    // The compared model's parts only give their look: a part the read misses is drawn in the neutral look.
+    withModel ? getParts(withModel.version).catch(() => null) : null,
   ]);
   const titles = new Map(parts.parts.map((p: ServePartRow) => [p.pn, p.title]));
   return {
@@ -587,6 +649,8 @@ async function readPaint(
     titles,
     checks: checks?.checks.checks ?? [],
     base,
+    madeNow: byPart(parts.parts),
+    madeBase: byPart(baseParts?.parts ?? []),
   };
 }
 
@@ -595,7 +659,7 @@ export async function drawViewer(force = false): Promise<void> {
   const cur = versionOf(model(), state.version);
   const { want, model: withModel } = compareTarget();
   const mode = want ? state.mode : "single";
-  const key = `${cur.version}|${want?.version}|${mode}`;
+  const key = `${cur.version}|${want?.version}|${mode}|${detailed()}`;
   if (key === loadedKey && !force) {
     repaint();
     return;
@@ -608,14 +672,14 @@ export async function drawViewer(force = false): Promise<void> {
   let data: PaintData;
   const sideBase = mode === "side" && withModel && hasModel(cur) ? withModel : null;
   try {
-    data = await readPaint(cur, want, sideBase);
+    data = await readPaint(cur, want, sideBase, withModel);
   } catch (err) {
     paintFailure = err instanceof Error ? err.message : String(err);
     data = noPaint();
   }
   // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
-  ({ changes, same, titles, checks: checksNow, base: checksBase } = data);
+  ({ changes, same, titles, checks: checksNow, base: checksBase, madeNow, madeBase } = data);
   clearLabels();
   const built = hasModel(cur);
   keepFocus(host(), () =>
@@ -687,6 +751,7 @@ async function loadViews(
   }
   const current = stage;
   current.host = views;
+  current.detail = detailed();
   views.classList.toggle("side", !!sideBase);
   current.setViews(sideBase ? [sideBase.version, cur.version] : [cur.version]);
   // The labels hold their sides while the camera moves, and settle once it stops.
@@ -702,7 +767,7 @@ async function loadViews(
   await Promise.all(
     current.views.map((v, i) => {
       const url = urls[i];
-      return url ? v.load(url) : Promise.resolve(null);
+      return url ? v.load(url, sideBase && i === 0 ? madeIn(madeBase) : madeIn(madeNow)) : Promise.resolve(null);
     }),
   );
   if (gen !== drawn) return;
@@ -714,6 +779,12 @@ async function loadViews(
   lastSide = sideBySide;
   repaint();
 }
+
+/** What a part is made of by one version's rows, and by the other's when that one has no row of it. */
+const madeIn =
+  (rows: Map<string, ServePartRow>): MadeOfPart =>
+  (pn) =>
+    rows.get(pn) ?? madeNow.get(pn) ?? madeBase.get(pn);
 
 async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
   const view = on.views[0];
@@ -732,11 +803,14 @@ async function overlayRemoved(on: Stage, base: ServeVersion): Promise<void> {
     node.traverse((o) => {
       const pn = partOf(o);
       if (!pn) return;
-      // A removed part is drawn as its faces, see-through, without its edge lines.
+      // A removed part is drawn as its faces in its own material, see-through, without its edge lines.
       if (o instanceof THREE.Line || o instanceof THREE.Points) o.visible = false;
       else if (o instanceof THREE.Mesh) {
-        o.userData.pn = pn;
-        o.userData.base = o.material;
+        if (view.detail) dress(o as PartMesh, pn, madeIn(madeBase));
+        else {
+          o.userData.pn = pn;
+          o.userData.base = o.material;
+        }
         view.parts.set(pn, [...(view.parts.get(pn) ?? []), o]);
       }
     });
@@ -786,7 +860,10 @@ export function initViewer(record: RecordModel): void {
   };
   requestAnimationFrame(loop);
   subscribe((_s, patch) => {
-    if ("version" in patch || "base" in patch || "mode" in patch) {
+    if ("version" in patch || "base" in patch || "mode" in patch || "detail" in patch) {
+      void drawViewer();
+    } else if (["pending", "ready", "loopedBack"].some((k) => k in patch) && stage && stage.detail !== detailed()) {
+      // The work started or stopped iterating: the look follows it, with the camera where it is.
       void drawViewer();
     } else if (["tab", "selected", "labels", "hidden", "selectColour", "stale"].some((k) => k in patch)) {
       const added = patch.selected?.find((pn) => !prevSelected.includes(pn));

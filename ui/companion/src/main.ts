@@ -122,7 +122,11 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
       if (await reread(rec)) announce(l.saved(e.version));
       break;
     case "flow.stage_changed": {
-      if (await reread(rec)) announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      if (!(await reread(rec))) break;
+      announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      // Back to an earlier stage is a loop back: the design is iterated again until the flow moves forward.
+      const at = (id: string | null) => rec.flow.stages.findIndex((s) => s.id === id);
+      if (e.from !== null && at(e.from) >= 0 && at(e.to) >= 0) set({ loopedBack: at(e.to) < at(e.from) });
       break;
     }
     case "release.composed":
