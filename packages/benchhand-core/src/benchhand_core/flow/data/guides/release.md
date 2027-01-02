@@ -21,7 +21,7 @@ The lead does this stage itself, and it always asks the user. The release approv
    - `payload`: the files of the kept build and the source that the approval covers, each by its path in the zip, with its sha256 and size;
    - `missing`: the source files kept out of the zip.
 
-   A check that reads `not_applicable` needs no waiver. The zip also holds two files that aren't in `payload`: `manifest.json` and `okh.toml`, written from the approval when the release is composed.
+   A check that reads `not_applicable` needs no waiver. The zip also holds two files that aren't in `payload`: `manifest.json` and `okh.toml`, written from the approval when the release is composed. A release marks nothing as not tested: an untested item shows only as its waiver's reason, so never promise the user another mark.
 4. While a pair fails, the release is blocked. Fix the design, save and build a new version, and start again from the design freeze. First call `flow.loop_back` to the design freeze, or to the earlier stage the fix belongs to, then take up that stage's work.
 5. Show the user the version, the gate view and the files of the zip. Present them as structured lists or tables, never as inline prose:
    - the print and make files, and the STEP files;

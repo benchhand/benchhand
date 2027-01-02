@@ -103,6 +103,24 @@ def test_prime_s_map_names_a_build_s_own_job_folder_and_not_a_listing(
     assert "Never pick the folder from a listing" in overview
 
 
+@pytest.mark.parametrize(
+    ("topic", "says"),
+    [
+        ("design_freeze", 'never as a bound such as "at least"'),
+        ("design_freeze", "Name each change made since the last review as unreviewed"),
+        ("release", "A release marks nothing as not tested"),
+    ],
+)
+def test_prime_s_freeze_and_release_guides_keep_owner_facing_claims_to_what_the_files_hold(
+    project: Path, capsys: pytest.CaptureFixture[str], topic: str, says: str
+) -> None:
+    """Bead bhn-5o1ig: the owner's records stated a grip "at least 1.6 N m" that a review gave only under assumptions,
+    called unreviewed document fixes reviewed, and promised a release zip "marked as not tested"."""
+    code, answer = _json(["prime", topic, "--project", str(project)], capsys)
+    assert (code, answer["status"]) == (0, "ok")
+    assert says in answer["payload"]["text"]
+
+
 def test_prime_outside_a_project_gives_the_map_and_no_stage(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
