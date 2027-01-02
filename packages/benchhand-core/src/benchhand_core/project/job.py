@@ -313,18 +313,20 @@ def _committed(repo: pygit2.Repository, commit: pygit2.Oid) -> str:
     return datetime.fromtimestamp(seconds, UTC).date().isoformat()
 
 
-def write_receipt(
+def write_receipt(  # noqa: PLR0913 - the job and the receipt's five keyword-only parts, each named
     job: Job,
     *,
     checks_sha256: str,
     expected: Sequence[tuple[str, str]] = (),
     outputs: Sequence[Mapping[str, object]] = (),
     parts: Sequence[Mapping[str, object]] = (),
+    reused_results: Sequence[Mapping[str, object]] = (),
 ) -> Path | Finding:
     """Publish ``receipt.json`` in the job directory, create-only: the job's id and its project's, the sha256 of the
     ``checks.json`` bytes the build published, the recipe's version commit and the sha256 of each staged input by
     name, the build's ``expected`` (check, subject) pairs, its ``outputs``, each a ``ReceiptOutput``, and its
-    ``parts``, each a ``ReceiptPart`` (``store/receipt``). The JSON keeps each number's type and sign, ``3.0`` and
+    ``parts``, each a ``ReceiptPart`` (``store/receipt``), and its ``reused_results``, each a ``ReceiptReusedResult``,
+    listed only when there is one. The JSON keeps each number's type and sign, ``3.0`` and
     ``-0.0`` as written, so a part row's key document reads back with its key. Gives its path, ``build.receipt_too_large``
     for a receipt past ``RECEIPT_MAX_BYTES``, which no reader would read, or ``build.path_refused`` when the job's folder is no longer the directory
     the job made, so nothing is written through a replacement. A receipt the job holds already raises
@@ -341,6 +343,7 @@ def write_receipt(
             "expected": [{"check": check, "subject": subject} for check, subject in expected],
             "outputs": [dict(each) for each in outputs],
             "parts": [dict(each) for each in parts],
+            **({"reused_results": [dict(each) for each in reused_results]} if reused_results else {}),
         }
     )
     dumped = receipt.model_dump(mode="json", by_alias=True, exclude_none=True)

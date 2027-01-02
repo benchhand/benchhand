@@ -204,6 +204,7 @@ class _Building:
             list(arguments.parts) if arguments.parts else None,
             work.cancel.is_set,
             kernel=arguments.kernel,
+            fresh=bool(arguments.fresh),
             settle=work.settle,
             document=kernel,
             processes=Processes(shipped_processes(), kernel),
@@ -263,9 +264,10 @@ def _coalesced(arguments: BuildInput, handle: JobHandle) -> Envelope:
 
 
 def _may_follow(arguments: BuildInput, host: ProviderHost | None) -> bool:
-    """Whether the call may follow a running build of its inputs: it has no idempotency key, and the settings and
-    manifest files the host's discovery read still hold (``ProviderHost.check_inputs``)."""
-    if arguments.idempotency_key is not None:
+    """Whether the call may follow a running build of its inputs: it has no idempotency key, it doesn't ask for a
+    ``fresh`` build, which a running one may not be, and the settings and manifest files the host's discovery read
+    still hold (``ProviderHost.check_inputs``)."""
+    if arguments.idempotency_key is not None or arguments.fresh:
         return False
     return host is None or host.check_inputs() is None
 
