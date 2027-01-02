@@ -54,7 +54,7 @@ direction: right
     "pn": "ProjectPartNumber" { constraint: "req" }
     "source": "const built" { constraint: "req" }
     "key": "Sha256"
-    "key_document": "part-key"
+    "key_document": "KeptPartKeyDocument"
     "measurements_sha256": "Sha256"
   }
   "store_receipt__ReceiptReusedPart": {
@@ -64,7 +64,7 @@ direction: right
     "pn": "ProjectPartNumber" { constraint: "req" }
     "source": "const reused" { constraint: "req" }
     "key": "Sha256" { constraint: "req" }
-    "key_document": "part-key" { constraint: "req" }
+    "key_document": "KeptPartKeyDocument" { constraint: "req" }
     "entry": "string" { constraint: "req" }
     "measurements_sha256": "Sha256" { constraint: "req" }
     "process_sha256": "Sha256"
@@ -86,9 +86,9 @@ direction: right
   label: "CheckResultReusedFrom\n(process/check-result)"
   link: "../../process/check-result/check-result.svg"
 }
-"stub__store_part_key": {
+"stub__store_part_key__KeptPartKeyDocument": {
   class: stub
-  label: "part-key\n(store/part-key)"
+  label: "KeptPartKeyDocument\n(store/part-key)"
   link: "../part-key/part-key.svg"
 }
 "stub__store_result_key": {
@@ -102,8 +102,8 @@ direction: right
 "aggregate__store_receipt"."store_receipt"."recipe" -> "aggregate__store_receipt"."store_receipt__BuildRecipe": "recipe [1]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."expected" -> "aggregate__store_receipt"."store_receipt__ReceiptExpected": "expected [0..100000]" { class: composition }
 "aggregate__store_receipt"."store_receipt"."outputs" -> "aggregate__store_receipt"."store_receipt__ReceiptOutput": "outputs [0..100000]" { class: composition }
-"aggregate__store_receipt"."store_receipt__ReceiptBuiltPart"."key_document" -> "stub__store_part_key": "key_document [0..1]" { class: association }
-"aggregate__store_receipt"."store_receipt__ReceiptReusedPart"."key_document" -> "stub__store_part_key": "key_document [1]" { class: association }
+"aggregate__store_receipt"."store_receipt__ReceiptBuiltPart"."key_document" -> "stub__store_part_key__KeptPartKeyDocument": "key_document [0..1]" { class: association }
+"aggregate__store_receipt"."store_receipt__ReceiptReusedPart"."key_document" -> "stub__store_part_key__KeptPartKeyDocument": "key_document [1]" { class: association }
 "aggregate__store_receipt"."store_receipt"."parts" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": "parts [0..5000]" { class: composition }
 "aggregate__store_receipt"."store_receipt__ReceiptReusedResult"."key_document" -> "stub__store_result_key": "key_document [1]" { class: association }
 "aggregate__store_receipt"."store_receipt__ReceiptReusedResult"."reused_from" -> "stub__process_check_result__CheckResultReusedFrom": "reused_from [1]" { class: association }

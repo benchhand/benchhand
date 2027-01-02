@@ -281,6 +281,121 @@ export interface PartKeyExporter {
   key: string;
 }
 /**
+ * The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/<PN>/<case>.png, which the part's entry gave. The object is closed
+ *
+ * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+ * via the `definition` "PartKeyDocumentV1".
+ */
+export interface PartKeyDocumentV1 {
+  schema: "benchhand.part-key/1";
+  /**
+   * A part number, such as LMP-0001
+   */
+  pn: string;
+  /**
+   * The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed
+   */
+  request: {
+    [k: string]: unknown;
+  };
+  /**
+   * The sha256 of each staged file under parts/<PN>/ and lib/, but parts/<PN>/part.toml, by its path below the source
+   */
+  files: {
+    /**
+     * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+     */
+    [k: string]: string;
+  };
+  /**
+   * The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
+   */
+  part: {
+    [k: string]: unknown;
+  };
+  /**
+   * Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes
+   */
+  inputs: {
+    [k: string]: PartKeyInput;
+  };
+  /**
+   * The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf
+   *
+   * @minItems 2
+   * @maxItems 32
+   *
+   * Items: A role a part's output is listed under: a kernel role such as step or glb, or a path in the build tree a process plugin plans, such as print/LMP-0004.3mf. Each of its one to 16 segments starts with a letter or a digit and holds only letters, digits, dots, underscores and hyphens, so no segment is empty, . or .., and the role never starts or ends with a separator
+   *
+   * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+   * via the `definition` "OutputRole".
+   */
+  outputs: [string, string, ...string[]];
+  /**
+   * The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it
+   */
+  material?: {
+    [k: string]: unknown;
+  };
+  /**
+   * The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none
+   */
+  machine?: {
+    [k: string]: unknown;
+  };
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  runtime_key: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sheet?: string;
+  exporter?: PartKeyExporter1;
+  /**
+   * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+   */
+  launches?: {
+    /**
+     * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+     */
+    [k: string]: string;
+  };
+  /**
+   * The version of the part's process plugin, by its id
+   */
+  processes: {
+    /**
+     * A version string: one to 64 characters, no space, tab or line break
+     *
+     * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+     * via the `definition` "PluginVersion".
+     */
+    [k: string]: string;
+  };
+  /**
+   * A version string: one to 64 characters, no space, tab or line break
+   */
+  benchhand_version: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  solver?: string;
+}
+/**
+ * The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
+ */
+export interface PartKeyExporter1 {
+  /**
+   * A provider's name, which its `cli` entries are mounted under
+   */
+  provider: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  key: string;
+}
+/**
  * One output of an entry: the role the kernel listed it under, its file name in the entry's folder, and the sha256 and size of its bytes. The object is closed
  */
 export interface PartCacheOutput {

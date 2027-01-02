@@ -132,3 +132,94 @@ class PartKeyDocument(ContractModel):
     """
     The version of benchhand that wrote the request and converts the results
     """
+
+
+class PartKeyDocumentV1(ContractModel):
+    """
+    The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/<PN>/<case>.png, which the part's entry gave. The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    schema_: Annotated[Literal["benchhand.part-key/1"], Field(alias="schema")]
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number, such as LMP-0001
+    """
+    request: Annotated[dict[str, Any], Field(max_length=64)]
+    """
+    The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed
+    """
+    files: Annotated[
+        dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]], Field(max_length=100000)
+    ]
+    """
+    The sha256 of each staged file under parts/<PN>/ and lib/, but parts/<PN>/part.toml, by its path below the source
+    """
+    part: Annotated[dict[str, Any], Field(max_length=16)]
+    """
+    The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here
+    """
+    inputs: Annotated[dict[str, PartKeyInput], Field(max_length=1000)]
+    """
+    Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes
+    """
+    outputs: Annotated[
+        list[
+            Annotated[
+                str,
+                StringConstraints(
+                    min_length=1,
+                    max_length=255,
+                    pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*){0,15}$",
+                ),
+            ]
+        ],
+        Field(max_length=32, min_length=2),
+    ]
+    """
+    The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf
+    """
+    material: Annotated[dict[str, Any] | None, Field(max_length=64)] = None
+    """
+    The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it
+    """
+    machine: Annotated[dict[str, Any] | None, Field(max_length=256)] = None
+    """
+    The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none
+    """
+    runtime_key: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    The environment key of the kernel provider that builds the part, which covers its code
+    """
+    sheet: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The environment key of sheet-flatmat, for a sheet part
+    """
+    exporter: PartKeyExporter | None = None
+    """
+    The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
+    """
+    launches: Annotated[
+        dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]] | None, Field(max_length=8)
+    ] = None
+    """
+    The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
+    """
+    processes: Annotated[
+        dict[str, Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[^ \t\n\r]+$")]],
+        Field(max_length=16),
+    ]
+    """
+    The version of the part's process plugin, by its id
+    """
+    benchhand_version: Annotated[str, Field(max_length=64, min_length=1, pattern="^[^ \\t\\n\\r]+$")]
+    """
+    The version of benchhand that wrote the request and converts the results
+    """
+    solver: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The environment key of solver-calculix and its tools, for a part with load cases
+    """

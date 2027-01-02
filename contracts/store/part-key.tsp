@@ -23,7 +23,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `store/part-key.schema.json` moves from `0.3.0` to `0.4.0`, a breaking change, announced by the minor version while the contract is 0.x (result cache design §2 and §8, slice 4; bead `bhn-cxy7r`). The key document's `schema` is `benchhand.part-key/2`. It no longer holds `solver`, `part` no longer holds `load_case`, `launches` no longer holds the solver's launch, and `outputs` no longer holds a load case's picture: a part's solves are cached per load case in the result cache (`store/result-key` `FeaCaseKeyDocument`), never in its part-cache entry, so a load-case, solver or picture change no longer rebuilds the part's geometry and print files. Migration note: a `benchhand.part-key/1` document isn't accepted, so every part-cache entry stored before this misses once and each part builds again; a kept build whose receipt holds one can't bind its part rows, so build it again before a release.
+        `store/part-key.schema.json` moves from `0.3.0` to `0.4.0`, a breaking change, announced by the minor version while the contract is 0.x (result cache design §2 and §8, slice 4; bead `bhn-cxy7r`). The key document's `schema` is `benchhand.part-key/2`. It no longer holds `solver`, `part` no longer holds `load_case`, `launches` no longer holds the solver's launch, and `outputs` no longer holds a load case's picture: a part's solves are cached per load case in the result cache (`store/result-key` `FeaCaseKeyDocument`), never in its part-cache entry, so a load-case, solver or picture change no longer rebuilds the part's geometry and print files. The schema's root accepts only `benchhand.part-key/2`; the new `PartKeyDocumentV1` is the `benchhand.part-key/1` document as 0.3.0 defined it, and `KeptPartKeyDocument` is either one, which a receipt's part rows hold (`store/receipt` 0.6.0). Migration note: a part-cache entry holds only a `benchhand.part-key/2` document, so every entry stored before this misses once and each part builds again. A kept build's receipt still reads, and its `benchhand.part-key/1` rows still bind to the version's source, a reused part's load-case pictures still owned by its part-cache entry, so no kept build needs building again.
         """,
     },
     #{
@@ -106,6 +106,22 @@ model PartKeyDocument {
 
   /** The version of benchhand that wrote the request and converts the results */
   benchhand_version: PluginVersion;
+}
+
+/** A part row's key document in a kept build's receipt: a benchhand.part-key/2 document, or the benchhand.part-key/1 document of a build made before store/part-key 0.4.0, told apart by schema. A receipt keeps either, so a kept build stays readable and its rows bind to the version's source; a part-cache entry holds only the /2 schema, so no lookup matches a /1 key */
+@oneOf
+union KeptPartKeyDocument {
+  PartKeyDocument,
+  PartKeyDocumentV1,
+}
+
+/** The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/<PN>/<case>.png, which the part's entry gave. The object is closed */
+model PartKeyDocumentV1 {
+  schema: "benchhand.part-key/1";
+  ...OmitProperties<PartKeyDocument, "schema">;
+
+  /** The environment key of solver-calculix and its tools, for a part with load cases */
+  solver?: Provider.Protocol.Sha256;
 }
 
 /** One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed */

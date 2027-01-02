@@ -4,7 +4,7 @@
   "title": "BuildReceipt",
   "description": "Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree)",
   "x-status": "provisional",
-  "x-version": "0.5.0",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -339,7 +339,7 @@
         },
         "key_document": {
           "description": "The part's whole key document, present exactly when key is",
-          "$ref": "part-key.schema.json"
+          "$ref": "part-key.schema.json#/$defs/KeptPartKeyDocument"
         },
         "measurements_sha256": {
           "description": "The sha256 of the part's build record, the measurements the build consumed",
@@ -380,7 +380,7 @@
         },
         "key_document": {
           "description": "The part's whole key document",
-          "$ref": "part-key.schema.json"
+          "$ref": "part-key.schema.json#/$defs/KeptPartKeyDocument"
         },
         "entry": {
           "description": "The part-cache entry the part's outputs came from, part-cache/<key>",

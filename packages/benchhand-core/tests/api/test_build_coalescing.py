@@ -21,8 +21,10 @@ from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_core.jobs.errors import UnknownJob
 from benchhand_core.kernel import build_job
 from benchhand_core.tools import model_build
+from kernel.test_build_fea import CONVERGING, FakeSolver, SolverAccessor, beam
+from kernel.test_build_reuse import KEYS, Kernel
 
-from api.test_build_tools import MADE, WAIT_SECONDS, Server, lamp, locked, server
+from api.test_build_tools import MADE, WAIT_SECONDS, Server, lamp, locked, make_server, server
 
 __all__ = ["lamp", "locked", "server"]  # the fixtures of test_build_tools this module's tests use
 
@@ -159,15 +161,60 @@ def test_a_lookup_drops_every_ended_build_not_only_the_one_it_asks_for(tmp_path:
     """PR #1805 review r1 (P2): a lookup of one build drops the entry of another build whose job ended, so the map
     holds only builds that may still run (at ed83b73ee an ended build stayed until a call for it came again)."""
     running = model_build._Running()
-    ended = model_build._Builds(tmp_path, "a" * 40, None, None)
-    live = model_build._Builds(tmp_path, "b" * 40, None, None)
+    ended = model_build._Builds(tmp_path, "a" * 40, None, None, False)
+    live = model_build._Builds(tmp_path, "b" * 40, None, None, False)
     running.started(ended, _handle("job-ended", "running"))
     running.started(live, _handle("job-live", "running"))
     journal = _Journal(
         {"job-ended": _handle("job-ended", "succeeded"), "job-live": _handle("job-live", "running")}
     )
 
-    found = running.running(model_build._Builds(tmp_path, "c" * 40, None, None), journal)  # type: ignore[arg-type]
+    found = running.running(model_build._Builds(tmp_path, "c" * 40, None, None, False), journal)  # type: ignore[arg-type]
 
     assert (found, running.running(live, journal)) == (None, journal.handles["job-live"])  # type: ignore[arg-type]
     assert running.running(ended, _Journal({"job-ended": _handle("job-ended", "running")})) is None  # type: ignore[arg-type]
+
+
+def test_a_fresh_build_while_a_build_that_may_reuse_fea_runs_starts_its_own_job_and_solves_live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Slice 4 review r1 (P1): with the beam's load case warm in the result cache and a normal build of it in
+    flight, an unkeyed ``fresh: true`` build starts its own job, which solves live and lists no reused result;
+    a call with ``fresh`` omitted or false still follows the running build (at d55d1fcd7 the fresh call followed
+    it and got its cached solve). Over 1 s: a provider host and three in-process builds."""
+    project, version = beam(tmp_path)
+    held, release, solvers = threading.Event(), threading.Event(), {True: [], False: []}
+    real = model_build.build_version
+
+    def building(opened: Any, _host: Any, call: Any, _keys: Any, _solver: Any) -> Any:
+        solver = FakeSolver(CONVERGING, key="tools-1")
+        solvers[call.fresh].append(solver)
+        if not call.fresh and len(solvers[False]) == 2:  # the second normal build waits in flight
+            held.set()
+            assert release.wait(WAIT_SECONDS), "the test never released the held build"
+        return real(opened, Kernel(), call, SolverAccessor(dict(KEYS)), solver)
+
+    monkeypatch.setattr(model_build, "build_version", building)
+    server = make_server(tmp_path, project, version)
+    try:
+        warm = server.build({"version": version})
+        server.finished(warm)  # kept as a failed build, with no env/lock.txt, once its solve is stored
+        running = server.build({"version": version})
+        assert held.wait(WAIT_SECONDS), "the normal build never started"
+        followed = [server.call("model.build", {"version": version, **extra}) for extra in ({}, {"fresh": False})]
+        fresh = server.call("model.build", {"version": version, "fresh": True})
+        release.set()
+        server.finished(running)
+        assert fresh["status"] == "pending", fresh
+        server.finished(fresh["job"]["job_id"])
+    finally:
+        release.set()
+        server.close()
+
+    assert [(each["job"]["job_id"], COALESCED in _codes(each)) for each in followed] == [(running, True)] * 2
+    assert (fresh["job"]["job_id"] != running, COALESCED in _codes(fresh)) == (True, False), fresh
+    [live] = solvers[True]
+    assert live.solves() == 3
+    receipt = json.loads((server.job_dir(fresh["job"]["job_id"]) / "receipt.json").read_bytes())
+    assert "reused_results" not in receipt
+    assert solvers[False][1].solves() == 0  # the normal build it didn't follow reused the warm solve

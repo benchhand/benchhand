@@ -18,6 +18,7 @@ from benchhand_core.kernel.build_evidence import credited_receipt
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.result_cache import RESULT_CACHE_DIR
 from benchhand_core.project.ulid import new_ulid
+from project.save_support import World
 
 from kernel.test_build_fea import (
     CONVERGING,
@@ -98,23 +99,34 @@ def test_a_case_that_did_not_converge_is_never_stored_and_solves_again(tmp_path:
     assert "reused_results" not in _receipt(later)
 
 
-def test_a_fresh_build_solves_every_case_and_stores_what_it_solved(tmp_path: Path) -> None:
-    """``fresh`` reuses no load case, though the part cache is still used; what it solves is stored, and an entry
-    already there with the same solve is kept, so the next build reuses it from the build that stored it first."""
-    project, version = beam(tmp_path)
-    first, _ = _cached_build(project, version, FakeSolver(CONVERGING, key="tools-1"))
-
-    fresh = FakeSolver(CONVERGING, key="tools-1")
+def _fresh_build(project: World, version: str) -> tuple[BuildDone, FakeSolver]:
+    solver = FakeSolver(CONVERGING, key="tools-1")
     call = BuildCall(version, new_ulid(), fresh=True)
-    done = build_version(project.open(), Kernel(), call, SolverAccessor(dict(KEYS)), fresh)
+    done = build_version(project.open(), Kernel(), call, SolverAccessor(dict(KEYS)), solver)
     assert isinstance(done, BuildDone), done
-    assert (_states(done), fresh.solves()) == (["reused"], 3)
-    assert {each.source for each in _by_subject(done, "BEAM-0001/tip").values()} == {None}
-    assert "reused_results" not in _receipt(done)
+    return done, solver
 
-    again = FakeSolver(CONVERGING, key="tools-1")
-    later, reused = _cached_build(project, version, again)
-    assert again.solves() == 0
+
+def test_a_fresh_build_stores_what_it_solved_and_a_second_fresh_build_still_solves_every_case(
+    tmp_path: Path,
+) -> None:
+    """``fresh`` reuses no load case, though the part cache is still used, and stores what it solves: from an
+    empty result cache, a fresh build stores its case, a second fresh build solves it again with the entry there,
+    and a normal build then reuses the case from the first fresh job."""
+    project, version = beam(tmp_path)
+    assert _fea_entries(tmp_path) == []
+
+    first, solver = _fresh_build(project, version)
+    assert (_states(first), solver.solves(), len(_fea_entries(tmp_path))) == (["built"], 3, 1)
+
+    second, again = _fresh_build(project, version)
+    assert (_states(second), again.solves()) == (["reused"], 3)
+    assert {each.source for each in _by_subject(second, "BEAM-0001/tip").values()} == {None}
+    assert "reused_results" not in _receipt(second)
+
+    normal = FakeSolver(CONVERGING, key="tools-1")
+    _, reused = _cached_build(project, version, normal)
+    assert normal.solves() == 0
     came = reused["fea.stiffness"].reused_from
     assert came is not None
     assert came.job == first.job_id

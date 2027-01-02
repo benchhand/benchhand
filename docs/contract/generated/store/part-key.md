@@ -107,6 +107,39 @@ Example:
 
 ## Definitions
 
+### `KeptPartKeyDocument`
+
+A part row's key document in a kept build's receipt: a benchhand.part-key/2 document, or the benchhand.part-key/1 document of a build made before store/part-key 0.4.0, told apart by schema. A receipt keeps either, so a kept build stays readable and its rows bind to the version's source; a part-cache entry holds only the /2 schema, so no lookup matches a /1 key
+
+Type: [`root`]() or [`PartKeyDocumentV1`](#partkeydocumentv1)
+
+### `PartKeyDocumentV1`
+
+The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/\<PN>/\<case>.png, which the part's entry gave. The object is closed
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `schema` | `"benchhand.part-key/1"` | yes |  |
+| `pn` | [`ProjectPartNumber`](../project/shared.md#projectpartnumber) | yes |  |
+| `request` | object | yes | The kernel request the build sends for the part, without its paths: no model or inputs, and its outputs by each one's file name, so whether it asks for the features document is keyed `maxProperties: 64` |
+| `files` | object | yes | The sha256 of each staged file under parts/\<PN>/ and lib/, but parts/\<PN>/part.toml, by its path below the source `maxProperties: 100000` |
+| `part` | object | yes | The part.toml fields a kernel result reads: material, process, kernel, model, step, manufacture, parameters, inputs and the part's process hints. Its load cases are keyed per case in the result cache, never here `maxProperties: 16` |
+| `inputs` | object | yes | Each staged [build.inputs] copy the part binds, by the model parameter it binds: the file name the model gets and the sha256 of the staged bytes `maxProperties: 1000` |
+| `outputs` | array of [`OutputRole`](#outputrole) | yes | The output roles the part's entry holds, each once, in order: the kernel's step and glb, its manufacture-step for a part with a different manufacturing state, its features when the request asks for the features document, and the roles the build's plan gives the part's process plugin, such as print/LMP-0004.3mf `minItems: 2`, `maxItems: 32`, `uniqueItems: true` |
+| `material` | object | no | The part's resolved material: its whole materials.toml entry, every process sub-table included, or the process plugin's built-in material; absent when neither names it `maxProperties: 64` |
+| `machine` | object | no | The field values of the version's machine snapshot for the part's process, without provenance; absent when the version has none `maxProperties: 256` |
+| `runtime_key` | [`Sha256`](../provider/protocol.md#sha256) | yes | The environment key of the kernel provider that builds the part, which covers its code |
+| `sheet` | [`Sha256`](../provider/protocol.md#sha256) | no | The environment key of sheet-flatmat, for a sheet part |
+| `exporter` | [`PartKeyExporter`](#partkeyexporter) | no | The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files |
+| `launches` | object | no | The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values `maxProperties: 8` |
+| `processes` | object | yes | The version of the part's process plugin, by its id `maxProperties: 16` |
+| `benchhand_version` | [`PluginVersion`](#pluginversion) | yes | The version of benchhand that wrote the request and converts the results |
+| `solver` | [`Sha256`](../provider/protocol.md#sha256) | no | The environment key of solver-calculix and its tools, for a part with load cases |
+
+No other properties are allowed.
+
 ### `PartKeyInput`
 
 One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed

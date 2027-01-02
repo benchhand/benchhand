@@ -227,12 +227,14 @@ def _job_unavailable(arguments: Mapping[str, Any]) -> Envelope:
 @dataclass(frozen=True)
 class _Builds:
     """What a build builds, as far as two builds of it would differ: the project's folder, the commit of the
-    version, the parts asked in their order, None for every part, and the kernel asked."""
+    version, the parts asked in their order, None for every part, the kernel asked, and whether it runs every
+    result fresh: a fresh call never follows a build that may reuse results (result cache design §5.3)."""
 
     folder: Path
     version_commit: str
     parts: tuple[str, ...] | None
     kernel: str | None
+    fresh: bool
 
 
 class _Running:
@@ -278,7 +280,7 @@ def _builds_of(opened: Opened, arguments: BuildInput) -> _Builds | None:
         return None
     parts = tuple(arguments.parts) if arguments.parts else None
     kernel = None if arguments.kernel is None else arguments.kernel.value
-    return _Builds(opened.folder, commit, parts, kernel)
+    return _Builds(opened.folder, commit, parts, kernel, bool(arguments.fresh))
 
 
 def _coalesced(arguments: BuildInput, handle: JobHandle) -> Envelope:

@@ -65,7 +65,12 @@ checked against it again, since source checks never depend on cache eligibility.
 with no link followed and without blocking, and refused unless it is a
 regular file of at most 1 MiB. :func:`part_key` is the sha256 of the RFC 8785 bytes of the document's typed form (:func:`typed`),
 so every distinction a model sees between two numbers, ``-0.0`` against ``0.0`` and ``3`` against ``3.0``, changes
-the key; a number that isn't finite gives the part no key."""
+the key; a number that isn't finite gives the part no key.
+
+A build writes and looks up only ``benchhand.part-key/2`` documents. A kept build made before holds
+``benchhand.part-key/1`` rows, which also keyed the part's load cases, the solver and each case's picture:
+:func:`kept_key_document` recomputes one of those from the version's source with the solver's key and whether it drew
+pictures that the row holds (:class:`LegacyKey`), so the row still binds; no entry is ever stored or read under one."""
 
 from __future__ import annotations
 
@@ -80,10 +85,12 @@ from typing import Any, Final
 from benchhand_contracts.models.project.materials_schema import ProjectMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
-from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocument, PartKeyDocumentV1
 from pydantic import ValidationError
 
 from benchhand_core.checks.outputs import PlannedOutput
+from benchhand_core.kernel.fea_stage import SOLVER
+from benchhand_core.kernel.field_image import image_role
 from benchhand_core.kernel.keys import Runtime, eligible
 from benchhand_core.kernel.part_plan import STEP_FORMAT, declared_step
 from benchhand_core.machines.snapshot import read_snapshot
@@ -99,15 +106,20 @@ __all__ = [
     "FEATURES_ROLE",
     "KERNEL_ROLES",
     "KEY_SCHEMA",
+    "KEY_SCHEMA_V1",
     "MANUFACTURE_ROLE",
     "PRINT_PROCESS",
     "SHEET_PROCESS",
     "UNKEYED_RUNTIME",
+    "KeptDocument",
     "KeyInputs",
+    "LegacyKey",
     "ModelUnselected",
     "ProviderUnkeyed",
     "consumed_part",
     "key_document",
+    "kept_document",
+    "kept_key_document",
     "material_entry",
     "part_key",
     "selected_key_document",
@@ -118,6 +130,11 @@ __all__ = [
 ]
 
 KEY_SCHEMA: Final = "benchhand.part-key/2"
+KEY_SCHEMA_V1: Final = "benchhand.part-key/1"
+"""The schema of a key document a build wrote before its part's solves left its key (``store/part-key`` 0.4.0): read
+only to bind a kept build's receipt row (:func:`kept_key_document`), never looked up or stored."""
+type KeptDocument = PartKeyDocument | PartKeyDocumentV1
+"""A receipt part row's key document, of either schema (``store/part-key`` ``KeptPartKeyDocument``)."""
 UNKEYED_RUNTIME: Final = "0" * 64
 """The ``runtime_key`` of the key document of a part whose kernel has no key: a document that holds it keys nothing
 (:class:`ProviderUnkeyed`), is never looked up, stored or written to a receipt, and only names the staged source."""
@@ -154,6 +171,16 @@ CONSUMED_PART_FIELDS: Final = (
 
 class _NoKey(Exception):
     """An input the key can't read as the version holds it: the part has no key."""
+
+
+@dataclass(frozen=True)
+class LegacyKey:
+    """What a ``benchhand.part-key/1`` document keyed besides the ``/2`` fields, taken from the receipt row it binds:
+    the ``solver``'s environment key, for a part with load cases, and whether the build drew each load case's
+    picture (``images``), which the part's entry then held at ``analysis/<PN>/<case>.png``."""
+
+    solver: str | None
+    images: bool
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -205,6 +232,23 @@ def key_document(
     return found if isinstance(found, PartKeyDocument) else None
 
 
+def kept_key_document(
+    source: Path,
+    request: KernelPartRequest,
+    given: KeyInputs,
+    legacy: LegacyKey | None,
+    *,
+    digests: dict[Path, str] | None = None,
+) -> KeptDocument | None:
+    """The key document of the part ``request`` builds, read from the job's staged ``source``, of the schema a kept
+    receipt row holds: ``benchhand.part-key/1`` with ``legacy``, which also keys the part's load cases, the solver
+    ``legacy`` names and, when it drew them, each case's picture role, as 0.3.0 keyed them, else
+    :func:`key_document`'s. None when the part has no key. It binds a kept build's row to its version's source; no
+    build looks up or stores a ``/1`` document."""
+    found = _selected(source, request, given, legacy, digests)
+    return found if isinstance(found, PartKeyDocument | PartKeyDocumentV1) else None
+
+
 def selected_key_document(
     source: Path, request: KernelPartRequest, given: KeyInputs, *, digests: dict[Path, str] | None = None
 ) -> PartKeyDocument | ModelUnselected | ProviderUnkeyed | None:
@@ -217,6 +261,19 @@ def selected_key_document(
     over several parts of one source hashes a shared ``lib/`` file once. ``ValueError`` when ``given.plugin`` isn't
     the part's process, or when the roles ``given.planned`` gives the part's plugin aren't the ones that plugin
     plans for the part: the caller's bug."""
+    found = _selected(source, request, given, None, digests)
+    return None if isinstance(found, PartKeyDocumentV1) else found
+
+
+def _selected(
+    source: Path,
+    request: KernelPartRequest,
+    given: KeyInputs,
+    legacy: LegacyKey | None,
+    digests: dict[Path, str] | None,
+) -> KeptDocument | ModelUnselected | ProviderUnkeyed | None:
+    """:func:`selected_key_document`, of the ``benchhand.part-key/1`` schema with ``legacy``, which has no
+    :class:`ProviderUnkeyed`: a part it keys with no provider's key has no document."""
     runtime_key = given.runtime.key if eligible(given.runtime) else None
     loaded = load_part(source, request.pn)
     if loaded.model is None:
@@ -229,16 +286,16 @@ def selected_key_document(
     if plugin is not None and plugin.id != part.process:
         raise ValueError(f"{request.pn} is made by {part.process}, not by the plugin {plugin.id}")
     planned = _planned_roles(request.pn, part, plugin, given.planned)
-    served, complete = _served(part, given, planned)
+    served, complete = _served(part, given, planned, legacy)
     try:
         value: dict[str, Any] = {
-            "schema": KEY_SCHEMA,
+            "schema": KEY_SCHEMA if legacy is None else KEY_SCHEMA_V1,
             "pn": request.pn,
             "request": _request(request),
             "files": key_files(source, request, digests),
-            "part": consumed_part(part),
+            "part": _consumed(part, legacy),
             "inputs": _bound_inputs(source, request),
-            "outputs": _roles(request, planned),
+            "outputs": _roles(request, (*planned, *_image_roles(request.pn, part, legacy))),
             "runtime_key": UNKEYED_RUNTIME if runtime_key is None else runtime_key,
             "processes": {} if plugin is None else {plugin.id: plugin.version},
             "benchhand_version": given.benchhand_version,
@@ -247,14 +304,25 @@ def selected_key_document(
             **served,
             **_present("launches", _launches(given, served)),
         }
-        document = PartKeyDocument.model_validate(value)
+        document: KeptDocument = (PartKeyDocument if legacy is None else PartKeyDocumentV1).model_validate(
+            value
+        )
         part_key(document)
     except (_NoKey, ValidationError, OSError, ValueError):
         return None
-    return document if complete and runtime_key is not None else ProviderUnkeyed(document)
+    if complete and runtime_key is not None:
+        return document
+    return ProviderUnkeyed(document) if isinstance(document, PartKeyDocument) else None
 
 
-def part_key(document: PartKeyDocument) -> str:
+def kept_document(value: object) -> KeptDocument:
+    """A receipt part row's key document ``value``, read strictly by its schema: a ``benchhand.part-key/1`` one as
+    :class:`PartKeyDocumentV1`, any other as the ``/2`` document. ``ValidationError`` when it is neither."""
+    legacy = isinstance(value, Mapping) and value.get("schema") == KEY_SCHEMA_V1
+    return (PartKeyDocumentV1 if legacy else PartKeyDocument).model_validate(value)
+
+
+def part_key(document: KeptDocument) -> str:
     """The part's key: the sha256 of the RFC 8785 bytes of the typed form of its key document. ``ValueError`` for a
     document that holds a number that isn't finite, which no key document of :func:`key_document` does. The
     document is read as Python holds it: its JSON form writes every NaN and infinity of an open map as null, so
@@ -307,25 +375,36 @@ def _present(name: str, value: object) -> dict[str, object]:
     return {} if value is None else {name: value}
 
 
-def _served(part: PartFile, given: KeyInputs, planned: tuple[str, ...]) -> tuple[dict[str, object], bool]:
+def _served(
+    part: PartFile, given: KeyInputs, planned: tuple[str, ...], legacy: LegacyKey | None
+) -> tuple[dict[str, object], bool]:
     """The environment keys of the providers besides the kernel that serve ``part``: the sheet provider's for a sheet
-    part and, for an FDM part with the print roles ``planned``, its print
-    exporter's name and key; and whether each that serves it has a key. One that has none is left out, and the part
-    has no key (fail closed), though its document still names its staged source."""
+    part, for an FDM part with the print roles ``planned``, its print exporter's name and key, and with ``legacy``
+    (``benchhand.part-key/1``), the solver's for a part with load cases; and whether each that serves it has a key.
+    One that has none is left out, and the part has no key (fail closed), though its document still names its
+    staged source."""
+    solved = legacy is not None and bool(part.load_case)
+    solver = legacy.solver if legacy is not None and solved else None
     sheet = given.sheet if part.process == SHEET_PROCESS else None
     exported = part.process == PRINT_PROCESS and bool(planned)
     exporter = given.exporter if exported else None
     if exporter is not None and (not eligible(exporter) or exporter.key is None):
         exporter = None
-    complete = not ((part.process == SHEET_PROCESS and sheet is None) or (exported and exporter is None))
+    complete = not (
+        (solved and solver is None)
+        or (part.process == SHEET_PROCESS and sheet is None)
+        or (exported and exporter is None)
+    )
     printed = None if exporter is None else {"provider": exporter.provider, "key": exporter.key}
-    served = {**_present("sheet", sheet), **_present("exporter", printed)}
+    served = {**_present("solver", solver), **_present("sheet", sheet), **_present("exporter", printed)}
     return served, complete
 
 
 def _launches(given: KeyInputs, served: Mapping[str, object]) -> dict[str, str] | None:
     """The launch digest of each provider the key names, by name, of those ``given`` holds; None when it holds none."""
     names = {given.runtime.provider}
+    if "solver" in served:
+        names.add(SOLVER)
     if "sheet" in served:
         names.add(SHEET_PROVIDER)
     exporter = served.get("exporter")
@@ -392,6 +471,23 @@ def _roles(request: KernelPartRequest, planned: tuple[str, ...]) -> list[str]:
     if set(roles) & set(planned):
         raise _NoKey("a planned role is a kernel role")
     return sorted([*roles, *planned])
+
+
+def _image_roles(pn: str, part: PartFile, legacy: LegacyKey | None) -> tuple[str, ...]:
+    """With ``legacy``, the role of each load case's picture of ``part``, when its build drew them and a solver
+    served it: a ``benchhand.part-key/1`` entry held them. None else: a load case's picture is its result-cache
+    entry's."""
+    if legacy is None or not legacy.images or legacy.solver is None:
+        return ()
+    return tuple(image_role(pn, case.id) for case in part.load_case or [])
+
+
+def _consumed(part: PartFile, legacy: LegacyKey | None) -> dict[str, Any]:
+    """:func:`consumed_part`, with the part's load cases too for ``legacy``, as ``benchhand.part-key/1`` keyed them."""
+    consumed = consumed_part(part)
+    if legacy is not None and part.load_case:
+        consumed["load_case"] = part.model_dump(mode="json", by_alias=True, exclude_none=True)["load_case"]
+    return consumed
 
 
 def consumed_part(part: PartFile) -> dict[str, Any]:

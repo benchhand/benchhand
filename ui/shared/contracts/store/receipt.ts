@@ -156,14 +156,17 @@ export interface ReceiptBuiltPart {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   key?: string;
-  key_document?: PartKeyDocument;
+  /**
+   * The part's whole key document, present exactly when key is
+   */
+  key_document?: PartKeyDocument | PartKeyDocumentV1;
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   measurements_sha256?: string;
 }
 /**
- * The part's whole key document, present exactly when key is
+ * Provisional: everything a kernel result of one made part consumes. Its key is the sha256 of the RFC 8785 bytes of its typed form: each array written as ["l", items], each integer as ["i", its decimal digits] and each other number as ["f", its float.hex], so every distinction a model sees between two numbers, -0.0 against 0.0 and 3 against 3.0, changes the key. It never holds the version name, a commit, a path, a time or another part's files (design-v8.7 §9 Part cache). A reader goes by schema first. The object is closed
  */
 export interface PartKeyDocument {
   schema: "benchhand.part-key/2";
@@ -208,9 +211,6 @@ export interface PartKeyDocument {
    *
    * This interface was referenced by `PartKeyDocument`'s JSON-Schema
    * via the `definition` "OutputRole".
-   *
-   * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
-   * via the `definition` "OutputRole".
    */
   outputs: [string, string, ...string[]];
   /**
@@ -252,9 +252,6 @@ export interface PartKeyDocument {
      *
      * This interface was referenced by `PartKeyDocument`'s JSON-Schema
      * via the `definition` "PluginVersion".
-     *
-     * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
-     * via the `definition` "PluginVersion".
      */
     [k: string]: string;
   };
@@ -267,9 +264,6 @@ export interface PartKeyDocument {
  * One bound input of a part: the file name of the copy the model gets and the sha256 of the staged bytes. The object is closed
  *
  * This interface was referenced by `PartKeyDocument`'s JSON-Schema
- * via the `definition` "PartKeyInput".
- *
- * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
  * via the `definition` "PartKeyInput".
  */
 export interface PartKeyInput {
@@ -296,40 +290,13 @@ export interface PartKeyExporter {
   key: string;
 }
 /**
- * A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed
+ * The benchhand.part-key/1 document, as store/part-key 0.3.0 defined it, read only from a kept build's receipt: the fields of benchhand.part-key/2, but that for a part with load cases its part also holds load_case, solver holds the solver's key, launches holds the solver's launch, and, when the build drew them, outputs holds each load case's picture role, analysis/<PN>/<case>.png, which the part's entry gave. The object is closed
+ *
+ * This interface was referenced by `PartKeyDocument`'s JSON-Schema
+ * via the `definition` "PartKeyDocumentV1".
  */
-export interface ReceiptReusedPart {
-  /**
-   * A part number, such as LMP-0001
-   */
-  pn: string;
-  /**
-   * reused: its outputs came from the part-cache entry this row names
-   */
-  source: "reused";
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
-  key: string;
-  key_document: PartKeyDocument1;
-  /**
-   * The part-cache entry the part's outputs came from, part-cache/<key>
-   */
-  entry: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
-  measurements_sha256: string;
-  /**
-   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
-   */
-  process_sha256?: string;
-}
-/**
- * The part's whole key document
- */
-export interface PartKeyDocument1 {
-  schema: "benchhand.part-key/2";
+export interface PartKeyDocumentV1 {
+  schema: "benchhand.part-key/1";
   /**
    * A part number, such as LMP-0001
    */
@@ -371,9 +338,6 @@ export interface PartKeyDocument1 {
    *
    * This interface was referenced by `PartKeyDocument`'s JSON-Schema
    * via the `definition` "OutputRole".
-   *
-   * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
-   * via the `definition` "OutputRole".
    */
   outputs: [string, string, ...string[]];
   /**
@@ -396,7 +360,7 @@ export interface PartKeyDocument1 {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   sheet?: string;
-  exporter?: PartKeyExporter;
+  exporter?: PartKeyExporter1;
   /**
    * The launch digest of each provider the key names, its kernel, sheet provider and print exporter, by provider name: the sha256 of its parsed manifest, where it was found, its env_passthrough names and a digest of their values, never the values
    */
@@ -415,9 +379,6 @@ export interface PartKeyDocument1 {
      *
      * This interface was referenced by `PartKeyDocument`'s JSON-Schema
      * via the `definition` "PluginVersion".
-     *
-     * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
-     * via the `definition` "PluginVersion".
      */
     [k: string]: string;
   };
@@ -425,6 +386,56 @@ export interface PartKeyDocument1 {
    * A version string: one to 64 characters, no space, tab or line break
    */
   benchhand_version: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  solver?: string;
+}
+/**
+ * The provider that exports the print files of an FDM part with print roles, whatever kernel built the part, and its environment key; absent for a part whose entry holds no print files
+ */
+export interface PartKeyExporter1 {
+  /**
+   * A provider's name, which its `cli` entries are mounted under
+   */
+  provider: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  key: string;
+}
+/**
+ * A part whose outputs came from a part-cache entry: its key, its whole key document, the entry and the sha256 of the build record the entry gave, so the key recomputes from the version's source and this row after the entry is evicted and with no provider installed. Each file the entry gave is an output whose producer is the entry. The object is closed
+ */
+export interface ReceiptReusedPart {
+  /**
+   * A part number, such as LMP-0001
+   */
+  pn: string;
+  /**
+   * reused: its outputs came from the part-cache entry this row names
+   */
+  source: "reused";
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  key: string;
+  /**
+   * The part's whole key document
+   */
+  key_document: PartKeyDocument | PartKeyDocumentV1;
+  /**
+   * The part-cache entry the part's outputs came from, part-cache/<key>
+   */
+  entry: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  measurements_sha256: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  process_sha256?: string;
 }
 /**
  * One side of one joint's sweep. The key hashes every field but near; a lookup reuses the entry only when near holds the same occurrences, each with the same pn, placement and STEP, and no other static occurrence's box, at its current placement, meets the entry's envelope grown by the margin. The object is closed
@@ -511,9 +522,6 @@ export interface SweepSideKeyDocument {
    * A version string: one to 64 characters, no space, tab or line break
    *
    * This interface was referenced by `PartKeyDocument`'s JSON-Schema
-   * via the `definition` "PluginVersion".
-   *
-   * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
    * via the `definition` "PluginVersion".
    */
   benchhand_version: string;
@@ -752,9 +760,6 @@ export interface PairKeyDocument {
    *
    * This interface was referenced by `PartKeyDocument`'s JSON-Schema
    * via the `definition` "PluginVersion".
-   *
-   * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
-   * via the `definition` "PluginVersion".
    */
   benchhand_version: string;
 }
@@ -914,9 +919,6 @@ export interface FeaCaseKeyDocument {
    * A version string: one to 64 characters, no space, tab or line break
    *
    * This interface was referenced by `PartKeyDocument`'s JSON-Schema
-   * via the `definition` "PluginVersion".
-   *
-   * This interface was referenced by `PartKeyDocument1`'s JSON-Schema
    * via the `definition` "PluginVersion".
    */
   benchhand_version: string;

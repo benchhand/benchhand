@@ -14,22 +14,31 @@ from __future__ import annotations
 
 import base64
 import json
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pygit2
 import pytest
 from benchhand_contracts import Finding
+from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
+from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.report.report_schema import BuildReport
+from benchhand_contracts.models.store.part_key_schema import PartKeyDocumentV1
 from benchhand_core.kernel import build_job
-from benchhand_core.kernel.attach import ATTACHED, FAILED, Attached, attach
+from benchhand_core.kernel.attach import ATTACHED, FAILED, KEPT, Attached, attach, build_ref
 from benchhand_core.kernel.build_evidence import credited_receipt
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.fea_stage import solver_key
 from benchhand_core.kernel.field_image import caption_of, image_role
+from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.process_stage import Processes
 from benchhand_core.process.fdm.plugin import FdmPlugin
 from benchhand_core.process.registry import ProcessRegistry
 from benchhand_core.project.ulid import new_ulid
+from benchhand_core.release.verify import Verified, verify_version
+from benchhand_core.release.view import Prepared, prepare
 from benchhand_core.report import render_report
 from project.save_support import World
 
@@ -41,6 +50,7 @@ from kernel.test_build_fea import (
     FakeSolver,
     SolverAccessor,
     _cached_build,
+    _resave,
     _spec_only,
     beam,
     solved,
@@ -75,12 +85,20 @@ class WholeKernel(Launching):
 def _whole(tmp_path: Path, solver: FakeSolver | None) -> tuple[World, BuildDone]:
     """The beam, built whole with the FDM plugin, so that ``outputs_present`` passes and the build can attach."""
     project, version = beam(tmp_path)
+    return project, _whole_build(project, version, solver)
+
+
+def _whole_build(
+    project: World, version: str, solver: FakeSolver | None, *, fresh: bool = False
+) -> BuildDone:
+    """A whole build of ``version`` of the beam, as :func:`_whole` makes one, ``fresh`` or not."""
     kernel = WholeKernel()
-    call = BuildCall(version, new_ulid(), processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel))
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    call = BuildCall(version, new_ulid(), processes=processes, fresh=fresh)
     solver = FakeSolver(CONVERGING, key="tools-1") if solver is None else solver
     done = build_version(project.open(), kernel, call, SolverAccessor(dict(KEYS)), solver)
     assert isinstance(done, BuildDone), done
-    return project, done
+    return done
 
 
 def _build(tmp_path: Path, solver: FakeSolver | None) -> tuple[World, str, BuildDone]:
@@ -341,3 +359,114 @@ def test_the_pdf_names_the_picture_without_holding_it_and_is_the_same_bytes_in_t
     assert b"/Subtype /Image" not in first["report/report.pdf"]
     assert first["report/index.html"] != second["report/index.html"]
     assert render_report(report, images={ROLE: data}) == first
+
+
+def _as_part_key_v1(project: World, receipt: dict[str, Any]) -> str:
+    """``receipt`` as a build before ``store/part-key`` 0.4.0 wrote it, when a part's entry held its load cases'
+    solves and pictures: the reused beam's row keyed by a ``benchhand.part-key/1`` document, which also holds the
+    part's load cases, the solver's key and launch, and the picture's role, the picture's output naming the part's
+    entry, and no reused result. Each field is added as 0.3.0's key document defined it, with no production key
+    builder; gives the new key."""
+    [row] = receipt["parts"]
+    [fea] = receipt.pop("reused_results")
+    part = PartFile.model_validate(tomllib.loads((project.folder / "parts/BEAM-0001/part.toml").read_text()))
+    document = row["key_document"]
+    document["schema"] = "benchhand.part-key/1"
+    document["part"]["load_case"] = part.model_dump(mode="json", by_alias=True, exclude_none=True)[
+        "load_case"
+    ]
+    fea_key = fea["key_document"]
+    document["solver"] = solver_key(fea_key["provider"]["runtime_key"], fea_key["tools_key"])
+    document.setdefault("launches", {})["solver-calculix"] = SolverAccessor({}).launch_digests()[
+        "solver-calculix"
+    ]
+    document["outputs"] = sorted([*document["outputs"], ROLE])
+    key = part_key(PartKeyDocumentV1.model_validate(document))
+    old, row["key"], row["entry"] = row["entry"], key, f"part-cache/{key}"
+    for output in receipt["outputs"]:
+        if output["producer"] == old or output["role"] == ROLE:
+            output["producer"] = row["entry"]
+    return key
+
+
+def test_a_kept_build_whose_receipt_holds_a_part_key_1_row_with_its_picture_reads_and_binds_without_a_rebuild(
+    tmp_path: Path,
+) -> None:
+    """Slice 4 review r1 (P1): a build made before ``store/part-key`` 0.4.0, whose reused part's entry gave its load
+    case's picture, is attached; its kept build reads whole, its rows bind to the version's source and verify
+    passes it, with no rebuild; and a part-cache entry stored under the ``/1`` key is never looked up (at d55d1fcd7
+    the receipt broke its schema, so the build was kept as failed and verify couldn't read it)."""
+    project, first = _whole(tmp_path, None)
+    version = _spec_only(project)
+    later = _whole_build(project, version, None)
+    assert [row["state"] for row in later.rows] == ["reused"]
+    path = later.job.folder / "receipt.json"
+    receipt = json.loads(path.read_bytes())
+    key = _as_part_key_v1(project, receipt)
+    path.write_bytes(json.dumps(receipt).encode())
+
+    payload = {"payload": later.payload()}
+    assert not isinstance(credited_receipt(project.open().folder, later.job_id, payload), Finding)
+    attached = attach(project.open(), later)
+    assert isinstance(attached, Attached)
+    assert attached.outcome == ATTACHED, attached.findings
+    verified = verify_version(project.open(), version)
+    assert isinstance(verified, Verified), verified
+    assert {each.check: each.verdict for each in verified.checks}.items() >= {
+        "build": "pass",
+        "reuse": "pass",
+    }.items()
+    assert verified.findings == ()
+
+    cache = next(each for each in project.root.rglob("part-cache") if each.is_dir())
+    [entry] = [each for each in cache.iterdir() if (each / "entry.json").exists()]
+    entry.rename(cache / key)  # the entry now sits under the /1 key, where no /2 lookup reads
+    again = _whole_build(project, _resave(project, "spec.md", "A held beam.", "A beam."), None)
+    assert [row["state"] for row in again.rows] == ["built"]
+
+
+def _outputs_present(project: World, version: str) -> tuple[Prepared, CheckResultStatus, str | None, str]:
+    prepared = prepare(project.open(), version)
+    assert isinstance(prepared, Prepared), prepared
+    present = next(each for each in prepared.view.checks if each.check.value == "outputs_present")
+    return prepared, present.status, present.reason, present.message or ""
+
+
+def test_a_kept_build_that_reused_a_load_case_is_replaced_by_a_fresh_build_which_a_release_then_takes(
+    tmp_path: Path,
+) -> None:
+    """Slice 4 review r1 (P2): the release refuses a kept build that reused a load case and says to build fresh; a
+    fresh build of that version then replaces it, the prior build kept under ``build-superseded/``, and the release
+    prepares against the fresh receipt. A later build that reuses again never replaces the fresh one (at d55d1fcd7
+    the fresh build was discarded as ``build.attach_kept``, so the version could never be released)."""
+    project, _ = _whole(tmp_path, None)
+    version = _spec_only(project)
+    reused = _whole_build(project, version, None)
+    assert _receipt(reused).get("reused_results")
+    kept = attach(project.open(), reused)
+    assert isinstance(kept, Attached)
+    assert kept.outcome == ATTACHED
+    _, status, reason, message = _outputs_present(project, version)
+    assert (status, reason) == (CheckResultStatus.fail, "output.reuse_unbound")
+    assert "fresh" in message
+
+    fresh = _whole_build(project, version, FakeSolver(CONVERGING, key="tools-1"), fresh=True)
+    assert "reused_results" not in _receipt(fresh)
+    promoted = attach(project.open(), fresh)
+
+    assert isinstance(promoted, Attached)
+    assert (promoted.outcome, [each.code for each in promoted.findings]) == (
+        ATTACHED,
+        ["build.attach_promoted"],
+    )
+    opened = project.open()
+    repo = pygit2.Repository(str(project.root))
+    name = build_ref(opened.project_id, reused.job.version_commit)
+    prior = f"{name.replace('/builds/', '/build-superseded/')}/{kept.commit}"
+    assert (repo.references[name].target, repo.references[prior].target) == (promoted.commit, kept.commit)
+    prepared, status, reason, _ = _outputs_present(project, version)
+    assert (status, reason, prepared.pinned.build.commit) == (CheckResultStatus.pass_, None, promoted.commit)
+
+    again = attach(project.open(), _whole_build(project, version, None))
+    assert isinstance(again, Attached)
+    assert (again.outcome, repo.references[name].target) == (KEPT, promoted.commit)

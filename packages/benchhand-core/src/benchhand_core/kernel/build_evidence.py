@@ -91,7 +91,6 @@ from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.process.check_result_schema import CheckResultStatus
 from benchhand_contracts.models.project.part_schema import PartSupply
 from benchhand_contracts.models.store.manifest_schema import VersionManifest
-from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_contracts.models.store.result_key_schema import (
     FeaCaseKeyDocument,
     PairKeyDocument,
@@ -113,10 +112,10 @@ from benchhand_core.checks.outputs import (
 from benchhand_core.jobs.paths import JOB_DIR_PREFIX, JOB_DIRS, RECEIPT_FILE, RECEIPT_MAX_BYTES
 from benchhand_core.kernel.build_stage import STEP_ROLE
 from benchhand_core.kernel.field_image import image_role, is_image_role
-from benchhand_core.kernel.part_key import staged_paths_or_none
+from benchhand_core.kernel.part_key import KeptDocument, kept_document, staged_paths_or_none
 from benchhand_core.kernel.part_plan import StagedFile
 from benchhand_core.kernel.result_cache import result_key
-from benchhand_core.kernel.reuse import bound_key, producer_of, reused_paths
+from benchhand_core.kernel.reuse import bound_key, legacy_image_roles, producer_of, reused_paths
 from benchhand_core.kernel.sheet_stage import TEXTURE_OPEN, sheet_role
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR
 from benchhand_core.project.committed import CommittedVersion, committed_parts, committed_version
@@ -772,10 +771,11 @@ def _check_rows(receipt: Mapping[str, Any], drawn: Mapping[str, str]) -> None:
     if len(set(pns)) != len(pns):
         raise _Missing("its receipt lists a part twice")
     entries = _entries(rows)
-    _check_producers(receipt["outputs"], entries, drawn)
+    documents = _documents(entries)
+    _check_producers(receipt["outputs"], entries, drawn, documents)
     _check_results(receipt)
-    for row in entries.values():
-        _check_reused(row, receipt["outputs"])
+    for entry, row in entries.items():
+        _check_reused(row, documents[entry], receipt["outputs"])
 
 
 def _check_states(rows: Sequence[Mapping[str, Any]], payload: Mapping[str, Any]) -> None:
@@ -805,22 +805,38 @@ def _entries(rows: Sequence[Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]:
     return entries
 
 
+def _documents(entries: Mapping[str, Mapping[str, Any]]) -> dict[str, KeptDocument]:
+    """The key document of each reused row, by its entry, of either schema (:func:`kept_document`)."""
+    found: dict[str, KeptDocument] = {}
+    for entry, row in entries.items():
+        try:
+            found[entry] = kept_document(row["key_document"])
+        except ValidationError:
+            raise _Missing(f"its part row {row['pn']} holds no key document") from None
+    return found
+
+
 def _check_producers(
-    outputs: Sequence[Mapping[str, Any]], entries: Mapping[str, Mapping[str, Any]], drawn: Mapping[str, str]
+    outputs: Sequence[Mapping[str, Any]],
+    entries: Mapping[str, Mapping[str, Any]],
+    drawn: Mapping[str, str],
+    documents: Mapping[str, KeptDocument],
 ) -> None:
     """No output names an entry but its own reused part's, and every output of a reused part names its entry, but
     the part's sheet: a sheet is never cached (M4.12), so a reused part's sheet is drawn again, and its
     ``drawings/<PN>.pdf`` names no entry, whatever producer its row claims. It is held to the bytes this build's
     ``drawing.sheet`` says it published (``drawn``), so a sheet left over or planted beside a reused part gets no
-    credit, its row naming the build or the part's own entry."""
+    credit, its row naming the build or the part's own entry. A load case's picture names no part entry, but one a
+    ``benchhand.part-key/1`` row's key lists, which that part's entry gave (``documents``)."""
     by_part = {row["pn"]: entry for entry, row in entries.items()}
+    legacy = {role for document in documents.values() for role in legacy_image_roles(document)}
     for output in outputs:
         producer, subject, role = output["producer"], output["subject"], output["role"]
         owner = entries.get(producer)
         foreign = producer.startswith(_ENTRY) and (owner is None or owner["pn"] != subject)
         if subject not in by_part:
             bound = not foreign
-        elif is_image_role(role):  # a load case's picture is never in its part's entry
+        elif is_image_role(role) and role not in legacy:  # a load case's picture is its result-cache entry's
             bound = not producer.startswith(_ENTRY)
         elif role == sheet_role(subject):
             bound = not producer.startswith(_ENTRY) and drawn.get(role) == output["sha256"]
@@ -856,13 +872,11 @@ def _check_results(receipt: Mapping[str, Any]) -> None:
             raise _Missing(f"its output {role} names a result-cache entry no reused load case of it gives")
 
 
-def _check_reused(row: Mapping[str, Any], outputs: Sequence[Mapping[str, Any]]) -> None:
-    """Every file the reused part's entry gave, listed at its path with the entry as its producer, its build
-    record the one ``measurements_sha256`` names."""
-    try:
-        document = PartKeyDocument.model_validate(row["key_document"])
-    except ValidationError:
-        raise _Missing(f"its part row {row['pn']} holds no key document") from None
+def _check_reused(
+    row: Mapping[str, Any], document: KeptDocument, outputs: Sequence[Mapping[str, Any]]
+) -> None:
+    """Every file the reused part's entry gave, its key ``document`` says, listed at its path with the entry as its
+    producer, its build record the one ``measurements_sha256`` names."""
     paths = reused_paths(document)
     if paths is None:
         raise _Missing(f"its part row {row['pn']}'s key document names no file of its entry")
@@ -967,7 +981,7 @@ def _materials_text(tree: pygit2.Tree) -> str | None:
 
 
 def _check_published(
-    row: Mapping[str, Any], document: PartKeyDocument, outputs: Sequence[Mapping[str, Any]]
+    row: Mapping[str, Any], document: KeptDocument, outputs: Sequence[Mapping[str, Any]]
 ) -> None:
     """The published STEP of the reused made part ``row`` is listed with its entry as its producer, and is the
     kernel STEP that entry gave, by sha256 and size."""
@@ -1053,7 +1067,7 @@ def _unkeyed_held(source: Path, pn: str, version: _Version, digests: dict[Path, 
     ) and _read_held(source, pn, version, digests)
 
 
-def _committed(source: Path, document: PartKeyDocument, version: _Version, digests: dict[Path, str]) -> bool:
+def _committed(source: Path, document: KeptDocument, version: _Version, digests: dict[Path, str]) -> bool:
     """Whether each staged file the binding of ``document``'s part read is the version commit's: its files under
     ``parts/<pn>/`` and ``lib/``, exactly the manifest's there, its ``part.toml`` and :data:`READ_FILES`, by the
     manifest's sha256, and its process's machine snapshot by the commit's blob."""

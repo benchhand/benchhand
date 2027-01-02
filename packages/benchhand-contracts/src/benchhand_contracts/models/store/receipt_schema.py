@@ -119,7 +119,10 @@ class ReceiptBuiltPart(ContractModel):
     """
     The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key
     """
-    key_document: part_key_schema.PartKeyDocument | None = None
+    key_document: Annotated[
+        part_key_schema.PartKeyDocument | part_key_schema.PartKeyDocumentV1 | None,
+        Field(discriminator="schema_"),
+    ] = None
     """
     The part's whole key document, present exactly when key is
     """
@@ -150,7 +153,9 @@ class ReceiptReusedPart(ContractModel):
     """
     The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form
     """
-    key_document: part_key_schema.PartKeyDocument
+    key_document: Annotated[
+        part_key_schema.PartKeyDocument | part_key_schema.PartKeyDocumentV1, Field(discriminator="schema_")
+    ]
     """
     The part's whole key document
     """

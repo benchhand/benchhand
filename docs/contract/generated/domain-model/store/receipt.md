@@ -17,9 +17,9 @@ Relationships in diagram 1:
 | receipt | composition via `recipe` | BuildRecipe | 1 |
 | receipt | composition via `expected` | ReceiptExpected | 0..100000 |
 | receipt | composition via `outputs` | ReceiptOutput | 0..100000 |
-| ReceiptBuiltPart | association via `key_document` | part-key (store/part-key) | 0..1 |
+| ReceiptBuiltPart | association via `key_document` | KeptPartKeyDocument (store/part-key) | 0..1 |
 | ReceiptPart | inheritance (the source is the parent) | ReceiptBuiltPart | — |
-| ReceiptReusedPart | association via `key_document` | part-key (store/part-key) | 1 |
+| ReceiptReusedPart | association via `key_document` | KeptPartKeyDocument (store/part-key) | 1 |
 | ReceiptPart | inheritance (the source is the parent) | ReceiptReusedPart | — |
 | receipt | composition via `parts` | ReceiptPart | 0..5000 |
 | ReceiptReusedResult | association via `key_document` | result-key (store/result-key) | 1 |
@@ -90,7 +90,7 @@ A part its kernel built in this build. For a part with a key, its key and its wh
 | `pn` | `ProjectPartNumber` | yes |  |
 | `source` | `const built` | yes | built: its kernel built it in this build |
 | `key` | `Sha256` | no | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form; absent for a part with no key |
-| `key_document` | `part-key` | no | The part's whole key document, present exactly when key is |
+| `key_document` | `KeptPartKeyDocument` | no | The part's whole key document, present exactly when key is |
 | `measurements_sha256` | `Sha256` | no | The sha256 of the part's build record, the measurements the build consumed |
 
 ### `ReceiptReusedPart`
@@ -102,7 +102,7 @@ A part whose outputs came from a part-cache entry: its key, its whole key docume
 | `pn` | `ProjectPartNumber` | yes |  |
 | `source` | `const reused` | yes | reused: its outputs came from the part-cache entry this row names |
 | `key` | `Sha256` | yes | The part's key, the sha256 of the RFC 8785 bytes of its key document's typed form |
-| `key_document` | `part-key` | yes | The part's whole key document |
+| `key_document` | `KeptPartKeyDocument` | yes | The part's whole key document |
 | `entry` | `string` | yes | The part-cache entry the part's outputs came from, part-cache/\<key> |
 | `measurements_sha256` | `Sha256` | yes | The sha256 of the part's build record, the entry's measurements, which the receipt lists among the outputs |
 | `process_sha256` | `Sha256` | no | The sha256 of the entry's process.json (store/part-cache-process), which the lookup verified: the measurements the part's process plugin's checks ran again over. Absent for a part no plugin serves, and from an entry that holds none |
