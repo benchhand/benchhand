@@ -179,6 +179,7 @@ from benchhand_core.providers.reload import (
     limit_change,
     reload_unfinished,
     restart_names,
+    vanished_settings,
 )
 from benchhand_core.providers.residency import (
     ManagedProvider,
@@ -1013,6 +1014,8 @@ class ProviderHost:
         discovery that doesn't validate against ``held``'s."""
         if (invalid := invalid_settings(loaded, self._cli_limits)) is not None:
             return invalid
+        if (gone := vanished_settings(held.loaded, loaded)) is not None:
+            return gone
         limits = resolve_limits(loaded.layers, self._cli_limits)
         if (
             limit := limit_change(held.limits, limits, changed_settings_file(held.loaded, loaded))

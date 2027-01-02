@@ -585,3 +585,103 @@ def test_a_refit_over_a_handle_no_saved_whole_answers_counts_what_the_part_showe
     assert sent.truncated.left_out.findings.model_dump() == {"error": 300, "warning": 5, "info": 2}
     assert [item for item in sent.findings if not item.after_cut and not item.synthetic] == []
     assert retrieve(ctx, sent_handle(sent), store=store).status is EnvelopeStatus.refused
+
+
+def late_warnings() -> list[Finding]:
+    """Warnings a step after the cut appends, enough to push a retrieved part over the least bound."""
+    return [finding(n, Severity.warning, "w" * 400).model_copy(update={"after_cut": True}) for n in range(60)]
+
+
+def test_a_refit_of_a_retrieved_part_keeps_the_part_in_place_so_paging_neither_repeats_nor_skips(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-f19yb: a ``result.retrieve`` reply that a later step pushes over the bound is cut again into the
+    fallback over the handle it names. The fallback shows none of the part's findings, so that handle starts again
+    where the retrieved part started, not at the saved whole's start: the findings of the parts before it are not
+    served a second time, and the part's own are served by the next retrieve. The findings the pages show, joined,
+    are the whole's, each once."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
+    first = bound(failing_check(), ctx, room, store=store, tool=TOOL).envelope
+    second = retrieve(ctx, sent_handle(first), store=store, budget=room)
+    assert (
+        second.truncated is not None
+    )  # not the last part, so a refit cuts it again rather than saving it anew
+    step = CallState(descriptor=tool_descriptor("result.retrieve"), context=ctx)
+    step.arguments = {"handle": sent_handle(first)}
+    later = late_warnings()
+    step.envelope = second.model_copy(update={"findings": [*second.findings, *later]})
+    assert size(step.envelope) > MINIMUM_BOUND
+
+    bounding.refit(step, MINIMUM_BOUND, store)
+
+    refit = step.envelope
+    assert refit is not None
+    assert size(refit) <= MINIMUM_BOUND
+    assert sent_handle(refit) != sent_handle(second)  # the continuation already issued keeps its cursor
+    rest = retrieved_parts(store, ctx, sent_handle(refit))
+    pages = [first, refit, *rest]
+    shown = [
+        wire(item) for page in pages for item in page.findings if not item.synthetic and not item.after_cut
+    ]
+    assert shown == [wire(item) for item in saved_whole(store, ctx, sent_handle(first)).findings]
+
+
+def test_a_retried_retrieve_after_a_refit_continues_after_the_page_it_returned(tmp_path: Path) -> None:
+    """A retry of a ``result.retrieve`` call gets the same continuation back. A refit of the first reply falls back
+    over a handle of its own, so the retry's continuation still starts after the page it returned, not at that
+    page's start, and following it repeats none of the page."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
+    first = bound(failing_check(), ctx, room, store=store, tool=TOOL).envelope
+    second = retrieve(ctx, sent_handle(first), store=store, budget=room)
+    step = CallState(descriptor=tool_descriptor("result.retrieve"), context=ctx)
+    step.arguments = {"handle": sent_handle(first)}
+    later = late_warnings()
+    step.envelope = second.model_copy(update={"findings": [*second.findings, *later]})
+    bounding.refit(step, MINIMUM_BOUND, store)
+
+    retried = retrieve(ctx, sent_handle(first), store=store, budget=room)
+
+    assert sent_handle(retried) == sent_handle(second)
+    following = retrieve(ctx, sent_handle(retried), store=store, budget=room)
+    page = [wire(item) for item in retried.findings if not item.synthetic]
+    whole = [wire(item) for item in saved_whole(store, ctx, sent_handle(first)).findings]
+    after = [wire(item) for item in following.findings if not item.synthetic]
+    assert after
+    assert after[0] == whole[whole.index(page[-1]) + 1]
+
+
+def test_a_refit_of_a_retrieved_part_the_cut_saved_anew_starts_at_the_new_whole_s_beginning(
+    tmp_path: Path,
+) -> None:
+    """A ``result.retrieve`` reply from past the saved whole's start that a step before the cut makes too large is
+    saved as a new whole. When a later step then forces the final refit, the fallback's handle starts at that new
+    whole's beginning, not at the offset of the part retrieved from the first whole, so every finding the new whole
+    holds is shown once."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
+    first = bound(failing_check(), ctx, room, store=store, tool=TOOL).envelope
+    second = retrieve(ctx, sent_handle(first), store=store, budget=room)
+    step = CallState(descriptor=tool_descriptor("result.retrieve"), context=ctx)
+    step.arguments = {"handle": sent_handle(first)}
+    before_cut = [finding(n, Severity.info, "i" * 400) for n in range(8)]
+    step.envelope = second.model_copy(update={"findings": [*before_cut, *second.findings]})
+    bounding.cut(step, refresh=False, store=store, bound_bytes=MINIMUM_BOUND)
+    anew = step.envelope
+    assert anew is not None
+    assert not store.same_result(ctx, sent_handle(anew), sent_handle(first))  # the cut saved a new whole
+    later = late_warnings()
+    step.envelope = anew.model_copy(update={"findings": [*anew.findings, *later]})
+    assert size(step.envelope) > MINIMUM_BOUND
+
+    bounding.refit(step, MINIMUM_BOUND, store)
+
+    refit = step.envelope
+    assert refit is not None
+    assert size(refit) <= MINIMUM_BOUND
+    pages = [refit, *retrieved_parts(store, ctx, sent_handle(refit))]
+    shown = [
+        wire(item) for page in pages for item in page.findings if not item.synthetic and not item.after_cut
+    ]
+    assert shown == [wire(item) for item in saved_whole(store, ctx, sent_handle(refit)).findings]

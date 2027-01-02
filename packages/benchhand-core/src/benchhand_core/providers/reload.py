@@ -12,6 +12,10 @@ or its path leads to another file, the host loads the settings again and runs di
 - ``invalid_settings`` and ``invalid_discovery``: the refusal of a load or a discovery that no longer validates,
   naming the file and the error. The host keeps what it had, and the next call tries again, so the server is usable
   again once the file is fixed.
+- ``vanished_settings``: the refusal of a load that finds the project's ``benchhand.toml`` gone where the session read
+  one. A write of the file displaces it before it installs the new one, so a load in that window finds none; taken
+  as the settings, it would hide the file for good, since nothing looks for a file that wasn't read. The host keeps
+  what it had, and the next call loads the file that is back (bead bhn-lpg45).
 - ``restart_names``: the running providers whose launch digest changed (``snapshot.launch_digest``), which the
   host stops when it adopts the change and starts again at their next lease. Every other setting but a limit
   applies live.
@@ -70,6 +74,13 @@ under the old launch to end: past it the call is refused, and the change stays q
 RESTART_ACTION = "Restart the benchhand server: the change applies when it restarts."
 """The finding's ``action`` for a limit change, which the running server keeps as it was started."""
 
+VANISHED_ACTION = (
+    "Restore the project's benchhand.toml, and the next call loads it, checks it and takes it when it is valid; or, "
+    "to run without it, restart the benchhand server."
+)
+"""The finding's ``action`` for a project ``benchhand.toml`` that is gone: the host keeps refusing until the file is
+back, so a deliberate deletion applies only when the server restarts."""
+
 
 def invalid_settings(
     loaded: LoadedConfig[BenchhandConfig], cli: Mapping[str, int] | None
@@ -79,6 +90,23 @@ def invalid_settings(
     limits = resolve_limits(loaded.layers, cli)
     found = [*loaded.unusable, *(each for each in (*loaded.findings, *limits.findings) if _error(each))]
     return None if not found else _invalid(found[0], "a benchhand.toml")
+
+
+def vanished_settings(
+    held: LoadedConfig[BenchhandConfig], loaded: LoadedConfig[BenchhandConfig]
+) -> ProviderFailure | None:
+    """The refusal of a fresh load, ``loaded``, that read no file at a path of the project's ``benchhand.toml`` that
+    ``held`` read. None when every such file was read again, whatever its bytes: a changed one is judged by the rest of
+    the reload. The user's file is left out, as it is optional. The host keeps its settings while the file is gone, so
+    the refusal says to restore it, or to restart the server to run without it."""
+    now = {each.file for each in loaded.reads}
+    if all(each.file in now for each in held.reads if each.in_project):
+        return None
+    return host_failure(
+        MANIFEST_CHANGED,
+        "the project's benchhand.toml is gone since the host validated it, so the call is refused",
+        detail={"fix": VANISHED_ACTION},
+    )
 
 
 def invalid_discovery(held: Discovery, found: Discovery) -> ProviderFailure | None:
