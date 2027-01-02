@@ -138,8 +138,9 @@ def test_the_installed_twice_fix_for_existing_equipment_applied_as_written_saves
     ) in [each["message"] for each in operated]
     assert all("delete" in each["message"] for each in operated)
     _without_step(lamp, INSPECT_EXISTING)
+    # The first clean save made this source's version, so a second save of it is save.no_change: change a byte.
     with (lamp.folder / ASSEMBLY).open("a", encoding="utf-8") as file:
-        file.write("# the inspect step deleted\n")  # the first clean save made this source's version: a change is needed
+        file.write("# the inspect step deleted\n")
     assert _statuses(_save(lamp), AREA) == dict.fromkeys(AREA, "pass")
 
 
