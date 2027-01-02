@@ -42,6 +42,7 @@ from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.providers.residency import ProviderUse
 from benchhand_core.record.finding import Finding, Severity
 from pydantic import BaseModel
 
@@ -364,6 +365,17 @@ def test_an_inbound_telemetry_failure_on_a_cache_miss_leaves_the_envelope_unchan
 
 def body_runs_for(kind: str) -> int:
     return 1 if kind == "body" else 0
+
+
+@pytest.mark.parametrize("kind", ["body", "cached"])
+def test_a_withheld_payload_is_left_off_the_wire_never_sent_as_null(tmp_path: Path, kind: str) -> None:
+    """PR #32 review (bhn-6t0): the schema-backed envelope keeps explicit keys, so a null payload is refused."""
+    scenario = Scenario(kind, "validation", "outbound")
+
+    result = scenario.call(tmp_path)
+
+    assert "payload" not in result.to_wire()
+    assert '"payload"' not in result.to_wire_json()
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -1003,3 +1015,58 @@ def test_a_body_that_raises_gives_a_named_error_and_every_later_pass_runs(tmp_pa
     assert [(line["code"], line["where"]) for line in chain_log_lines(tmp_path)] == [
         (codes.TOOL_FAILED, "tool.body")
     ]
+
+
+# The failure path takes warm from the host report that survives the failure (bhn-6t0, bhn-78259).
+
+
+def provider_use(name: str, *, started: bool) -> ProviderUse:
+    return ProviderUse(name=name, version="1.0.0", code_digest=None, started=started)
+
+
+def raising_after_using(*uses: ProviderUse) -> Callable[[CallState], Envelope]:
+    """A body that reports each of ``uses`` as the leases do, then raises."""
+
+    def body(call: CallState) -> Envelope:
+        for use in uses:
+            call.report.used(use)
+        raise StepBroke(f"the body broke on {SEED}")
+
+    return body
+
+
+def failed_after_using(tmp_path: Path, *uses: ProviderUse) -> Envelope:
+    """The envelope of a body that reports ``uses`` and raises, through steps that leave warm as the failure set it."""
+    scenario = Scenario()
+    scenario.steps = ChainSteps(
+        validation=scenario.steps.validation,
+        policy=scenario.steps.policy,
+        audit=scenario.steps.audit,
+        provenance=StandIn("provenance"),
+        cache=scenario.steps.cache,
+        telemetry=scenario.steps.telemetry,
+    )
+    return call_with_body(scenario, raising_after_using(*uses), tmp_path)
+
+
+def test_a_body_that_starts_a_cold_provider_and_raises_gives_a_cold_result_naming_it(tmp_path: Path) -> None:
+    result = failed_after_using(tmp_path, provider_use("kernel-build123d", started=True))
+
+    assert result.status is EnvelopeStatus.error
+    assert result.warm is False
+    assert result.warm_reason == "the kernel-build123d provider started cold"
+    assert [item.code for item in result.findings] == [codes.TOOL_FAILED]
+
+
+def test_a_body_that_raises_after_only_warm_providers_gives_a_warm_result(tmp_path: Path) -> None:
+    result = failed_after_using(tmp_path, provider_use("kernel-build123d", started=False))
+
+    assert result.warm is True
+    assert result.warm_reason is None
+
+
+def test_a_body_that_raises_before_using_a_provider_says_none_ran(tmp_path: Path) -> None:
+    result = failed_after_using(tmp_path)
+
+    assert result.warm is True
+    assert result.warm_reason == NO_PROVIDER_RAN

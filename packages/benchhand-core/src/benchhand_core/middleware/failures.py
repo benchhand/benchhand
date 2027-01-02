@@ -16,6 +16,7 @@ from enum import StrEnum
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
+from benchhand_core.envelope.warm import warm_report
 from benchhand_core.middleware import chain_log
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.provenance import place_refusals, without_stamp
@@ -82,12 +83,15 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
     chain_log.write(call, codes.TOOL_FAILED, "tool.body", error)
     message = f"The tool {name} failed unexpectedly ({type(error).__name__})."
     finding = codes.chain_finding(codes.TOOL_FAILED, Severity.error, name, message)
+    # The body's report survives the failure (``_run_body`` restores it), so a provider the body started cold before
+    # it raised still makes the result cold (spec 008, FR-003).
+    warm = warm_report(call.report.uses)
+    if warm.reason is None:  # the contract has no null reason: an all-warm result leaves it out
+        return Envelope(status=EnvelopeStatus.error, warm=warm.warm, findings=[finding], next_actions=[])
     return Envelope(
         status=EnvelopeStatus.error,
-        warm=True,
-        # STUB(bhn-6t0): no tool body runs a provider yet; the failure path must take warm from a host report
-        # (spec 008 FR-003).
-        warm_reason=NO_PROVIDER_RAN,
+        warm=warm.warm,
+        warm_reason=warm.reason,
         findings=[finding],
         next_actions=[],
     )
@@ -156,7 +160,9 @@ def _withhold_payload(call: CallState, failure: StepFailure, *, body_ran: bool) 
     """FR-061, outbound validation: the status stays, the unchecked payload is withheld, and an error says
     whether the body ran."""
     if call.envelope is not None:
-        call.envelope = call.envelope.model_copy(update={"payload": None})
+        withheld = call.envelope.model_copy(update={"payload": None})
+        withheld.__pydantic_fields_set__.discard("payload")  # omitted on the wire, never a null
+        call.envelope = withheld
     ran = "the tool ran" if body_ran else "the tool did not run"
     message = (
         f"The validation step failed checking the result ({_type_name(failure)}); {ran}, "
