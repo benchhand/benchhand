@@ -29,9 +29,7 @@
   is searched, its middle sample and then its earlier half first, before the sample at its end, so the collision a
   side reports is the earliest the search reaches. The distance is the exact one between the boundaries
   (``measure.distance``, spread over OCCT's thread pool, since it is most of a sweep's time), or the gap of the two
-  bounding boxes where that already exceeds the bound, which is never more than it. Where the last exact distance of
-  the pair, less the most any point of the moving occurrence moved since that sample, still exceeds the bound by
-  ``CARRIED_SLACK_MM``, that carried distance stands for the exact one, which can't be less (bead bhn-l1x22).
+  bounding boxes where that already exceeds the bound, which is never more than it.
 - **Magnitudes.** A request whose placements or joint values hold a number beyond ``MAX_MAGNITUDE`` (1e6 mm or
   deg) in magnitude is refused before anything is posed, as a rule of the kernel's admission, not of the wire. At ``2**48`` each evaluated pose
   rounds by more than the 1/64 a sweep resolves; at 1e6 a float's spacing is about 1e-10.
@@ -103,10 +101,6 @@ FLOOR: Final = STEP / 64
 """The smallest step the halving reaches."""
 CLEAR_SLACK_MM: Final = 1e-6
 """What a distance must exceed the bound by: the rounding of OCCT's distance and of a pose."""
-CARRIED_SLACK_MM: Final = 1e-3
-"""What a distance carried from another sample (``Side._carried``) must exceed the bound by beyond
-``CLEAR_SLACK_MM``, so the exact distance it stands for would clear it too: a thousand times OCCT's confusion, the
-error of each of the two exact distances the carried one compares."""
 MOTION_SLACK_MM: Final = 1e-9
 """What the motion between two samples is padded by: the rounding of reading it from the two placements, whose
 numbers are at most ``MAX_MAGNITUDE``."""
@@ -620,8 +614,6 @@ class Side:
         self.samples = 0
         self._poses: dict[float, Pose] = {}
         self._apart: dict[tuple[float, str, str, int, int], float] = {}
-        self._last: dict[tuple[str, str, int, int], tuple[float, float]] = {}
-        """The last exact distance of each piece of a pair's bounds, and the travel it was taken at."""
         self._motions: dict[tuple[float, float, str], Motion] = {}
         self._fcl = run.fcl or collision.CollisionModel(self.scene.shape_of)
         self.consulted: set[str] = set()
@@ -673,35 +665,12 @@ class Side:
         return self._fcl.mesh_distance(one, other)
 
     def _far(self, pair: Pair, key: tuple[int, int], travel: float, bound: float) -> bool:
-        """Whether the piece ``key`` of the pair's bounds is farther than ``bound`` at ``travel``: by the distance
-        carried from its last exact one when that clears the bound with ``CARRIED_SLACK_MM`` to spare, else by the
-        exact distance."""
+        """Whether the piece ``key`` of the pair's bounds is farther than ``bound`` at ``travel``."""
         cached = (travel, pair.moving, pair.other, *key)
         self.consulted.add(pair.other)
         if cached not in self._apart:
-            if self._carried(pair, key, travel) - CLEAR_SLACK_MM - CARRIED_SLACK_MM > bound:
-                return True
             self._apart[cached] = self.pose(travel).apart(pair, pair.bounds[key[0]][key[1]])
-            self._last[cached[1:]] = (travel, self._apart[cached])
         return self._apart[cached] - CLEAR_SLACK_MM > bound
-
-    def _carried(self, pair: Pair, key: tuple[int, int], travel: float) -> float:
-        """A lower bound of the distance of the piece ``key`` at ``travel``: its last exact distance less the most a
-        point of the moving occurrence moves from that sample's pose to this one, the largest chord at a corner of
-        its box there, with ``MOTION_SLACK_MM``. Every piece holds only points of the moving occurrence or of a static
-        one, and a point the motion takes that far changes a distance by no more. -inf with no exact distance yet.
-        It reads only poses the walk already made, so it adds no sample, pose or motion to what the side reports."""
-        last = self._last.get((pair.moving, pair.other, *key))
-        if last is None:
-            return -math.inf
-        at, distance = last
-        then = self.pose(at)
-        motion = Motion.between(
-            then.matrix(pair.moving), self.pose(travel).matrix(pair.moving), pair.moving, 0.0
-        )
-        low, high = _corners(then.box(pair.moving))
-        corners = itertools.product(*zip(low, high, strict=True))
-        return distance - max(motion.chord(corner) for corner in corners) - MOTION_SLACK_MM
 
     def cleared(self, pair: Pair, start: float, end: float) -> bool:
         """Whether no pose from ``start`` to ``end`` can bring the pair into an unintended overlap: the pair can't meet

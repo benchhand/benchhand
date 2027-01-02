@@ -27,7 +27,7 @@ VIEWPOINT_DISTANCE = 1000.0
 MAX_SAGITTA_MM = 0.005  # sampling error of a curved edge on the sheet
 MAX_SAMPLES = 200_000  # sampled points of one view's edges
 MAX_SVG_BYTES = 4 * 1024 * 1024  # drawing/sheet's bound on one view's SVG
-HIDDEN_LINES = ShapeMemo(limit=8)
+HIDDEN_LINES = ShapeMemo("hidden-lines", limit=8)
 """Each view's hidden-line removal by the part and the view's direction and up, which a layout at another scale
 asks again (bead bhn-dqwa3): the parts of the sheets being drawn and a section's kept side or two."""
 

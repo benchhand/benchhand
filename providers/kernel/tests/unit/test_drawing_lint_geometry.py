@@ -114,3 +114,14 @@ def test_a_box_reads_against_the_filed_strokes_as_it_reads_against_every_stroke(
         assert geometry_findings(solid, filed) == plain, box
         found.append(bool(plain))
     assert any(found) and not all(found)
+
+
+def test_a_stroke_on_a_cell_s_edge_covers_a_box_that_ends_in_the_cell_before_it() -> None:
+    """The stroke lies on ``x = 20``, filed in the cell from 20 only; the box ends 0.15 mm before it, in the cell
+    below, within the 0.25 mm stroke's reach. ``Painted`` widens the box by that reach before it reads the cells, so
+    the lone stroke is found."""
+    stroke = (seg(CELL_MM, 0, CELL_MM, 5), 0.5)
+    solid = Text("A", 2.5, Box(CELL_MM - 1, 1, CELL_MM - 0.15, 2), False, "label", "owner")
+
+    assert covers(*stroke, Box(CELL_MM - 1, 1, CELL_MM - 0.15, 2))
+    assert [each.code for each in geometry_findings(solid, Painted([stroke]))] == ["overlap.geometry"]

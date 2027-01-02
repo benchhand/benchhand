@@ -1075,60 +1075,50 @@ def test_a_static_part_the_lookup_reads_as_clear_of_a_side_s_envelope_by_its_rec
         assert fresh[name]["engaged"] == [], name
 
 
-def _carried_and_exact(
-    request: dict[str, Any], world: World, monkeypatch: pytest.MonkeyPatch
-) -> tuple[dict[str, Any], dict[str, Any], int, int]:
-    """The values of one sweep as shipped and of the same sweep that takes every exact distance, with no distance
-    carried from an earlier sample (the walk before bead bhn-l1x22), and the exact distances each took."""
-    from benchhand_contracts.models.provider.protocol_schema import KernelJointSweepInput
-    from benchhand_kernel import inspection, measure, sweep
-
-    parsed = KernelJointSweepInput.model_validate(request)
-    shape = inspection.Parts(parsed.geometry, world.work).shape
-    exact = measure.distance
-    calls = [0]
-
-    def counted(*args: Any, **kwargs: Any) -> float:
-        calls[0] += 1
-        return exact(*args, **kwargs)
-
-    monkeypatch.setattr(measure, "distance", counted)
-    carried = sweep.joint_sweep(parsed, shape, reuse_budget=1 << 30)
-    carried_calls, calls[0] = calls[0], 0
-    with monkeypatch.context() as patched:
-        patched.setattr(sweep.Side, "_carried", lambda *_: -math.inf)
-        every = sweep.joint_sweep(parsed, shape, reuse_budget=1 << 30)
-    return carried, every, carried_calls, calls[0]
-
-
-@pytest.mark.parametrize(
-    ("fixture", "fewer"),
-    [("hinge-sweep", True), ("hinge-sweep-clear", True), ("hinge-sweep-lug", False), ("slider-sweep", True)],
-)
-def test_a_distance_carried_from_an_earlier_sample_gives_the_subjects_every_exact_distance_gives(
-    fixture: str, fewer: bool, make_world: Any, monkeypatch: pytest.MonkeyPatch
+def test_an_overestimated_distance_at_an_interval_s_start_never_certifies_it_past_a_touch_at_its_end(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Bead bhn-l1x22: a pair whose last exact distance, less the most its moving occurrence moved since, still
-    clears the bound takes no exact distance there. Every subject of each sweep fixture, its ``engaged`` and envelope
-    included, is what the walk that measures every distance gives, with fewer exact distances taken where a pair
-    stays apart by more than a step's motion (``fewer``); the lug's pairs stay within it, so it takes them all."""
-    world = make_world()
-    carried, every, carried_calls, every_calls = _carried_and_exact(
-        _fixture_request(world, fixture), world, monkeypatch
+    """OCCT's distance isn't a certified lower bound (OCCT #1123 reports 0.083 mm for intersecting geometry where
+    other placements give near 0), so no sample's distance stands for another's. A 1/32 mm prismatic interval whose
+    boxes overlap, with one piece: 0.083 mm at its start, 0 at its end and an overlap at its middle. The middle's
+    hit is returned and the interval isn't certified. A walk that carried the start's distance, less the 1/32 mm the
+    slider moves, to its end certified it without measuring the end or the middle (737d7bf0)."""
+    from types import SimpleNamespace
+
+    from benchhand_kernel import sweep
+
+    end = 2 * FLOOR
+    middle = end / 2
+    parts = {"SLD-0001": box((0, 0, 0), (10, 10, 10)), "FIX-0001": box((5, 0, 0), (10, 10, 10))}
+    request = SimpleNamespace(
+        occurrences=[
+            SimpleNamespace(occurrence="slider", pn="SLD-0001", placement=IDENTITY),
+            SimpleNamespace(occurrence="fixed", pn="FIX-0001", placement=IDENTITY),
+        ]
     )
 
-    assert carried == every
-    assert (carried_calls < every_calls) == fewer, (carried_calls, every_calls)
+    def placements(values: dict[str, float]) -> dict[str, list[float]]:
+        moved = list(IDENTITY)
+        moved[3] = values["j"]
+        return {"slider": moved}
 
+    distances = {0.0: 0.083, end: 0.0}
+    monkeypatch.setattr(sweep.Pose, "apart", lambda pose, *_: distances.get(pose.travel, 0.0))
 
-def test_the_chain_s_subjects_are_the_same_with_a_distance_carried(
-    chain: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The chain's joints, revolute ones among them, each sweep its moving occurrences past static ones it stays
-    near: the carried distance changes no subject there either."""
-    carried, every, carried_calls, every_calls = _carried_and_exact(
-        chain["request"], chain["world"], monkeypatch
-    )
+    class Overlapping(sweep.Side):
+        def sample(self, travel: float, pairs: Any, found: sweep.Outcome) -> sweep.Hit | None:
+            self.samples += 1
+            return sweep.Hit(travel, "slider", "fixed", 1.0) if travel == middle else None
 
-    assert carried == every
-    assert carried_calls <= every_calls
+    scene = sweep.Scene(request, parts.__getitem__)
+    joint = sweep.Joint("j", False, (0.0, 0.0, 0.0), 0.0, 0.0, 1.0)
+    pair = sweep.Pair("slider", "fixed")
+    run = sweep.Run(scene, SimpleNamespace(placements=placements), joint, frozenset({"slider"}), [pair])
+    side = Overlapping(run, "high")
+    found = sweep.Outcome()
+    assert side.pose(0.0).meet(pair) and side.pose(end).meet(pair)
+
+    hit = side.certify(0.0, end, [pair], found)
+
+    assert hit == sweep.Hit(middle, "slider", "fixed", 1.0)
+    assert found.certified < end

@@ -103,7 +103,7 @@ REACH_POST_MM = 0.3
 """How far the post stands beside the envelope's path: within a step's motion, so every step takes its distance."""
 REACH_SLEEVES_MM = (2.0, 8.0, 30.0)
 """How far each sleeve round the envelope's path clears the envelope's corners: its box holds the path, so only an
-exact distance, or one carried from an earlier step, clears it."""
+exact distance clears it."""
 REACH_CORNER_MM = 5 * 2**0.5
 """How far the envelope's vertical edges stand from its path's axis."""
 SHEET = REPOSITORY / "tests" / "fixtures" / "bracket-sheet"
@@ -324,7 +324,7 @@ def test_build123d_draws_a_bracket_sheet(bench_arch: str, benchmark: BenchmarkFi
 
     sheet = benchmark(drawn)
 
-    assert sheet.size in {"A4", "A3"}
+    assert sheet.size == "A3"
 
 
 # walltime-justified: native kernel work over seconds, threaded, plus the STEP file write

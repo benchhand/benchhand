@@ -90,7 +90,7 @@ def _reach(shape: bd.Shape) -> float:
     return 2 * shape.bounding_box().diagonal + 1.0
 
 
-RAYS_CLEAR = ShapeMemo(limit=8)
+RAYS_CLEAR = ShapeMemo("rays-clear", limit=8)
 """Each ray's answer by the part, its start and its direction, which a layout at another scale asks again (bead
 bhn-dqwa3)."""
 
