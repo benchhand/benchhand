@@ -8,7 +8,7 @@
           "format": "benchhand.part-cache-entry/1",
           "key": "00000000000000000000000000000000000000000000000000000000000000a1",
           "key_document": {
-            "schema": "benchhand.part-key/1",
+            "schema": "benchhand.part-key/2",
             "pn": "LMP-0004",
             "request": {
               "pn": "LMP-0004",
@@ -71,7 +71,7 @@
           "instance": {
             "key": "00000000000000000000000000000000000000000000000000000000000000a1",
             "key_document": {
-              "schema": "benchhand.part-key/1",
+              "schema": "benchhand.part-key/2",
               "pn": "LMP-0004",
               "request": {
                 "pn": "LMP-0004",
@@ -134,7 +134,7 @@
             "format": "benchhand.part-cache-entry/1",
             "key": "00000000000000000000000000000000000000000000000000000000000000a1",
             "key_document": {
-              "schema": "benchhand.part-key/1",
+              "schema": "benchhand.part-key/2",
               "pn": "LMP-0004",
               "request": {
                 "pn": "LMP-0004",
@@ -198,7 +198,7 @@
             "format": 12345,
             "key": "00000000000000000000000000000000000000000000000000000000000000a1",
             "key_document": {
-              "schema": "benchhand.part-key/1",
+              "schema": "benchhand.part-key/2",
               "pn": "LMP-0004",
               "request": {
                 "pn": "LMP-0004",

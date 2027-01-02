@@ -87,7 +87,6 @@ GIVEN = KeyInputs(
     benchhand_version=BENCHHAND,
     plugin=FdmPlugin(),
     planned=LAMP_PLAN,
-    solver=None,
     sheet=None,
     exporter=EXPORTER,
 )
@@ -334,7 +333,7 @@ def test_fdm_cache_requires_the_actual_planned_roles(staged: Path, tmp_path: Pat
     )
 
     with pytest.raises(TypeError):
-        KeyInputs(runtime=RUNTIME, benchhand_version=BENCHHAND, plugin=FdmPlugin(), solver=None, sheet=None)  # pyright: ignore[reportCallIssue]
+        KeyInputs(runtime=RUNTIME, benchhand_version=BENCHHAND, plugin=FdmPlugin(), sheet=None)  # pyright: ignore[reportCallIssue]
     wrong = (
         (),
         tuple(each for each in LAMP_PLAN if each.role != "print/LMP-0001.stl"),
@@ -411,21 +410,19 @@ LOAD_CASE = (
 )
 
 
-def test_a_part_with_a_load_case_has_no_key_without_the_solvers(staged: Path, tmp_path: Path) -> None:
-    """A part with a ``[[load_case]]`` holds the solver's environment key; with none given it has no key. A part
-    with no load case never keys it."""
+def test_a_load_case_is_not_in_the_part_s_key(staged: Path, tmp_path: Path) -> None:
+    """``benchhand.part-key/2``: a part's load cases are keyed per case in the result cache, never in its part key,
+    so adding one keeps the part's key and its geometry's entry, and the key names no solver."""
     plain = _copy(staged, tmp_path / "plain")
     loaded = _copy(staged, tmp_path / "loaded")
     path = loaded / PART_TOML
     path.write_text(path.read_text() + LOAD_CASE)
-    request = _request(loaded, "LMP-0001")
-    solver = dataclasses.replace(GIVEN, solver="e" * 64)
+    document = key_document(loaded, _request(loaded, "LMP-0001"), GIVEN)
 
-    assert key_document(loaded, request, GIVEN) is None
-    solved = key_document(loaded, request, solver)
-    assert solved is not None
-    assert solved.solver == "e" * 64
-    assert _key(plain, given=solver) == _key(plain)
+    assert document is not None
+    assert document.schema_ == "benchhand.part-key/2"
+    assert "load_case" not in document.part
+    assert _key(loaded) == _key(plain)
 
 
 def test_a_sheet_part_has_no_key_without_the_sheet_providers(staged: Path, tmp_path: Path) -> None:
