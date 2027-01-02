@@ -245,6 +245,9 @@ def test_a_succeeded_build_exits_by_its_credited_checks_never_by_its_ok_result( 
     _seed(project, "succeeded")
     monkeypatch.setattr(jobs_tools, "build_evidence", lambda *_args: None)
     monkeypatch.setattr(jobs_watch, "credited_checks", lambda *_args: rows)
+    monkeypatch.setattr(
+        jobs_tools, "credited_checks", lambda *_args: rows
+    )  # jobs.result reads them too (bhn-69j78)
 
     code, lines = _watch([JOB], capsys)
 

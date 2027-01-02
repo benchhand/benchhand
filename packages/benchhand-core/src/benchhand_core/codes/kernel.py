@@ -18,6 +18,8 @@ CODES: Mapping[str, str] = {
     "build.attach_promoted": "a fresh build of a version whose kept build under builds/<version-commit> reused results from the result cache replaces it, so a release can take the version; the prior build is kept under build-superseded/<version-commit>/<its commit>",
     "build.attach_stopped": "a build of every part was stopped after its commit gate and before its attach, as a service's close stops a job, so nothing names the build, the job fails and the version stays queued for the next open",
     "build.cancelled": "a build job's cancel was accepted before its receipt was published, so the job directory holds no receipt and the build gets no credit",
+    "build.check_failed": "a check of a finished build fails on its subject, so the build's result reads fail although its job succeeded",
+    "build.checks_counted": "a finished build's build checks, counted by status, beside its kept result",
     "build.checks_invalid": "a build's checks.json breaks its published contract, such as a result with a limit and no measured value, so it isn't published and the build has no receipt",
     "build.checks_too_large": "a build's checks.json, with each declared part mass it rests on, is past the bytes its evidence reader reads, such as a very long mass source across many parts, so it isn't published and the build has no receipt",
     "build.coalesced": "a model.build of a version, parts and kernel that a build of this server already runs, queued or running, one project.open started included, starts no other job: it answers that job's handle",

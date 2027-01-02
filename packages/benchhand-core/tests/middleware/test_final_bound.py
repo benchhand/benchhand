@@ -27,7 +27,7 @@ from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.envelope import ResultParts, build
 from benchhand_core.envelope.bounded import RESULT_BOUND_BYTES, bound
 from benchhand_core.envelope.retrieve import retrieve
-from benchhand_core.envelope.store import MARKER_BYTES, ResultStore, serialise_whole
+from benchhand_core.envelope.store import MARKER_BYTES, PartFound, ResultStore, serialise_whole
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -439,15 +439,17 @@ def test_later_warnings_past_the_reserve_under_a_lower_bound_are_each_shown_or_c
     assert size(sent) <= MINIMUM_BOUND
     assert (sent.status, sent.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     shown = [item for item in sent.findings if item.after_cut and item.message.startswith("later warning")]
-    assert 0 < len(shown) < 100
     assert len(shown) + unsaved(sent)[1] == 100
+    # bhn-x46xh: the saved errors outrank the later warnings, and the summary names what isn't shown
+    errors = [item for item in sent.findings if not item.after_cut and not item.synthetic]
+    assert errors and all(item.severity is Severity.error for item in errors)
     saved = saved_whole(store, ctx, sent_handle(sent))
     assert joined(sent, retrieved_parts(store, ctx, sent_handle(sent))) == [wire(i) for i in saved.findings]
     [over] = [item for item in sent.findings if item.code == findings.RESULT_OVER_BOUND]
-    by_code = re.search(r" By code: (.*)\.$", over.message)
-    assert by_code is not None, over.message
-    counts = [part.split(" (")[0] for part in by_code[1].split("; ")]
-    assert counts == ["check.interference 307", f"{LATE_CODE} {unsaved(sent)[1]}"]  # 300 + 5 + 2 saved
+    # PR #1818 r1: an error is never given up for the summary by code, which doesn't fit beside them here; the
+    # over-bound finding still counts what is left out, by severity
+    assert " By code: " not in over.message, over.message
+    assert f"holds {300 - len(errors)} errors, 5 warnings and 2 information findings" in over.message
 
 
 # --- outbound validation withholds what a step after the cut broke, from the saved whole too -----------------------
@@ -479,7 +481,7 @@ def test_a_part_a_step_after_the_cut_broke_is_withheld_from_the_saved_whole_whic
     tmp_path: Path,
 ) -> None:
     ctx, store = context(project=tmp_path), ResultStore()
-    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+    body = compile_result(3, broken=0, found=[finding(n, Severity.warning) for n in range(300)])
     assert compile_violations(body) == []
 
     sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
@@ -509,7 +511,7 @@ def test_a_withheld_whole_the_store_can_t_keep_leaves_a_marker_and_the_part_keep
     tmp_path: Path,
 ) -> None:
     ctx, store = context(project=tmp_path), ResultStore(serialise=refusing_the_withheld)
-    body = compile_result(3, broken=0, found=[finding(n) for n in range(300)])
+    body = compile_result(3, broken=0, found=[finding(n, Severity.warning) for n in range(300)])
 
     sent = call(chain_of(returning(body), corrupted_steps(), store), ctx)
 
@@ -596,10 +598,11 @@ def test_a_refit_of_a_retrieved_part_keeps_the_part_in_place_so_paging_neither_r
     tmp_path: Path,
 ) -> None:
     """Bead bhn-f19yb: a ``result.retrieve`` reply that a later step pushes over the bound is cut again into the
-    fallback over the handle it names. The fallback shows none of the part's findings, so that handle starts again
-    where the retrieved part started, not at the saved whole's start: the findings of the parts before it are not
-    served a second time, and the part's own are served by the next retrieve. The findings the pages show, joined,
-    are the whole's, each once."""
+    fallback over the handle it names. The fallback shows none of the part's findings but the saved leading errors
+    that fit, so that handle starts again where the retrieved part started, past those errors, not at the saved
+    whole's start: the findings of the parts before it are not served a second time, and the part's own are served
+    by the next retrieve. The fallback advertises only its own continuation, and following it, the findings the
+    pages show, joined, are the whole's, each once."""
     ctx, store = context(project=tmp_path), ResultStore()
     room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
     first = bound(failing_check(), ctx, room, store=store, tool=TOOL).envelope
@@ -619,7 +622,8 @@ def test_a_refit_of_a_retrieved_part_keeps_the_part_in_place_so_paging_neither_r
     assert refit is not None
     assert size(refit) <= MINIMUM_BOUND
     assert sent_handle(refit) != sent_handle(second)  # the continuation already issued keeps its cursor
-    rest = retrieved_parts(store, ctx, sent_handle(refit))
+    assert continuations(refit) == [sent_handle(refit)]
+    rest = followed(store, ctx, refit)
     pages = [first, refit, *rest]
     shown = [
         wire(item) for page in pages for item in page.findings if not item.synthetic and not item.after_cut
@@ -685,3 +689,80 @@ def test_a_refit_of_a_retrieved_part_the_cut_saved_anew_starts_at_the_new_whole_
         wire(item) for page in pages for item in page.findings if not item.synthetic and not item.after_cut
     ]
     assert shown == [wire(item) for item in saved_whole(store, ctx, sent_handle(refit)).findings]
+
+
+def continuations(envelope: Envelope) -> list[str]:
+    """The handles of the ``result.retrieve`` calls ``envelope`` advertises, in order."""
+    return [
+        str(action.arguments["handle"])
+        for action in envelope.next_actions
+        if action.tool == "result.retrieve" and action.arguments is not None
+    ]
+
+
+def followed(store: ResultStore, ctx: CallContext, envelope: Envelope) -> list[Envelope]:
+    """Every part a caller gets by following the ``result.retrieve`` action each reply advertises, from
+    ``envelope``'s on, each reply advertising at most one."""
+    parts: list[Envelope] = []
+    follow = continuations(envelope)
+    while follow:
+        assert len(follow) == 1, follow
+        part = retrieve(ctx, follow[0], store=store)
+        assert part.status is EnvelopeStatus.ok, part.findings
+        parts.append(part)
+        follow = continuations(part)
+        assert len(parts) < 400
+    return parts
+
+
+def test_a_refit_of_a_cut_part_advertises_only_its_own_continuation_so_nothing_is_skipped(
+    tmp_path: Path,
+) -> None:
+    """The cut part shows the payload and some findings, and advertises a continuation past them. A later step
+    pushes it over the bound, so the refit falls back, showing neither, over a handle of its own. The cut's
+    continuation would skip the payload and those findings, so the fallback advertises only its own; following it
+    delivers the payload and each saved finding once. The cut's handle, already issued, keeps its cursor."""
+    ctx, store = context(project=tmp_path), ResultStore()
+    room = MINIMUM_BOUND - CHAIN_RESERVE_BYTES
+    whole = build(
+        ResultParts(
+            status=EnvelopeStatus.ok,
+            payload={"note": "a small payload"},
+            findings=[finding(n, Severity.warning, "w" * 200) for n in range(60)],
+        )
+    )
+    first = bound(whole, ctx, room, store=store, tool=TOOL).envelope
+    assert first.payload == {"note": "a small payload"}
+    assert [item for item in first.findings if not item.synthetic]  # the cut part shows some findings
+    old = sent_handle(first)
+    assert continuations(first) == [old]
+    issued = store.lookup(ctx, old)
+    assert isinstance(issued, PartFound)
+    step = CallState(descriptor=tool_descriptor(TOOL), context=ctx)
+    step.envelope = first.model_copy(update={"findings": [*first.findings, *late_warnings()]})
+    assert size(step.envelope) > MINIMUM_BOUND
+
+    bounding.refit(step, MINIMUM_BOUND, store)
+
+    refit = step.envelope
+    assert refit is not None
+    assert size(refit) <= MINIMUM_BOUND
+    assert refit.payload is None
+    assert continuations(refit) == [sent_handle(refit)]
+    parts = followed(store, ctx, refit)
+    payloads = [
+        part.payload["payload"]
+        for part in parts
+        if isinstance(part.payload, dict) and "payload" in part.payload
+    ]
+    assert payloads == [{"note": "a small payload"}]
+    shown = [
+        wire(item)
+        for page in [refit, *parts]
+        for item in page.findings
+        if not item.synthetic and not item.after_cut
+    ]
+    assert shown == [wire(item) for item in saved_whole(store, ctx, old).findings]
+    kept = store.lookup(ctx, old)
+    assert isinstance(kept, PartFound)
+    assert (kept.part, kept.cursor) == (issued.part, issued.cursor)

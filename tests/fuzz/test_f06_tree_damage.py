@@ -94,10 +94,13 @@ edit starts from the seed's bytes of it."""
 LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
 GIT_WRITERS = frozenset({"version.save", "record.edit"})
 
-SAVED = ExpectedOutcome("ok", ("machine.not_found", "save.documents_left_out", "git.branch_skipped"))
-"""``version.save`` on the v8 seed: it saves, the seed names a machine the worker's empty library lacks, its
-``README.md`` and ``MAPPING.md`` are in no capture glob (the warning is right for a project folder's documents, as
-F1's seed result has it), and the seed's config asks nothing of the branch, so the version is its tag only."""
+SAVED = ExpectedOutcome(
+    "ok", ("machine.not_found", "save.check_not_passed", "save.documents_left_out", "git.branch_skipped")
+)
+"""``version.save`` on the v8 seed: it saves, the seed names a machine the worker's empty library lacks, so a save
+check doesn't pass and the envelope names it, its ``README.md`` and ``MAPPING.md`` are in no capture glob (the
+warning is right for a project folder's documents, as F1's seed result has it), and the seed's config asks nothing
+of the branch, so the version is its tag only."""
 BASELINE = {
     "record.edit": ExpectedOutcome("ok", ()),
     "record.read": ExpectedOutcome("ok", ()),

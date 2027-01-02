@@ -74,6 +74,9 @@ Two cases don't fit one part:
 
 - When the first finding of an `ok`, `refused` or `pending` result doesn't fit beside the parts kept whole, the part shows no findings. The guidance still names the first finding, and the first retrieved part starts with it.
 - When the parts kept whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, `bound()` saves the whole, issues the handle and reports that it doesn't fit. Spec 011's chain then sends its fallback, which carries one `chain.result.over_bound` finding. There is no `envelope.bound_exceeded` code.
+- When a cut part would leave out an error to keep the payload's unmarked fields, the chain sends the fallback instead, since the payload goes first.
+
+The fallback keeps no payload. It shows the whole result's leading errors, as many as fit, then as many of its next actions as fit, before the findings that steps added after the cut. Its `chain.result.over_bound` finding counts only the findings it leaves out, and the first retrieved part starts after the errors it shows, so none is returned twice (bead `bhn-x46xh`).
 
 An item that no retrieved part can hold, a finding, a marked list item or an unmarked payload field, is replaced by an `envelope.part_unshowable` finding with `synthetic: true`. Its `subject` is the item's JSON Pointer into the saved whole and its message gives the item's RFC 8785 size and says that the command line prints it whole. The part that carries it sets `lossy`, and the next part goes on.
 

@@ -53,6 +53,44 @@ class VersionSaveInput(ContractModel):
     """
     The version to save as, over the suggestion: a valid semver above the previous version, of at most 32 characters, the most a sheet's revision and a document's version name hold
     """
+    dry_run: bool | None = None
+    """
+    Check without saving: run the save's capture, record findings, machines, save checks and suggestion, and make no version, draft or stored reply, so the op_id stays free. The payload is VersionSaveChecked
+    """
+
+
+class VersionSaveChecked(ContractModel):
+    """
+    A dry run of a save whose checks don't refuse it: dry_run, always true, the version and tag a save would take now, or null when the suggestion refuses, whose finding is among the envelope's, the save checks, the suggestion, or null, and published, always false, since no version was made. A dry run whose save check fails is the save's save.checks_failed error instead
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    dry_run: Literal[True]
+    """
+    The call was a dry run: no version was made
+    """
+    version: (
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$"
+            ),
+        ]
+        | None
+    )
+    tag: (
+        Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^[^/\u0000-\u001f\u007f]+$")]
+        | None
+    )
+    checks: list[check_result_schema.CheckResult]
+    suggestion: pending_save_schema.SaveSuggestion | None
+    published: Literal[False]
+    """
+    No tag was published: always false for a dry run
+    """
 
 
 class VersionSaved(ContractModel):
@@ -96,8 +134,8 @@ class VersionSaved(ContractModel):
     """
 
 
-class VersionSavePayload(RootModel[VersionSaved | VersionSaveStopped]):
-    root: VersionSaved | VersionSaveStopped
+class VersionSavePayload(RootModel[VersionSaved | VersionSaveChecked | VersionSaveStopped]):
+    root: VersionSaved | VersionSaveChecked | VersionSaveStopped
     """
-    What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, and VersionSaveStopped on error, which says whether the version's tag is published
+    What version.save returns: VersionSaved on ok, a version saved or found again by its op_id, VersionSaveChecked on the ok of a dry run, and VersionSaveStopped on error, which says whether the version's tag is published
     """

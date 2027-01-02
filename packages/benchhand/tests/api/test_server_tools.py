@@ -429,7 +429,8 @@ CASES: dict[str, Case] = {
         Call(
             _after(Session.machine, {"message": "The lamp", "op_id": new_ulid()}),
             "ok",
-            (LEFT_OUT,),
+            # PR #1818 r1: the lamp's save check that doesn't pass is named, before the left-out documents
+            ("save.check_not_passed", LEFT_OUT),
             payload={"version": "0.1.0", "tag": "v0.1.0"},
         ),
         Call(
