@@ -100,7 +100,7 @@ def test_the_tools_contract_is_provisional() -> None:
 def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() -> None:
     schema = _schema()
     # the descriptor each `const ...: Tool.Descriptor.ToolDescriptor` of the TypeSpec source names
-    declared = re.findall(r'(?m)^\s+name: "(jobs\.[a-z_]+)",$', TYPESPEC.read_text(encoding="utf-8"))
+    declared = re.findall(r'\bname:\s*"(jobs\.[a-z_]+)"', TYPESPEC.read_text(encoding="utf-8"))
     entries = {name: entry for name, entry in _entries().items() if name.startswith("jobs.")}
 
     assert declared and sorted(entries) == sorted(declared)

@@ -1132,9 +1132,9 @@ class _Entered(JobChanges):
         return self._changes.wait(job_id, after, timeout)
 
 
-HELD_S = 30.0
-"""How long a held build stage waits to be let go, under the ``wait_s`` of 60 its caller waits: a ``jobs.status`` that
-answered only at its wait's end finds the build failed, not still running."""
+HELD_S = 20.0
+"""How long a held build stage waits to be let go before it fails the build. It is under the ``Client``'s 30 s wait for a
+reply, so a ``jobs.status`` that never answers at a change fails an assertion here, not the client's read."""
 
 
 @dataclass
