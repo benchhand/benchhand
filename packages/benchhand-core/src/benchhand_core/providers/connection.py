@@ -603,12 +603,14 @@ class Connection:
                 stop = self._stopped(entry.waiter) if entry.waiter is not None else None
                 if stop is not None:
                     raise stop  # its deadline passed or its caller cancelled: nothing is sent
+                tried_at = time.monotonic()
                 written = _write_nonblocking(stream, view)
                 if written:
                     entry.request_id = request_id
                     self._pending[request_id] = entry
                     if entry.waiter is not None:
                         entry.waiter.pending = entry
+                        entry.waiter.sent_at = tried_at  # its first byte is out: from now it counts as sent
                     self._next_id = request_id + 1
                     return view[written:]
             _wait_writable(stream, WRITABLE_POLL_SECONDS)

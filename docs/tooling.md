@@ -173,7 +173,7 @@ The tests set the length of a run. Inside `just check` they take 73 to 82 s, and
 
 [performance.md](performance.md) is the guide; [ADR-0035](adr/0035-local-metrics-dev-profilers.md) the decision.
 
-- **Profilers, dev-only.** py-spy 0.4.4, pyinstrument 5.1.4 and memray 1.21.1 (not on Windows) are pinned in the `dev` group, never in a shipped package. `task profile -- [--memray] [--pyinstrument] <command>` runs py-spy with `--subprocesses --idle --native` to a speedscope file and an SVG, and memray or pyinstrument when asked, into the git-ignored `profile/` (`tools/profile/profile_workload.py`). performance.md's table picks the profiler for a question.
+- **Profilers, dev-only.** py-spy 0.4.4, pyinstrument 5.1.4, memray 1.21.1 (not on Windows) and VizTracer 1.1.1 are pinned in the `dev` group, never in a shipped package. `task profile -- [--memray] [--pyinstrument] [--viztracer] <command>` runs py-spy with `--subprocesses --idle --native` to a speedscope file and an SVG, and memray, pyinstrument or VizTracer's timeline of the host and its subprocesses when asked, into the git-ignored `profile/` (`tools/profile/profile_workload.py`). performance.md's table picks the profiler for a question.
 - **Metrics.** The core records on `opentelemetry-api` (`benchhand_core.telemetry`), and `benchhand mcp` sets up `opentelemetry-sdk` (`benchhand.metrics`), which appends them to the bound project's `.benchhand/metrics.jsonl`. OTLP is opt-in (`BENCHHAND_METRICS_OTLP=1`). `task import-lint` keeps OpenTelemetry to that one core module, and the ast-grep rule `no-import-otel-sdk-in-libraries` (`task lint-ast`) keeps the SDK out of every library package.
 
 ## What CI runs, and what it doesn't

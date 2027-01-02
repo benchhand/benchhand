@@ -57,11 +57,7 @@ def mcp(
         raise typer.Exit(USAGE_EXIT)
     edge.check_project_given(project)
     from benchhand.metrics import start as start_metrics  # noqa: PLC0415  (the metrics SDK loads only for this command)
-    from benchhand.server.serve import serve  # noqa: PLC0415  (the SDK's server loads only for this command)
+    from benchhand.server.serve import bound_root, serve  # noqa: PLC0415  (the SDK's server loads only for this command)
 
-    def bound_root() -> Path | None:
-        binding = edge.session.binding()
-        return None if binding is None else binding.root
-
-    metering = start_metrics(bound_root)
+    metering = start_metrics(lambda: bound_root(edge))
     raise typer.Exit(serve(edge, exit=os._exit, signals=True, serve_alongside=serve_too, metering=metering))

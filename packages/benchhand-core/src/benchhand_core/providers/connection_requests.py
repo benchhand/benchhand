@@ -353,21 +353,16 @@ def _send_request(
         waiter=waiter,
         deferred=deferred,
     )
-    self._transmit(lambda request_id: _sent_message(self, request_id, waiter), entry)
-
-
-def _sent_message(self: Connection, request_id: int, waiter: _Waiter) -> dict[str, Any]:
-    """The message of a hook request whose first byte goes out now, under the write lock: its time is kept for its
-    metrics (:func:`measured`)."""
-    message = self._request_message(request_id, waiter, self._seconds_left(waiter))
-    waiter.sent_at = time.monotonic()
-    return message
+    self._transmit(
+        lambda request_id: self._request_message(request_id, waiter, self._seconds_left(waiter)), entry
+    )
 
 
 def measured(provider: str, waiter: _Waiter) -> None:
     """Record the metrics of ``provider``'s hook request ``waiter``, which ended: its wait for a slot and the write
-    lock, and its time from its first byte to its end; neither for a request never sent
-    (:func:`~benchhand_core.telemetry.provider_request`)."""
+    lock and for room in the pipe, and its time from its first byte to its end; neither for a request whose first
+    byte never went out (:func:`~benchhand_core.telemetry.provider_request`). ``sent_at`` is set only once
+    ``Connection._start_frame`` wrote that byte."""
     sent = waiter.sent_at
     if sent is None:
         return

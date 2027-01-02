@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobJournalEntry, JobStatus
 
+from benchhand_core import telemetry
 from benchhand_core.jobs.changes import JOB_CHANGES
 from benchhand_core.jobs.errors import LaunchFailed, RecordError, TooManyRunning, UnknownJob
 from benchhand_core.jobs.journal import (
@@ -156,12 +157,17 @@ def _record(self: JobService, job: _Job, entry: JobJournalEntry) -> None:
     """Make `entry` the job's state, then journal it. A write the journal can't take now waits in its queue, or,
     with that queue full, here; the next call writes it again (FR-008). A write the journal, turned off, never
     takes is remembered for `close` to name (FR-007). A queued, running or ended job is marked so in ``JOB_CHANGES``, for
-    a ``jobs.status`` that waits on it (bead bhn-etzaf)."""
+    a ``jobs.status`` that waits on it (bead bhn-etzaf). The step into a final state, a failed launch's too, is
+    counted in ``jobs.ended`` by kind and status (:func:`~benchhand_core.telemetry.job_ended`); a later revision of
+    a final row isn't."""
+    ends = entry.status in TERMINAL and job.entry.status not in TERMINAL
     job.entry = entry
     if entry.status in (JobStatus.queued, JobStatus.running):
         JOB_CHANGES.started(entry.job_id, entry.status.value)
     elif entry.status in TERMINAL:
         JOB_CHANGES.ended(entry.job_id)
+    if ends:  # counted once, at the step into a final state, however the job got there
+        telemetry.job_ended(entry.kind, entry.status.value)
     if not job.journaled:
         return
     self._unwritten.pop(entry.job_id, None)

@@ -31,6 +31,16 @@ rule:
       inside:
         kind: import_from_statement
         field: module_name
+    # `from opentelemetry import sdk`, aliased or grouped:
+    # the module is the root, and the SDK is a name it imports.
+    - kind: import_from_statement
+      all:
+        - has:
+            field: module_name
+            regex: ^opentelemetry$
+        - has:
+            field: name
+            regex: ^(sdk|exporter)\b
     - kind: call
       all:
         - has:

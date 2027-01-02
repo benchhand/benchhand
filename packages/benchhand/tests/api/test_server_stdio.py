@@ -20,7 +20,7 @@ import queue
 import re
 import shutil
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -29,17 +29,21 @@ import anyio
 import benchhand_contracts
 import benchhand_core
 import pytest
+from benchhand import metrics
 from benchhand.cli import main
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import FLAGS_FILE, decide, file_provider
 from benchhand.server import serve as serve_module
-from benchhand.server.serve import serve
+from benchhand.server.serve import bound_root, serve
 from benchhand_contracts import Envelope
 from benchhand_core.guide.bootstrap import INSTRUCTIONS_BUDGET_BYTES, server_instructions
+from benchhand_core.jobs.paths import STATE_FOLDER
 from benchhand_core.middleware.registry import BODY_WITHOUT_DESCRIPTOR, REGISTRY_FILE
 from benchhand_core.tools import project_open as project_open_tool
 from confirm_support import confirming
 from mcp.server.lowlevel.server import Server
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader, MetricExportResult, MetricsData
 from repo_support import CHECKOUT
 
 REPOSITORY = CHECKOUT
@@ -578,3 +582,48 @@ def test_a_registry_with_a_body_lacking_a_descriptor_is_a_refused_start(
     assert BODY_WITHOUT_DESCRIPTOR in err
     assert "env.doctor" in err
     assert servers == []
+
+
+def _one_point() -> MetricsData:
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader])
+    provider.get_meter("benchhand").create_counter("benchhand.cache.hits").add(1, {"kind": "part"})
+    data = reader.get_metrics_data()
+    provider.shutdown()
+    assert data is not None
+    return data
+
+
+def _metrics_files_under(folder: Path) -> list[Path]:
+    return sorted(path for path in folder.rglob("*") if not path.is_dir())
+
+
+def _session_files(client: Client, record: Callable[[], Path | None]) -> None:
+    """Export one point to the file the session's binding names, as ``benchhand mcp`` does, and end the session."""
+    exporter = metrics.JsonLinesExporter(record)
+    assert exporter.export(_one_point()) is MetricExportResult.SUCCESS
+    assert client.end_input() == 0
+
+
+def test_a_bound_and_an_unbound_session_write_metrics_only_in_the_project_and_nothing_in_home(
+    tmp_path: Path, private_user_state: Path
+) -> None:
+    """ADR-0035: ``benchhand mcp`` writes its metrics to the file of the project its session is bound to, and none
+    while it is unbound; nothing goes to HOME, the user state folder or the state directory the host names."""
+    work, project = tmp_path / "work", tmp_path / "lamp-fdm"
+    work.mkdir()
+    shutil.copytree(LAMP_FDM, project)
+    unbound_edge = build_edge(None, host(work, tmp_path), server=True)
+    _session_files(Client(unbound_edge), lambda: bound_root(unbound_edge))
+    bound_edge = build_edge(None, host(project.resolve(), tmp_path), server=True)
+    client = Client(bound_edge)
+    assert client.call("project.open", {"init": True})["status"] == "ok"
+    _session_files(client, lambda: bound_root(bound_edge))
+
+    assert _metrics_files_under(private_user_state) == []
+    written = [path for path in _metrics_files_under(tmp_path) if path.name.startswith("metrics")]
+    assert written == [
+        project.resolve() / STATE_FOLDER / metrics.FILE_NAME,
+        project.resolve() / STATE_FOLDER / metrics.LOCK_NAME,
+    ]
+    assert not (work / STATE_FOLDER).exists()

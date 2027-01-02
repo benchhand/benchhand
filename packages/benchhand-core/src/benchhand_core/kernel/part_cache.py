@@ -160,6 +160,7 @@ _read = read_file
 _abandoned = abandoned
 _published = published
 _remove_at = remove_at
+telemetry.bound(telemetry.CACHE_KIND, ("part",))
 
 
 def _read_as(folder: int, relative: str, sha256: str, size: int | None, cap: int = OUTPUT_CAP) -> bytes:

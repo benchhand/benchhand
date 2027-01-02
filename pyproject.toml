@@ -46,6 +46,7 @@ dev = [
   "py-spy==0.4.4",
   "pyinstrument==5.1.4",
   "memray==1.21.1; sys_platform != 'win32'",
+  "viztracer==1.1.1",                        # 2.0.0 is inside renovate's 7-day minimum release age
 ]
 
 [tool.ruff]

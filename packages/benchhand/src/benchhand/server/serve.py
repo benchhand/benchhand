@@ -317,12 +317,13 @@ def _lifecycle(
 ) -> Lifecycle:
     """The shutdown of ``edge``'s server: at the first end signal the job queue closes; at the end of the grace the
     job service, the autosaver and the provider hosts close, each on a thread of its own (research R11). The metrics
-    of ``metering`` are flushed once the job service closed, so the jobs it ended are counted."""
+    of ``metering`` are flushed once the job service closed, so the jobs it ended are counted, within what is left of
+    the exit deadline: a last export that doesn't fit it is dropped."""
     runtime = edge.runtime
 
     def close_metrics() -> None:
         if metering is not None:
-            metering.shutdown()
+            metering.shutdown(lifecycle.seconds_left())  # the last export takes no more than the exit leaves
 
     def close_jobs() -> None:
         try:
@@ -345,15 +346,17 @@ def _lifecycle(
         ("provider", close_providers),
     ]
     cleanup.insert(0, ("job service" if runtime is not None else "metrics", close_jobs))
-    return Lifecycle(
+    lifecycle = Lifecycle(
         bound_value(edge, SHUTDOWN_GRACE),
         cleanup,
         stop_intake=None if runtime is None else runtime.jobs.stop_intake,
         exit=exit,
     )
+    return lifecycle
 
 
-def _bound_root(edge: Edge) -> Path | None:
+def bound_root(edge: Edge) -> Path | None:
+    """The root of the project ``edge``'s session is bound to, or None while none is: where its metrics go."""
     binding = edge.session.binding()
     return None if binding is None else binding.root
 
@@ -366,7 +369,7 @@ def bound_value(edge: Edge, name: str) -> Callable[[], int]:
         if edge.bound_limits is None:
             return edge.limits.values[name].value
         try:
-            return edge.bound_limits.bound(_bound_root(edge)).limits.values[name].value
+            return edge.bound_limits.bound(bound_root(edge)).limits.values[name].value
         except LimitsRefused:
             return edge.limits.values[name].value
 
@@ -380,7 +383,7 @@ def _request_bound(edge: Edge) -> Callable[[], int]:
     limits = edge.bound_limits
     if limits is None:
         return lambda: start
-    return lambda: limits.request_bound(_bound_root(edge))
+    return lambda: limits.request_bound(bound_root(edge))
 
 
 def _warm(edge: Edge) -> None:
