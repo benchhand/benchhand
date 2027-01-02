@@ -13,7 +13,8 @@ built, so the server's ``project.open`` starts a ``model.build`` job, and that j
 process and writes a file naming both, and never answers. That file is the barrier each test waits for. The test
 process is the child subreaper of everything the server starts, so a process the server leaves behind, in whatever
 session or group, stays its descendant and is found; an orphan that ended is a zombie until the reaper fixture
-reaps it at the test's end, and it counts as ended.
+reaps it at the test's end, and it counts as ended. One test runs no server: ``lifecycle_signal_worker.py`` is the
+shutdown's end signals alone, with a main thread parked in a read, for a signal that lands on another thread.
 
 No test bounds how long anything takes: the exit deadline's arithmetic is ``test_lifecycle.py``'s, on a clock it
 controls. A wait here is a watchdog, ``WATCHDOG_S``, which only fails a test that hangs. The one test whose claim
@@ -29,6 +30,8 @@ import ctypes
 import fcntl
 import json
 import os
+import platform
+import queue
 import shutil
 import signal
 import sqlite3
@@ -52,6 +55,7 @@ from wait_support import poll, wait_until
 
 LAUNCHER = Path(__file__).with_name("lifecycle_launcher.py")
 PROVIDER = Path(__file__).with_name("lifecycle_provider.py")
+SIGNAL_WORKER = Path(__file__).with_name("lifecycle_signal_worker.py")
 WATCHDOG_S = 60.0
 """The bound on every wait of this module, which only a hung server or provider reaches."""
 POLL_S = 0.05
@@ -548,23 +552,9 @@ def test_a_forced_stop_leaves_its_job_to_the_supervisors_and_a_restart_credits_n
     assert _eventually_gone(reaper) == []
 
 
-def _signal_a_worker_thread(server: Server, number: signal.Signals) -> None:
-    """Send ``number`` to one thread of the server that isn't its main thread, as the kernel may when it picks the
-    thread to take a signal sent to the process."""
-    pid = server.process.pid
-    workers = sorted(int(tid) for tid in os.listdir(f"/proc/{pid}/task") if int(tid) != pid)
-    assert workers
-    libc = ctypes.CDLL(None, use_errno=True)
-    assert libc.tgkill(pid, workers[-1], number) == 0, os.strerror(ctypes.get_errno())
-
-
-@pytest.mark.parametrize("second", ["the process", "a worker thread"])
-def test_a_second_signal_exits_while_a_call_holds_the_grace(
-    tmp_path: Path, reaper: set[int], second: str
-) -> None:
+def test_a_second_signal_exits_while_a_call_holds_the_grace(tmp_path: Path, reaper: set[int]) -> None:
     """A blocked call holds the first signal's shutdown for the whole grace, here its ceiling, longer than the
-    watchdog: only the second signal, which moves the exit deadline to now, ends the server in time. The main thread
-    is idle by then, and a signal the kernel gives to another thread must still count."""
+    watchdog: only the second signal, which moves the exit deadline to now, ends the server in time."""
     world = _world(tmp_path, "quiet")
     options = Options(limits=(f"server.shutdown_grace_s={GRACE_CEILING_S}",), block="flow.guide")
     server, _provider_of = _building(world, options)
@@ -572,13 +562,72 @@ def test_a_second_signal_exits_while_a_call_holds_the_grace(
 
     _end(server, "SIGTERM")
     _shutting_down(server)
-    if second == "the process":
-        server.process.send_signal(signal.SIGTERM)
-    else:
-        _signal_a_worker_thread(server, signal.SIGTERM)
+    server.process.send_signal(signal.SIGTERM)
 
     assert server.exited() == 0
     assert _eventually_gone(reaper) == []
+
+
+READ_SYSCALL = {"x86_64": "0", "aarch64": "63"}
+"""``read``'s number in ``/proc/<pid>/task/<tid>/syscall``, by machine."""
+
+
+def _parked_in_read(pid: int, fd: int) -> bool:
+    """Whether the main thread of ``pid`` is inside ``read`` of ``fd`` right now: the kernel's own record of the
+    syscall it blocks in, which ``running`` or another call's number doesn't match."""
+    try:
+        fields = Path(f"/proc/{pid}/task/{pid}/syscall").read_text().split()
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    return fields[:1] == [READ_SYSCALL[platform.machine()]] and int(fields[1], 16) == fd
+
+
+def _tgkill(pid: int, tid: int, number: signal.Signals) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.tgkill(pid, tid, number) == 0, os.strerror(ctypes.get_errno())
+
+
+@pytest.mark.skipif(
+    platform.machine() not in READ_SYSCALL, reason="the syscall number of read isn't known here"
+)
+def test_a_second_signal_the_kernel_gives_to_a_worker_thread_exits_while_the_main_thread_is_parked() -> None:
+    """Python runs a signal's handler on the main thread only. With the main thread parked in a read nothing
+    answers, a signal the kernel gives to another thread reaches Python's handler never; only the wakeup
+    descriptor, written by the C handler on the thread that took it, carries it. The first signal goes to the main
+    thread, which takes it out of its read and back in; once it is parked again, the second goes to a thread that
+    lives to the end, and the process, whose grace outlasts the watchdog, must exit 0. Two signals, and a wakeup
+    descriptor nothing reads, leave it to the watchdog."""
+    process = subprocess.Popen(
+        [sys.executable, str(SIGNAL_WORKER)], stdout=subprocess.PIPE, text=True, start_new_session=True
+    )
+    said: queue.Queue[str] = queue.Queue()
+
+    def relay() -> None:
+        assert process.stdout is not None
+        for line in process.stdout:
+            said.put(line.strip())
+        said.put("")
+
+    threading.Thread(target=relay, daemon=True).start()
+
+    def next_line(prefix: str) -> str:
+        line = said.get(timeout=WATCHDOG_S)
+        assert line.startswith(prefix), line
+        return line.removeprefix(prefix).strip()
+
+    try:
+        worker = int(next_line("worker"))
+        fd = int(next_line("reading"))
+        wait_until(lambda: _parked_in_read(process.pid, fd), WATCHDOG_S, what="the main thread to read")
+        _tgkill(process.pid, process.pid, signal.SIGTERM)
+        next_line("shutting down")
+        wait_until(lambda: _parked_in_read(process.pid, fd), WATCHDOG_S, what="the main thread to read again")
+        _tgkill(process.pid, worker, signal.SIGTERM)
+
+        assert process.wait(WATCHDOG_S) == 0
+    finally:
+        process.kill()
+        process.wait()
 
 
 def _full_pipe() -> tuple[int, int]:

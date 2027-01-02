@@ -30,21 +30,23 @@ gap). A job or provider that cleanup didn't reach is ended by its own supervisor
 An end signal is taken on the thread that reads the signal wakeup descriptor, not on the main thread: the kernel may
 give a signal sent to the process to any thread, and Python runs its handler only on the main thread, which may sit
 idle in its event loop with nothing to wake it. The C-level handler writes to the descriptor on whichever thread
-took the signal, so a second signal counts however it was delivered. The shutdown itself runs on its own daemon
-thread."""
+took the signal, so a second signal counts however it was delivered. The handlers and the descriptor last for a
+block (:meth:`Lifecycle.signal_handlers`), after which the process's own are back. The shutdown itself runs on its
+own daemon thread."""
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import signal
 import socket
 import sys
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from enum import Enum
 from itertools import count
-from typing import TextIO
+from typing import Any, TextIO
 
 from benchhand_core.jobs.process import DEFAULT_GRACE_SECONDS, STOP_MARGIN_SECONDS
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S as BUILD_STOP_ALLOWANCE_S
@@ -57,7 +59,7 @@ margin, for a command, and a build's stop allowance, for a build job whose provi
 provider's cancel grace and its group's kill (``benchhand_core.kernel.build_stage``)."""
 END_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 SIGNAL_READ = 1
-"""Bytes read from the wakeup descriptor at a time: one signal's, so each signal is one event."""
+"""Bytes read from the wakeup descriptor at a time: one signal's, whose byte is its number."""
 POLL_S = 0.05
 """How often the shutdown thread looks again at the in-flight count and at cleanup while it waits."""
 THREAD_NAME = "benchhand-shutdown"
@@ -107,25 +109,42 @@ class Lifecycle:
         """Start the shutdown thread, which waits for the first end signal."""
         self._thread.start()
 
-    def install_signal_handlers(self) -> None:
-        """Make SIGTERM, SIGINT and SIGHUP end signals. Only the main thread may install them.
+    @contextlib.contextmanager
+    def signal_handlers(self) -> Iterator[None]:
+        """Make SIGTERM, SIGINT and SIGHUP end signals for the block. Only the main thread may enter it.
 
-        Each signal writes one byte to a socket, whichever thread the kernel gave it to, and a daemon thread turns
-        each byte into an event. The Python handlers do nothing: they only replace the default disposition."""
+        Each signal writes its number to a socket, whichever thread the kernel gave it to, and a daemon thread turns
+        each end signal's byte into an event. The Python handlers do nothing: they only replace the default
+        disposition. On leaving, the process's own handlers and wakeup descriptor come back, and the thread, which
+        ends at the socket's close, is joined."""
         reader, writer = socket.socketpair()
-        writer.setblocking(False)
-        signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
-        for each in END_SIGNALS:
-            signal.signal(each, _taken)
-        threading.Thread(
-            target=self._signals, args=(reader, writer), name=f"{THREAD_NAME}-signals", daemon=True
-        ).start()
+        relay = threading.Thread(
+            target=self._relay, args=(reader,), name=f"{THREAD_NAME}-signals", daemon=True
+        )
+        previous: dict[signal.Signals, Any] = {}
+        earlier_fd: int | None = None
+        try:
+            writer.setblocking(False)
+            relay.start()
+            earlier_fd = signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+            for each in END_SIGNALS:
+                previous[each] = signal.signal(each, _taken)
+            yield
+        finally:
+            for each, handler in previous.items():
+                signal.signal(each, signal.SIG_DFL if handler is None else handler)
+            if earlier_fd is not None:
+                signal.set_wakeup_fd(earlier_fd)
+            writer.close()
+            if relay.is_alive():
+                relay.join()
+            reader.close()
 
-    def _signals(self, reader: socket.socket, writer: socket.socket) -> None:
-        """Put an event for each end signal the wakeup descriptor reports. ``writer`` is held so the pair lives as long
-        as this thread."""
-        with reader, writer:
-            while reader.recv(SIGNAL_READ):
+    def _relay(self, reader: socket.socket) -> None:
+        """Put an event for each end signal the wakeup descriptor reports, until the writing end closes. The
+        descriptor reports every signal Python handles, so a byte that names another is dropped."""
+        while data := reader.recv(SIGNAL_READ):
+            if data[0] in END_SIGNALS:
                 self._events.put(_End.signal)
 
     def end_of_input(self) -> None:

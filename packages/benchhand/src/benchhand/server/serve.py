@@ -383,29 +383,31 @@ def serve(  # noqa: PLR0913 - the transport, the process exit and the two switch
     timeout = edge.limits.values[DISCOVERY_TIMEOUT].value  # discovery runs before any project binds
     lifecycle = _lifecycle(edge, autosave, exit)
     lifecycle.start()
-    if signals:
-        lifecycle.install_signal_handlers()  # before the warm-up starts, so no end signal finds the default disposition
-    threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
-    if (
-        serve_alongside
-    ):  # a session bound at start serves before the first request; one bound later, when it binds
-        alongside_bound()
-    autosave.sync()  # a session bound at start drafts before any request too; one bound later, when it binds
+    # before the warm-up starts, so no end signal finds the default disposition; the handlers end with the serve
+    with lifecycle.signal_handlers() if signals else contextlib.nullcontext():
+        threading.Thread(target=_warm, args=(edge,), name="benchhand-warm-up", daemon=True).start()
+        if (
+            serve_alongside
+        ):  # a session bound at start serves before the first request; one bound later, when it binds
+            alongside_bound()
+        autosave.sync()  # a session bound at start drafts before any request too; one bound later, when it binds
 
-    async def run() -> None:
-        if not isinstance(edge.session, ServerSession):
-            raise TypeError("benchhand mcp serves only a server's session")
-        discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
-        server = _new_server(_Handlers(edge, discovery, lifecycle, on_bound, autosave), edge.flags.enabled)
-        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
-            read,
-            write,
-        ):
-            await server.run(read, write, server.create_initialization_options())
+        async def run() -> None:
+            if not isinstance(edge.session, ServerSession):
+                raise TypeError("benchhand mcp serves only a server's session")
+            discovery = RootsDiscovery(edge.session, edge.working_directory, timeout, bound_project)
+            server = _new_server(
+                _Handlers(edge, discovery, lifecycle, on_bound, autosave), edge.flags.enabled
+            )
+            async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout, shutdown=lifecycle) as (
+                read,
+                write,
+            ):
+                await server.run(read, write, server.create_initialization_options())
 
-    try:
-        anyio.run(run)
-    finally:
-        lifecycle.end_of_input()  # the serving ended however it did; after the first end signal this changes nothing
-    lifecycle.wait()
-    return 0
+        try:
+            anyio.run(run)
+        finally:
+            lifecycle.end_of_input()  # the serving ended however it did; after the first end signal this changes nothing
+        lifecycle.wait()
+        return 0
