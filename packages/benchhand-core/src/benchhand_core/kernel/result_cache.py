@@ -148,7 +148,9 @@ __all__ = [
     "lookup_fea",
     "lookup_pair",
     "lookup_sweep",
+    "receipt_row",
     "result_key",
+    "reused_from",
     "store_fea_case",
     "store_pairs",
     "store_sweep_sides",
@@ -219,6 +221,29 @@ class Hit:
     entry: Entry
     payload: Payload
     image: bytes | None = None
+
+
+def reused_from(hit: Hit) -> CheckResultReusedFrom:
+    """The version, commit and job that ran ``hit``'s result and stored it."""
+    produced = hit.entry.produced
+    return CheckResultReusedFrom(
+        version=produced.version, version_commit=produced.version_commit, job=produced.job
+    )
+
+
+def receipt_row(hit: Hit) -> dict[str, Any]:
+    """The receipt's ``reused_results`` row of ``hit`` (``store/receipt`` ``ReceiptReusedResult``): its kind, key
+    and whole key document, the entry it came from, ``result-cache/<kind>/<key>``, the payload digest the lookup
+    verified and the build that ran it, so the key recomputes from the version's source after the entry is evicted."""
+    entry = hit.entry
+    return {
+        "kind": entry.kind,
+        "key": entry.key,
+        "key_document": entry.key_document.model_dump(mode="json", by_alias=True, exclude_none=True),
+        "entry": f"{RESULT_CACHE_DIR}/{entry.kind}/{entry.key}",
+        "payload_sha256": entry.payload_sha256,
+        "reused_from": reused_from(hit).model_dump(mode="json", by_alias=True, exclude_none=True),
+    }
 
 
 @dataclass(frozen=True)
@@ -586,16 +611,22 @@ def store_pairs(
 ) -> tuple[Stored, ...]:
     """Store each pair row of the ``interference`` ``reply`` that ``documents`` keys by its two occurrences, sorted,
     once the reply's coverage is ``pass`` with no failure and an output its contract accepts: nothing at all from
-    any other reply. A row is stored as the kernel gave it."""
+    any other reply. A row is stored as the kernel gave it, and only for a pair the reply holds exactly one row of,
+    counted by its unordered occurrences before anything is written: the judge credits no pair the reply holds two
+    rows of, equal or not (:func:`~benchhand_core.checks.interference.interference_results`), so no later build may
+    reuse one of them."""
     output = _passing_output(reply, KernelInterferenceOutput)
     if output is None:
         return ()
-    stored: list[Stored] = []
+    rows: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in output["values"]["pairs"]:
         a, b = sorted((row["a"], row["b"]))
-        document = documents.get((a, b))
-        if document is not None:
-            payload = {"kernel": output["kernel"], "pair": row}
+        rows.setdefault((a, b), []).append(row)
+    stored: list[Stored] = []
+    for pair, found in rows.items():
+        document = documents.get(pair)
+        if document is not None and len(found) == 1:
+            payload = {"kernel": output["kernel"], "pair": found[0]}
             stored.append(_store(cache, document, payload, produced, None))
     return tuple(stored)
 

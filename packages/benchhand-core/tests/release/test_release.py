@@ -28,12 +28,18 @@ from benchhand_contracts.models.store.approval_schema import ReleaseApproval
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_core.flow.advisory import FlowFacts, conditions, read_facts
 from benchhand_core.kernel.attach import build_ref
+from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
+from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.process.fdm.plugin import FdmPlugin
+from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.release.approve import Approval, Approved, approve
 from benchhand_core.release.pending import pending_ref
 from benchhand_core.release.view import Prepared, prepare
 from git_support import CHECKOUT
 from kernel.test_attach import _attached, _build
 from kernel.test_build_lock import Launching
+from kernel.test_build_pair_reuse import Launching as Digests
 from project.save_support import World, saved, saving_failed_checks, world
 from pydantic import ValidationError
 
@@ -376,6 +382,55 @@ def test_a_receipt_part_key_the_version_s_source_doesn_t_recompute_fails_outputs
 
     assert (present.status.value, present.reason) == ("fail", "output.reuse_unbound")
     assert ("outputs_present", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}
+
+
+def _kept(project: World, version: str, *, fresh: bool = False) -> dict[str, Any]:
+    """Build ``version`` with each provider's launch digest, so the build reuses and stores interference pairs, or
+    reuses none when ``fresh``, attach it as the kept build and give its receipt."""
+    kernel = Launching(tamper=_volume)
+    processes = Processes(ProcessRegistry.of(FdmPlugin()), kernel)
+    done = build_version(
+        project.open(), kernel, BuildCall(version, new_ulid(), processes=processes, fresh=fresh), Digests()
+    )
+    assert isinstance(done, BuildDone), done
+    _attached(project, done)
+    return json.loads((done.job.folder / "receipt.json").read_bytes())
+
+
+def _resaved(project: World) -> str:
+    """Save the project again, with a line added to its spec, which no interference pair's key reads: the version."""
+    spec = project.folder / "spec.md"
+    spec.write_text(spec.read_text(encoding="utf-8") + "\nAnother note.\n", encoding="utf-8")
+    return saved(project.save("the lamp")).version
+
+
+def _outputs_present(prepared: Prepared) -> tuple[str, str | None, bool]:
+    present = next(each for each in prepared.view.checks if each.check.value == "outputs_present")
+    failed = ("outputs_present", "project") in {(pair.check, pair.subject) for pair in prepared.view.failed}
+    return present.status.value, present.reason, failed
+
+
+def test_a_kept_build_that_reused_a_result_blocks_the_release_and_a_fresh_kept_build_clears_it(
+    tmp_path: Path,
+) -> None:
+    """PR #1909 review r1 (P2): a kept build whose receipt lists a reused result fails ``outputs_present`` with its own
+    reason, ``release.reused_results``, which no waiver clears, and a fresh build of the version, kept, releases (at
+    1d3cdb9 it gave ``output.reuse_unbound``, a part key's binding failure)."""
+    project = world(tmp_path, lamp=True)
+    assert "reused_results" not in _kept(
+        project, _resaved(project)
+    )  # a cold cache: the build stores its pairs
+    reusing = _resaved(project)
+    assert _kept(project, reusing)["reused_results"]  # the next version's build reuses them: it is kept
+    fresh = _resaved(project)
+    assert "reused_results" not in _kept(project, fresh, fresh=True)
+
+    blocked, cleared = _prepared(project, reusing), _prepared(project, fresh)
+
+    assert _outputs_present(blocked) == ("fail", "release.reused_results", True)
+    assert _code(approve(project.open(), _approval(blocked))) == "release.blocked"
+    assert _outputs_present(cleared)[1:] == (None, False)
+    assert isinstance(approve(project.open(), _approval(cleared)), Approved)
 
 
 def test_a_version_with_assembly_steps_carries_its_build_guide_in_the_payload(tmp_path: Path) -> None:
