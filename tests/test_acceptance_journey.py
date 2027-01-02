@@ -690,6 +690,7 @@ def test_the_lamp_fdm_full_release_holds_the_freecad_document_its_build_made(ful
     assert (Path(found["folder"]) / document).read_bytes()[:4] == b"PK\x03\x04"
 
 
+@JOURNEY_GROUPS["full"]
 def test_the_lamp_fdm_full_build_records_where_its_time_went(full: FullLamp, tmp_path: Path) -> None:
     """[bhn-7tkbu] The journey's one build of ``lamp-fdm-full`` reports each top-level stage it ran, and its record,
     the payload's stages with the work it did and the runner and its load, goes to the file
