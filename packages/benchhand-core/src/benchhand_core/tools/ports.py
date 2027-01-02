@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Protocol
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from benchhand_core.jobs.operations import KeptResults
     from benchhand_core.jobs.service import JobService
     from benchhand_core.middleware.step import CallContext
 
@@ -435,3 +436,15 @@ class NoJobService:
 
     def run[T](self, _operation: Callable[[JobService], T], /) -> T:
         raise JobServiceUnavailable("this run starts no job service")
+
+
+@dataclass(frozen=True)
+class JournalReadPort:
+    """The job port of ``benchhand jobs timing``: no job service opens, so no start's maintenance runs (no prune, no
+    judged row, no moved file). ``jobs.result`` reads ``lookup``, a read-only lookup of the project's journal
+    (``benchhand_core.jobs.lookup``); every operation on a service is refused, as ``NoJobService`` refuses it."""
+
+    lookup: KeptResults
+
+    def run[T](self, _operation: Callable[[JobService], T], /) -> T:
+        raise JobServiceUnavailable("this run only reads the job journal")

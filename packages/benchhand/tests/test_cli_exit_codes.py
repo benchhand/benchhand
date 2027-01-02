@@ -168,6 +168,8 @@ SWEEP = [
     (["gc"], [], REFUSED, "error project.not_found"),
     (["gc"], ["--no-such-option"], USAGE, "No such option"),
     (["gc"], ["a"], USAGE, "unexpected extra argument"),
+    (["jobs", "timing"], [], USAGE, "Missing argument"),
+    (["jobs", "timing"], ["job-1", "--no-such-option"], USAGE, "No such option"),
     (["prime"], ["paging"], OK, "# Paging"),
     (["prime"], ["no-such-topic"], REFUSED, "error guide.topic_unknown"),
     (["prime"], ["fits", "--list"], USAGE, "not both"),

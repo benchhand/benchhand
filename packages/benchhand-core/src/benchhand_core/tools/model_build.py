@@ -139,7 +139,9 @@ class _Building:
             self._report.freeze()
         if isinstance(done, Finding):
             return _report({"findings": [done.to_wire()]}), WORK_FAILED
-        with clock.stage("attach"):
+        with clock.stage("attach") as attaching:
+            if self._arguments.parts:  # a build of some parts is never attached, so the stage did nothing
+                attaching.skip()
             done, refused = self._attach(done, work.cancel.is_set())
         findings = [each.to_wire() for each in (*done.errors, *done.findings)]
         payload = {**done.payload(), "stages": [each.to_wire() for each in clock.times()]}

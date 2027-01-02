@@ -1,0 +1,60 @@
+...@../../classes
+direction: right
+
+"aggregate__jobs_tools__JobResult": {
+  class: aggregate
+  label: "JobResult"
+  "jobs_tools__JobResult": {
+    class: owned
+    label: "JobResult  «type»"
+    shape: sql_table
+    "job": "JobHandle" { constraint: "req" }
+    "result": "object" { constraint: "req" }
+    "timing": "JobTiming" { constraint: "req" }
+  }
+  "jobs_tools__JobTiming": {
+    class: owned
+    label: "JobTiming  «type»"
+    shape: sql_table
+    "created_to_started_s": "number"
+    "started_to_finished_s": "number"
+    "stages_s": "number"
+    "top_level": "StageTotal[0..16]" { constraint: "req" }
+    "slowest": "TimedStage[0..5]" { constraint: "req" }
+    "cache_reused": "CacheReuse[0..5000]"
+  }
+  "jobs_tools__StageTotal": {
+    class: owned
+    label: "StageTotal  «type»"
+    shape: sql_table
+    "stage": "string" { constraint: "req" }
+    "seconds": "number" { constraint: "req" }
+  }
+  "jobs_tools__TimedStage": {
+    class: owned
+    label: "TimedStage  «type»"
+    shape: sql_table
+    "stage": "string" { constraint: "req" }
+    "detail": "string"
+    "offset_s": "number" { constraint: "req" }
+    "seconds": "number" { constraint: "req" }
+  }
+  "jobs_tools__CacheReuse": {
+    class: owned
+    label: "CacheReuse  «type»"
+    shape: sql_table
+    "stage": "string" { constraint: "req" }
+    "detail": "string"
+  }
+}
+"stub__jobs_job__JobHandle": {
+  class: stub
+  label: "JobHandle\n(jobs/job)"
+  link: "../job/job.svg"
+}
+
+"aggregate__jobs_tools__JobResult"."jobs_tools__JobResult"."job" -> "stub__jobs_job__JobHandle": "job [1]" { class: association }
+"aggregate__jobs_tools__JobResult"."jobs_tools__JobTiming"."top_level" -> "aggregate__jobs_tools__JobResult"."jobs_tools__StageTotal": "top_level [0..16]" { class: composition }
+"aggregate__jobs_tools__JobResult"."jobs_tools__JobTiming"."slowest" -> "aggregate__jobs_tools__JobResult"."jobs_tools__TimedStage": "slowest [0..5]" { class: composition }
+"aggregate__jobs_tools__JobResult"."jobs_tools__JobTiming"."cache_reused" -> "aggregate__jobs_tools__JobResult"."jobs_tools__CacheReuse": "cache_reused [0..5000]" { class: composition }
+"aggregate__jobs_tools__JobResult"."jobs_tools__JobResult"."timing" -> "aggregate__jobs_tools__JobResult"."jobs_tools__JobTiming": "timing [1]" { class: composition }

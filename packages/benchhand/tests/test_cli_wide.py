@@ -287,6 +287,9 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
     # The sweep of the world's project finds nothing to remove and writes nothing in the project folder.
     ("gc",): (Row(tool="gc.collect", audit="project"),),
+    # bhn-b6npy: `jobs timing` reads the journal of the world's project, which holds no job: `jobs.unknown_job`, exit 1.
+    # The lookup is read-only: it creates no journal file and writes nothing but the project's audit entry.
+    ("jobs", "timing"): (Row(("job-nope",), "jobs.result", code=1, audit="project"),),
     # bhn-ve3j8: `prime` reads the map, then the topic of the stage the world's project is at: two flow.guide calls.
     ("prime",): (Row(tool="flow.guide", calls=2, audit="project"),),
     ("providers",): (Row(tool="provider.list", audit="project"),),
@@ -788,6 +791,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "list"): RECOVERED,
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
+    ("jobs", "timing"): JsonResult("error", ("jobs.unknown_job",), ()),
     ("prime",): JsonResult("ok", (), ("overview", "stage", "topics")),
     ("providers",): JsonResult("ok", (), ("all", "providers")),
     ("completion",): None,  # prints a shell script: it takes no --json

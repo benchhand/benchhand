@@ -114,7 +114,7 @@ The job's files are user data. The log holds the worker's output text as written
 | `JobStartInput` | `kind`: `JobKind`; `arguments`: a JSON object; `idempotency_key`: optional `IdempotencyKey` | `jobs.start` |
 | `JobIdInput` | `job_id`: `JobId` | the shape that the three anchors below spread |
 | `JobStatusInput`, `JobResultInput`, `JobCancelInput` | the fields of `JobIdInput` | one input model per tool, so that each carries its own `x-tool` and `x-tool-payload` (task-level review T4, spec 011 research R2) |
-| `JobResult` | `job`: `JobHandle`; `result`: the kept, finalised result as a JSON object | the payload of `jobs.result` (research R11, owner question Q4) |
+| `JobResult` | `job`: `JobHandle`; `result`: the kept, finalised result as a JSON object; `timing`: `JobTiming` | the payload of `jobs.result` (research R11, owner question Q4). `timing` is the seconds between the handle's recorded times, creation to start and start to the reap that finished it, each absent when they read backwards, and, for a `model/build` job, each top-level stage it ran and the slowest stages from its payload's `stages` that pass `TimedStage`'s schema (bead bhn-b6npy); `cache_reused` is its reserved field for what a build's cache supplied |
 
 `jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `Tool.Descriptor.NoPayload`: its handle travels in the envelope's `job` field, because its result is `pending`.
 
@@ -125,7 +125,7 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | Field | `jobs.start` | `jobs.status` | `jobs.result` | `jobs.cancel` |
 | --- | --- | --- | --- | --- |
 | `title` | Start a job | Job status | Job result | Cancel a job |
-| `description` | Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused. | Returns a job's handle by id, including a job that a restart interrupted, with its re-run call. | Returns a finished job's kept result and its handle. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. | Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status. |
+| `description` | Starts a registered job kind with its arguments and returns its handle. The same idempotency key with the same inputs returns the job that already ran. Seal and release kinds are refused. | Returns a job's handle by id, including a job that a restart interrupted, with its re-run call. | Returns a finished job's kept result and its handle, with its timing: its recorded lifecycle times, each top-level stage a build ran and its slowest stages. Needs a job that succeeded, failed or was cancelled, and whose result file still exists. | Stops a running job of this server: TERM to its group, the grace period, then KILL. A job that already ended keeps its status. |
 | `access` | `write` | `read` | `read` | `write` |
 | `stage_gate_class` | `none` | `none` | `none` | `none` |
 | `execution_mode` | `job` | `sync` | `sync` | `sync` |

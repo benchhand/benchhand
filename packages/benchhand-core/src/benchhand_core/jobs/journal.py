@@ -58,6 +58,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.jobs.errors import JobError
+from benchhand_core.middleware.limits import ENTRIES as ARGUMENT_ENTRIES
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
 
 JOB_CONTRACT = contract_id("jobs/job.schema.json")
@@ -88,6 +89,15 @@ _PROGRESS_STEPS = 1000
 # A fixed bound, not a setting. The writes held for the next call; past it a write raises JournalBusy, and none
 # held is dropped.
 JOURNAL_QUEUE_MAX = 256
+ENTRY_MAX_BYTES = 2 * ARGUMENT_ENTRIES["chain.max_arguments_bytes"].ceiling + (1 << 20)
+"""The most bytes of a row's entry a read takes: the arguments of its call and of its recovery action, each at most
+the ceiling of ``chain.max_arguments_bytes``, and 1 MiB for the rest. SQLite hands a longer entry over as NULL, so
+no read holds more than this of one row, and the row is unverifiable (``valid_entry``)."""
+_ENTRY_READ = f"CASE WHEN length(CAST(entry AS BLOB)) <= {ENTRY_MAX_BYTES} THEN CAST(entry AS BLOB) END"
+_ROW_COLUMNS = (
+    "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB), CAST(finished_at AS BLOB),"
+    f" {_ENTRY_READ}"
+)
 Ordered = tuple[tuple[str, str], ...]
 """The attempts whose order the prune keeps: pairs of a job kind and the name of its starting call's argument
 whose value is the attempt's subject, such as `("model/build", "version")`."""
@@ -353,6 +363,8 @@ def _verified(row: tuple[Any, ...]) -> JobJournalEntry | UnverifiableEntry:
     """A row's entry once it passes the read rules, or the rule it fails (FR-016). Every column is read as
     bytes, so a row SQLite can't decode as text is a report too, never an error."""
     shown = _shown_job_id(row[0])
+    if row[4] is None:  # an entry over ENTRY_MAX_BYTES, which SQLite never handed over
+        return UnverifiableEntry(shown, RowRule.valid_entry)
     try:
         entry = _parsed(row[4])
     except (RecursionError, TypeError, ValueError):
@@ -369,16 +381,14 @@ def _verified(row: tuple[Any, ...]) -> JobJournalEntry | UnverifiableEntry:
 
 def _row(connection: sqlite3.Connection, job_id: str) -> tuple[Any, ...] | None:
     return connection.execute(
-        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE job_id = ?",
+        f"{_ROW_COLUMNS} FROM jobs WHERE job_id = ?",
         (job_id,),
     ).fetchone()
 
 
 def _claim_row(connection: sqlite3.Connection, key: str) -> tuple[Any, ...] | None:
     return connection.execute(
-        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE claim_key = ?",
+        f"{_ROW_COLUMNS} FROM jobs WHERE claim_key = ?",
         (key,),
     ).fetchone()
 
@@ -518,8 +528,7 @@ def _subjects(
 
 def _row_at(connection: sqlite3.Connection, rowid: int) -> tuple[Any, ...]:
     return connection.execute(
-        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE rowid = ?",
+        f"{_ROW_COLUMNS} FROM jobs WHERE rowid = ?",
         (rowid,),
     ).fetchone()
 
@@ -531,7 +540,7 @@ def _newest_of(connection: sqlite3.Connection, kind: str, argument: tuple[str, s
     name, value = argument
     return connection.execute(
         "SELECT job_admissions.seq, CAST(jobs.job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs"
+        f" CAST(finished_at AS BLOB), {_ENTRY_READ} FROM jobs"
         " LEFT JOIN job_admissions ON job_admissions.job_id = jobs.job_id"
         " WHERE CASE WHEN json_valid(entry)"
         " THEN json_extract(entry, '$.kind') IS ? AND json_extract(entry, ?) IS ? ELSE 1 END"
@@ -550,8 +559,7 @@ def _seqs_of(connection: sqlite3.Connection, job_ids: tuple[str, ...]) -> dict[s
 
 def _unfinished_rows(connection: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT CAST(job_id AS BLOB), CAST(claim_key AS BLOB), CAST(status AS BLOB),"
-        " CAST(finished_at AS BLOB), CAST(entry AS BLOB) FROM jobs WHERE status IN (?, ?) ORDER BY job_id",
+        f"{_ROW_COLUMNS} FROM jobs WHERE status IN (?, ?) ORDER BY job_id",
         (JobStatus.queued.value, JobStatus.running.value),
     ).fetchall()
 
