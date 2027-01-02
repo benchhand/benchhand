@@ -9,7 +9,7 @@
 name = "kernel-cadquery"
 version = "0.0.0"
 summary = "Builds, exports and inspects CadQuery parts on OCP 7.9."
-kinds = ["kernel"]
+kinds = ["kernel", "cli"]
 command = ["python", "-m", "benchhand_kernel"]
 
 [protocol]
@@ -28,6 +28,10 @@ id = "export"
 kind = "kernel"
 id = "inspect"
 
+[[hooks]]
+kind = "cli"
+id = "run"
+
 [environment]
 kind = "uv"
 requires-python = "==3.12.*"
@@ -41,3 +45,8 @@ sha256 = "73a00d1a7098dff8bb2824c6c447b8f771f70ef0b3732d0b3d2f9ea905c4061f"
 freecad = false
 chromium = false
 network = false
+
+[[cli]]
+name = "probe"
+summary = "Check CadQuery and OCP, and that a box builds, exports as STEP and reads back."
+access = "read"

@@ -67,9 +67,9 @@ def _probe(capsys: pytest.CaptureFixture[str]) -> Any:
     except SystemExit as leave:
         code = leave.code if isinstance(leave.code, int) else 1
     envelope = json.loads(capsys.readouterr().out)
-    # A probe's coverage is unknown, so the run exits 1 (exit_codes.py): what matters is that it got that far.
-    assert (code, envelope["status"], envelope["verdict"]) == (1, "ok", "unknown"), envelope["findings"]
-    assert envelope["payload"]["coverage"]["reason"].startswith("fea.solver_unverified")
+    # Both tools run and report a version the provider accepts, so the probe is ready: coverage pass, exit 0.
+    assert (code, envelope["status"], envelope["verdict"]) == (0, "ok", "pass"), envelope["findings"]
+    assert envelope["payload"]["output"]["verdict"] == "ready"
     inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
     assert {
         ("package", "providers/builtin/solver-calculix/benchhand-provider.toml"),
@@ -88,11 +88,8 @@ def test_the_checkout_cli_starts_the_provider_from_its_shipped_manifest_and_lock
     monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
     _user(tmp_path, monkeypatch, tmp_path / "freecad")
     envelope = _probe(capsys)
-    tools_seen = envelope["payload"]["output"]["tools"]
-    assert {name: tool["reportedVersion"] for name, tool in tools_seen.items()} == {
-        "gmsh": "5.0.0",
-        "ccx": "2.24",
-    }
+    needs = {need["name"]: need for need in envelope["payload"]["output"]["needs"]}
+    assert {name: need["version"] for name, need in needs.items()} == {"gmsh": "5.0.0", "ccx": "2.24"}
     kept = {path.name.split("-")[0] for path in (tmp_path / "cache" / "workspace-wheels").rglob("*.whl")}
     assert kept == {"benchhand_contracts", "benchhand_provider", "benchhand_solver_calculix"}
 
@@ -114,10 +111,17 @@ def test_the_checkout_cli_starts_the_provider_and_it_runs_the_real_gmsh_and_ccx_
         pytest.skip("needs FREECAD_VERSION, or a freecadcmd that reports a version the list pins")
     bundled = bundled_tools(version)
     managed = Host.current().managed_root  # before _user moves HOME
+    home = Path.home()  # the home the provider's ~ stands for, before _user moves HOME
     _user(tmp_path, monkeypatch, managed)
-    seen = _probe(capsys)["payload"]["output"]["tools"]
-    assert {name: (tool["reportedVersion"], tool["place"]) for name, tool in seen.items()} == {
-        "gmsh": (bundled["gmsh"], "freecad"),
-        "ccx": (bundled["ccx"], "freecad"),
+    seen = {need["name"]: need for need in _probe(capsys)["payload"]["output"]["needs"]}
+    assert {name: need["version"] for name, need in seen.items()} == {
+        "gmsh": bundled["gmsh"],
+        "ccx": bundled["ccx"],
     }
-    assert all(Path(tool["path"]).is_relative_to(managed) for tool in seen.values())
+    # A location under the home folder is shown with ~: resolved against that home, each tool is the file of its
+    # name inside the managed install, never a PATH candidate that happens to sit in a bin folder.
+    located = {
+        name: Path(need["location"].replace("~", str(home), 1)).resolve() for name, need in seen.items()
+    }
+    assert all(path.name == name for name, path in located.items())
+    assert all(path.is_relative_to(managed.resolve()) for path in located.values()), located

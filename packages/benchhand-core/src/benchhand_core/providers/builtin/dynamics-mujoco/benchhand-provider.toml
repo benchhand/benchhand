@@ -10,7 +10,7 @@
 name = "dynamics-mujoco"
 version = "1.0.0"
 summary = "Runs a motion case's hold with MuJoCo 4.2.0 (mujoco-core, Apache-2.0): each held joint's drift."
-kinds = ["dynamics"]
+kinds = ["dynamics", "cli"]
 command = ["python", "-m", "benchhand_dynamics_mujoco"]
 
 [protocol]
@@ -20,6 +20,10 @@ max = 1
 [[hooks]]
 kind = "dynamics"
 id = "hold"
+
+[[hooks]]
+kind = "cli"
+id = "run"
 
 [environment]
 kind = "uv"
@@ -34,3 +38,8 @@ sha256 = "538df247500ee31f1be7c1524d878422e4a77b2280481a0aaac36429b24fc489"
 freecad = false
 chromium = false
 network = false
+
+[[cli]]
+name = "probe"
+summary = "Check that MuJoCo imports, in its version, and steps a model."
+access = "read"

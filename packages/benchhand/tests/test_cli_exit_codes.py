@@ -172,6 +172,21 @@ SWEEP = [
     (["prime"], ["no-such-topic"], REFUSED, "error guide.topic_unknown"),
     (["prime"], ["fits", "--list"], USAGE, "not both"),
     (["prime"], ["--no-such-option"], USAGE, "No such option"),
+    # `providers` lists what the working directory's project selects, and starts no provider: the envelope is ok, with
+    # the listing's payload; `test_cli_providers_list.py` checks the listing itself.
+    (
+        ["providers"],
+        ["--json"],
+        OK,
+        '{"status": "ok", "warm": true, "warm_reason": "no provider ran", "payload": {"all": false,',
+    ),
+    (["providers"], ["--all", "--json"], OK, '"payload": {"all": true, "providers": [{"name": '),
+    (["providers"], ["--no-such-option"], USAGE, "No such option"),
+    (["providers"], ["a"], USAGE, "unexpected extra argument"),
+    # `completion` prints a script for one of three shells.
+    (["completion"], ["bash"], OK, "_benchhand_completion"),
+    (["completion"], [], USAGE, "Missing argument"),
+    (["completion"], ["powershell"], USAGE, "Invalid value"),
     (["install"], [], USAGE, "Missing option"),
     (["install"], ["--harness", "no-such-host"], USAGE, "Invalid value"),
     # Claude Code with no option registers the working directory, which its benchhand.toml marks.

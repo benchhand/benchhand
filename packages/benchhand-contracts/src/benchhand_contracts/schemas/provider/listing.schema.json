@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/provider/listing.schema.json",
+  "title": "benchhand providers arguments, provisional",
+  "description": "Provisional: the arguments of provider.list, which benchhand providers runs. all lists every provider found, those the project doesn't select included; false, the default, lists the selected ones. The payload is ProviderListing",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "all": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "examples": [
+    {},
+    {
+      "all": true
+    }
+  ],
+  "$defs": {
+    "ProviderListing": {
+      "description": "The payload of provider.list: the providers in the order discovery lists them, those the project selects first",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "all",
+        "providers"
+      ],
+      "properties": {
+        "all": {
+          "description": "Whether the listing holds every provider found, not only the selected ones",
+          "type": "boolean"
+        },
+        "providers": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/ProviderEntry"
+          }
+        }
+      },
+      "examples": [
+        {
+          "all": false,
+          "providers": [
+            {
+              "name": "solver-calculix",
+              "version": "0.1.0",
+              "source": "builtin",
+              "selected": true,
+              "state": "unknown",
+              "reason": "a listing runs neither Python nor uv, which its environment's key takes, so whether that environment is built is unknown, and so is whether the provider runs",
+              "fix": "Run benchhand solver-calculix probe to start it and check it, or benchhand doctor --warm to build it.",
+              "kinds": [
+                "solver",
+                "cli"
+              ],
+              "mounted": true,
+              "commands": [
+                {
+                  "name": "probe",
+                  "summary": "Check that gmsh and ccx are there in a version this provider accepts, and report both.",
+                  "access": "read"
+                }
+              ]
+            },
+            {
+              "name": "freecad",
+              "version": "0.0.0",
+              "source": "builtin",
+              "selected": true,
+              "state": "missing",
+              "reason": "no FreeCAD executable is there: not FREECADCMD, a managed install, PATH or the usual app folders",
+              "fix": "Run benchhand setup to download a supported FreeCAD, or set FREECADCMD to one.",
+              "kinds": [
+                "cli",
+                "cad-app"
+              ],
+              "mounted": true,
+              "commands": [
+                {
+                  "name": "probe",
+                  "summary": "Check the FreeCAD in use: its version, its Python, its modules and a document round trip.",
+                  "access": "read"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "all": true,
+          "providers": [
+            {
+              "name": "topopt-scikit",
+              "version": "0.1.0",
+              "source": "builtin",
+              "selected": false,
+              "state": "unknown",
+              "reason": "the project doesn't select it, so nothing of it was looked at",
+              "kinds": [
+                "solver",
+                "cli"
+              ],
+              "mounted": false,
+              "unmounted": "the project doesn't select it, so its commands aren't mounted",
+              "commands": [
+                {
+                  "name": "probe",
+                  "access": "read"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "all": true,
+          "providers": []
+        }
+      ]
+    },
+    "ProviderEntry": {
+      "description": "One provider: where it was found, whether the project selects it, its state and what it offers. reason says why the state is what it is, and fix what resolves it when something does. unmounted says why its commands aren't reachable, and is there exactly when mounted is false",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "source",
+        "selected",
+        "state",
+        "reason",
+        "kinds",
+        "mounted",
+        "commands"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "manifest.schema.json#/$defs/ProviderName"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "source": {
+          "$ref": "#/$defs/ProviderSource"
+        },
+        "selected": {
+          "description": "Whether the project selects the provider, so that its subcommands are mounted and its hooks run",
+          "type": "boolean"
+        },
+        "state": {
+          "$ref": "#/$defs/ProviderState"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "kinds": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "protocol.schema.json#/$defs/HookKind"
+          }
+        },
+        "mounted": {
+          "description": "Whether `benchhand <name> <command>` reaches the commands: the project selects the provider, its manifest isn't refused, it declares commands and no core command takes its name",
+          "type": "boolean"
+        },
+        "unmounted": {
+          "description": "Why the commands aren't reachable, when mounted is false",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "commands": {
+          "description": "The provider's `cli` entries, as its manifest declares them; run as `benchhand <name> <command>` when mounted",
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/ProviderCommand"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "mounted"
+        ],
+        "properties": {
+          "mounted": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "unmounted"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "unmounted"
+          ]
+        }
+      }
+    },
+    "ProviderState": {
+      "description": "missing: a prerequisite isn't there. unknown: nothing a listing reads showed more, and the provider's probe, which starts it, would",
+      "enum": [
+        "missing",
+        "unknown"
+      ]
+    },
+    "ProviderSource": {
+      "description": "Where discovery found the provider",
+      "enum": [
+        "builtin",
+        "settings",
+        "entry-point"
+      ]
+    },
+    "ProviderCommand": {
+      "description": "One `cli` entry of a provider",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "access"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "protocol.schema.json#/$defs/CliCommandName"
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "access": {
+          "enum": [
+            "read",
+            "admin"
+          ]
+        }
+      }
+    }
+  }
+}

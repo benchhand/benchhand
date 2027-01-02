@@ -202,7 +202,9 @@ Each table is a type: a contract root, a named `$defs` object or union, or an ob
 | [`provider/cli`](provider/cli.md) |
 | [`provider/environment-record`](provider/environment-record.md) |
 | [`provider/freecad-job`](provider/freecad-job.md) |
+| [`provider/listing`](provider/listing.md) |
 | [`provider/manifest`](provider/manifest.md) |
+| [`provider/probe`](provider/probe.md) |
 | [`provider/protocol`](provider/protocol.md) |
 | [`provider/settings`](provider/settings.md) |
 | [`provider/warm-state`](provider/warm-state.md) |

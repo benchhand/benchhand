@@ -15,7 +15,8 @@ from lock import LOCK, exported_lock
 
 def test_the_manifest_validates_and_declares_cad_app_unfold_with_a_uv_environment_and_a_lock() -> None:
     manifest = load_manifest(MANIFEST)
-    assert manifest["hooks"] == [{"kind": "cad-app", "id": "unfold"}]
+    assert manifest["hooks"] == [{"kind": "cad-app", "id": "unfold"}, {"kind": "cli", "id": "run"}]
+    assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
     assert manifest["environment"]["kind"] == "uv"
     assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 
