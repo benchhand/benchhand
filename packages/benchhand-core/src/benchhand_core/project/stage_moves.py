@@ -15,7 +15,9 @@ past its cap (``record.too_large``), before anything is written.
   from the bytes this call read, so an editor save in between is ``write.conflict`` and its bytes stay. Its reply,
   the stage-begun warning of a start the stage record couldn't hold included, is in the write's ``plan.json`` and
   stored under its ``op_id`` before the plan goes; a kill between the install and that store leaves the plan, whose
-  recovery stores the reply (beads bhn-sfrdp, bhn-8p0z5). A retry of that ``op_id`` returns it before anything else
+  recovery stores the reply (beads bhn-sfrdp, bhn-8p0z5) once the write's own records prove the install; an editor's
+  save of the same bytes proves nothing, and an install a kill hid is ``flow.outcome_unknown`` on a retry. A retry of
+  that ``op_id`` returns it before anything else
   is read.
 - :func:`loop_back` moves ``[flow] stage`` to any earlier stage and evaluates no condition. A blank reason is
   ``flow.reason_missing`` and a stage that isn't earlier ``flow.not_earlier``. It adds a ``proposed`` decision,
@@ -27,7 +29,10 @@ past its cap (``record.too_large``), before anything is written.
 
 Each move records the stage it begins to set in ``.benchhand/flow-stage.json`` before it writes ``benchhand.toml``,
 and the stage it set once it wrote it (:mod:`~benchhand_core.project.stage_record`), so a stage edited by hand later
-is told from it and from a move a crash stopped (bead bhn-b6st8). A refused move puts the record back, and a replay
+is told from it and from a move a crash stopped (bead bhn-b6st8). A move's start keeps the stage the record names
+when the current stage is an edit by hand, every refusal of the advance's own records comes before anything is
+written, and a refused move puts the record back byte for byte, so a refused move changes no file and never records
+a hand edit as a move's (PR #1867 review r1). A replay
 of a finished loop back, which wrote nothing, records nothing (PR #1810 review r1).
 
 A move that wrote ``benchhand.toml`` tells ``written`` the folder and the write while it still holds the store lock,
@@ -48,10 +53,23 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.intent_schema import PlanKind
-from benchhand_contracts.models.store.result_schema import AdvanceReply, Kind, PlanReply, ResultRecord
+from benchhand_contracts.models.store.result_schema import (
+    AdvanceReply,
+    Kind,
+    PlanReply,
+    ResultRecord,
+    UndeterminedAdvanceReply,
+)
 
-from benchhand_core.flow.advisory import BuildChecks, FlowFacts, conditions, read_facts, transition_to
-from benchhand_core.flow.findings import NO_TRANSITION, NOT_EARLIER, REASON_MISSING
+from benchhand_core.flow.advisory import (
+    BuildChecks,
+    Condition,
+    FlowFacts,
+    conditions,
+    read_facts,
+    transition_to,
+)
+from benchhand_core.flow.findings import NO_TRANSITION, NOT_EARLIER, OUTCOME_UNKNOWN, REASON_MISSING
 from benchhand_core.project.decision_links import slug_words
 from benchhand_core.project.decision_rename import draft_with_steps
 from benchhand_core.project.decision_write import (
@@ -61,6 +79,8 @@ from benchhand_core.project.decision_write import (
     bounded,
     decision_recovery,
     locked,
+    reply_too_large,
+    result_record,
 )
 from benchhand_core.project.decisions import (
     MAX_NUMBER,
@@ -78,6 +98,7 @@ from benchhand_core.project.load import DECISIONS_DIR, parse_decision
 from benchhand_core.project.onepath import (
     OnePathWrite,
     conflict,
+    plan_too_large,
     recover_one_path_writes,
     sha256_of,
     write_one_path,
@@ -86,13 +107,20 @@ from benchhand_core.project.open import SettingsWrite, SettingsWritten, recheck_
 from benchhand_core.project.pending_save import SYNC_FAILED, settle_pending
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, begin_held, interrupted
 from benchhand_core.project.plan import stored_reply as finished_reply
-from benchhand_core.project.plan_records import read_result, result_too_large, utc_now, write_result
+from benchhand_core.project.plan_records import read_result, write_result
 from benchhand_core.project.read import TOML_CAP_BYTES, read_bytes, too_large_finding
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.restore import process_umask
 from benchhand_core.project.settings import CONFIG_FILE
 from benchhand_core.project.slots import PathOutsideError, observe_below, path_outside
-from benchhand_core.project.stage_record import record_stage
+from benchhand_core.project.stage_record import (
+    Held,
+    begin_move,
+    held_record,
+    most_unrecorded,
+    put_back,
+    record_stage,
+)
 from benchhand_core.record.finding import error
 from benchhand_core.storage.lock import StorageBusyError
 
@@ -116,6 +144,11 @@ _NOT_A_DECISION = "the loop back's decision isn't one the record loader reads, s
 _NOT_A_TABLE = "benchhand.toml's [flow] isn't a table, so its stage can't be read"
 _NOT_A_PLAN = "the stored reply of this op_id is no loop back's; name a new op_id"
 _NOT_AN_ADVANCE = "the stored reply of this op_id is no advance's; name a new op_id"
+_OUTCOME_UNKNOWN = (
+    "a kill hid whether this op_id's flow.advance installed its stage in benchhand.toml, which an editor saved over "
+    "since, so it isn't run again; the bytes it wrote are kept under .benchhand/recovered/, which recovered.list "
+    "names. Check [flow] stage, then move it with a new op_id"
+)
 _UNSYNCED = (
     "a ref of the loop back couldn't be synced to disk, so it reports no result yet; a retry syncs it again"
 )
@@ -180,15 +213,10 @@ def _noted(moved: Moved, unrecorded: Finding | None) -> Moved:
     return moved if unrecorded is None else replace(moved, findings=(*moved.findings, unrecorded))
 
 
-def _begun(call: DecisionSite, current: str, to: str) -> Finding | None:
-    """Record that a move from ``current`` to ``to`` begins, before it writes ``benchhand.toml``, so a crash between
-    the write and the record of its end leaves ``to`` a move's stage, not an edit by hand."""
-    return record_stage(call.folder, current, moving_to=to)
-
-
-def _undone(call: DecisionSite, current: str, moved: Moved) -> Moved:
-    """``moved``, a move that set no stage, with the record put back to ``current``, the stage it left alone."""
-    return _noted(moved, record_stage(call.folder, current))
+def _undone(call: DecisionSite, held: Held, current: str, moved: Moved) -> Moved:
+    """``moved``, a move that set no stage, with the stage record put back as ``held`` found it before the move
+    began, so a refused move changes no file and a stage set by hand stays named (PR #1867 review r1)."""
+    return _noted(moved, put_back(call.folder, held, current))
 
 
 @dataclass(frozen=True)
@@ -266,17 +294,13 @@ def _advanced(call: DecisionSite, op_id: str) -> Moved | None:
     if isinstance(stored, Finding):
         return _refused(stored)
     reply = stored.reply
+    if stored.kind is Kind.flow and isinstance(reply, UndeterminedAdvanceReply):
+        return _refused(_outcome_unknown(reply))
     if stored.kind is not Kind.flow or not isinstance(reply, AdvanceReply):
         return _refused(error(RECORD_INVALID, CONFIG_FILE, _NOT_AN_ADVANCE))
     payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
     warnings = (each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in reply.warnings)
     return Moved(payload, tuple(Finding.model_validate(each) for each in warnings))
-
-
-def _advance_result(op_id: str, plan_id: str, reply: AdvanceReply) -> ResultRecord:
-    return ResultRecord(
-        format="benchhand.result/1", op_id=op_id, kind=Kind.flow, plan_id=plan_id, at=utc_now(), reply=reply
-    )
 
 
 def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None) -> Moved:
@@ -294,24 +318,70 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
     goal = _goal(settings, to)
     if isinstance(goal, Finding):
         return _refused(goal)
-    unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
-    begun = [] if (unrecorded := _begun(call, facts.stage, to)) is None else [unrecorded]
-    reply = AdvanceReply.model_validate(
-        {
-            "from": facts.stage,
-            "stage": to,
-            "conditions": [each.model() for each in evaluated],
-            "warnings": [*unmet, *begun],
-        }
+    move = _Move(facts.stage, to, tuple(evaluated), tuple(f for each in evaluated if (f := each.finding())))
+    return _begin(call, op_id, settings, goal, move)
+
+
+@dataclass(frozen=True)
+class _Move:
+    """An advance from ``current`` to ``to``: the transition's evaluated conditions and the warnings of those unmet."""
+
+    current: str
+    to: str
+    evaluated: tuple[Condition, ...]
+    unmet: tuple[Finding, ...]
+
+    def reply(self, begun: Sequence[Finding] = ()) -> AdvanceReply:
+        return AdvanceReply.model_validate(
+            {
+                "from": self.current,
+                "stage": self.to,
+                "conditions": [each.model() for each in self.evaluated],
+                "warnings": [*self.unmet, *begun],
+            }
+        )
+
+
+def _outcome_unknown(reply: UndeterminedAdvanceReply) -> Finding:
+    """``flow.outcome_unknown``: a kill hid whether the advance installed its stage, so its ``op_id`` is never run
+    again (PR #1867 review r1)."""
+    return error(
+        OUTCOME_UNKNOWN, CONFIG_FILE, _OUTCOME_UNKNOWN, subject=reply.stage[:200], pointer="/flow/stage"
     )
-    if (large := result_too_large(_advance_result(op_id, op_id, reply))) is not None:
-        return _undone(call, facts.stage, _refused(large))
+
+
+def _begin(call: DecisionSite, op_id: str, settings: _Settings, goal: bytes, move: _Move) -> Moved:
+    """Every refusal the move's records can give comes before anything is written (PR #1867 review r1): a plan or a
+    result past the cap the next open reads, judged with the longest warning a start the stage record couldn't hold
+    adds to the reply (:func:`~benchhand_core.project.stage_record.most_unrecorded`). Only then is the start recorded,
+    and the reply carries the warning it gave, if any. A write the one-path write refuses puts the record back."""
+    bound = _write(call, op_id, settings, goal, move.reply((most_unrecorded(),)))
+    if (large := _too_large(op_id, bound)) is not None:
+        return _refused(large)
+    held = held_record(call.folder)
+    unrecorded = begin_move(call.folder, held, move.current, move.to)
+    begun = () if unrecorded is None else (unrecorded,)
+    reply = move.reply(begun)
+    result = write_one_path(call.folder, _write(call, op_id, settings, goal, reply))
+    if not result.written:
+        refusal = _refused(*(result.findings or (conflict(CONFIG_FILE, ()),)))
+        return _undone(call, held, move.current, refusal)
+    payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
+    findings = (*move.unmet, *result.findings, *begun)
+    return Moved(payload, findings, SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
+
+
+def _write(
+    call: DecisionSite, op_id: str, settings: _Settings, goal: bytes, reply: AdvanceReply
+) -> OnePathWrite:
+    """The one-path write of ``benchhand.toml`` with ``reply`` in its plan, whose ``finish`` stores the reply as the
+    result of ``op_id`` (:func:`~benchhand_core.project.decision_write.result_record`)."""
 
     def finish(plan_id: str) -> Finding | None:
-        stored = write_result(call.site, _advance_result(op_id, plan_id, reply))
+        stored = write_result(call.site, result_record(op_id, plan_id, reply))
         return stored if isinstance(stored, Finding) else None
 
-    write = OnePathWrite(
+    return OnePathWrite(
         CONFIG_FILE,
         sha256_of(settings.data),
         goal,
@@ -320,13 +390,16 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
         existing=True,
         finish=finish,
         reply=reply,
+        landed=False,
     )
-    result = write_one_path(call.folder, write)
-    if not result.written:
-        return _undone(call, facts.stage, _refused(*(result.findings or (conflict(CONFIG_FILE, ()),))))
-    payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
-    findings = (*unmet, *result.findings, *begun)
-    return Moved(payload, findings, SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
+
+
+def _too_large(op_id: str, write: OnePathWrite) -> Finding | None:
+    """``write.plan_too_large`` for a result or a plan that the next read couldn't take back; a result's plan id is a
+    ULID as long as the op_id that stands in for it."""
+    reply = write.reply
+    assert isinstance(reply, AdvanceReply)
+    return reply_too_large(op_id, reply) or plan_too_large(write)
 
 
 # --- flow.loop_back ---------------------------------------------------------------------------------------------
@@ -471,10 +544,11 @@ def _planned(call: DecisionSite, move: LoopBack, settings: _Settings, current: s
         written=[t, *trees, *blobs],
         recheck=lambda: _changed(call, decision, settings),
     )
-    begun = _begun(call, current, move.stage)
+    held = held_record(call.folder)
+    begun = begin_move(call.folder, held, current, move.stage)
     moved = _noted(_answer(begin_held(call.site, plan)), begun)
     if moved.payload is None or moved.payload["direction"] != "resume":
-        return _undone(call, current, moved)
+        return _undone(call, held, current, moved)
     return replace(moved, written=SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
 
 

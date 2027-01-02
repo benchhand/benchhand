@@ -119,7 +119,7 @@ export type Quantity1 = {
 };
 
 /**
- * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed
+ * Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write, or the UndeterminedAdvanceReply of a flow.advance, whose outcome a kill hid. The object is closed
  */
 export interface ResultRecord {
   format: "benchhand.result/1";
@@ -128,7 +128,13 @@ export interface ResultRecord {
   plan_id: string;
   at: ResultTimestamp;
   reply:
-    PlanReply | DecisionReply1 | UndeterminedReply | ExplorationReply1 | UndeterminedExplorationReply | AdvanceReply;
+    | PlanReply
+    | DecisionReply1
+    | UndeterminedReply
+    | ExplorationReply1
+    | UndeterminedExplorationReply
+    | AdvanceReply
+    | UndeterminedAdvanceReply;
 }
 /**
  * The reply of a write plan that finished: the direction it finished in, to, the commit that <W>/head names once it is done (the plan's to on resume, its from on abort), recovered, each slot whose bytes differed from its start when the plan completed, which an editor wrote through a descriptor it opened before the displacement, and recovered_omitted, how many more such slots the record leaves out to stay within its 64 KiB read cap; recovered list names every slot. decision is a decision retitle's reply, or the decision a flow loop back added; stage is a flow loop back's stage once it finished
@@ -363,4 +369,19 @@ export interface FindingArgument {
    * Where the failing rule is: the $id of the schema that holds it, a #, and a JSON Pointer
    */
   schema_path: string;
+}
+/**
+ * A flow.advance that a kill interrupted as it linked the new benchhand.toml to its path, on a file system with no no-replace rename, after which the path was saved over or removed, so whether the move was installed can't be told: from and stage are the move's, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused with flow.outcome_unknown, never run again
+ */
+export interface UndeterminedAdvanceReply {
+  outcome: "undetermined";
+  /**
+   * A stage id or rule-list name
+   */
+  from: string;
+  /**
+   * A stage id or rule-list name
+   */
+  stage: string;
+  kept: ResultFilePath[];
 }

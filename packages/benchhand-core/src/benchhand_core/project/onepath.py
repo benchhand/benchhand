@@ -128,14 +128,14 @@ __all__ = [
     "RECOVERED",
     "WRITE_PREFIX",
     "Completion",
-    "Installed",
     "OnePathResult",
     "OnePathWrite",
+    "Settlement",
     "TooManyEntries",
-    "Undetermined",
     "pending_path",
     "pending_paths",
     "pending_reply",
+    "plan_too_large",
     "recover_one_path_writes",
     "sha256_of",
     "write_one_path",
@@ -168,8 +168,11 @@ class OnePathWrite:
     replaces a file that exists: nothing at the path, when it is classified or when the displacement's rename
     finds it gone, refuses the write as ``missing``, and no file is created. ``finish`` runs once the path holds the
     goal, with the plan's id, before ``plan.json`` goes, such as to store the call's result [C-17]: a finding it
-    returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`). ``reply`` is a decision,
-    exploration or ``flow.advance`` write's reply, kept in ``plan.json`` for that recovery [C-17]."""
+    returns keeps the plan, so the next open's recovery finishes it (:data:`Completion`). ``reply`` is a decision,
+    exploration or ``flow.advance`` write's reply, kept in ``plan.json`` for that recovery [C-17]. ``landed`` False
+    refuses a path found holding the goal already as ``write.conflict``, for a caller whose reply only its own
+    install earns, such as ``flow.advance``'s, since an editor's save of the same bytes gives that too (PR #1867
+    review r1)."""
 
     path: str
     start: str | None
@@ -181,6 +184,7 @@ class OnePathWrite:
     existing: bool = False
     finish: Callable[[str], Finding | None] | None = None
     reply: DecisionReply | ExplorationReply | AdvanceReply | None = None
+    landed: bool = True
 
 
 @dataclass(frozen=True)
@@ -198,26 +202,26 @@ class OnePathResult:
     displaced: bool = False
 
 
-Installed = Callable[[str, OnePathPlan], Finding | None]
-"""What a recovery runs for a plan whose install finished, or whose path holds its goal, before the plan goes: given
-the plan's id and the plan, it can finish what the write's caller had left to do, such as a decision's result
-[C-17]; a finding stops the recovery with the plan kept."""
-
-Undetermined = Callable[[str, OnePathPlan, tuple[str, ...]], Finding | None]
-"""What a recovery runs for a plan whose install can't be told, before the plan goes: a kill around the link of a
-link install, after which the path was saved over or removed. Given the plan's id, the plan and the names, relative
-to the folder, of the files that keep its bytes, sorted: its goal's kept names and its slots. It can keep what the
-write's caller would otherwise do again from happening, such as a decision create giving a second number [C-17]; a
-finding stops the recovery with the plan kept."""
-
-
 @dataclass(frozen=True)
-class Completion:
-    """A caller's steps for a recovered plan: ``installed`` for one whose install finished or whose path holds its
-    goal, ``undetermined`` for one whose install can't be told."""
+class Settlement:
+    """How a recovery found a killed write's install, for the caller's :data:`Completion`. ``installed`` is true when
+    the write's own records prove that it installed its goal: its ``installed`` marker, its staged goal renamed away
+    with no kept name left, or a kept goal the link to the path gave a second name; no editor's save gives any of
+    them. ``holds_goal`` is true when the path holds the goal's bytes now, which an editor's save of the same bytes
+    gives as well, so it proves nothing about who wrote them. ``kept``, for a write whose install can't be told (a
+    kill around the link of a link install, after which the path was saved over or removed), names the files,
+    relative to the folder, that keep its bytes, sorted: its goal's kept names and its slots; None otherwise."""
 
-    installed: Installed
-    undetermined: Undetermined
+    installed: bool
+    holds_goal: bool
+    kept: tuple[str, ...] | None = None
+
+
+Completion = Callable[[str, OnePathPlan, Settlement], Finding | None]
+"""What a recovery runs for each plan it settles, before the plan goes: given the plan's id, the plan and how its
+install was found, it can finish what the write's caller had left to do, such as a decision's result [C-17], or keep
+what the caller would otherwise do again from happening, such as a decision create giving a second number. A finding
+stops the recovery with the plan kept."""
 
 
 def sha256_of(data: bytes) -> str:
@@ -231,21 +235,10 @@ def write_one_path(folder: Path, write: OnePathWrite, layout: Layout = PROJECT) 
     ``folder`` and ``layout`` are those of :data:`~benchhand_core.project.slots.LIBRARY`. An error raised partway
     leaves ``plan.json``, so the next open finishes or rolls back the write. A ``plan.json`` past the cap the next
     open reads, as a long ``reply`` can make it, is ``write.plan_too_large`` before anything is written, so no write
-    starts that a kill would leave unrecoverable."""
+    starts that a kill would leave unrecoverable (:func:`plan_too_large`)."""
     plan_id = new_ulid()
-    plan = OnePathPlan(
-        format=PLAN_FORMAT,
-        kind="single",
-        path=write.path,
-        start=write.start or ABSENT,
-        goal=sha256_of(write.goal),
-        op_id=write.op_id or new_ulid(),
-        allocated=write.allocated,
-        limit=write.limit,
-        existing=True if write.existing else None,
-        reply=write.reply,
-    )
-    data = canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True))
+    plan = _plan(write)
+    data = _plan_bytes(plan)
     if len(data) > RECORD_CAP:
         return OnePathResult(False, (_plan_too_large(len(data)),))
     staged = _Staged(folder, layout, plan_id)
@@ -285,6 +278,33 @@ class _Staged:
     @property
     def ref(self) -> PlanRef:
         return PlanRef(self.plan_id, self.layout)
+
+
+def _plan(write: OnePathWrite) -> OnePathPlan:
+    return OnePathPlan(
+        format=PLAN_FORMAT,
+        kind="single",
+        path=write.path,
+        start=write.start or ABSENT,
+        goal=sha256_of(write.goal),
+        op_id=write.op_id or new_ulid(),
+        allocated=write.allocated,
+        limit=write.limit,
+        existing=True if write.existing else None,
+        reply=write.reply,
+    )
+
+
+def _plan_bytes(plan: OnePathPlan) -> bytes:
+    return canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True))
+
+
+def plan_too_large(write: OnePathWrite) -> Finding | None:
+    """``write.plan_too_large`` for a write whose ``plan.json`` would be past the cap the next open reads, the check
+    :func:`write_one_path` makes first, so a caller can refuse before it writes anything of its own; None when it
+    fits."""
+    size = len(_plan_bytes(_plan(write)))
+    return _plan_too_large(size) if size > RECORD_CAP else None
 
 
 def _plan_too_large(size: int) -> Finding:
@@ -392,7 +412,7 @@ def _classified(plan: OnePathPlan, write: OnePathWrite, seen: Observed) -> OnePa
     """Step 2's outcome when it is decided by what the path holds: the goal already, other bytes, or, for a write of
     an ``existing`` file, nothing; None when the path holds start or is empty for a write that may create it."""
     if seen.sha256 == plan.goal:
-        return OnePathResult(True)
+        return OnePathResult(True) if write.landed else OnePathResult(False, (conflict(plan.path, ()),))
     if seen.sha256 is not None and seen.sha256 != plan.start:
         return OnePathResult(False, (conflict(plan.path, ()),))
     if seen.sha256 is None and write.existing:
@@ -774,8 +794,9 @@ def recover_one_path_writes(
     editor wrote into, ``write.goal_kept`` for each goal name a link install kept), or the refusal of a ``plan.json``
     or slot record it can't read, ``store.format_unknown`` or ``write.record_invalid``, or of a folder on the way to
     the path or its slot that is a link or not a folder, ``write.path_outside``, with nothing moved and the plan kept
-    for the next open. ``completion`` runs for each plan whose install finished, or whose path holds its goal, or
-    whose install can't be told, once the plan is settled and before it goes. A plan that holds a caller's reply,
+    for the next open. ``completion`` runs for each plan once it is settled and before it goes, told how its install
+    was found; a plan whose install the write's own records don't prove goes with its ``plan.json`` first, so a kill
+    during the removal never leaves a plan that reads as installed. A plan that holds a caller's reply,
     a decision write's, is left as it is without ``completion``, so no recovery that can't store the reply
     discards it [C-17]."""
     root = folder / layout.tmp
@@ -806,28 +827,18 @@ def _recover_plan(
     settled = _recover_paths(folder, plan, plan_id, layout, tmp)
     if isinstance(settled, Finding):
         return settled
-    if completion is not None and (refused := _complete(completion, plan_id, plan, settled)) is not None:
+    if completion is not None and (refused := completion(plan_id, plan, settled.settlement)) is not None:
         return refused
-    _finish(tmp, installed=settled.done)
+    _finish(tmp, installed=settled.settlement.installed)
     return settled.found
-
-
-def _complete(completion: Completion, plan_id: str, plan: OnePathPlan, settled: _Settled) -> Finding | None:
-    if settled.done:
-        return completion.installed(plan_id, plan)
-    if settled.undetermined is not None:
-        return completion.undetermined(plan_id, plan, settled.undetermined)
-    return None
 
 
 @dataclass(frozen=True)
 class _Settled:
-    """A plan's rollback: its findings, whether its install finished or its path holds its goal, and, for one whose
-    install can't be told, the names of the files that keep its bytes."""
+    """A plan's rollback: its findings, and how its install was found."""
 
     found: list[Finding]
-    done: bool
-    undetermined: tuple[str, ...] | None = None
+    settlement: Settlement
 
 
 _INSTALLED = "installed"
@@ -854,8 +865,9 @@ def _install_state(tmp: Path, kept: Sequence[KeptGoal]) -> str:
 def _recover_paths(
     folder: Path, plan: OnePathPlan, plan_id: str, layout: Layout, tmp: Path
 ) -> _Settled | Finding:
-    """The rollback of one plan, its kept goals named, and every folder it relied on synced; and whether its install
-    finished or its path holds its goal, as the caller's ``installed`` step needs, or else can't be told."""
+    """The rollback of one plan, its kept goals named, and every folder it relied on synced; and how its install was
+    found (:class:`Settlement`): proven by its own records, its goal's bytes at the path, or an install that can't be
+    told."""
     slots = read_slots(folder, plan_id, layout)
     if isinstance(slots, Finding):
         return slots
@@ -865,18 +877,18 @@ def _recover_paths(
     state = _install_state(tmp, goals.kept)
     try:
         rolled = _roll_back(folder, plan, slots, state)
-        done = state == _INSTALLED or observe_below(folder, plan.path, plan.limit).sha256 == plan.goal
+        holds_goal = observe_below(folder, plan.path, plan.limit).sha256 == plan.goal
     except PathOutsideError:
         return path_outside(plan.path)
     if isinstance(rolled, Finding):
         return rolled
     _sync_settled(folder, plan, slots)
     found = [*rolled, *(goal_kept(folder, plan.path, kept.file) for kept in goals.kept), *goals.skipped]
-    if done or state != _UNKNOWN:
-        return _Settled(found, done)
+    if state != _UNKNOWN:
+        return _Settled(found, Settlement(state == _INSTALLED, holds_goal))
     kept = {goal.file.relative_to(folder).as_posix() for goal in goals.kept}
     kept.update(slot.shown for slot in slots if slot.filled())
-    return _Settled(found, done, tuple(sorted(kept)))
+    return _Settled(found, Settlement(False, holds_goal, tuple(sorted(kept))))
 
 
 def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:

@@ -24,6 +24,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `store/result.schema.json` 0.6.0 lets `reply` be an `UndeterminedAdvanceReply`, `outcome` `undetermined` with `from`, `stage` and `kept`, under `kind` `flow`: a `flow.advance` that a kill interrupted as it linked the new `benchhand.toml` to its path, on a file system with no no-replace rename, after which the path was saved over or removed, so whether the move was installed can't be told. It keeps the `op_id` from being used again, and a retry is refused with `flow.outcome_unknown` naming the kept files, where it would have run the move again (PR #1867 review r1). Every 0.5.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.5.0 result stays valid.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `store/result.schema.json` 0.5.0 stores the reply of `flow.advance` (bead `bhn-9rd01`): `reply` may be an `AdvanceReply`, with `from`, `stage`, `conditions` and `warnings`, the payload and the `flow.condition_unmet` warnings the move returned, then the `project.stage_unrecorded` warning of a start `.benchhand/flow-stage.json` couldn't record (bead `bhn-8p0z5`), under `kind` `flow`. A retry of the advance's `op_id` returns it before the current stage is read, so a retry after the move succeeded gets the first reply rather than `flow.no_transition`. Every 0.4.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.4.0 result stays valid.
@@ -57,10 +63,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Result;
 
-/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed */
+/** Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write, or the UndeterminedAdvanceReply of a flow.advance, whose outcome a kill hid. The object is closed */
 @summary("ResultRecord")
 @id("${ID_PREFIX}store/result.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 model ResultRecord {
   format: "benchhand.result/1";
@@ -80,7 +86,8 @@ model ResultRecord {
     | UndeterminedReply
     | ExplorationReply
     | UndeterminedExplorationReply
-    | AdvanceReply;
+    | AdvanceReply
+    | UndeterminedAdvanceReply;
 }
 
 /** The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown, then the project.stage_unrecorded warning of a move whose start .benchhand/flow-stage.json couldn't record. A retry of its op_id returns it, after a kill between the install and the result too, whose recovery stores the reply the move put in its plan.json */
@@ -89,6 +96,14 @@ model AdvanceReply {
   stage: global.Project.Flow.FlowName;
   conditions: global.Flow.Guide.GuideCondition[];
   warnings: global.Common.Finding.Finding[];
+}
+
+/** A flow.advance that a kill interrupted as it linked the new benchhand.toml to its path, on a file system with no no-replace rename, after which the path was saved over or removed, so whether the move was installed can't be told: from and stage are the move's, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused with flow.outcome_unknown, never run again */
+model UndeterminedAdvanceReply {
+  outcome: "undetermined";
+  from: global.Project.Flow.FlowName;
+  stage: global.Project.Flow.FlowName;
+  kept: ResultFilePath[];
 }
 
 /** A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again */

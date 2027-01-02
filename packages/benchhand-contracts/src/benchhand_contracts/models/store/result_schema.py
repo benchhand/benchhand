@@ -45,6 +45,29 @@ class AdvanceReply(ContractModel):
     warnings: list[finding_schema.Finding]
 
 
+class UndeterminedAdvanceReply(ContractModel):
+    """
+    A flow.advance that a kill interrupted as it linked the new benchhand.toml to its path, on a file system with no no-replace rename, after which the path was saved over or removed, so whether the move was installed can't be told: from and stage are the move's, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused with flow.outcome_unknown, never run again
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    outcome: Literal["undetermined"]
+    from_: Annotated[str, Field(alias="from", pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A stage id or rule-list name
+    """
+    stage: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A stage id or rule-list name
+    """
+    kept: list[
+        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+    ]
+
+
 class UndeterminedReply(ContractModel):
     """
     A decision write that a kill interrupted as it linked the new file to path, on a file system with no no-replace rename, after which path was saved over or removed, so whether the write was installed can't be told: decision is the decision it wrote, whose number a create never gives again, path its file, and kept the names under .benchhand/recovered/ that keep its bytes, the new file's kept name and the slot of the file it replaced, sorted. A retry of its op_id is refused, never run again
@@ -205,7 +228,7 @@ class PlanReply(ContractModel):
 
 class ResultRecord(ContractModel):
     """
-    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write whose outcome a kill hid. The object is closed
+    Provisional: the stored reply of a finished operation. kind is the operation: a restore, a decision write, a flow loop back or a flow advance. plan_id is the plan that wrote it, so a replay of another plan never takes it for its own: a write plan's, or the one-path write's .benchhand/tmp/write-<plan_id>/. at is when the result was written, in UTC to the second. reply is a write plan's PlanReply, the DecisionReply of a decision that a one-path write created, updated or approved, the AdvanceReply of a flow.advance, or the UndeterminedReply of a decision write, or the UndeterminedAdvanceReply of a flow.advance, whose outcome a kill hid. The object is closed
     """
 
     model_config = ConfigDict(
@@ -233,4 +256,5 @@ class ResultRecord(ContractModel):
         | ExplorationReply
         | UndeterminedExplorationReply
         | AdvanceReply
+        | UndeterminedAdvanceReply
     )

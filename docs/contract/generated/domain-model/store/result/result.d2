@@ -90,6 +90,15 @@ direction: right
     "path": "ResultFilePath" { constraint: "req" }
     "kept": "ResultFilePath[]" { constraint: "req" }
   }
+  "store_result__UndeterminedAdvanceReply": {
+    class: owned
+    label: "UndeterminedAdvanceReply  «type»"
+    shape: sql_table
+    "outcome": "const undetermined" { constraint: "req" }
+    "from": "FlowName" { constraint: "req" }
+    "stage": "FlowName" { constraint: "req" }
+    "kept": "ResultFilePath[]" { constraint: "req" }
+  }
 }
 "stub__common_finding": {
   class: stub
@@ -116,6 +125,7 @@ direction: right
 "aggregate__store_result"."store_result__ExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__UndeterminedExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__AdvanceReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
+"aggregate__store_result"."store_result__UndeterminedAdvanceReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__AdvanceReply"."conditions" -> "stub__flow_guide__GuideCondition": "conditions [0..*]" { class: association }
 "aggregate__store_result"."store_result__AdvanceReply"."warnings" -> "stub__common_finding": "warnings [0..*]" { class: association }
 "aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
