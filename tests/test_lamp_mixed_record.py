@@ -12,6 +12,7 @@ run. What the build does with the record is checked by the installed wheels' run
 
 from __future__ import annotations
 
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -75,3 +76,20 @@ def test_the_sheet_parts_are_dc01_hinted_to_the_brakes_flatmat_catalogue_tools()
     )
     die = SheetDie.model_validate(next(each for each in brake["dies"] if each["name"] == "v12"))
     assert flatmat_names(punch, die) == ("straight_88", "V12")
+
+
+def _drawing(lamp: str, pn: str) -> dict[str, Any]:
+    """The ``[drawing]`` table of part ``pn`` of the fixture ``lamp``."""
+    text = (FIXTURES / lamp / "parts" / pn / "part.toml").read_text(encoding="utf-8")
+    return tomllib.loads(text)["drawing"]
+
+
+def test_the_printed_parts_drawing_blocks_are_lamp_fdm_full_s_whose_sheets_draw() -> None:
+    """Each printed part's ``[drawing]`` is lamp-fdm-full's, whose journey releases both sheets: LMP-0004's holds
+    its ``end`` view, without which the layer refuses the head's sheet (``shade_profile``'s cones unseen, PR #1776)
+    and the release ships no ``drawings/LMP-0004.pdf``."""
+    printed = [pn for pn, process in PROCESS.items() if process == "fdm"]
+
+    assert {pn: _drawing("lamp-mixed", pn) for pn in printed} == {
+        pn: _drawing("lamp-fdm-full", pn) for pn in printed
+    }
