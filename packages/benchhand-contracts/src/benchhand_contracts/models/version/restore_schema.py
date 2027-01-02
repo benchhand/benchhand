@@ -63,3 +63,7 @@ class VersionRestoreInput(ContractModel):
     """
     A ULID you make now for each new call; a retry with the same op_id returns the first reply
     """
+    remove_newly_managed: bool | None = None
+    """
+    True only when the user asks to remove the files the version never managed, because it was saved before their path was source; without it the restore keeps them and names them in restore.paths_kept
+    """

@@ -9,9 +9,45 @@ from benchhand_contracts.base import ContractModel
 from ..project import decision_schema
 
 
+class RecordWriteDecisionPayload(ContractModel):
+    """
+    What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision id, DR- and three digits
+    """
+    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
+    """
+    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
+    """
+    title: Annotated[
+        str,
+        Field(
+            max_length=500,
+            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
+        ),
+    ]
+    """
+    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
+    """
+    status: decision_schema.ProjectDecisionStatus
+    created: bool
+    rewritten: list[
+        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
+    ]
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class RecordWriteDecisionArguments(ContractModel):
     """
-    Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
+    Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
     """
 
     model_config = ConfigDict(
@@ -61,43 +97,19 @@ class RecordWriteDecisionArguments(ContractModel):
     """
     What it affects: part numbers, requirement ids, or flow
     """
+    findings: Annotated[
+        list[Annotated[str, StringConstraints(max_length=40, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")]]
+        | None,
+        Field(max_length=100),
+    ] = None
+    """
+    The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them
+    """
+    dispositions: Annotated[list[decision_schema.ProjectDisposition] | None, Field(max_length=100)] = None
+    """
+    The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision
+    """
     slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
     """
     The file name's slug, lowercase letters and digits joined by -
     """
-
-
-class RecordWriteDecisionPayload(ContractModel):
-    """
-    What record.write_decision returns: the decision as it wrote it (Store.Result.DecisionReply)
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    decision: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision id, DR- and three digits
-    """
-    path: Annotated[str, Field(pattern="^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")]
-    """
-    A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)
-    """
-    title: Annotated[
-        str,
-        Field(
-            max_length=500,
-            pattern="[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]",
-        ),
-    ]
-    """
-    Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike
-    """
-    status: decision_schema.ProjectDecisionStatus
-    created: bool
-    rewritten: list[
-        Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
-    ]
-    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
-    decision_sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]

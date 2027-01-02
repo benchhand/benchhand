@@ -29,7 +29,7 @@ class SourceSettings(ContractModel):
         | None
     ) = None
     """
-    Globs of more files a version captures, beyond the authored files, lib/** and assets/**
+    Globs of more files a version captures, beyond the authored files, lib/**, assets/** and docs/**. A save warns, with save.documents_left_out, about a file below the project folder that looks like a document and that neither they nor these globs take
     """
     no_redistribute: (
         list[Annotated[str, StringConstraints(pattern=r'^[^/\\:<>"|\u0000-\u001f][^\\:<>"|\u0000-\u001f]*$')]]
