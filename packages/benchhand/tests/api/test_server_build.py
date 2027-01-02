@@ -1182,7 +1182,9 @@ def test_a_jobs_status_that_waits_answers_at_the_build_s_next_change_and_with_a_
 
     def drawn_once_notified(*args: Any) -> None:
         # the last stage waits for a notification, so the call has at least one change to send before the build ends
-        assert poll(lambda: server.client.notifications, HELD_S), "no progress notification while the build ran"
+        assert poll(lambda: server.client.notifications, HELD_S), (
+            "no progress notification while the build ran"
+        )
         sheets(*args)
 
     monkeypatch.setattr(build_job, "_draw_sheets", drawn_once_notified)
@@ -1196,7 +1198,8 @@ def test_a_jobs_status_that_waits_answers_at_the_build_s_next_change_and_with_a_
 
     assert at_hints.reached.wait(WAIT_S), "the build never reached its load cases"
     server.client.notifications.clear()
-    changes.release = at_hints.release  # set before the refused call: one that waited would let the build go on
+    # set before the refused call: a refused call that waited would let the build go on
+    changes.release = at_hints.release
     wrong = {"job_id": job_id, "wait_s": 60, "unknown": 1}
     refused = server.call("jobs.status", wrong, meta={"progressToken": "refused-1"})
     assert refused["status"] != "ok", refused
