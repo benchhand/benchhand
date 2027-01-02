@@ -20,6 +20,7 @@ Diagram 1 has no relationships.
 |---|---|---|---|
 | `version` | `ManifestSemver` | yes | The saved version to restore, such as 0.1.0 |
 | `op_id` | `OperationId` | no | The call's id, a ULID, optional. A retry with the op_id of a write that finished returns its stored first reply and writes nothing; a refusal stores none. To retry safely after a lost reply, give your own op_id before the first attempt: a call that leaves it out gets a new one, which only the result's op_id reports, so the same call sent again runs as a new write |
+| `remove_newly_managed` | `boolean` | no | True only when the user asks to remove the files the version never managed, because it was saved before their path was source; without it the restore keeps them and names them in restore.paths_kept |
 
 ### `VersionRestorePayload`
 

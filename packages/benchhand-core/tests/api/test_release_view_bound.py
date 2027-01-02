@@ -90,13 +90,24 @@ class Built:
     tmp_path: Path
 
 
+def _at_release(project: World) -> None:
+    """Move the project's flow stage to ``release``, as a project whose gate view is read for its approval is: a
+    prepare at an earlier stage warns with ``project.stage_behind`` (bead bhn-i7kb7), which isn't this module's
+    business."""
+    settings = project.folder / "benchhand.toml"
+    settings.write_text(
+        settings.read_text(encoding="utf-8") + '\n[flow]\nstage = "release"\n', encoding="utf-8"
+    )
+
+
 def _built(tmp_path: Path) -> Built:
     """The lamp's assembly with no machine in the user's library, as J04's host has, saved, built on the stand-in
-    kernel and attached."""
+    kernel and attached, at the release stage."""
     project = world(tmp_path, source=STEPS)
     (project.library / "machines.toml").write_bytes(b"")
     version = saved(project.save("the release")).version
     _attached(project, _build(project, version, Launching(tamper=_volume)))
+    _at_release(project)
     return Built(project, version, tmp_path)
 
 
@@ -109,6 +120,7 @@ def assembly(tmp_path_factory: pytest.TempPathFactory) -> Built:
 def single(tmp_path_factory: pytest.TempPathFactory) -> Built:
     tmp_path = tmp_path_factory.mktemp("single")
     project, version, _ = _bracket(tmp_path, "bracket-coupon")
+    _at_release(project)
     return Built(project, version, tmp_path)
 
 

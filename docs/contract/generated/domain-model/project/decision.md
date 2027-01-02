@@ -14,6 +14,7 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| decision | composition via `dispositions` | ProjectDisposition | 0..100 |
 | decision | composition via `approval` | ProjectDecisionApproval | 0..1 |
 
 ## Types
@@ -28,7 +29,18 @@ Relationships in diagram 1:
 | `date` | `string` | yes | The date it was written, YYYY-MM-DD |
 | `supersedes` | `ProjectDecisionId[0..100]` | no | The decisions it supersedes, at most 100 |
 | `affects` | `ProjectDecisionAffects[0..100]` | no | What it affects: part numbers, requirement ids, or flow for a loop back, at most 100 |
+| `findings` | `ProjectFindingId[0..100]` | no | The reviewer findings it records, by the ids the reviewer gave them, at most 100: release.prepare refuses a release while one has no disposition (bead bhn-q0dy6) |
+| `dispositions` | `ProjectDisposition[0..100]` | no | The dispositions it records, one for each finding it answers, at most 100 |
 | `approval` | `ProjectDecisionApproval` | no |  |
+
+### `ProjectDisposition`
+
+A disposition of one finding: resolved, declined or accepted_risk. It counts only once the user accepts the decision that holds it, whose approval covers it
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `finding` | `ProjectFindingId` | yes |  |
+| `disposition` | `ProjectDispositionKind = resolved\|declined\|accepted_risk` | yes |  |
 
 ### `ProjectDecisionApproval`
 
@@ -50,6 +62,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
+| `ProjectDispositionKind` | `resolved`, `declined`, `accepted_risk` | How a finding is answered: resolved (the fix is in a version), declined (with the reason in the body) or accepted_risk (the user accepts the risk) |
 | `ProjectApprovalBySource` | `call`, `config`, `git` | Where an approval's by came from: call (the call named it), config (the user's [user] name in benchhand.toml) or git (git's user.name for the repository) |
 | `ProjectDecisionStatus` | `proposed`, `accepted`, `rejected` | A decision's status: proposed, accepted or rejected |
 | `ProjectApprovedStatus` | `accepted`, `rejected` | A status only the user's approval sets: accepted or rejected |

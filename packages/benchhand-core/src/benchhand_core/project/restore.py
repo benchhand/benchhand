@@ -31,7 +31,11 @@
    the capture is drafted after ``<W>/head`` as any draft is.
 3. **The plan.** Each path of the capture whose blob differs from T's: ``expect`` is D's file, ``target`` is T's, or
    absent where T's tree holds no file. A path T's tree holds that its manifest doesn't list is no file of T's, so
-   the restore leaves it alone. A blob of T whose sha256 isn't the one the manifest names is
+   the restore leaves it alone. A live file at a path T's tree holds no file at, and that T never managed, because
+   its save predates the path's capture (``docs/**`` came later) or its ``benchhand.toml`` made it no source
+   (:meth:`~benchhand_core.project.capture.SourceRules.managed_then`), stays too: the call's notes name each in
+   ``restore.paths_kept``, and only ``remove_newly_managed``, the user's request, plans its removal (bead bhn-lnuka).
+   A blob of T whose sha256 isn't the one the manifest names is
    ``write.record_invalid``. A side whose path had a captured file installs that file's mode as captured; an
    addition installs 0644, or 0755 when T's tree entry is executable, less the process umask. A link on either side
    is ``restore.link_unsupported``, and a path a write plan can't record, such as one with a control character,
@@ -66,13 +70,15 @@ from benchhand_contracts.models.store.save_result_schema import SaveResultRecord
 from pygit2.enums import FileMode
 
 from benchhand_core.project.admission import admit
-from benchhand_core.project.capture import Captured, CapturedFile, Widened, capture
+from benchhand_core.project.capture import Captured, CapturedFile, SourceRules, Widened, capture, source_rules
+from benchhand_core.project.committed import read_blob
 from benchhand_core.project.drafts import captured_project_id, draft_captured, found_again
 from benchhand_core.project.open import STALE_OPEN, Opened, handle_site, recheck_site
 from benchhand_core.project.pause import pause
 from benchhand_core.project.pending_save import SYNC_FAILED, read_save_result
 from benchhand_core.project.plan import Plan, PlanStep, Replayed, interrupted, run_plan, stored_reply
 from benchhand_core.project.plan_records import RECORD_INVALID, PlanSite, read_result, result_ref
+from benchhand_core.project.read import Refused
 from benchhand_core.project.refs import RefSyncError
 from benchhand_core.project.retention import RESULT_MAX_AGE_DAYS
 from benchhand_core.project.ulid import is_ulid, ulid_ms
@@ -83,6 +89,7 @@ __all__ = [
     "EXPIRED",
     "LINK_UNSUPPORTED",
     "PATH_UNSUPPORTED",
+    "PATHS_KEPT",
     "RESULT_MAX_AGE_DAYS",
     "VERSION_UNKNOWN",
     "process_umask",
@@ -93,6 +100,8 @@ EXPIRED = "op.expired"
 VERSION_UNKNOWN = "restore.version_unknown"
 LINK_UNSUPPORTED = "restore.link_unsupported"
 PATH_UNSUPPORTED = "restore.path_unsupported"
+PATHS_KEPT = "restore.paths_kept"
+_KEPT_LISTED = 20
 _DAY_MS = 86_400_000
 _ADDED_MODE = 0o644
 _ADDED_EXECUTABLE_MODE = 0o755
@@ -110,18 +119,35 @@ def _finding(code: str, message: str, *, path: str | None = None) -> Finding:
 @dataclass(frozen=True)
 class _Target:
     """The version restored: its commit T, the prefix of the project folder in T's tree, and T's own files, the
-    sha256 of each by its project-relative path, as its manifest lists them."""
+    sha256 of each by its project-relative path, as its manifest lists them, the source rules of its
+    ``benchhand.toml``, and whether the user asked to remove the files T never managed."""
 
     commit: pygit2.Commit
     prefix: str
     owned: Mapping[str, str]
+    rules: SourceRules
+    remove_newly_managed: bool = False
+
+    def keeps(self, relative: str, entry: pygit2.Object | None) -> bool:
+        """Whether the live file at ``relative``, which T's tree holds no file of, stays: T was saved before its
+        path was source, by an earlier benchhand or under a ``benchhand.toml`` that didn't name it, and the user
+        didn't ask to remove it (bead bhn-lnuka)."""
+        if entry is not None or relative in self.owned or self.remove_newly_managed:
+            return False
+        return not self.rules.managed_then(relative, self.owned.keys())
 
 
 def restore_version(
-    opened: Opened, version: str, op_id: str, *, now_ms: int | None = None
+    opened: Opened,
+    version: str,
+    op_id: str,
+    *,
+    now_ms: int | None = None,
+    remove_newly_managed: bool = False,
 ) -> Replayed | Finding:
     """Restore the project ``opened`` to its saved version ``version``, under ``op_id``, a ULID the caller makes
-    for each new call; ``now_ms`` stands for the clock in the ``op.expired`` check. An ``op_id`` that is no ULID
+    for each new call; ``now_ms`` stands for the clock in the ``op.expired`` check, and ``remove_newly_managed``
+    is the user's request to remove the files the version predates the capture of. An ``op_id`` that is no ULID
     raises ``ValueError``, the caller's bug. With a conflict the intent stays, and ``--resume`` or ``--abort``
     (:func:`~benchhand_core.project.plan.replay`) finishes it."""
     if not is_ulid(op_id):
@@ -131,7 +157,7 @@ def restore_version(
         return site
     try:
         with hold_store_lock(site.store.common_dir, site.project_id):
-            return _restore(site, opened, version, op_id, now_ms)
+            return _restore(site, opened, _Asked(version, op_id, now_ms, remove_newly_managed))
     except StorageBusyError as busy:
         return busy.finding()
     except RefSyncError as failed:
@@ -149,16 +175,23 @@ def _unsynced(failed: RefSyncError) -> Finding:
     return Finding(code=SYNC_FAILED, severity=Severity.error, subject=failed.ref, message=message)
 
 
-def _restore(
-    site: PlanSite, opened: Opened, version: str, op_id: str, now_ms: int | None
-) -> Replayed | Finding:
-    admitted = _admitted(site, opened, op_id, now_ms)
+@dataclass(frozen=True)
+class _Asked:
+    version: str
+    op_id: str
+    now_ms: int | None
+    remove_newly_managed: bool
+
+
+def _restore(site: PlanSite, opened: Opened, asked: _Asked) -> Replayed | Finding:
+    admitted = _admitted(site, opened, asked.op_id, asked.now_ms)
     if isinstance(admitted, Replayed | Finding):
         return admitted
-    target = _target(site, version)
+    target = _target(site, asked.version)
     if isinstance(target, Finding):
         return target
-    planned = _planned(site, opened, op_id, target)
+    target = replace(target, remove_newly_managed=asked.remove_newly_managed)
+    planned = _planned(site, opened, asked.op_id, target)
     if isinstance(planned, Finding):
         return planned
     plan, findings = planned
@@ -241,7 +274,10 @@ def _target(site: PlanSite, version: str) -> _Target | Finding:
         message = f"this project has no saved version {version}, so nothing was restored"
         return _finding(VERSION_UNKNOWN, message)
     commit = repo[tag.commit].peel(pygit2.Commit)
-    return _Target(commit, tree_prefix(site.project_path), dict(manifest.source))
+    prefix = tree_prefix(site.project_path)
+    config = read_blob(commit.tree, f"{prefix}benchhand.toml")
+    rules = source_rules(None if isinstance(config, Refused) else config)
+    return _Target(commit, prefix, dict(manifest.source), rules)
 
 
 def _planned(
@@ -273,7 +309,35 @@ def _planned(
     if isinstance(held, Finding):
         return held
     drafted = draft_captured(site.store, site.state, head, captured)
-    return Plan(PlanKind.restore, op_id, drafted.head, target.commit.id, steps), drafted.findings
+    kept = _kept(captured, target)
+    notes = drafted.findings if kept is None else (*drafted.findings, kept)
+    return Plan(PlanKind.restore, op_id, drafted.head, target.commit.id, steps), notes
+
+
+def _kept(captured: Captured, target: _Target) -> Finding | None:
+    """``restore.paths_kept`` naming each live file the restore leaves since T predates its capture, or None."""
+    kept = [
+        relative
+        for path, file in captured.files.items()
+        if file is not None
+        and target.keeps(relative := path.removeprefix(target.prefix), _blob_entry(target.commit.tree, path))
+    ]
+    if not kept:
+        return None
+    shown = ", ".join(kept[:_KEPT_LISTED])
+    more = f", and {len(kept) - _KEPT_LISTED:,} more" if len(kept) > _KEPT_LISTED else ""
+    message = (
+        f"the version was saved before {len(kept):,} file{'' if len(kept) == 1 else 's'} of the folder "
+        f"{'was' if len(kept) == 1 else 'were'} source, so the restore kept {'it' if len(kept) == 1 else 'them'}: "
+        f"{shown}{more}"
+    )
+    action = (
+        "Tell the user. Call version.restore again with remove_newly_managed: true and a new op_id only when they "
+        "ask to remove these files"
+    )
+    return Finding(
+        code=PATHS_KEPT, severity=Severity.warning, subject="project", message=message, action=action
+    )
 
 
 def _steps(captured: Captured, target: _Target) -> list[PlanStep] | Finding:
@@ -297,6 +361,8 @@ def _step(relative: str, file: CapturedFile | None, target: _Target, umask: int)
     owned = relative in target.owned
     if entry is not None and not owned:
         return None  # carried over from the commit T's save built on: no file of T's
+    if file is not None and target.keeps(relative, entry):
+        return None  # T predates this path's capture: its file stays unless the user asked to remove it
     expect = None if file is None else file.oid
     goal = None if entry is None else entry.id
     if expect == goal and not (owned and entry is None):

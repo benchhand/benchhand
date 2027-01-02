@@ -73,7 +73,7 @@ def _refused(session: Session) -> list[dict[str, Any]]:
     assert envelope["status"] == "error", envelope
     findings = envelope["findings"]
     assert findings[0]["code"] == "save.checks_failed", findings
-    return findings[1:]
+    return [each for each in findings[1:] if each["severity"] == "error"]
 
 
 def _failed(envelope: dict[str, Any], checks: tuple[str, ...]) -> list[dict[str, Any]]:

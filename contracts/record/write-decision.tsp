@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.6.0",
+      note: """
+        `record/write-decision.schema.json` 0.6.0 adds the optional `findings` and `dispositions` arguments, the lists `project/decision` 0.4.0 adds to a decision's front matter (bead `bhn-q0dy6`): the critique records each reviewer finding's id, and the reconcile each finding's disposition, so `release.prepare` can refuse a release while a finding has none the user accepted. Like `supersedes` and `affects`, each replaces the list the decision has, and an empty list removes it; an update may name either alone. A write that records findings before the flow's critique stage, or dispositions before its reconcile stage, warns with `project.stage_behind` and writes all the same. The change is additive, so the minor version goes up. Both lists are bounded (100 items, an id of at most 40 ASCII characters), so a schema-valid call still fits the chain's default argument bound. It follows 0.5.0, which made `op_id` optional, and builds on it. Migration note: none, because a 0.5.0 call names neither.
+        """,
+    },
+    #{
       version: "0.5.0",
       note: """
         `record/write-decision.schema.json` 0.5.0 makes `op_id` optional on `record.write_decision` (bead `bhn-9rd01`). A call that leaves it out gets a ULID the server makes, and the envelope's `op_id` (`envelope/envelope` 0.10.0) reports the one the write ran on, so a caller that wants to retry has it; a call that gives one works as before. Every caller had to make a ULID, which cost an agent a hand-written generator in each script. The change loosens a required argument, so it is additive. Its `idempotentHint` is now false: a call that leaves `op_id` out and is sent again runs as a new write, so only a caller that gives its own `op_id` before the first attempt can retry safely. Migration note: none.
@@ -56,7 +62,7 @@ namespace Records.WriteDecision;
 const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.write_decision",
   title: "Write or update a decision",
-  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes or affects. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
+  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings or dispositions. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -70,10 +76,10 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes and affects replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
+/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("${ID_PREFIX}record/write-decision.schema.json")
-@extension("x-version", "0.5.0")
+@extension("x-version", "0.6.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -88,6 +94,8 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
       #{ required: #["status"] },
       #{ required: #["supersedes"] },
       #{ required: #["affects"] },
+      #{ required: #["findings"] },
+      #{ required: #["dispositions"] },
       #{ required: #["slug"] }
     ],
   }
@@ -130,6 +138,15 @@ model RecordWriteDecisionArguments {
   @uniqueItems
   @maxItems(100)
   affects?: Project.Decision.ProjectDecisionAffects[];
+
+  /** The reviewer findings it records, by the ids the reviewer gave them, as the critique writes them */
+  @uniqueItems
+  @maxItems(100)
+  findings?: Project.Decision.ProjectFindingId[];
+
+  /** The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision */
+  @maxItems(100)
+  dispositions?: Project.Decision.ProjectDisposition[];
 
   /** The file name's slug, lowercase letters and digits joined by - */
   @pattern("^[a-z0-9]+(-[a-z0-9]+)*$")
