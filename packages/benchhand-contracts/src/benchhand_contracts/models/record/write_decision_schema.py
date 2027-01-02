@@ -47,7 +47,7 @@ class RecordWriteDecisionPayload(ContractModel):
 
 class RecordWriteDecisionArguments(ContractModel):
     """
-    Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload
+    Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions, review and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one; review replaces the one it has. The payload is RecordWriteDecisionPayload
     """
 
     model_config = ConfigDict(
@@ -108,6 +108,10 @@ class RecordWriteDecisionArguments(ContractModel):
     dispositions: Annotated[list[decision_schema.ProjectDisposition] | None, Field(max_length=100)] = None
     """
     The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision
+    """
+    review: decision_schema.ProjectDecisionReview | None = None
+    """
+    A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved
     """
     slug: Annotated[str | None, Field(max_length=100, pattern="^[a-z0-9]+(-[a-z0-9]+)*$")] = None
     """

@@ -112,12 +112,14 @@ def answer(
 
 def _behind(site: DecisionSite, arguments: Arguments) -> Behind | None:
     """The warning of a write that records a later stage's work: a review's findings are the critique's, and their
-    dispositions the reconcile's (bead bhn-i7kb7)."""
+    dispositions the reconcile's (bead bhn-i7kb7), and so is a reviewer's verdict (bead bhn-khv8h)."""
     opened = site.opened
     if arguments.dispositions:
         return stage_behind(opened.folder, opened.stage, RECONCILE, "recording dispositions of findings")
     if arguments.findings:
         return stage_behind(opened.folder, opened.stage, CRITIQUE, "recording a review's findings")
+    if arguments.review is not None:
+        return stage_behind(opened.folder, opened.stage, CRITIQUE, "recording a reviewer's verdict")
     return None
 
 
@@ -141,8 +143,14 @@ def _change(arguments: Arguments, decision_id: str) -> DecisionChange:
         affects=arguments.affects,
         findings=arguments.findings,
         dispositions=None if arguments.dispositions is None else _dispositions(arguments.dispositions),
+        review=_review(arguments),
         slug=arguments.slug,
     )
+
+
+def _review(arguments: Arguments) -> dict[str, str] | None:
+    given = arguments.review
+    return None if given is None else given.model_dump(mode="json", exclude_none=True)
 
 
 def _dispositions(given: Sequence[ProjectDisposition]) -> list[dict[str, str]]:
@@ -161,6 +169,7 @@ def _new(arguments: Arguments, today: datetime.date) -> NewDecision:
         affects=arguments.affects or (),
         findings=arguments.findings or (),
         dispositions=_dispositions(arguments.dispositions or ()),
+        review=_review(arguments),
     )
 
 

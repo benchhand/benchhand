@@ -1,13 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/record.write_decision.input.schema.json",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
-    "version": "0.6.0"
+    "version": "0.7.0"
   },
   "title": "benchhand record.write_decision arguments, provisional",
-  "description": "Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload",
+  "description": "Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions, review and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one; review replaces the one it has. The payload is RecordWriteDecisionPayload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
@@ -76,6 +76,10 @@
         "$ref": "#/$defs/project.decision.ProjectDisposition"
       }
     },
+    "review": {
+      "description": "A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved",
+      "$ref": "#/$defs/project.decision.ProjectDecisionReview"
+    },
     "slug": {
       "description": "The file name's slug, lowercase letters and digits joined by -",
       "type": "string",
@@ -126,6 +130,11 @@
       {
         "required": [
           "dispositions"
+        ]
+      },
+      {
+        "required": [
+          "review"
         ]
       },
       {
@@ -190,6 +199,21 @@
       "affects": [
         "LMP-0001"
       ]
+    },
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+      "title": "Mechanical review of 0.4.0",
+      "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+      "affects": [
+        "LMP-0002"
+      ],
+      "findings": [
+        "M0100-01"
+      ],
+      "review": {
+        "version": "0.4.0",
+        "reviewer": "mechanical"
+      }
     }
   ],
   "$defs": {
@@ -203,6 +227,23 @@
       "description": "A decision id, DR- and three digits",
       "type": "string",
       "pattern": "^DR-[0-9]{3}$"
+    },
+    "project.decision.ProjectDecisionReview": {
+      "description": "The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "reviewer"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/project.decision.ProjectReviewedVersion"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/project.decision.ProjectReviewer"
+        }
+      }
     },
     "project.decision.ProjectDecisionStatus": {
       "description": "A decision's status: proposed, accepted or rejected",
@@ -247,6 +288,19 @@
       "description": "Text with at least one character that isn't whitespace, by the code-point class of Records.Common.nonblank_text, which the regex engines read alike",
       "type": "string",
       "pattern": "[^\\u0009-\\u000d\\u001c-\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]"
+    },
+    "project.decision.ProjectReviewedVersion": {
+      "description": "A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "project.decision.ProjectReviewer": {
+      "description": "Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)",
+      "enum": [
+        "mechanical",
+        "manufacturing"
+      ]
     },
     "store.one-path-plan.FileSha256": {
       "description": "The sha256 of a file's bytes, in lowercase hex",

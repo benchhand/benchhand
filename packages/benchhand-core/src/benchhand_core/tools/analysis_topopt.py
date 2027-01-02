@@ -22,6 +22,13 @@ or its ``checks.json``. Any other end is a failure report of the run's finding, 
 one after the density reply included, ends the job ``cancelled`` with no field: the run asks the work's commit point,
 ``ThreadWork.settle``, just before it publishes.
 
+A run of the project's newest mainline version cancels this server's running topology runs of older mainline
+versions, and a ``model.build`` of a newer version cancels this one, through the registry the two share
+(:mod:`~benchhand_core.tools.build_running`, bead bhn-nmsvn): the new call answers ``topopt.superseded`` for each,
+and a cancelled run's failure report keeps a payload of its source and ``superseded_by``, with no field, so it is
+never credited. A run of a version that wasn't the newest mainline one as it started, such as a hotfix's, neither
+supersedes nor is superseded.
+
 A run with no job service refuses the call with ``topopt.job_unavailable``; a call with no provider host for the
 project is ``provider.unselected``, and no job starts."""
 
@@ -40,7 +47,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.jobs import JobStart, Refused, WorkLaunch, WorkSpec, start_job
+from benchhand_core.jobs import JobStart, Refused, Replayed, WorkLaunch, WorkSpec, start_job
 from benchhand_core.middleware import (
     CallState,
     Envelope,
@@ -55,6 +62,14 @@ from benchhand_core.providers import ProviderHost
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
 from benchhand_core.record.finding import error
+from benchhand_core.tools.build_running import (
+    TOPOPT,
+    Running,
+    SupersedableWork,
+    Superseder,
+    newest_mainline,
+    running_of,
+)
 from benchhand_core.tools.jobs_tools import refused_envelope
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
 from benchhand_core.topopt import BuildSource, Cancel, TopoptOutcome, TopoptRequest, run_topopt
@@ -74,9 +89,9 @@ _NEXT = (
 )
 
 
-class _Running:
+class _Running(SupersedableWork):
     """The work of one topology job: ``request`` on the host's solver providers, reported to the job's own
-    ``report``, for the call of ``version``."""
+    ``report``, for the call of ``version``. A newer version's job may supersede it (``SupersedableWork``)."""
 
     def __init__(self, host: ProviderHost, request: TopoptRequest, version: str, report: ToolReport) -> None:
         self._host = host
@@ -86,9 +101,10 @@ class _Running:
         self._context = contextvars.copy_context()
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
-        return start_thread(
+        self._work = start_thread(
             launch, lambda work: lambda: self._context.run(self._run, work), "analysis-topopt-job"
         )
+        return self._work
 
     def _run(self, work: ThreadWork) -> tuple[bytes | None, int]:
         """The job's output and exit status; the job's report is frozen however the run ends."""
@@ -97,14 +113,28 @@ class _Running:
                 stop = Cancel(asked=work.cancel.is_set, settle=work.settle)
                 outcome = run_topopt(self._host, self._report, self._request, Path(scratch), stop)
         except ProviderFailure as failure:  # the host's admission refused: a changed file or a queued change
-            found = failure_finding(failure, HOST_SUBJECT)
-            return json.dumps({"findings": [found.to_wire()]}).encode(), WORK_FAILED
+            return self._failed(failure_finding(failure, HOST_SUBJECT)), WORK_FAILED
         finally:
             self._report.freeze()
         if outcome.finding is not None or outcome.record is None:
             finding = outcome.finding or error("topopt.write_failed", TOOL, "the run published no field")
-            return json.dumps({"findings": [finding.to_wire()]}).encode(), WORK_FAILED
+            return self._failed(finding), WORK_FAILED
         return json.dumps({"payload": self._payload(outcome), "findings": []}).encode(), 0
+
+    def _failed(self, finding: Finding) -> bytes:
+        """The failure report of ``finding``; a run a newer job superseded keeps a payload that names it."""
+        by = self.superseded_by()
+        if by is None:
+            return json.dumps({"findings": [finding.to_wire()]}).encode()
+        source = self._request.source
+        payload = {
+            "build_job": source.job_id,
+            "version": self._version,
+            "version_commit": source.version_commit,
+            "part": source.part,
+            "superseded_by": {"job_id": by.job_id, "version": by.version},
+        }
+        return json.dumps({"payload": payload, "findings": [finding.to_wire()]}).encode()
 
     def _payload(self, outcome: TopoptOutcome) -> dict[str, Any]:
         assert outcome.record is not None and outcome.field is not None and outcome.record_path is not None
@@ -158,7 +188,34 @@ def _request(arguments: AnalysisTopoptInput, commit: str) -> TopoptRequest:
     )
 
 
-def _started(call: CallState, host: ProviderHost, request: TopoptRequest, jobs: JobServicePort) -> Envelope:
+def _started(
+    call: CallState,
+    opened: Opened,
+    host: ProviderHost,
+    request: TopoptRequest,
+    over: tuple[JobServicePort, Running],
+) -> Envelope:
+    """Start the run. A start that made a job registers it, supersedable when its version is the project's newest
+    mainline one, and such a run then supersedes this server's topology runs of older mainline versions."""
+    assert isinstance(call.input, AnalysisTopoptInput)
+    jobs, running = over
+    version = call.input.version
+    supersedable = newest_mainline(opened, version)
+    with running.lock:
+        envelope, work = _start(call, host, request, jobs)
+        if work is None or envelope.job is None:
+            return envelope
+        running.started_run(opened.folder, envelope.job, version, (work, supersedable), jobs)
+        if not supersedable:
+            return envelope
+        notes = running.supersede(opened.folder, Superseder(envelope.job.job_id, version), jobs, TOPOPT)
+        return envelope.model_copy(update={"findings": [*envelope.findings, *notes]}) if notes else envelope
+
+
+def _start(
+    call: CallState, host: ProviderHost, request: TopoptRequest, jobs: JobServicePort
+) -> tuple[Envelope, _Running | None]:
+    """The call's answer, with the work of the job it started, None when it started none."""
     assert call.arguments is not None and isinstance(call.input, AnalysisTopoptInput)
     report = ToolReport(call.context)
     work = _Running(host, request, call.input.version, report)
@@ -171,10 +228,11 @@ def _started(call: CallState, host: ProviderHost, request: TopoptRequest, jobs: 
     try:
         outcome = jobs.run(lambda service: start_job(service, start))
     except JobServiceUnavailable:
-        return _job_unavailable(call.arguments)
+        return _job_unavailable(call.arguments), None
     if isinstance(outcome, Refused):
-        return refused_envelope(outcome)
-    return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
+        return refused_envelope(outcome), None
+    pending = build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
+    return pending, None if isinstance(outcome, Replayed) else work
 
 
 def analysis_topopt_body(
@@ -185,7 +243,8 @@ def analysis_topopt_body(
 ) -> ToolBody:
     """The body of ``analysis.topopt`` over the run's job service ``jobs`` and provider host ``host``. A server whose
     session ``project.open`` bound after start has no host of the start: ``hosts`` gives the host of the bound
-    project, made once."""
+    project, made once. Its runs share the registry ``model.build`` keeps over ``jobs`` (``running_of``)."""
+    running = running_of(jobs)
 
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -204,6 +263,6 @@ def analysis_topopt_body(
         commit = saved_commit(opened, arguments.version)
         if isinstance(commit, Finding):
             return _failed(commit)
-        return _started(call, found, _request(arguments, commit), jobs)
+        return _started(call, opened, found, _request(arguments, commit), (jobs, running))
 
     return body

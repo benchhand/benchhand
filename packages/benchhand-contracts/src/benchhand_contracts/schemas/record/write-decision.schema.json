@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
   "title": "benchhand record.write_decision arguments, provisional",
-  "description": "Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload",
+  "description": "Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions, review and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one; review replaces the one it has. The payload is RecordWriteDecisionPayload",
   "x-status": "provisional",
-  "x-version": "0.6.0",
+  "x-version": "0.7.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -72,6 +72,10 @@
         "$ref": "../project/decision.schema.json#/$defs/ProjectDisposition"
       }
     },
+    "review": {
+      "description": "A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved",
+      "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionReview"
+    },
     "slug": {
       "description": "The file name's slug, lowercase letters and digits joined by -",
       "type": "string",
@@ -122,6 +126,11 @@
       {
         "required": [
           "dispositions"
+        ]
+      },
+      {
+        "required": [
+          "review"
         ]
       },
       {
@@ -186,6 +195,21 @@
       "affects": [
         "LMP-0001"
       ]
+    },
+    {
+      "op_id": "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+      "title": "Mechanical review of 0.4.0",
+      "body": "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+      "affects": [
+        "LMP-0002"
+      ],
+      "findings": [
+        "M0100-01"
+      ],
+      "review": {
+        "version": "0.4.0",
+        "reviewer": "mechanical"
+      }
     }
   ],
   "$defs": {

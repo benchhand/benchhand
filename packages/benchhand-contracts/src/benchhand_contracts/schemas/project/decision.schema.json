@@ -4,7 +4,7 @@
   "title": "DecisionFile",
   "description": "Provisional: a decision's front matter. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
-  "x-version": "0.4.0",
+  "x-version": "0.5.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -69,6 +69,9 @@
         "$ref": "#/$defs/ProjectDisposition"
       }
     },
+    "review": {
+      "$ref": "#/$defs/ProjectDecisionReview"
+    },
     "approval": {
       "$ref": "#/$defs/ProjectDecisionApproval"
     }
@@ -102,9 +105,55 @@
           "disposition": "accepted_risk"
         }
       ]
+    },
+    {
+      "id": "DR-006",
+      "title": "Mechanical review of 0.4.0",
+      "status": "proposed",
+      "date": "2027-01-02",
+      "affects": [
+        "LMP-0002"
+      ],
+      "findings": [
+        "M0100-01"
+      ],
+      "review": {
+        "version": "0.4.0",
+        "reviewer": "mechanical"
+      }
     }
   ],
   "$defs": {
+    "ProjectDecisionReview": {
+      "description": "The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "reviewer"
+      ],
+      "properties": {
+        "version": {
+          "$ref": "#/$defs/ProjectReviewedVersion"
+        },
+        "reviewer": {
+          "$ref": "#/$defs/ProjectReviewer"
+        }
+      }
+    },
+    "ProjectReviewedVersion": {
+      "description": "A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "ProjectReviewer": {
+      "description": "Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)",
+      "enum": [
+        "mechanical",
+        "manufacturing"
+      ]
+    },
     "ProjectFindingId": {
       "description": "The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters",
       "type": "string",

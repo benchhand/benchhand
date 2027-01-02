@@ -95,6 +95,7 @@ def test_the_shipped_conditions_are_the_ones_v8s_facts_can_read(shipped: LoadedF
         ("parts", "detail"): 2,
         ("detail", "bom"): 2,
         ("analysis", "critique"): 4,
+        ("critique", "reconcile"): 2,
         ("design_freeze", "release"): 1,
     }
     for edge in shipped.flow.transitions or ():

@@ -4,6 +4,13 @@ direction: right
 "aggregate__project_decision": {
   class: aggregate
   label: "decision"
+  "project_decision__ProjectDecisionReview": {
+    class: owned
+    label: "ProjectDecisionReview  «type»"
+    shape: sql_table
+    "version": "ProjectReviewedVersion" { constraint: "req" }
+    "reviewer": "ProjectReviewer = mechanical|manufacturing" { constraint: "req" }
+  }
   "project_decision": {
     class: document
     label: "decision  «document»"
@@ -16,6 +23,7 @@ direction: right
     "affects": "ProjectDecisionAffects[0..100]"
     "findings": "ProjectFindingId[0..100]"
     "dispositions": "ProjectDisposition[0..100]"
+    "review": "ProjectDecisionReview"
     "approval": "ProjectDecisionApproval"
   }
   "project_decision__ProjectDisposition": {
@@ -40,4 +48,5 @@ direction: right
 }
 
 "aggregate__project_decision"."project_decision"."dispositions" -> "aggregate__project_decision"."project_decision__ProjectDisposition": "dispositions [0..100]" { class: composition }
+"aggregate__project_decision"."project_decision"."review" -> "aggregate__project_decision"."project_decision__ProjectDecisionReview": "review [0..1]" { class: composition }
 "aggregate__project_decision"."project_decision"."approval" -> "aggregate__project_decision"."project_decision__ProjectDecisionApproval": "approval [0..1]" { class: composition }

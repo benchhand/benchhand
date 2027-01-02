@@ -18,6 +18,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `project/decision.schema.json` 0.5.0 adds the optional `review` table, the scope of a reviewer's verdict: `version`, the saved mainline version the reviewer reviewed, such as `0.4.0`, and `reviewer`, `mechanical` or `manufacturing` (bead `bhn-khv8h`). The flow reads a verdict that names an older version than the newest as stale, so the critique's review conditions need a verdict on the version that is newest now, and no review of an older version credits a newer one. The decision digest an approval binds covers it, as it covers `findings`. It is optional, so a decision of 0.4.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds it. Migration note: none for an upgrade; a verdict written before this version has no `review`, so it credits no version: write it again with `review` once the reviewer has reviewed the newest version.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `project/decision.schema.json` 0.4.0 adds two optional lists, the critique's findings and the reconcile's dispositions, so a release can tell a finding that no disposition answers (bead `bhn-q0dy6`). `findings` names the reviewer findings a decision records, by the ids the reviewer gave them (`ProjectFindingId`: a letter or digit, then letters, digits, `.`, `_` or `-`, at most 40 characters), at most 100 and each once. `dispositions` holds at most 100 `ProjectDisposition` tables: `finding`, the id it answers, and `disposition`, `resolved`, `declined` or `accepted_risk`. The decision digest an approval binds covers both lists, as it covers `affects`, so the user's approval of a decision is bound to each disposition it holds. That a disposition counts only once its own decision reads `accepted`, and that two dispositions of one finding that differ leave it open, is the reader's rule (`release.prepare`), not the schema's. Both are optional, so a decision of 0.3.0 still validates. The object is closed, so a reader of an earlier version refuses a decision that holds either list. Migration note: none for an upgrade.
@@ -48,7 +54,7 @@ namespace Project.Decision;
 /** Provisional: a decision's front matter. The object is closed (design-v8.3 §2) */
 @summary("DecisionFile")
 @id("${ID_PREFIX}project/decision.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model DecisionFile {
   id: ProjectDecisionId;
@@ -84,7 +90,25 @@ model DecisionFile {
   @maxItems(100)
   dispositions?: ProjectDisposition[];
 
+  review?: ProjectDecisionReview;
   approval?: ProjectDecisionApproval;
+}
+
+/** The scope of a reviewer's verdict: the saved version it reviewed and which review it is. The flow reads it as stale once a newer version is saved, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h) */
+model ProjectDecisionReview {
+  version: ProjectReviewedVersion;
+  reviewer: ProjectReviewer;
+}
+
+/** A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters */
+@pattern("^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+@maxLength(64)
+scalar ProjectReviewedVersion extends string;
+
+/** Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer) */
+union ProjectReviewer {
+  "mechanical",
+  "manufacturing",
 }
 
 /** The id a reviewer gave a finding, such as M0100-01 or DFM-0100-06: a letter or digit, then letters, digits, ., _ or -, at most 40 characters */
@@ -197,5 +221,18 @@ union ProjectApprovalChannel {
       #{ finding: "M0100-03", disposition: "declined" },
       #{ finding: "M0100-01", disposition: "accepted_risk" }
     ],
+  }
+);
+
+@@example(
+  DecisionFile,
+  #{
+    id: "DR-006",
+    title: "Mechanical review of 0.4.0",
+    status: "proposed",
+    date: "2027-01-02",
+    affects: #["LMP-0002"],
+    findings: #["M0100-01"],
+    review: #{ version: "0.4.0", reviewer: "mechanical" },
   }
 );

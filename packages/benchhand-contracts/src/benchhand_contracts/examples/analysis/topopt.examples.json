@@ -129,6 +129,68 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/analysis/topopt.schema.json#/$defs/AnalysisTopoptPayload",
+      "valid": [
+        {
+          "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+          "version": "0.1.0",
+          "version_commit": "2f1d0c9b8a7e6d5c4b3a29180f7e6d5c4b3a2918",
+          "part": "BLOCK-0001",
+          "superseded_by": {
+            "job_id": "01JDQ5ZK8E3W5V6X7Y8Z9A0B1D",
+            "version": "0.2.0"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/build_job",
+          "instance": {
+            "version": "0.1.0",
+            "version_commit": "2f1d0c9b8a7e6d5c4b3a29180f7e6d5c4b3a2918",
+            "part": "BLOCK-0001",
+            "superseded_by": {
+              "job_id": "01JDQ5ZK8E3W5V6X7Y8Z9A0B1D",
+              "version": "0.2.0"
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+            "version": "0.1.0",
+            "version_commit": "2f1d0c9b8a7e6d5c4b3a29180f7e6d5c4b3a2918",
+            "part": "BLOCK-0001",
+            "superseded_by": {
+              "job_id": "01JDQ5ZK8E3W5V6X7Y8Z9A0B1D",
+              "version": "0.2.0"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/build_job",
+          "instance": {
+            "build_job": 12345,
+            "version": "0.1.0",
+            "version_commit": "2f1d0c9b8a7e6d5c4b3a29180f7e6d5c4b3a2918",
+            "part": "BLOCK-0001",
+            "superseded_by": {
+              "job_id": "01JDQ5ZK8E3W5V6X7Y8Z9A0B1D",
+              "version": "0.2.0"
+            }
+          }
+        }
+      ]
     }
   ]
 }

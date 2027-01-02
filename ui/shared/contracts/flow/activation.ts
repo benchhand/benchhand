@@ -1589,6 +1589,20 @@ export interface FlowDecisionResult {
    * A decision's status: proposed, accepted or rejected
    */
   status: "proposed" | "accepted" | "rejected";
+  review?: ProjectDecisionReview;
+}
+/**
+ * The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale
+ */
+export interface ProjectDecisionReview {
+  /**
+   * A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
+   */
+  version: string;
+  /**
+   * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
+   */
+  reviewer: "mechanical" | "manufacturing";
 }
 /**
  * The output of each rule list that flow.toml names under [rules], by the list's name

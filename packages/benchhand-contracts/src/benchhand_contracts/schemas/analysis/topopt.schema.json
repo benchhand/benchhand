@@ -4,7 +4,7 @@
   "title": "analysis.topopt arguments, provisional",
   "description": "Provisional: the arguments of analysis.topopt, a topology run on the made part part of the build build_job of the saved version version. The load cases and the material come from that version",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -98,18 +98,14 @@
   ],
   "$defs": {
     "AnalysisTopoptPayload": {
-      "description": "The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check",
+      "description": "The result of a topology run: the build it ran on, the field and the record it published together in a new folder of the topology cache, and the next action of the remodel loop. The field is a suggestion, never a check. A run a newer version's job cancelled publishes no field: its payload names that job in superseded_by, and field, record_path, record and next_action are required only without it",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "build_job",
         "version",
         "version_commit",
-        "part",
-        "field",
-        "record_path",
-        "record",
-        "next_action"
+        "part"
       ],
       "properties": {
         "build_job": {
@@ -141,8 +137,63 @@
         "next_action": {
           "description": "The remodel loop's next call: model the part from the field, save a version and build it with model.build",
           "$ref": "../envelope/envelope.schema.json#/$defs/EnvelopeNextAction"
+        },
+        "superseded_by": {
+          "description": "The job of a newer mainline version, a model.build or an analysis.topopt, whose cancel stopped this run before it published a field. Absent on a run no newer job cancelled",
+          "$ref": "../model/build.schema.json#/$defs/BuildSupersededBy"
         }
-      }
+      },
+      "if": {
+        "required": [
+          "superseded_by"
+        ]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "field"
+              ]
+            },
+            {
+              "required": [
+                "record_path"
+              ]
+            },
+            {
+              "required": [
+                "record"
+              ]
+            },
+            {
+              "required": [
+                "next_action"
+              ]
+            }
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "field",
+          "record_path",
+          "record",
+          "next_action"
+        ]
+      },
+      "examples": [
+        {
+          "build_job": "01JDQ4ZK8E3W5V6X7Y8Z9A0B1C",
+          "version": "0.1.0",
+          "version_commit": "2f1d0c9b8a7e6d5c4b3a29180f7e6d5c4b3a2918",
+          "part": "BLOCK-0001",
+          "superseded_by": {
+            "job_id": "01JDQ5ZK8E3W5V6X7Y8Z9A0B1D",
+            "version": "0.2.0"
+          }
+        }
+      ]
     }
   }
 }

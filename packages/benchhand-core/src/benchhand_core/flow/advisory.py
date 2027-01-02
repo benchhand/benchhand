@@ -14,7 +14,8 @@ and its store hold now, writing nothing:
   ``parts/`` whose ``part.toml`` loads;
 - ``requirements``: each requirement with the outcome ``unknown``, since no build result measures one yet;
 - ``decisions``: each decision with its status as read (§5 Decisions): an approval that is missing or stale reads
-  as ``proposed``;
+  as ``proposed``; a reviewer's verdict with its ``review``, the version it reviewed and its reviewer, which a
+  condition compares with ``version.name``, so a verdict on an older version reads as stale (bead bhn-khv8h);
 - ``version``: the newest mainline version of the project and the save checks of its ``checks.json``;
 - ``build``: the checks of the newest version's most recent ``model.build`` attempt, as M3.7 wrote them: the
   ``checks.json`` of the attempt the job journal holds the newest committed row of, read only once that row says it
@@ -401,16 +402,17 @@ def _requirements(project: LoadedProject) -> list[dict[str, str]]:
     ]
 
 
-def _decisions(project: LoadedProject) -> list[dict[str, str]]:
-    """Each decision that loads, with the status it reads as (§5 Decisions); one that doesn't makes ``decisions``
-    unknown (:func:`_unreadable`)."""
+def _decisions(project: LoadedProject) -> list[dict[str, Any]]:
+    """Each decision that loads, with the status it reads as (§5 Decisions) and its ``review`` when it is a
+    reviewer's verdict; one that doesn't makes ``decisions`` unknown (:func:`_unreadable`)."""
     found = []
     for loaded in project.decisions:
         document = loaded.document
         if loaded.model is None or document is None or not isinstance(document.get("id"), str):
             continue
         status, _why = read_status(document, loaded.body or "")
-        found.append({"id": document["id"], "status": status})
+        review = document.get("review")
+        found.append({"id": document["id"], "status": status} | ({} if review is None else {"review": review}))
     return found
 
 

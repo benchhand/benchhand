@@ -4,6 +4,8 @@ syntax = "proto3";
 
 package benchhand.contracts.flow.activation;
 
+import "benchhand/contracts/project/decision.proto";
+
 // flow/activation.schema.json#/$defs/FlowBuildFacts
 message FlowBuildFacts {
   repeated .benchhand.contracts.flow.activation.FlowCheckResult checks = 1;
@@ -21,6 +23,7 @@ message FlowCheckResult {
 message FlowDecisionResult {
   string id = 1;
   string status = 2;
+  optional .benchhand.contracts.project.decision.ProjectDecisionReview review = 3;
 }
 
 // flow/activation.schema.json#/$defs/FlowDecisions

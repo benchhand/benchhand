@@ -10,14 +10,14 @@ from benchhand_contracts.base import ContractModel
 from typing_extensions import TypeAliasType
 from ..record import (
     common_schema,
-    decision_schema as decision_schema_1,
+    decision_schema,
     manufacturing_findings_schema,
     part_schema,
     policy_schema,
     product_schema,
 )
 from . import flow_schema
-from ..project import decision_schema, requirements_schema
+from ..project import decision_schema as decision_schema_1, requirements_schema
 
 
 class Activation(RootModel[Any]):
@@ -93,6 +93,27 @@ class Activation(RootModel[Any]):
                     "requirements": {"items": [{"id": "REQ-101", "priority": "must", "outcome": "unknown"}]},
                     "decisions": {"items": [{"id": "DR-001", "status": "proposed"}]},
                     "rules": {"outputs": {"fidelity": "F1"}},
+                },
+                {
+                    "stage": {"id": "critique", "index": 9},
+                    "record": {"requirements": ["REQ-101"], "interfaces": ["INT-001"], "parts": ["LMP-0001"]},
+                    "requirements": {"items": [{"id": "REQ-101", "priority": "must", "outcome": "unknown"}]},
+                    "decisions": {
+                        "items": [
+                            {
+                                "id": "DR-006",
+                                "status": "proposed",
+                                "review": {"version": "0.4.0", "reviewer": "mechanical"},
+                            },
+                            {
+                                "id": "DR-007",
+                                "status": "proposed",
+                                "review": {"version": "0.3.0", "reviewer": "manufacturing"},
+                            },
+                        ]
+                    },
+                    "version": {"name": "0.4.0", "save_checks": []},
+                    "rules": {"outputs": {"fidelity": "F3"}},
                 },
             ],
             title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
@@ -1061,22 +1082,6 @@ class FlowRequirementResult(ContractModel):
     """
 
 
-class FlowDecisionResult(ContractModel):
-    """
-    One decision, with the status it reads as
-    """
-
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
-    """
-    A decision id, DR- and three digits
-    """
-    status: decision_schema.ProjectDecisionStatus
-
-
 class DecisionRecords(ContractModel):
     """
     The decision records. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list (spec 002, cel.profile.unknown_type)
@@ -1110,7 +1115,7 @@ class CommitmentFacts(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    kind: decision_schema_1.CommitmentKind
+    kind: decision_schema.CommitmentKind
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
     """
     A built version label
@@ -1346,16 +1351,24 @@ class FlowRequirementResults(ContractModel):
     items: list[FlowRequirementResult]
 
 
-class FlowDecisions(ContractModel):
+class FlowDecisionResult(ContractModel):
     """
-    The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
+    One decision, with the status it reads as
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    items: list[FlowDecisionResult]
+    id: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision id, DR- and three digits
+    """
+    status: decision_schema_1.ProjectDecisionStatus
+    review: decision_schema_1.ProjectDecisionReview | None = None
+    """
+    The version a reviewer's verdict reviewed and which review it is. Absent for a decision that is no verdict. A verdict whose version isn't version.name is stale
+    """
 
 
 class CommitmentStates(ContractModel):
@@ -1571,43 +1584,16 @@ class DesignParametersActivation(ContractModel):
     part: DesignParameterFacts
 
 
-class FlowConditionActivation(ContractModel):
+class FlowDecisions(ContractModel):
     """
-    What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)
+    The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list
     """
 
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    stage: FlowStageFacts
-    """
-    The flow's current stage
-    """
-    record: FlowRecordFacts
-    """
-    The entities of the current capture
-    """
-    version: FlowVersionFacts | None = None
-    """
-    The newest version on the line and its save checks. Absent before the first named save
-    """
-    build: FlowBuildFacts | None = None
-    """
-    That version's build checks. Absent until a build of it exists
-    """
-    requirements: FlowRequirementResults
-    """
-    Each requirement, as the release reads it
-    """
-    decisions: FlowDecisions
-    """
-    The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed
-    """
-    rules: FlowRuleOutputs
-    """
-    The output of each rule list that flow.toml names under [rules], by the list's name
-    """
+    items: list[FlowDecisionResult]
 
 
 class GateActivation(ContractModel):
@@ -1661,4 +1647,43 @@ class GateActivation(ContractModel):
     commitments: CommitmentStates
     """
     The state on this version of every commitment the record holds, derived from record/product's flow.commitments on every read (FR-068, FR-069). Empty under the legacy profile
+    """
+
+
+class FlowConditionActivation(ContractModel):
+    """
+    What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: FlowStageFacts
+    """
+    The flow's current stage
+    """
+    record: FlowRecordFacts
+    """
+    The entities of the current capture
+    """
+    version: FlowVersionFacts | None = None
+    """
+    The newest version on the line and its save checks. Absent before the first named save
+    """
+    build: FlowBuildFacts | None = None
+    """
+    That version's build checks. Absent until a build of it exists
+    """
+    requirements: FlowRequirementResults
+    """
+    Each requirement, as the release reads it
+    """
+    decisions: FlowDecisions
+    """
+    The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed
+    """
+    rules: FlowRuleOutputs
+    """
+    The output of each rule list that flow.toml names under [rules], by the list's name
     """

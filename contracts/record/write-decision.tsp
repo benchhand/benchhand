@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.7.0",
+      note: """
+        `record/write-decision.schema.json` 0.7.0 adds the optional `review` argument, the table `project/decision` 0.5.0 adds to a decision's front matter (bead `bhn-khv8h`): the critique records a reviewer's verdict with the saved version it reviewed and which review it is, `mechanical` or `manufacturing`. An update that names it replaces the decision's `review`, and an update may name it alone. The flow reads a verdict on an older version than the newest as stale, so only a verdict on the newest version meets the critique's review conditions. Migration note: none; a call that leaves it out writes what it wrote before.
+        """,
+    },
+    #{
       version: "0.6.0",
       note: """
         `record/write-decision.schema.json` 0.6.0 adds the optional `findings` and `dispositions` arguments, the lists `project/decision` 0.4.0 adds to a decision's front matter (bead `bhn-q0dy6`): the critique records each reviewer finding's id, and the reconcile each finding's disposition, so `release.prepare` can refuse a release while a finding has none the user accepted. Like `supersedes` and `affects`, each replaces the list the decision has, and an empty list removes it; an update may name either alone. A write that records findings before the flow's critique stage, or dispositions before its reconcile stage, warns with `project.stage_behind` and writes all the same. The change is additive, so the minor version goes up. Both lists are bounded (100 items, an id of at most 40 ASCII characters), so a schema-valid call still fits the chain's default argument bound. It follows 0.5.0, which made `op_id` optional, and builds on it. Migration note: none, because a 0.5.0 call names neither.
@@ -62,7 +68,7 @@ namespace Records.WriteDecision;
 const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   name: "record.write_decision",
   title: "Write or update a decision",
-  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings or dispositions. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
+  description: "Writes a new decision as decisions/DR-nnn-<slug>.md, numbered one past the highest DR number in decisions/, or updates the decision decision_id names: its title, body, supersedes, affects, findings, dispositions or review. findings records a review's finding ids and dispositions how each is answered, which release.prepare checks; review names the version a verdict reviewed and its reviewer, and the flow reads a verdict on an older version as stale. Writes only the status proposed: accepted and rejected need the user's approval through record.approve_decision, so a call that sets either is refused with decision.approval_missing, and an update of an approved decision writes it back as proposed without its approval. An update takes sha256, the sha256 of the file's bytes as record.read or the last write returned them: a file an editor saved since is write.conflict, and its bytes stay. A new title takes its slug unless slug names one, and a new slug renames the file and rewrites every relative Markdown link to it in spec.md and decisions/*.md; the id never changes. A retry with the same op_id returns the first reply and writes nothing. Refuses, writing nothing, an unknown id, a decision whose front matter names another id than its file, a supersedes naming no other decision, and a new decision past DR-999.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -76,10 +82,10 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one. The payload is RecordWriteDecisionPayload */
+/** Provisional: the arguments of record.write_decision (design-v8.7 §5 Decisions; bead bhn-gp6tx.13). op_id is the call's id: a retry with it returns the first reply. Without decision_id the call writes a new decision, which needs a title and takes today's date and the next number, and takes no sha256 or slug. With decision_id it updates that decision from the bytes whose sha256 is sha256, and needs at least one of title, body, status, supersedes, affects, findings, dispositions, review and slug. status may be only proposed: accepted or rejected is a tool refusal, decision.approval_missing. supersedes, affects, findings and dispositions replace the lists the decision has, and an empty list removes one; review replaces the one it has. The payload is RecordWriteDecisionPayload */
 @summary("benchhand record.write_decision arguments, provisional")
 @id("${ID_PREFIX}record/write-decision.schema.json")
-@extension("x-version", "0.6.0")
+@extension("x-version", "0.7.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recordWriteDecisionTool)
 @extension("x-tool-payload", RecordWriteDecisionPayload)
@@ -96,6 +102,7 @@ const recordWriteDecisionTool: Tool.Descriptor.ToolDescriptor = #{
       #{ required: #["affects"] },
       #{ required: #["findings"] },
       #{ required: #["dispositions"] },
+      #{ required: #["review"] },
       #{ required: #["slug"] }
     ],
   }
@@ -147,6 +154,9 @@ model RecordWriteDecisionArguments {
   /** The disposition of each finding it answers, as the reconcile writes them: each counts only once the user accepts this decision through record.approve_decision */
   @maxItems(100)
   dispositions?: Project.Decision.ProjectDisposition[];
+
+  /** A reviewer's verdict: the saved version the reviewer reviewed and which review it is, as the critique writes it. The flow reads it as stale once a newer version is saved */
+  review?: Project.Decision.ProjectDecisionReview;
 
   /** The file name's slug, lowercase letters and digits joined by - */
   @pattern("^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -220,5 +230,16 @@ model RecordWriteDecisionPayload {
     title: "Finding wall_below_minimum_1, declined",
     body: "Declined. The lower link carries no load in service, so the thin wall stays. The fdm.min_feature result keeps its own status, and the release asks the user for a waiver if it reads unknown.",
     affects: #["LMP-0001"],
+  }
+);
+@@example(
+  RecordWriteDecisionArguments,
+  #{
+    op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0X2",
+    title: "Mechanical review of 0.4.0",
+    body: "VERDICT: MINOR. The review of the lamp arm at 0.4.0, as the reviewer returned it.",
+    affects: #["LMP-0002"],
+    findings: #["M0100-01"],
+    review: #{ version: "0.4.0", reviewer: "mechanical" },
   }
 );
