@@ -767,7 +767,7 @@
             "subject": "project",
             "status": "unknown",
             "reason": "check.not_built",
-            "message": "fea.strength isn't built yet, so nothing assessed it on project"
+            "message": "fea.strength isn't available in this version of benchhand, so it didn't run on project"
           },
           "stiffness": {
             "milestone": "build",
@@ -775,7 +775,7 @@
             "subject": "project",
             "status": "unknown",
             "reason": "check.not_built",
-            "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+            "message": "fea.stiffness isn't available in this version of benchhand, so it didn't run on project"
           }
         }
       ],
@@ -792,7 +792,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+              "message": "fea.strength isn't available in this version of benchhand, so it didn't run on project"
             },
             "stiffness": {
               "milestone": "build",
@@ -800,7 +800,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+              "message": "fea.stiffness isn't available in this version of benchhand, so it didn't run on project"
             }
           }
         },
@@ -817,7 +817,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+              "message": "fea.strength isn't available in this version of benchhand, so it didn't run on project"
             },
             "stiffness": {
               "milestone": "build",
@@ -825,7 +825,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+              "message": "fea.stiffness isn't available in this version of benchhand, so it didn't run on project"
             },
             "x-conformance-unknown": true
           }
@@ -843,7 +843,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.strength isn't built yet, so nothing assessed it on project"
+              "message": "fea.strength isn't available in this version of benchhand, so it didn't run on project"
             },
             "stiffness": {
               "milestone": "build",
@@ -851,7 +851,7 @@
               "subject": "project",
               "status": "unknown",
               "reason": "check.not_built",
-              "message": "fea.stiffness isn't built yet, so nothing assessed it on project"
+              "message": "fea.stiffness isn't available in this version of benchhand, so it didn't run on project"
             }
           }
         }

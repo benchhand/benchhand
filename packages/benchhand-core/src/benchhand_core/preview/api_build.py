@@ -31,7 +31,6 @@ from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultMilestone
-from benchhand_contracts.models.project.part_schema import PartFile
 from benchhand_contracts.models.project.requirements_schema import ProjectRequirement, RequirementsFile
 from benchhand_contracts.models.release.view_schema import ReleaseCheckId, ReleaseResult
 from benchhand_contracts.models.report.report_schema import ReportBomRow
@@ -57,8 +56,8 @@ from benchhand_core.preview.api_saved import (
     build_checks,
     find_attached,
 )
-from benchhand_core.project.committed import load_committed
-from benchhand_core.project.load import FLOW, FLOW_FILE, PART, REQUIREMENTS, REQUIREMENTS_FILE, part_file
+from benchhand_core.project.committed import committed_parts, load_committed
+from benchhand_core.project.load import FLOW, FLOW_FILE, REQUIREMENTS, REQUIREMENTS_FILE
 from benchhand_core.record.finding import error
 from benchhand_core.release.checks import as_listed
 from benchhand_core.release.requirements import by_pair, capped, requirements_met, worst
@@ -151,11 +150,7 @@ def _judged(
     counts it under the version's ``flow.toml`` ``[release]`` list (:func:`~benchhand_core.release.checks.as_listed`)."""
     if results is None:
         return {}
-    parts: dict[str, PartFile] = {}
-    for pn in sorted(saved.manifest.parts):
-        part = load_committed(saved.tree, part_file(pn), PART)
-        if part.model is not None:
-            parts[pn] = part.model
+    parts = committed_parts(saved.tree, saved.manifest.parts)
     flow = load_committed(saved.tree, FLOW_FILE, FLOW).model
     judged = as_listed(flow, ReleaseCheckId.requirements_met, requirements_met(file, results, parts))
     return {each.subject: each for each in judged}

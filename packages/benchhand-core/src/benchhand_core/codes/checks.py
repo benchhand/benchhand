@@ -57,7 +57,7 @@ CODES: Mapping[str, str] = {
     "interference.not_run": "a build couldn't ask the kernel for a scene pair's interference, as a build of some parts, a part or the assembly that didn't build, a request past its contract, a scene with more pairs than a request holds or a cancel, or its reply holds no single row for the pair, so no_interference is unknown",
     "interference.reply_inconsistent": "the kernel's interference reply for a pair gives an overlap total that isn't the sum of its components, or a component box that is inside out, or two different readings of one press fit, so the pair can't be judged and the result is unknown",
     "joint.fixed": "a fixed joint has no travel to sweep, so the check registry declares joint_sweep not applicable to it and it needs no waiver",
-    "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits, so its result is unknown",
+    "limit.missing": "no source gives a check the limit it judges a figure by, such as a machine field the machine omits or a requirement's displacement or drift limit, so its result is unknown and never a pass",
     "machine.bend_k_form": "a bend row's K table of a press brake gives two points at one r_over_t, so its K is unclear and the machine isn't resolved or written",
     "machine.bend_stale": "an update of a press brake, a project's override or a machine.edit, gives a punch or a die another geometry under the same name while it keeps a bend row that names the tool, so the row was measured on another tool: the edit writes nothing, and the project's machine resolves without the row, so it never counts as calibration",
     "machine.bend_tool_unknown": "a bend row of a press brake names a punch or a die that the entry doesn't hold, so the machine isn't resolved or written",
@@ -77,6 +77,7 @@ CODES: Mapping[str, str] = {
     "machine.rules_relabel": "an update of a press brake's rules table, a project's override or a machine.edit, gives another source while keeping a figure the table holds, which would then read as coming from that source, so the machine isn't resolved or written",
     "machine.tool_duplicate": "a press brake's entry holds two punches or two dies of one name, so a bend row or a part's hints couldn't name one of them and the machine isn't resolved or written",
     "machine.tool_geometry": "a gooseneck punch's throat doesn't sit between its tip and its height, with throat_bottom_mm under throat_top_mm, so the machine isn't resolved or written",
+    "mass.upper_bound": "a part's nominal solid mass is only an upper bound, as an FDM part printed below 100 % infill weighs less, and it isn't below the target's band, so mass_target can't show the printed mass is within it and is unknown",
     "material.missing": "a made part has no material sub-table for its process, so the process checks that need one are unknown",
     "measurement.missing": "a check's measurement is missing or isn't a finite number, so the check's result is unknown",
     "motion.case_invalid": "a motion case holds a joint the assembly doesn't have or a fixed one, gives figures for a joint the assembly doesn't have, or starts a joint outside its range, so it isn't run and each held joint's motion.hold is unknown",
@@ -103,8 +104,8 @@ CODES: Mapping[str, str] = {
     "readback.inconsistent": "a kernel's print-file readback for a part contradicts itself, such as a pass that lists a failure or gives a reason, a fail that lists none, or two readbacks of one part, so fdm.print_readback is unknown",
     "readback.invalid": "the shape the kernel read back from a part's STEP file isn't valid, so readback fails",
     "readback.missing": "no print-file readback came back for a part, as for a part exported in one format only, so fdm.print_readback has nothing to judge and is unknown",
-    "readback.not_compared": "the kernel couldn't hold a part's print files to its STEP in space, as the meshes were past its bounded comparison, the STEP's reference mesh lay beyond its budget, or the export's own mesh of the STEP lay farther from it than the readback's reach at some point, as it can at a thin rounded rim, so fdm.print_readback is unknown (docs/design/print-readback-reach.md)",
-    "readback.oracle_missing": "the kernel environment lacks lib3mf (py-lib3mf on Linux arm64) or trimesh, the libraries that read print files back, or lib3mf doesn't load, so fdm.print_readback is unknown",
+    "readback.not_compared": "a part's print files were read back but couldn't be compared with its STEP model, as the meshes were too large to compare or the model has a detail, such as a thin rounded rim, where a correct file can't be told from a wrong one, so fdm.print_readback is unknown (docs/design/print-readback-reach.md)",
+    "readback.oracle_missing": "the print files couldn't be read back to confirm them, because the kernel environment lacks lib3mf or trimesh, the libraries that read 3MF and STL files, or lib3mf doesn't load, so fdm.print_readback is unknown until `benchhand setup` installs them",
     "readback.record_unread": "a part's build record can't be read as this build's own, because the build holds none, it breaks its contract, names another part or doesn't list the one STEP the build verified, so readback is unknown",
     "readback.solids_mismatch": "the solid count the kernel read back from a part's STEP file isn't the count its request expects, so readback fails",
     "sheet.provider_outdated": "a cad-app/unfold request gives the K table, DIN 6935 or the check block to a provider that doesn't list rich-unfold, so it isn't sent and every check it would have needed is unknown",
@@ -117,8 +118,8 @@ CODES: Mapping[str, str] = {
     "sweep.reply_inconsistent": "the kernel's sweep reply for a joint contradicts the record's joint table, such as a unit, a travel or a pose that doesn't fit the joint, so nothing is credited and the result is unknown",
     "unfold.cut_missing": "a sheet part's cut files, cut/<PN>.dxf and cut/<PN>.bends.json from its verified unfold, aren't both the bytes the build published at their roles, or one was removed or replaced before the receipt, so sheet.unfold, which vouches for the flat pattern they hold, is unknown",
     "unfold.unproven": "flatmat's unfold of a sheet part isn't a verified pass, as it warned about a sharp bend of an assumed radius or a K outside its table, so no check that reads the flat pattern's bends can pass",
-    "wall.indeterminate": "a part's wall thickness sampling is indeterminate, because a face went unsampled or fewer than 95 % of its rays hit an opposite face, so no wall limit is judged and the result is unknown until waived",
-    "wall.sampled": "a part's wall thickness is only sampled, which bounds nothing between samples, so a wall check that finds no thin sample is unknown and never a pass",
+    "wall.indeterminate": "a part's wall thickness couldn't be measured reliably, because a face got no sample point or fewer than 95 % of the points found an opposite wall, so no wall limit is judged and fdm.min_feature is unknown until waived",
+    "wall.sampled": "a part's wall thickness is measured only at sample points, and walls between them aren't measured, so a wall check that finds no thin wall is unknown until waived, never a pass",
 }
 
 UNEMITTED: frozenset[str] = frozenset(

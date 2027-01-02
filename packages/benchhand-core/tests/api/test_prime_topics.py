@@ -208,7 +208,14 @@ ON_A_PLATE = '\n[REQ-202]\ntext = "Every part fits on the printer\'s build plate
 
 def _mass(pn: str, grams: float) -> CheckResult:
     part = PartFile.model_validate(
-        {"title": pn, "supply": "make", "material": "petg", "process": "fdm", "mass_target_g": grams}
+        {
+            "title": pn,
+            "supply": "make",
+            "material": "petg",
+            "process": "fdm",
+            "mass_target_g": grams,
+            "hints": {"fdm": {"infill_pct": 100}},
+        }
     )
     return mass_target(pn, part, grams, 10)
 

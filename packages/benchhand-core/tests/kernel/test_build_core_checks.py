@@ -176,21 +176,23 @@ def test_a_record_that_names_another_step_than_the_one_the_build_verified_is_unk
 def test_mass_target_judges_the_measured_volume_times_the_density_against_the_target_and_the_flow_s_tolerance(
     lamp: tuple[World, str],
 ) -> None:
+    """The lamp's parts state no infill, so each nominal solid mass is only an upper bound (bead bhn-b8h6v): one
+    within the band can't show the printed part is, and one below it fails, as the print weighs less still."""
     records = {
         "LMP-0001": _record("LMP-0001", volume_mm3=250000.0),  # 317.5 g, where the target is 313 g
-        "LMP-0004": _record("LMP-0004", volume_mm3=100000.0),  # 127 g, where the target is 62 g
+        "LMP-0004": _record("LMP-0004", volume_mm3=10000.0),  # 12.7 g, where the target is 62 g
     }
 
     done = _build(*lamp, MeasuringKernel(records=records))
 
     found = _results(done, "mass_target")
     assert {pn: _outcome(each) for pn, each in found.items()} == {
-        "LMP-0001": ("pass", None),
+        "LMP-0001": ("unknown", "mass.upper_bound"),
         "LMP-0004": ("fail", None),
     }
     assert found["LMP-0001"]["measured"]["value"] == pytest.approx(250000.0 * PETG / 1000)
     assert (found["LMP-0001"]["measured"]["quantity"], found["LMP-0001"]["measured"]["unit"]) == ("mass", "g")
-    assert found["LMP-0004"]["measured"]["value"] == pytest.approx(127.0)
+    assert found["LMP-0004"]["measured"]["value"] == pytest.approx(12.7)
 
 
 def test_a_mass_target_result_that_keeps_its_limit_and_loses_its_measured_value_publishes_nothing(
@@ -228,9 +230,10 @@ def test_a_mass_target_result_that_keeps_its_limit_and_loses_its_measured_value_
 def _saved(
     factory: pytest.TempPathFactory, name: str, *, density: str, target: str, tolerance: str
 ) -> tuple[World, str]:
-    """The lamp with PETG at ``density`` g/cm³, LMP-0004's target at ``target`` g and the flow's tolerance at
-    ``tolerance`` %."""
+    """The lamp with PETG at ``density`` g/cm³, LMP-0004 printed solid with its target at ``target`` g, and the flow's
+    tolerance at ``tolerance`` %. Solid, its nominal mass is its mass, not an upper bound."""
     found = world(factory.mktemp(name), lamp=True)
+    _edit(found.folder / "parts/LMP-0004/part.toml", "[hints.fdm]\n", "[hints.fdm]\ninfill_pct = 100\n")
     _edit(found.folder / "materials.toml", "density_g_cm3 = 1.27", f"density_g_cm3 = {density}")
     _edit(found.folder / "parts/LMP-0004/part.toml", "mass_target_g = 62", f"mass_target_g = {target}")
     _edit(found.folder / "flow.toml", "tolerance_pct = 10", f"tolerance_pct = {tolerance}")
@@ -658,7 +661,7 @@ def test_a_reused_part_is_judged_from_its_entry_s_record_and_the_built_part_from
         "LMP-0004": ("pass", None),
     }
     masses = _results(done, "mass_target")
-    assert _outcome(masses["LMP-0001"]) == ("pass", None)
+    assert _outcome(masses["LMP-0001"]) == ("unknown", "mass.upper_bound")  # an infilled print: bhn-b8h6v
     assert masses["LMP-0001"]["measured"]["value"] == pytest.approx(317.5)
     assert _outcome(masses["LMP-0004"]) == ("fail", None)
     assert masses["LMP-0004"]["measured"]["value"] == pytest.approx(1.524)  # 1,200 mm³ at 1.27 g/cm³

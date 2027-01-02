@@ -1267,7 +1267,7 @@ def test_a_reused_part_whose_entry_lacks_a_measurement_reads_unknown_naming_why(
     assert _fdm(done) == _fdm(first)
     assert _unrun(done, "LMP-0001") == [
         f"LMP-0001 was reused from part-cache/{key}, whose entry holds no wall measurement (wall_thickness), so "
-        "the plugin's checks that need it read unknown"
+        "the checks that need it are unknown"
     ]
 
 
@@ -1294,7 +1294,7 @@ def test_a_reused_part_whose_entry_holds_no_process_measurements_credits_none_of
     why = (
         f"LMP-0001 was reused from part-cache/{key}, whose entry holds no measurements of its process plugin"
     )
-    assert set(_unrun(done, "LMP-0001")) == {f"{why}, so the plugin's checks that need it read unknown"}
+    assert set(_unrun(done, "LMP-0001")) == {f"{why}, so the checks that need it are unknown"}
 
 
 def test_an_entry_whose_process_measurements_were_altered_is_never_reused(tmp_path: Path) -> None:
@@ -1375,7 +1375,7 @@ def test_a_reused_measurement_counts_only_for_a_request_of_the_same_json_types(t
     assert {row["source"] for row in _json(done.job.folder / "receipt.json")["parts"]} == {"reused"}
     assert (
         f"LMP-0001 was reused from part-cache/{key}, whose entry holds its mass measurement for another request "
-        "than this build asks, so the plugin's checks that need it read unknown"
+        "than this build asks, so the checks that need it are unknown"
     ) in _unrun(done, "LMP-0001")
 
 

@@ -96,8 +96,9 @@ def test_no_flow_gives_no_tolerance() -> None:
 def test_an_integer_tolerance_no_float_holds_is_compared_whole() -> None:
     """PR #1440 delta review, P0: 9,007,199,254,740,995 % of 100 g puts the upper bound at 9,007,199,254,741,095 g,
     but as a float the tolerance is 9,007,199,254,740,996 %, which admits the 9,007,199,254,741,096 g of 1,000 mm³ at
-    9,007,199,254,741,096 g/cm³. A save refuses an integer past 2^53 - 1, so a flow is given it here."""
-    part = lamp_record().parts["LMP-0004"].model_copy(update={"mass_target_g": 100})
+    9,007,199,254,741,096 g/cm³. A save refuses an integer past 2^53 - 1, so a flow is given it here. The part is
+    milled, so its nominal mass is its mass, not the upper bound an infilled print's is."""
+    part = lamp_record().parts["LMP-0004"].model_copy(update={"mass_target_g": 100, "process": "cnc"})
     tolerance = mass_tolerance(_with_args({"mass_target": {"tolerance_pct": 9007199254740995}}))
 
     found = mass.mass_target("LMP-0004", part, Fraction(1000) * 9007199254741096 / 1000, tolerance)

@@ -277,12 +277,12 @@ def outputs_present(
     missing = [output.role for output, found in pairs if found is None]
     if unplanned:
         roles = [output.role for output in unplanned]
-        message = f"{len(roles)} outputs were returned for roles no plugin planned, such as {roles[0]}"
+        message = f"the build returned {len(roles)} files it didn't plan, such as {roles[0]}, so it doesn't keep them"
         report = {"unplanned": roles, "missing": missing}
         return result(pair, CheckResultStatus.fail, OUTPUT_UNPLANNED, message, report)
     if missing:
         first = missing[0]
-        message = f"{len(missing)} of {len(planned)} planned outputs have no bytes, such as {first}"
+        message = f"{len(missing)} of the {len(planned)} files the build planned are missing, such as {first}. Build again"
         return result(pair, CheckResultStatus.fail, OUTPUT_MISSING, message, {"missing": missing})
-    message = f"all {len(planned)} planned outputs have bytes"
+    message = f"all {len(planned)} files the build planned were written"
     return passed(pair, message, {"outputs": [found for _, found in pairs]})

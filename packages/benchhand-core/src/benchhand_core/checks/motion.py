@@ -42,7 +42,6 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from fractions import Fraction
 from typing import Any, Final
 
 from benchhand_contracts import violations
@@ -67,11 +66,11 @@ from benchhand_contracts.models.project.requirements_schema import (
     RequirementsFile,
 )
 from benchhand_contracts.models.provider.protocol_schema import DynamicsDrift, DynamicsHoldOutput
-from benchhand_contracts.quantity import UnitEntry, unit_entry
+from benchhand_contracts.quantity import unit_entry
 from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.checks.expected import hold_subject
-from benchhand_core.checks.limits import of_requirement
+from benchhand_core.checks.limits import judged_by, lies_within, requirement_limits
 from benchhand_core.checks.mass import LIMIT_MISSING
 from benchhand_core.kernel.scene import Instance
 from benchhand_core.providers import ProviderFailure
@@ -156,7 +155,8 @@ def unsendable(
     ]
     if bare:
         message = (
-            f"motion case {case.id} declares no friction_nm for {', '.join(bare)}, so nothing holds the joint"
+            f"motion case {case.id} gives no friction_nm for {', '.join(bare)}, so nothing holds the joint and the "
+            "case isn't run. Add friction_nm for each held joint, from a measurement or a datasheet"
         )
         return Blocked(FRICTION_MISSING, message)
     return None
@@ -287,7 +287,7 @@ def hold_of(name: str, outcome: HookOutcome | ProviderFailure) -> DynamicsHold:
     if raw is None or found:
         where = f" at {found[0].pointer or '/'}" if found else ""
         return DynamicsHold(
-            name, why=f"the {HOLD_HOOK} reply of {name} has no output its contract accepts{where}"
+            name, why=f"the motion simulation ({name}) gave a reply that can't be read{where}"
         )
     return DynamicsHold(name, DynamicsHoldOutput.model_validate(raw))
 
@@ -298,12 +298,16 @@ def _unusable(name: str, hooked: HookOutcome) -> DynamicsHold | None:
     :data:`NOT_RUN`."""
     if hooked.failure is not None:
         code = TIMEOUT if hooked.failure.diagnostic == PROVIDER_TIMEOUT else NOT_RUN
-        return DynamicsHold(name, why=f"{name} failed: {hooked.failure.message}", code=code)
+        return DynamicsHold(
+            name, why=f"the motion simulation ({name}) failed: {hooked.failure.message}", code=code
+        )
     if hooked.coverage == "pass":
         return None
     reason = hooked.reason or "no reason"
     code = TIMEOUT if hooked.coverage == "fail" and reason.startswith(TIMEOUT) else NOT_RUN
-    return DynamicsHold(name, why=f"{name} gave {hooked.coverage}: {reason}", code=code)
+    return DynamicsHold(
+        name, why=f"the motion simulation ({name}) gave {hooked.coverage}: {reason}", code=code
+    )
 
 
 def hold_results(
@@ -319,12 +323,15 @@ def hold_results(
     if blocked is not None:
         return _unknown_all(case, blocked.code, blocked.message)
     if hold is None or hold.output is None:
-        why = "no dynamics provider was asked" if hold is None else hold.why or "it gave no output"
+        why = "no motion simulation provider was asked" if hold is None else hold.why or "it gave no output"
         code = NOT_RUN if hold is None else hold.code
         return _unknown_all(case, code, f"motion case {case.id} wasn't run: {why}")
     problem = _contradiction(case, joints, hold.output)
     if problem is not None:
-        message = f"the {HOLD_HOOK} reply of {hold.provider} contradicts the request: {problem}, so nothing is credited"
+        message = (
+            f"the motion simulation's reply doesn't match the case it was sent ({problem}), so nothing is credited. "
+            "Build again"
+        )
         return _unknown_all(case, REPLY_INCONSISTENT, message)
     drifts = {drift.joint: drift for drift in hold.output.drift}
     return [
@@ -372,8 +379,8 @@ def estimated_results(
     lows = {each.subject: each for each in low or []}
     parts = ", ".join(estimated)
     why = (
-        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density; a mass "
-        "its part.toml declares, weighed or reported for the print settings, is known"
+        f"the mass of {parts} is only an estimate, such as an FDM part's solid volume times its density. Weigh a "
+        "printed part, or take its mass from the slicer, and state it as mass in its part.toml"
     )
     found: list[CheckResult] = []
     for result in nominal:
@@ -480,18 +487,13 @@ def _contradiction(
 def _limits(requirements: RequirementsFile | None, subject: str) -> list[tuple[str, Limit | None]]:
     """Each requirement of ``drift`` that ``motion.hold`` on ``subject`` verifies, by id, with its limit, None for
     one with no limit."""
-    found: list[tuple[str, Limit | None]] = []
-    for req_id, requirement in (requirements.root if requirements is not None else {}).items():
-        pairs = requirement.verified_by or []
-        if requirement.quantity == QUANTITY and any(p.check == CHECK and p.subject == subject for p in pairs):
-            found.append((req_id, requirement.limit))
-    return found
+    return requirement_limits(requirements, CHECK, QUANTITY, subject)
 
 
 def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit | None]]) -> CheckResult:
-    shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} over motion case {case}"
+    shown = f"{drift.joint} drifts {drift.value:g} {drift.unit.value} in motion case {case}"
     measured = CheckResultMeasured(quantity=QUANTITY, value=drift.value, unit=Units(drift.unit.value))
-    verdicts = [(req_id, _within(drift, limit)) for req_id, limit in limits]
+    verdicts = [(req_id, lies_within(drift.value, drift.unit.value, limit)) for req_id, limit in limits]
     beyond = [req_id for req_id, verdict in verdicts if verdict is False]
     unjudged = [req_id for req_id, verdict in verdicts if verdict is None]
     subject = hold_subject(case, drift.joint)
@@ -500,9 +502,10 @@ def _judged(case: str, drift: DynamicsDrift, limits: Sequence[tuple[str, Limit |
         return _limited(_result(subject, CheckResultStatus.fail, None, message, measured), limits, verdicts)
     if unjudged or not verdicts:
         note = (
-            f"and {', '.join(unjudged)} gives no limit that can bound it"
+            f"but {', '.join(unjudged)} gives no drift limit in a unit that fits the joint, so it isn't judged"
             if unjudged
-            else "and no requirement of drift gives a limit to judge it by"
+            else "but no requirement sets a drift limit for it, so whether it holds isn't judged. Add a requirement "
+            f"with quantity drift and a limit, verified by motion.hold on {subject}"
         )
         return _result(subject, CheckResultStatus.unknown, LIMIT_MISSING, f"{shown}, {note}", measured)
     message = f"{shown}, within the limit of {', '.join(req for req, _ in verdicts)}"
@@ -514,34 +517,9 @@ def _limited(
     limits: Sequence[tuple[str, Limit | None]],
     verdicts: Sequence[tuple[str, bool | None]],
 ) -> CheckResult:
-    """``result`` with the typed limit it was judged by when exactly one requirement of drift bounds its subject and
-    the drift was compared with it; with several there is no one limit to show, and each stays in the requirements."""
-    limit = limits[0][1] if len(limits) == 1 else None
-    if limit is None or verdicts[0][1] is None:
-        return result
-    return result.model_copy(update={"limit": of_requirement(QUANTITY, limit)})
-
-
-def _within(drift: DynamicsDrift, limit: Limit | None) -> bool | None:
-    """Whether ``drift`` lies within ``limit``, compared in the canonical unit of its dimension; None when there is
-    no limit, its unit has another dimension than the drift's, or a bound is no finite number. The conversion is
-    exact, so no factor rounds a nonzero bound to zero or moves a value across it."""
-    if limit is None:
-        return None
-    have, bound = unit_entry(drift.unit.value), unit_entry(limit.unit.value)
-    if have is None or bound is None or bound.dimension != have.dimension:
-        return None
-    edges = (limit.min, limit.max)
-    if any(edge is not None and not math.isfinite(edge) for edge in edges):
-        return None
-    value = _canonical(drift.value, have)
-    low, high = (_canonical(edge, bound) if edge is not None else None for edge in edges)
-    return (low is None or value >= low) and (high is None or value <= high)
-
-
-def _canonical(value: float, entry: UnitEntry) -> Fraction:
-    """``value`` in its dimension's canonical unit, as an exact fraction of the floats it is made of."""
-    return Fraction(value) * Fraction(entry.factor) + Fraction(entry.offset)
+    """``result`` with the typed limit it was judged by (:func:`~benchhand_core.checks.limits.judged_by`)."""
+    limit = judged_by(QUANTITY, limits, verdicts)
+    return result if limit is None else result.model_copy(update={"limit": limit})
 
 
 def _result(

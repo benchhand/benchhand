@@ -1155,6 +1155,7 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
         cancelled=call.cancelled,
         cached=built.cached,
         images=built.images,
+        requirements=built.pinned.requirements.model,
     )
     built.fea = done.results
     _solver_ran(built, done.reports)

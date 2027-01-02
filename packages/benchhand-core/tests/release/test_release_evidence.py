@@ -27,7 +27,7 @@ from typing import Any
 import pygit2
 import pytest
 from benchhand_contracts import Finding
-from benchhand_contracts.models.release.view_schema import ReleaseResult, ReleaseWaiver, RequirementCredit
+from benchhand_contracts.models.release.view_schema import ReleaseResult, RequirementCredit
 from benchhand_contracts.models.store.approval_schema import ReleaseApproval
 from benchhand_contracts.models.store.release_manifest_schema import ReleaseManifest
 from benchhand_core.kernel.attach import build_ref
@@ -43,7 +43,7 @@ from benchhand_core.release.view import Prepared, prepare
 from pause_support import wait_until_ready
 from project.save_support import World
 
-from release.test_release import _approval, _built, _code, _data, _prepared, _refs, _waivers
+from release.test_release import _approval, _built, _code, _data, _prepared, _refs
 
 _HEAD = "LMP-0004"
 _REQ_101 = (
@@ -52,6 +52,13 @@ _REQ_101 = (
 )
 
 type Checks = list[dict[str, Any]]
+
+
+def _infill_pct(folder: Path, pn: str, pct: int) -> None:
+    part = folder / "parts" / pn / "part.toml"
+    text = part.read_text()
+    assert "[hints.fdm]\n" in text
+    part.write_text(text.replace("[hints.fdm]\n", f"[hints.fdm]\ninfill_pct = {pct}\n", 1))
 
 
 def _req_101(folder: Path) -> None:
@@ -159,24 +166,137 @@ def _pairs(found: list[Any]) -> set[tuple[str, str]]:
     return {(pair.check, pair.subject) for pair in found}
 
 
-def test_a_measured_60_g_whose_mass_target_is_unknown_still_fails_a_requirement_of_at_most_50_g(
-    tmp_path: Path,
-) -> None:
+def test_an_upper_bound_above_a_maximum_is_unknown_never_a_failed_requirement(tmp_path: Path) -> None:
+    """The review's P2 (PR #1817 r1): the head prints below 100 % infill, so its nominal 60 g is only an upper bound;
+    the print may weigh under 50 g, so REQ-101 is unknown with ``requirement.bound_one_sided`` and waivable, never a
+    fail from the same inconclusive number."""
     project, version = _built(tmp_path, _req_101)
     _rebuild(project, version, checks=_head_mass(_mass(60, "unknown")))
     prepared = _prepared(project, version)
 
     found = _result(prepared, "requirements_met", "REQ-101")
-    assert (found.status.value, found.reason, found.credit) == (
-        "fail",
-        "requirement.not_met",
-        RequirementCredit.measured,
+    assert (found.status.value, found.reason) == ("unknown", "requirement.bound_one_sided")
+    assert found.credit is not RequirementCredit.measured
+    assert ("requirements_met", "REQ-101") in _pairs(prepared.view.waivable)
+    assert ("requirements_met", "REQ-101") not in _pairs(prepared.view.failed)
+
+
+def _req_min(minimum: float, maximum: float | None = None) -> Callable[[Path], None]:
+    bound = f"min = {minimum:g}" + ("" if maximum is None else f", max = {maximum:g}")
+
+    def edit(folder: Path) -> None:
+        with (folder / "requirements.toml").open("a") as file:
+            file.write(_REQ_101.replace("max = 50", bound).replace("at most 50 g", "heavy enough"))
+
+    return edit
+
+
+@pytest.mark.parametrize(
+    ("limit", "grams", "expected"),
+    [
+        pytest.param((50, None), 45, ("fail", "requirement.not_met"), id="a bound below the minimum fails"),
+        pytest.param(
+            (10, 70),
+            45,
+            ("unknown", "requirement.bound_one_sided"),
+            id="a band failure inside the requirement",
+        ),
+    ],
+)
+def test_an_upper_bound_is_judged_by_the_requirement_s_limit_not_the_part_s_band(
+    tmp_path: Path, limit: tuple[float, float | None], grams: float, expected: tuple[str, str]
+) -> None:
+    """The head's 45 g upper bound fails its own 54-66 g band (``mass_target`` is ``fail``). Under a requirement of at
+    least 50 g the print, lighter still, fails it; under one of 10 to 70 g the band failure decides nothing, and an
+    upper bound can't show the minimum is met."""
+    project, version = _built(tmp_path, _req_min(*limit))
+    _rebuild(project, version, checks=_head_mass(_mass(grams, "fail")))
+    prepared = _prepared(project, version)
+
+    found = _result(prepared, "requirements_met", "REQ-101")
+    assert (found.status.value, found.reason) == expected
+
+
+_SHADE = "LMP-0001"
+_BOUNDED = {"quantity": "displacement", "comparison": "at_most", "value": 5, "unit": "mm"}
+
+
+def _infill(folder: Path) -> None:
+    """The head prints at 20 % infill and the shade solid."""
+    _infill_pct(folder, _HEAD, 20)
+    _infill_pct(folder, _SHADE, 100)
+
+
+def _stiffness(subject: str, *, bounded: bool) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "milestone": "build",
+        "check": "fea.stiffness",
+        "subject": subject,
+        "status": "pass",
+        "message": f"{subject}: stiffness passed",
+    }
+    if bounded:
+        found["limit"] = _BOUNDED
+        found["measured"] = {"quantity": "displacement", "value": 1.5, "unit": "mm"}
+    return found
+
+
+def _legacy(checks: Checks) -> Checks:
+    """The rows a build before PR #1817 published: an unbounded stiffness pass and a 58.2 g pass on the 20 %-infill
+    head's 54-66 g band, beside a bounded stiffness pass and the solid shade's mass pass."""
+    dropped = {("mass_target", _HEAD), ("mass_target", _SHADE)}
+    kept = [each for each in checks if (each["check"], each["subject"]) not in dropped]
+    band = {"quantity": "mass", "comparison": "within", "lower": 54, "upper": 66, "unit": "g"}
+    shade = {**_mass(313), "subject": _SHADE, "message": f"{_SHADE} weighs 313 g"}
+    return [
+        *kept,
+        {**_mass(58.2), "limit": band},
+        shade,
+        _stiffness(f"{_HEAD}/drop", bounded=False),
+        _stiffness(f"{_SHADE}/drop", bounded=True),
+    ]
+
+
+def _reasons(found: list[Any]) -> dict[tuple[str, str], tuple[str, list[str]]]:
+    return {
+        (pair.check, pair.subject): (getattr(pair.status, "value", pair.status), list(pair.reasons))
+        for pair in found
+    }
+
+
+def test_an_older_build_s_unbounded_passes_need_a_waiver_in_the_release_and_the_saved_preview(
+    tmp_path: Path,
+) -> None:
+    """The review's P1 (PR #1817 r1): ``release.prepare`` reads the kept build through the same credit policy as the
+    saved preview. An older build's stiffness pass with no limit and its mass pass on a 20 %-infill part's nominal
+    mass are waivable, with ``limit.missing`` and ``mass.upper_bound``; the bounded stiffness pass and the solid
+    part's mass pass still pass. The kept build's bytes stay as they were."""
+    project, version = _built(tmp_path, _infill)
+    commit = _rebuild(project, version, checks=_legacy)
+    prepared = _prepared(project, version)
+
+    waivable = _reasons(prepared.view.waivable)
+    assert waivable[("fea.stiffness", f"{_HEAD}/drop")] == ("unknown", ["limit.missing"])
+    assert waivable[("mass_target", _HEAD)] == ("unknown", ["mass.upper_bound"])
+    passing = {("fea.stiffness", f"{_SHADE}/drop"), ("mass_target", _SHADE)}
+    assert not passing & _pairs([*prepared.view.waivable, *prepared.view.failed])
+
+    reply = answer(KeptBuilds(project.open()), f"/api/checks/{version}", "")
+    assert reply.status == 200, reply.body[:300]
+    served = {(row["check"], row["subject"]): row for row in json.loads(reply.body)["checks"]["checks"]}
+    assert (
+        served[("fea.stiffness", f"{_HEAD}/drop")]["status"],
+        served[("fea.stiffness", f"{_HEAD}/drop")]["reason"],
+    ) == ("unknown", "limit.missing")
+    assert (served[("mass_target", _HEAD)]["status"], served[("mass_target", _HEAD)]["reason"]) == (
+        "unknown",
+        "mass.upper_bound",
     )
-    assert ("requirements_met", "REQ-101") in _pairs(prepared.view.failed)
-    waiver = ReleaseWaiver(check="requirements_met", subject="REQ-101", reason="close enough")
-    refused = approve(project.open(), _approval(prepared, waivers=[*_waivers(prepared), waiver]))
-    assert _code(refused) == "waiver.on_fail"
-    assert _refs(project) == {}
+    assert {served[pair]["status"] for pair in passing} == {"pass"}
+
+    repo = pygit2.Repository(str(project.root))
+    stored = json.loads(_data(repo[commit].peel(pygit2.Commit).tree, "checks.json"))["checks"]
+    assert {(row["check"], row["subject"]): row["status"] for row in stored}[("mass_target", _HEAD)] == "pass"
 
 
 @pytest.mark.parametrize(
@@ -208,7 +328,9 @@ def test_a_wrong_milestone_or_a_contradicted_pass_earns_no_measured_credit(
 
 
 def _without_requirements_met(folder: Path) -> None:
+    """REQ-101, left out of the release list, on a head that prints solid, so its 45 g mass pass stands."""
     _req_101(folder)
+    _infill_pct(folder, _HEAD, 100)
     flow = folder / "flow.toml"
     text = flow.read_text()
     listed = '"requirements_met", '

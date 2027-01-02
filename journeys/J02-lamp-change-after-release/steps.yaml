@@ -80,7 +80,8 @@ steps:
               where:
                 - {pointer: /payload/view/version, equals: "${changed}"}
                 - {pointer: /payload/view_sha256, lacks: "${view_sha256}"}
-                - {pointer: /payload/view/failed, has: {check: mass_target, subject: LMP-0001}}
+                - {pointer: /payload/view/failed, lacks: mass_target}
+                - {pointer: /payload/view/waivable, has: {check: mass_target, subject: LMP-0001, status: unknown}}
       - tool: release.approve
         arguments:
           version: "${changed}"
@@ -91,16 +92,6 @@ steps:
         waive_all: {binding: changed_waivable, reason: accepted for the wider base}
         oracle:
           - event: {status: refused, finding: {code: release.stale}}
-      - tool: release.approve
-        arguments:
-          version: "${changed}"
-          view_sha256: "${changed_view}"
-          by: Journey Owner
-          channel: chat
-          quote: Release the wider base
-        waive_all: {binding: changed_waivable, reason: accepted for the wider base}
-        oracle:
-          - event: {status: refused, finding: {code: release.blocked, names: mass_target}}
   - id: S8
     calls:
       - tool: record.read

@@ -19,7 +19,7 @@ with two files:
 | Journey | Project | What it covers |
 |---|---|---|
 | J01 | `tests/fixtures/lamp-fdm` | The lamp from ground to a verified release: every stage move, the machine, the save, the build, the approval with waivers, the compose and the verify |
-| J02 | J01's end state | A change after the release: a wider base, its diff, a failed mass target that blocks the release, a new target, and a second release |
+| J02 | J01's end state | A change after the release: a wider base, its diff, a mass over its target that reads unknown as only an upper bound, a new target, and a second release |
 | J03 | `tests/fixtures/prototype-lamp` | A folder in the prototype's layout: `project.old_layout` refuses it, with or without a new project, and leaves its tree as it was |
 | J04 | `tests/fixtures/lamp-fdm-steps` | The lamp's assembly, with made, bought, existing and placed parts: the save's checks of each assembly step, the build of all six parts, their masses and the three heat-set fits |
 
