@@ -417,9 +417,11 @@ def test_a_request_that_found_its_slot_free_and_whose_deadline_passes_before_its
     try:
         with call_lease(host, "synth") as lease:
             assert lease.call("kernel/build", params_of("first")).result(WAIT_SECONDS).coverage == "pass"
-            kernel.stages = stages = StageClock(clock=lambda: clock.now)  # the provider is up: no provider_start
+            # the provider is up, so the request has no provider_start
+            kernel.stages = stages = StageClock(clock=lambda: clock.now)
             free = calls.submit(kernel.request, "synth", out_dir, {"part": "p1"})
-            assert held.writing.wait(WAIT_SECONDS)  # it took the free slot; its frame waits before its first byte
+            # it took the free slot, and its frame waits before its first byte
+            assert held.writing.wait(WAIT_SECONDS)
             assert clock.armed(6.0)
             clock.advance(6.0)
             assert clock.acted(6.0)  # its deadline stopped it, still unsent
