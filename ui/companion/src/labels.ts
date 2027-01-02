@@ -486,13 +486,16 @@ function order(column: Entry[], prev: string[]): string[] {
 
 /**
  * The place each label in a column wants inside [top, bottom], with the most lines that fit: by its anchor height,
- * never onto the one above it. When even the folded column is taller than the pane, it runs past the bottom.
+ * never onto the one above it. When even the folded column is taller than the pane, it runs past the bottom, the
+ * labels that name a failure first at its top, so a failure stays named in the pane and in its keyboard order.
  */
 function targets(column: Entry[], top: number, bottom: number): void {
   for (const e of column) if (e.level < 0) applyLevel(e, LEVELS[0] ?? 3);
   const room = bottom - top;
-  const level = LEVELS.find((n) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room) ?? 0;
+  const fits = (n: number) => column.reduce((s, e) => s + heightAt(e, n) + GAP, -GAP) <= room;
+  const level = LEVELS.find(fits) ?? 0;
   for (const e of column) applyLevel(e, level);
+  if (!fits(0)) column.splice(0, column.length, ...failuresFirst(column));
   const open = column.filter((e) => e.open);
   const closed = column.filter((e) => !e.open).reduce((s, e) => s + e.h + GAP, 0);
   const fitKey = `${Math.round(room)}|${Math.round(closed)}`;
@@ -518,6 +521,12 @@ function targets(column: Entry[], top: number, bottom: number): void {
     y = e.want + e.h + GAP;
   }
 }
+
+/** The column with the labels that name a failure first, each group in its own order. */
+const failuresFirst = (column: Entry[]): Entry[] => [
+  ...column.filter((e) => e.result === "fail"),
+  ...column.filter((e) => e.result !== "fail"),
+];
 
 /** Ease each label toward its place, then push down any that would overlap the one above: no overlap wins. */
 function settleColumn(column: Entry[], top: number, dt: number, hold: boolean): void {
@@ -634,6 +643,43 @@ function marksFor(e: Entry, ox: number, oy: number, x: number, a: Anchor): SVGEl
   return marks;
 }
 
+/** A label's height folded to its part number, and the gap under it. */
+function foldedHeight(e: Entry): number {
+  if (e.level < 0) applyLevel(e, LEVELS[0] ?? 3);
+  return heightAt(e, 0) + GAP;
+}
+/** Move each failing label the `right` column (or the left) can't hold, even folded, to the other column while that
+ * one has room for its own failures and this one: a failure is named in its pane before any other label is. */
+function spillFailures(live: Entry[], right: boolean, room: number, otherRoom: number): void {
+  const here = failuresFirst(live.filter((e) => !!e.right === right));
+  let used = -GAP;
+  let otherUsed = live
+    .filter((e) => !!e.right !== right && e.result === "fail")
+    .reduce((s, e) => s + foldedHeight(e), -GAP);
+  for (const e of here) {
+    used += foldedHeight(e);
+    if (used <= room || e.result !== "fail" || otherUsed + foldedHeight(e) > otherRoom) continue;
+    e.right = !right;
+    used -= foldedHeight(e);
+    otherUsed += foldedHeight(e);
+  }
+}
+
+/** The things over the model that a column of labels keeps clear of. */
+const OVER_MODEL = ["#legend", ".viewer-tools"];
+/** How far down a pane's left or right column of labels reaches: above the legend or the tools where either covers
+ * that half of the pane, else near the pane's own bottom edge. */
+function columnBottom(r: DOMRect, right: boolean): number {
+  const [x0, x1] = right ? [r.left + r.width / 2, r.right] : [r.left, r.left + r.width / 2];
+  let bottom = r.height - EDGE;
+  for (const sel of OVER_MODEL) {
+    const b = document.querySelector(sel)?.getBoundingClientRect();
+    if (!b?.height || b.right <= x0 || b.left >= x1 || b.bottom <= r.top || b.top >= r.bottom) continue;
+    bottom = Math.min(bottom, b.top - r.top - GAP);
+  }
+  return bottom;
+}
+
 /** Lay out one pane: track its entries, stack them in two columns and place their elements. */
 function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SVGElement[] {
   const r = pane.view.container.getBoundingClientRect();
@@ -653,17 +699,19 @@ function placePane(pane: Pane, pi: number, base: DOMRect, ctx: FrameContext): SV
   }
   for (const e of pane.entries) trackEntry(e, pane, r, ox, oy, maxW, ctx);
   const live = pane.entries.filter((e) => e.a);
+  // Keep the legend and the tools clear where they cover a column, and the pane's version tag at its top left.
+  const tag = pane.view.container.querySelector<HTMLElement>(".tag");
+  const below = tag?.offsetHeight ? tag.offsetTop + tag.offsetHeight + GAP : EDGE;
+  const [leftBottom, rightBottom] = [columnBottom(r, false), columnBottom(r, true)];
+  spillFailures(live, false, leftBottom - below, rightBottom - EDGE);
+  spillFailures(live, true, rightBottom - EDGE, leftBottom - below);
   const left = live.filter((e) => !e.right);
   const right = live.filter((e) => e.right);
   pane.order = pane.order ?? { left: [], right: [] };
   pane.order.left = order(left, pane.order.left);
   pane.order.right = order(right, pane.order.right);
-  // Keep the bottom-left legend and bottom-right tools clear, and the pane's version tag at its top left.
-  const bottom = r.height - 56;
-  const tag = pane.view.container.querySelector<HTMLElement>(".tag");
-  const below = tag?.offsetHeight ? tag.offsetTop + tag.offsetHeight + GAP : EDGE;
-  targets(left, below, bottom);
-  targets(right, EDGE, bottom);
+  targets(left, below, leftBottom);
+  targets(right, EDGE, rightBottom);
   for (const e of [...left, ...right]) {
     if (e.right !== e.wasRight) {
       e.top = e.top ?? e.want;
