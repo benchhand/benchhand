@@ -495,7 +495,10 @@ IN_PROCESS_SEED_RESULTS: dict[str, tuple[str, list[str]]] = {
     "machine.show": ("error", ["machine.library_unavailable"]),
     # The v8 seed is a committed git repository, which the stdio copy isn't: the save also leaves its branch, index
     # and worktree as they were, and says so.
-    "version.save": ("ok", ["machine.not_found", "save.check_not_passed", "save.documents_left_out", "git.branch_skipped"]),
+    "version.save": (
+        "ok",
+        ["machine.not_found", "save.check_not_passed", "save.documents_left_out", "git.branch_skipped"],
+    ),
     # The debug surface is the user's own command, which approves with no read first; the example's decision doesn't
     # exist.
     "record.approve_decision": ("refused", ["decision.reference"]),
