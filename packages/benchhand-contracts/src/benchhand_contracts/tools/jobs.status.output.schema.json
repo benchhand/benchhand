@@ -1112,7 +1112,7 @@
       "type": "string",
       "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$"
     },
-    "jobs.tools.JobProvisional": {
+    "jobs.tools.JobSoFar": {
       "description": "What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them",
       "type": "object",
       "additionalProperties": false,
@@ -1273,7 +1273,7 @@
           "$ref": "#/$defs/jobs.job.OptionalUtcTimestamp"
         },
         "provisional": {
-          "$ref": "#/$defs/jobs.tools.JobProvisional"
+          "$ref": "#/$defs/jobs.tools.JobSoFar"
         }
       },
       "examples": [

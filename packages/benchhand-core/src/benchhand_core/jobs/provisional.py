@@ -91,7 +91,7 @@ class Provisional:
         return {"fraction": self.fraction, "message": self.message}
 
     def to_wire(self) -> dict[str, Any]:
-        """The ``jobs/tools`` ``JobProvisional``: at most ``MAX_FINDINGS`` findings in ``MAX_FINDINGS_BYTES``, the
+        """The ``jobs/tools`` ``JobSoFar``: at most ``MAX_FINDINGS`` findings in ``MAX_FINDINGS_BYTES``, the
         errors kept first, in the order their stages ended."""
         kept = _kept(self.findings)
         return {

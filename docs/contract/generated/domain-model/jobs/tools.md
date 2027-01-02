@@ -17,8 +17,8 @@ Relationships in diagram 1:
 | JobResult | association via `job` | JobHandle (jobs/job) | 1 |
 | JobStatusPayload | association via `progress` | JobProgress (jobs/job) | 1 |
 | JobStageFinding | association via `finding` | finding (common/finding) | 1 |
-| JobProvisional | composition via `findings` | JobStageFinding | 0..50 |
-| JobStatusPayload | composition via `provisional` | JobProvisional | 0..1 |
+| JobSoFar | composition via `findings` | JobStageFinding | 0..50 |
+| JobStatusPayload | composition via `provisional` | JobSoFar | 0..1 |
 
 Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](job.md).
 
@@ -49,9 +49,9 @@ The payload of jobs.status: every field of the job's handle and, while a build t
 | `createdAt` | `UtcTimestamp` | yes |  |
 | `startedAt` | `OptionalUtcTimestamp` | yes |  |
 | `finishedAt` | `OptionalUtcTimestamp` | yes |  |
-| `provisional` | `JobProvisional` | no |  |
+| `provisional` | `JobSoFar` | no |  |
 
-### `JobProvisional`
+### `JobSoFar`
 
 What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
 

@@ -256,12 +256,12 @@ export interface JobStatusPayload {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
-  provisional?: JobProvisional;
+  provisional?: JobSoFar;
 }
 /**
  * What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
  */
-export interface JobProvisional {
+export interface JobSoFar {
   /**
    * The stages that ended, in the order they ended
    *
