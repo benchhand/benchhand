@@ -286,7 +286,9 @@ def _write_plan(staged: _Staged, plan: OnePathPlan, goal: bytes) -> None:
     with contained(staged.folder, staged.parts, staged.layout.tmp, create=True) as fd:
         assert fd is not None  # each missing folder was made
         _create_at(fd, GOAL_NAME, goal)
-        _publish_at(fd, PLAN_NAME, canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True)))
+        _publish_at(
+            fd, PLAN_NAME, canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True))
+        )
         sync_fd(fd)
 
 

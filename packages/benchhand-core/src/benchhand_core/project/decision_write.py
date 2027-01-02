@@ -272,7 +272,11 @@ a decision's or an exploration's whose install a kill hid."""
 def _kind(reply: StoredReply) -> Kind:
     if isinstance(reply, AdvanceReply):
         return Kind.flow
-    return Kind.exploration if isinstance(reply, ExplorationReply | UndeterminedExplorationReply) else Kind.decision
+    return (
+        Kind.exploration
+        if isinstance(reply, ExplorationReply | UndeterminedExplorationReply)
+        else Kind.decision
+    )
 
 
 def _result(op_id: str, plan_id: str, reply: StoredReply) -> ResultRecord:
