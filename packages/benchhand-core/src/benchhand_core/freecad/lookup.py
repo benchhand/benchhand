@@ -156,6 +156,18 @@ def lookup(
     return replace(result, findings=(*result.findings, *notes)) if notes else result
 
 
+def present(host: Host) -> bool:
+    """Whether any FreeCAD executable is there to look at, found as ``lookup`` finds its candidates but without
+    reading a version: a set ``FREECADCMD`` that names a runnable file, or else any candidate of the places. It runs
+    nothing, so it can't say whether the FreeCAD is a supported one, only that ``lookup`` would find none when it is
+    False."""
+    override = host.environ.get(FREECADCMD_VARIABLE)
+    if override:
+        found = override if os.sep in override else resolve_program(override, host.environ)
+        return found is not None and runnable(Path(found).absolute())
+    return next(_places(host, []), None) is not None
+
+
 @dataclass(frozen=True)
 class _Judged:
     candidate: Candidate

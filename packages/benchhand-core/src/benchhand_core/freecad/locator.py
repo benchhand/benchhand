@@ -17,7 +17,7 @@ host's default to this class is spec 010's swap ``bhn-k9ib``, not this module's.
 from __future__ import annotations
 
 from benchhand_core.freecad.host import Host
-from benchhand_core.freecad.lookup import Selected, lookup
+from benchhand_core.freecad.lookup import Selected, lookup, present
 from benchhand_core.freecad.versions import VersionList
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
 
@@ -49,3 +49,8 @@ class FreeCADLocator:
             )
         reason = result.findings[0].message if result.findings else result.fix
         return FreeCADNotFound(reason=reason, fix=result.fix)
+
+    def present(self) -> bool:
+        """Whether a FreeCAD executable is there at all, without running it (``lookup.present``): a listing's
+        passive answer, which can say only that ``find`` would find none."""
+        return present(Host.current() if self.host is None else self.host)

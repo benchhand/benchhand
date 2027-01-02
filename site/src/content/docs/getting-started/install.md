@@ -206,4 +206,19 @@ On macOS the runtime's VM has to be running, and the fix names `colima start` or
 It also checks that the image matches this benchhand version and that the project can be written through the mount.
 `benchhand doctor --clean` removes containers left behind by a launcher that was killed.
 
+## Shell completion
+
+`benchhand completion bash`, `zsh` or `fish` prints that shell's completion script on standard output.
+Save it where the shell loads completions, or put it in a package or a dotfiles repository:
+
+```sh
+benchhand completion bash > ~/.local/share/bash-completion/completions/benchhand
+benchhand completion zsh > ~/.zfunc/_benchhand
+benchhand completion fish > ~/.config/fish/completions/benchhand.fish
+```
+
+For zsh, the folder `~/.zfunc` has to be on `fpath` before `compinit` runs.
+The script asks `benchhand` itself for each completion, so it lists the commands of the installed version, and the subcommands of the providers a project selects.
+`benchhand --install-completion` and `--show-completion` act on the shell that runs them, and can't write a script for another one.
+
 Next: [A first project](/getting-started/first-project/).

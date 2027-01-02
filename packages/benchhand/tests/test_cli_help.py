@@ -19,6 +19,8 @@ def _catalogued() -> dict[str, set[str]]:
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
     found: dict[str, set[str]] = {}
     for entry in catalogue.cli:
+        if entry.get("role") == "provider":
+            continue  # a provider's subcommand is mounted under its name for a project, so the static app has none
         found.setdefault(entry["name"].split()[0], set()).add(entry["status"])
     return found
 

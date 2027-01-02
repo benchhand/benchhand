@@ -116,6 +116,8 @@ RESULT_MAX_BYTES = 16 * 1024 * 1024
 """The fixed cap on one read of a result: a result has to fit a protocol message (16 MiB)."""
 OUTPUT_TAIL_BYTES = 8 * 1024
 """How much of the job's last output a ``freecad.job_result_invalid`` finding shows."""
+EXIT_STATUS_MAX_BYTES = 16
+"""A status is a few digits and a sign; a longer file isn't one."""
 POLL_SECONDS = 0.05
 """How often the runner reads the result while the job runs. A cancel wakes it at once."""
 REAP_MARGIN_SECONDS = 3.0
@@ -137,6 +139,9 @@ PROBE_SECONDS = 0.1
 which is still on the cleanup thread, so the exit's join doesn't end first."""
 SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
+EXIT_STATUS_FILE = "exit-status"
+"""The file of the job's scratch folder the watchdog writes the status of a ``freecadcmd`` that exited on its own to
+(``job_guard.EXIT_STATUS_VARIABLE``)."""
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
 """FreeCAD's headless setting: Qt draws nowhere."""
 USER_HOME, USER_DATA, USER_TEMP = "FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"
@@ -172,6 +177,15 @@ ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
+@dataclass(frozen=True)
+class JobEnded:
+    """A job's result and how the job itself ended: ``exit_code`` is the status of a ``freecadcmd`` that exited on
+    its own within the wait, and None when it didn't (it still ran at the wait's end, was ended, or gave no result)."""
+
+    result: JobResult
+    exit_code: int | None
+
+
 def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context and the selected environment
     hook: str, script: Path, params: HookParamsBase, ctx: Context, environment: Path
 ) -> JobResult:
@@ -181,15 +195,38 @@ def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context
     before the call returns, including during its cleanup, when the provider is exiting before the job starts, or
     when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
     found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
+    return _run(hook, script, params, ctx, environment, None).result
+
+
+def run_job_to_exit(  # noqa: PLR0913 - run_job's inputs, and how long the job has to exit after its result
+    hook: str, script: Path, params: HookParamsBase, ctx: Context, environment: Path, exit_wait_s: float
+) -> JobEnded:
+    """``run_job``, then up to ``exit_wait_s`` seconds after a valid result for ``freecadcmd`` to exit on its own,
+    with its exit status (``JobEnded.exit_code``). A job that doesn't exit in time is ended as ``run_job`` ends it. The
+    probe needs this: a FreeCAD that writes its result and then crashes in its teardown isn't a working one."""
+    return _run(hook, script, params, ctx, environment, exit_wait_s)
+
+
+def _run(  # noqa: PLR0913 - run_job's inputs and the optional exit wait
+    hook: str,
+    script: Path,
+    params: HookParamsBase,
+    ctx: Context,
+    environment: Path,
+    exit_wait_s: float | None,
+) -> JobEnded:
     program = freecadcmd()
     command = [program, str(script), PYTHON_PATH_OPTION, str(environment.resolve() / SITE_FOLDER)]
     spec, job = _JOBS.start(hook, command, params, environment)
+    exit_code: int | None = None
 
     def read() -> ResultRead:
         return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
 
     try:
         found = await_result(job, read, ctx.wait_cancelled)
+        if exit_wait_s is not None and not isinstance(found, str):
+            exit_code = await_exit(job, job.folder / EXIT_STATUS_FILE, exit_wait_s, ctx.wait_cancelled)
         job.stop()
         found = settled(found, read)
     finally:
@@ -198,8 +235,34 @@ def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context
     if isinstance(found, str):
         if job.ended_by_exit:
             raise RequestCancelled()  # the provider's exit ended the job, not the job itself
-        return invalid_result(spec, found, job.output())
-    return found.result
+        return JobEnded(invalid_result(spec, found, job.output()), None)
+    return JobEnded(found.result, exit_code)
+
+
+def await_exit(
+    job: JobProcess, status: Path, wait_s: float, cancelled: Callable[[float], bool]
+) -> int | None:
+    """The exit status of the job's ``freecadcmd`` once its watchdog has ended, within ``wait_s`` seconds, read from
+    ``status``, the job's ``EXIT_STATUS_FILE``; None when the watchdog still runs at the end of the wait or left no status.
+    Raises ``RequestCancelled`` on a cancel."""
+    deadline = time.monotonic() + wait_s
+    while job.poll() is None:
+        if time.monotonic() >= deadline:
+            return None
+        if cancelled(min(POLL_SECONDS, _left(deadline))):
+            raise RequestCancelled()
+    return exit_status(status)
+
+
+def exit_status(path: Path) -> int | None:
+    """The status ``job_guard`` wrote at ``path``, or None when there is none that reads as one."""
+    held = _read_regular(path)
+    if isinstance(held, str) or len(held) > EXIT_STATUS_MAX_BYTES:
+        return None
+    try:
+        return int(held.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        return None
 
 
 def end_jobs() -> None:
@@ -451,7 +514,7 @@ class _Job:
                 stdout=output_write,
                 stderr=output_write,
                 cwd=folder,
-                env=environment,
+                env={**environment, job_guard.EXIT_STATUS_VARIABLE: str(folder / EXIT_STATUS_FILE)},
             )
         except BaseException:
             for fd in (write_fd, output_read):

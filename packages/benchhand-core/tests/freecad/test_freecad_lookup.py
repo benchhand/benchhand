@@ -29,6 +29,7 @@ from benchhand_core.freecad.lookup import (
     Refused,
     Selected,
     lookup,
+    present,
     read_version,
 )
 from benchhand_core.freecad.versions import VersionList, read_versions, shipped
@@ -947,3 +948,27 @@ def test_the_current_host_reads_the_machine_through_platformdirs(
     assert host.data_dir == tmp_path / "data" / "benchhand"
     assert host.managed_root == tmp_path / "data" / "benchhand" / "freecad"
     assert host.applications == (tmp_path / "Applications", Path("/Applications"))
+
+
+def test_present_answers_without_running_any_candidate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``present`` is the listing's passive read (PR #1816 review r1, P2): it finds the candidates ``lookup`` would
+    find and runs none of them, so a stand-in that would print a version is never started."""
+    host = machine(tmp_path)
+    monkeypatch.setattr(subprocess, "Popen", lambda *_a, **_k: pytest.fail("present ran a program"))
+
+    assert present(host) is False
+    stand_in(
+        tmp_path / "bin" / "freecadcmd", "0.9.0"
+    )  # an unlisted version: present says only that it is there
+    assert present(host) is True
+
+
+def test_present_with_freecadcmd_set_looks_only_at_what_it_names(tmp_path: Path) -> None:
+    named = tmp_path / "elsewhere" / "freecadcmd"
+    stand_in(tmp_path / "bin" / "freecadcmd")
+
+    assert present(machine(tmp_path, FREECADCMD=str(named))) is False
+    stand_in(named)
+    assert present(machine(tmp_path, FREECADCMD=str(named))) is True

@@ -70,6 +70,7 @@ from .groups import (
 from .memory import MEMORY_LIMIT_BYTES, estimated_peak_bytes
 from .mesh import Mesh, MeshError, read_mesh
 from .outcomes import InfeasibleTarget, OutOfMemory, OverBudget, TooLarge, Unsolvable
+from .probe import probe
 
 NAME = "topopt-scikit"
 VERSION = "1.0.0"
@@ -308,3 +309,6 @@ def density(params: HookParamsBase, ctx: Context) -> HookResultBase:
         artifacts=[artifact],
         output=output,
     )
+
+
+provider.cli("probe")(probe)

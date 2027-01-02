@@ -19,11 +19,16 @@ from conftest import COMMAND, FOLDER, MANIFEST, pendulum
 from lock import LOCK, exported_lock
 
 INPUTS = {
+    "cli/run": {
+        "call": {"command": "probe", "args": []},
+        "expect": {"coverage": "pass"},
+        "outside": {"command": "probe", "args": ["--words"]},
+    },
     "dynamics/hold": {
         "call": pendulum(),
         "outside": pendulum(),
         "slow": pendulum(friction_nm=1.5, duration_s=3600.0),
-    }
+    },
 }
 
 APPLICABLE_CASES = [
@@ -61,7 +66,8 @@ def test_the_provider_passes_every_case_of_the_kit() -> None:
 
 def test_the_manifest_declares_dynamics_hold_with_a_uv_environment_and_a_lock() -> None:
     manifest = load_manifest(MANIFEST)
-    assert manifest["hooks"] == [{"kind": "dynamics", "id": "hold"}]
+    assert manifest["hooks"] == [{"kind": "dynamics", "id": "hold"}, {"kind": "cli", "id": "run"}]
+    assert [entry["name"] for entry in manifest["cli"]] == ["probe"]
     assert manifest["environment"]["kind"] == "uv"
     assert manifest["environment"]["lock"]["path"] == "requirements.txt"
 
