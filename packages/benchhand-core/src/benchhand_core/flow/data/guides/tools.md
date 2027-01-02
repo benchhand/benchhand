@@ -70,7 +70,7 @@ Use it only to record the user's own answer to a proposed decision: who answered
 
 ## model.build
 
-Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with the job id of its handle, `benchhand jobs watch <job_id> &` or `jobs.status`, until it ends, then read its result with `jobs.result`. Its `attach.outcome` says whether this attempt became the version's build; `release.prepare` reads the checks of the build that the version keeps.
+Use it to build a saved version: pass the `version`. The build runs as a job, so follow it with `jobs.status` until it ends, then read its result with `jobs.result`. Its `attach.outcome` says whether this attempt became the version's build; `release.prepare` reads the checks of the build that the version keeps.
 
 ## analysis.topopt
 
@@ -82,7 +82,7 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 ## jobs.status
 
-Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. While the job is queued or running, call it again at once with `wait_s` 50: each call answers as the job's stage changes or it ends, so never sleep or schedule a wake between calls. A build takes minutes. With a shell, you can run `benchhand jobs watch <job_id> &` in the project instead: it prints a JSON line per stage and finding, and `job.ended` last, with the exit code, 0 on pass. The `&` only says the watch started: act on `job.ended`, or on the watch's exit once you wait for it. When the job has ended, read its result.
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. While the job is queued or running, call it again at once with `wait_s` 50: each call answers as the job's stage changes or it ends, so never sleep or schedule a wake between calls. A build takes minutes. With a shell, `benchhand jobs watch <job_id> &` follows it instead: act on its last line or its exit code (0 on pass), never on the launch. When the job has ended, read its result.
 
 ## result.retrieve
 
