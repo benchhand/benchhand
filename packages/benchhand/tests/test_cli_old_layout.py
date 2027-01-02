@@ -42,6 +42,7 @@ COMMANDS: tuple[tuple[str, ...], ...] = (
     ("verify", "--json"),
     ("machine", "list", "--json"),
     ("freecad", "probe", "--json"),
+    ("jobs", "timing", "01JAAAAAAAAAAAAAAAAAAAAAAA", "--json"),
 )
 """One invocation of each command group of the app, the read-only commands and a provider's subcommand among them.
 ``mcp`` is the server, whose ``project.open`` refuses the folder itself (``api/test_project_session.py``)."""
