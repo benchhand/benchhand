@@ -13,3 +13,7 @@ export declare const validateJobTiming: ValidateFunction;
 export declare const validateStageTotal: ValidateFunction;
 export declare const validateTimedStage: ValidateFunction;
 export declare const validateCacheReuse: ValidateFunction;
+export declare const validateJobStatusPayload: ValidateFunction;
+export declare const validateJobStageName: ValidateFunction;
+export declare const validateJobSoFar: ValidateFunction;
+export declare const validateJobStageFinding: ValidateFunction;

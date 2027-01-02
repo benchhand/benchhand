@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from benchhand_contracts.base import ContractModel
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, StringConstraints
 from . import job_schema
 from typing import Annotated, Any
+from ..common import finding_schema
 
 
 class JobIdInput(ContractModel):
@@ -49,7 +50,7 @@ class JobStartInput(ContractModel):
 
 class JobStatusInput(ContractModel):
     """
-    The arguments of jobs.status, whose payload is the job's handle
+    The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional
     """
 
     model_config = ConfigDict(
@@ -184,6 +185,22 @@ class JobTiming(ContractModel):
     """
 
 
+class JobStageFinding(ContractModel):
+    """
+    One finding of a build stage, provisional
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stage: Annotated[str, Field(max_length=32, pattern="^[a-z][a-z0-9_]{0,31}$")]
+    """
+    The stage that found it
+    """
+    finding: finding_schema.Finding
+
+
 class JobResult(ContractModel):
     """
     The payload of jobs.result: the job's handle, its kept, finalised result and its timing
@@ -202,3 +219,102 @@ class JobResult(ContractModel):
     """
     Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists
     """
+
+
+class JobSoFar(ContractModel):
+    """
+    What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    stages_done: Annotated[
+        list[Annotated[str, StringConstraints(max_length=32, pattern=r"^[a-z][a-z0-9_]{0,31}$")]],
+        Field(max_length=32),
+    ]
+    """
+    The stages that ended, in the order they ended
+    """
+    stages_left: Annotated[
+        list[Annotated[str, StringConstraints(max_length=32, pattern=r"^[a-z][a-z0-9_]{0,31}$")]],
+        Field(max_length=32),
+    ]
+    """
+    The stages still to run, in the order they run
+    """
+    fails: bool
+    """
+    Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one
+    """
+    findings: Annotated[list[JobStageFinding], Field(max_length=50)]
+    """
+    The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters
+    """
+    left_out: Annotated[int, Field(ge=0)]
+    """
+    How many more findings the stages found than findings holds
+    """
+
+
+class JobStatusPayload(ContractModel):
+    """
+    The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    job_id: Annotated[str, Field(alias="jobId", max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    kind: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9./_-]{0,63}$")]
+    """
+    What the job does, named by whoever starts it, for example a host's collision/sweep. The pattern admits any such name, and a name is a kind that runs only once a host registers it: collision/sweep is not shipped in 0.3.0, whose server registers no kind for jobs.start, so jobs.start answers jobs.unknown_kind for it. The one kind that 0.3.0 runs is model/build, through model.build. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do, which 0.3.0 reserves and never starts.
+    """
+    idempotency_key: Annotated[
+        Annotated[str, StringConstraints(max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+        | None,
+        Field(alias="idempotencyKey"),
+    ]
+    """
+    The key the job runs under, or null.
+    """
+    inputs_digest: Annotated[str, Field(alias="inputsDigest", pattern="^[0-9a-f]{64}$")]
+    """
+    The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON.
+    """
+    status: job_schema.JobStatus
+    progress: job_schema.JobProgress
+    result_path: Annotated[
+        Annotated[str, StringConstraints(max_length=512, pattern=r"^/[^\u0000-\u001f\u007f-\u009f]*$")]
+        | None,
+        Field(alias="resultPath"),
+    ]
+    """
+    The job's result file. Set only once the job succeeded and wrote it; null otherwise.
+    """
+    log_path: Annotated[
+        str, Field(alias="logPath", max_length=512, pattern="^/[^\\u0000-\\u001f\\u007f-\\u009f]*$")
+    ]
+    """
+    The absolute path of one of the job's files: a / and at most 511 more characters, none of them a control character (U+0000 to U+001F, U+007F to U+009F).
+    """
+    exit_code: Annotated[int | None, Field(alias="exitCode", ge=-255, le=255)]
+    """
+    The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure.
+    """
+    error: Annotated[str, StringConstraints(max_length=500)] | None
+    created_at: Annotated[
+        str,
+        Field(
+            alias="createdAt",
+            pattern="^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\\.[0-9]{1,3})?Z$",
+        ),
+    ]
+    """
+    A job's date-time in UTC, RFC 3339-shaped: an uppercase T, at most three fractional digits of a second, and the offset Z. The pattern refuses a numeric offset, even +00:00, and a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes whole seconds. It has no format: date-time, so the generated models hold it as the string given, and a model never writes .412Z back as .412000Z, which the pattern refuses.
+    """
+    started_at: Annotated[job_schema.UtcTimestamp | None, Field(alias="startedAt")]
+    finished_at: Annotated[job_schema.UtcTimestamp | None, Field(alias="finishedAt")]
+    provisional: JobSoFar | None = None
