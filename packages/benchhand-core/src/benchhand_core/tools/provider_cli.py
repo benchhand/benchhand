@@ -69,6 +69,7 @@ from benchhand_core.providers.diagnostics import (
 from benchhand_core.providers.discovery import DiscoveredProvider
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root, environments_folder
 from benchhand_core.providers.findings import failure_finding
+from benchhand_core.providers.uses import report_cold_start, report_sent
 from benchhand_core.record.finding import Finding, Severity
 
 __all__ = ["CLI_HOOK", "provider_cli_body"]
@@ -127,6 +128,8 @@ def _admitted(host: ProviderHost, cache: Path | None, call: CallState) -> Envelo
     if lease.failure is not None:
         return _ended(lease.failure, name)
     with lease:
+        # Before the outDir is made: a call that ends before its request goes out still counts the cold start.
+        report_cold_start(call.report, lease)
         return _called(host, lease, call, _Request(name, command, words, parent))
 
 
@@ -264,12 +267,10 @@ def _called(host: ProviderHost, lease: ProviderLease, call: CallState, request: 
             "input": {"command": request.command, "args": request.args},
         }
         pending = lease.call(CLI_HOOK, params)
+        report_sent(host, call.report, pending)
         outcome = pending.result()
     finally:
         kept = _removal_failure(out_dir, request.provider)
-    host.record_uses(call.context.call_id, pending.uses)
-    for use in pending.uses:
-        call.report.used(use)
     return _of_outcome(outcome, request.provider, pending.uses, kept)
 
 

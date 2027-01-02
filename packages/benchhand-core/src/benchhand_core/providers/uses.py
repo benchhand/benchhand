@@ -13,10 +13,14 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 from benchhand_core.middleware.provenance import RegisteredProvider
-from benchhand_core.providers.residency import ProviderUse
+from benchhand_core.providers.residency import LeasedCall, ProviderLease, ProviderUse
+
+if TYPE_CHECKING:
+    from benchhand_core.middleware.step import ToolReport
 
 CALLS_KEPT = 256
 """How many calls' uses the host keeps: the provenance step reads a call's uses as the call ends."""
@@ -47,3 +51,29 @@ class UseLedger:
         if use is None:
             return None
         return RegisteredProvider(use.name, use.version, use.code_digest, use.runtime)
+
+
+class UseRecorder(Protocol):
+    """Where a call's provider uses are kept for the provenance step: ``ProviderHost.record_uses``."""
+
+    def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None: ...
+
+
+def report_cold_start(report: ToolReport, lease: ProviderLease) -> None:
+    """Report to the call's ``report``, before the request on ``lease`` goes out, that the leased provider started
+    cold for it: a body that raises after that, as when the lease's release can't stop the provider, still gives a
+    cold result, and the provenance doesn't list a provider until a request went out to it (bead bhn-78259)."""
+    use = lease.cold_start()
+    if use is not None:
+        report.started_cold(use)
+
+
+def report_sent(host: UseRecorder, report: ToolReport, pending: LeasedCall) -> None:
+    """Report the uses of the request ``pending`` as soon as it went out, before its wait: the host keeps them for
+    the stamp and ``report`` lists them, a cold start reported already counted once. A request never sent credits
+    no provider (bead bhn-78259)."""
+    if not pending.dispatched:
+        return
+    host.record_uses(report.context.call_id, pending.uses)
+    for use in pending.uses:
+        report.used(use)

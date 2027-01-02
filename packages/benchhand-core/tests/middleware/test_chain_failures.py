@@ -367,17 +367,6 @@ def body_runs_for(kind: str) -> int:
     return 1 if kind == "body" else 0
 
 
-@pytest.mark.parametrize("kind", ["body", "cached"])
-def test_a_withheld_payload_is_left_off_the_wire_never_sent_as_null(tmp_path: Path, kind: str) -> None:
-    """PR #32 review (bhn-6t0): the schema-backed envelope keeps explicit keys, so a null payload is refused."""
-    scenario = Scenario(kind, "validation", "outbound")
-
-    result = scenario.call(tmp_path)
-
-    assert "payload" not in result.to_wire()
-    assert '"payload"' not in result.to_wire_json()
-
-
 @pytest.mark.parametrize("kind", KINDS)
 def test_an_outbound_validation_failure_keeps_the_status_and_withholds_the_payload(
     tmp_path: Path, kind: str
@@ -390,6 +379,7 @@ def test_an_outbound_validation_failure_keeps_the_status_and_withholds_the_paylo
     expected = baseline(kind, tmp_path)
     assert result.status is expected.status
     assert result.payload is None
+    assert "payload" not in json.loads(result.to_wire_json()), "withheld is left off the wire, never a null"
     assert [item for item in result.findings if item.code != codes.VALIDATION_FAILED] == expected.findings
     assert chain_codes(result) == [(codes.VALIDATION_FAILED, Severity.error)]
     message = next(item.message for item in result.findings if item.code == codes.VALIDATION_FAILED)
@@ -1062,7 +1052,7 @@ def test_a_body_that_raises_after_only_warm_providers_gives_a_warm_result(tmp_pa
     result = failed_after_using(tmp_path, provider_use("kernel-build123d", started=False))
 
     assert result.warm is True
-    assert result.warm_reason is None
+    assert "warm_reason" not in json.loads(result.to_wire_json()), "the contract has no null reason"
 
 
 def test_a_body_that_raises_before_using_a_provider_says_none_ran(tmp_path: Path) -> None:

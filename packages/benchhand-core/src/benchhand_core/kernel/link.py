@@ -46,6 +46,7 @@ from benchhand_core.middleware.step import CallState
 from benchhand_core.providers import ProviderFailure, ProviderHost, ProviderUse
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook
 from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
+from benchhand_core.providers.uses import report_cold_start, report_sent
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import LinkedFolderError, open_folder_below
 
@@ -185,11 +186,10 @@ class HostLink:
             return KernelReply(failed(lease.failure), name)
         params = {"projectRoot": str(self._host.project_root), "outDir": str(out_dir), "input": input_value}
         with lease:
+            report_cold_start(call.report, lease)
             pending = lease.call(f"{KERNEL}/{hook_id}", params)
+            report_sent(self._host, call.report, pending)
             outcome = _within_budget(call, pending)
-        self._host.record_uses(call.context.call_id, pending.uses)
-        for use in pending.uses:
-            call.report.used(use)
         return KernelReply(outcome, name, tuple(pending.uses))
 
 
