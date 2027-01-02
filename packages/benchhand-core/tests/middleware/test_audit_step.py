@@ -15,10 +15,12 @@ import json
 import multiprocessing
 import os
 import shutil
+import threading
 import time
 from datetime import UTC, datetime, tzinfo
 from importlib.resources import files
 from pathlib import Path
+from types import TracebackType
 from typing import Any, Self
 
 import platformdirs
@@ -531,6 +533,63 @@ def test_a_file_another_process_holds_locked_gives_the_warning_at_once_and_no_li
     assert [finding.code for finding in result.findings] == [findings.AUDIT_NOT_WRITTEN]
     assert "lock" in result.findings[0].message
     assert lines_in(project / AUDIT_PATH) == []
+
+
+class _WatchedLock:
+    """A lock that says, through ``settled``, when a thread has to wait for it."""
+
+    def __init__(self, settled: threading.Event) -> None:
+        self._inner = threading.Lock()
+        self._settled = settled
+
+    def __enter__(self) -> None:
+        if not self._inner.acquire(blocking=False):
+            self._settled.set()
+            self._inner.acquire()
+
+    def __exit__(
+        self,
+        _kind: type[BaseException] | None,
+        _value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self._inner.release()
+
+
+def test_two_calls_of_one_process_that_end_at_once_both_write_their_line(
+    project: Path, day: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job's end and the commit of another call of the same server land together (bead bhn-o3ujq): the second
+    thread waits for the first one's append, and never reads the first one's ``flock`` as another process's."""
+    settled = threading.Event()
+    monkeypatch.setattr(audit_module, "_APPEND_LOCK", _WatchedLock(settled))
+    chain = chain_of(bound("example.read"))
+    real = audit_module._append_line
+    second: list[Any] = []
+
+    def second_call() -> None:
+        try:
+            second.append(chain.call("example.read", encoded({}), context(project)))
+        finally:
+            settled.set()  # a second call that didn't wait for the first one has ended without it
+
+    started: list[threading.Thread] = []
+
+    def append_while_the_second_call_commits(*args: Any, **kwargs: Any) -> bool:
+        if not started:  # the first append only: the second call's own append goes through
+            started.append(threading.Thread(target=second_call))
+            started[0].start()
+            settled.wait()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(audit_module, "_append_line", append_while_the_second_call_commits)
+
+    first = chain.call("example.read", encoded({}), context(project))
+    started[0].join()
+
+    assert first.findings == []
+    assert second[0].findings == []
+    assert len(entries_in(project / AUDIT_PATH)) == 2
 
 
 def _aged(folder: Path, name: str, days: float) -> Path:
