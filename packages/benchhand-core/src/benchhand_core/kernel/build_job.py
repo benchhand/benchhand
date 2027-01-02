@@ -2567,7 +2567,9 @@ def _store_sides(
     if built.reuse is None or not documents:
         return
     provider = provider_of(SWEEP_KERNEL)
-    mismatch = launch_mismatch("the joint sweep", provider, built.sweep_runtime, _launch_record(built, provider))
+    mismatch = launch_mismatch(
+        "the joint sweep", provider, built.sweep_runtime, _launch_record(built, provider)
+    )
     if mismatch is not None:
         built.findings.append(mismatch)
         return
