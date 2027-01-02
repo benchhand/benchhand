@@ -12,9 +12,11 @@ past its cap (``record.too_large``), before anything is written.
   whatever its conditions say. It evaluates the transition's conditions before the move and returns each one, with
   a ``flow.condition_unmet`` warning for each that fails or is unknown. The one refusal is ``flow.no_transition``,
   a ``to`` that no transition out of the current stage names. The write is a one-path write of ``benchhand.toml``
-  from the bytes this call read, so an editor save in between is ``write.conflict`` and its bytes stay. Its reply is
-  stored under its ``op_id`` before the write's plan goes, and a retry of that ``op_id`` returns it before anything
-  else is read.
+  from the bytes this call read, so an editor save in between is ``write.conflict`` and its bytes stay. Its reply,
+  the stage-begun warning of a start the stage record couldn't hold included, is in the write's ``plan.json`` and
+  stored under its ``op_id`` before the plan goes; a kill between the install and that store leaves the plan, whose
+  recovery stores the reply (beads bhn-sfrdp, bhn-8p0z5). A retry of that ``op_id`` returns it before anything else
+  is read.
 - :func:`loop_back` moves ``[flow] stage`` to any earlier stage and evaluates no condition. A blank reason is
   ``flow.reason_missing`` and a stage that isn't earlier ``flow.not_earlier``. It adds a ``proposed`` decision,
   titled for the move, with ``affects = ["flow"]`` and a body that names both stages and the reason, and it moves
@@ -267,7 +269,8 @@ def _advanced(call: DecisionSite, op_id: str) -> Moved | None:
     if stored.kind is not Kind.flow or not isinstance(reply, AdvanceReply):
         return _refused(error(RECORD_INVALID, CONFIG_FILE, _NOT_AN_ADVANCE))
     payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
-    return Moved(payload, tuple(Finding.model_validate(each.model_dump()) for each in reply.warnings))
+    warnings = (each.model_dump(mode="json", by_alias=True, exclude_none=True) for each in reply.warnings)
+    return Moved(payload, tuple(Finding.model_validate(each) for each in warnings))
 
 
 def _advance_result(op_id: str, plan_id: str, reply: AdvanceReply) -> ResultRecord:
@@ -292,16 +295,17 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
     if isinstance(goal, Finding):
         return _refused(goal)
     unmet = [finding for each in evaluated if (finding := each.finding()) is not None]
+    begun = [] if (unrecorded := _begun(call, facts.stage, to)) is None else [unrecorded]
     reply = AdvanceReply.model_validate(
         {
             "from": facts.stage,
             "stage": to,
             "conditions": [each.model() for each in evaluated],
-            "warnings": unmet,
+            "warnings": [*unmet, *begun],
         }
     )
     if (large := result_too_large(_advance_result(op_id, op_id, reply))) is not None:
-        return _refused(large)
+        return _undone(call, facts.stage, _refused(large))
 
     def finish(plan_id: str) -> Finding | None:
         stored = write_result(call.site, _advance_result(op_id, plan_id, reply))
@@ -315,13 +319,13 @@ def _advance(call: DecisionSite, op_id: str, to: str, builds: BuildChecks | None
         limit=TOML_CAP_BYTES,
         existing=True,
         finish=finish,
+        reply=reply,
     )
-    begun = _begun(call, facts.stage, to)
     result = write_one_path(call.folder, write)
     if not result.written:
         return _undone(call, facts.stage, _refused(*(result.findings or (conflict(CONFIG_FILE, ()),))))
     payload = reply.model_dump(mode="json", by_alias=True, exclude={"warnings"}, exclude_none=True)
-    findings = (*unmet, *result.findings, *([] if begun is None else [begun]))
+    findings = (*unmet, *result.findings, *begun)
     return Moved(payload, findings, SettingsWrite(sha256_of(settings.data), sha256_of(goal)))
 
 

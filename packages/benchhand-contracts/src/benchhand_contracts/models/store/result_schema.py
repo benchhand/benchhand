@@ -26,7 +26,7 @@ class Direction(Enum):
 
 class AdvanceReply(ContractModel):
     """
-    The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown. A retry of its op_id returns it
+    The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown, then the project.stage_unrecorded warning of a move whose start .benchhand/flow-stage.json couldn't record. A retry of its op_id returns it, after a kill between the install and the result too, whose recovery stores the reply the move put in its plan.json
     """
 
     model_config = ConfigDict(

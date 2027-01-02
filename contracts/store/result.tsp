@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `store/result.schema.json` 0.5.0 stores the reply of `flow.advance` (bead `bhn-9rd01`): `reply` may be an `AdvanceReply`, with `from`, `stage`, `conditions` and `warnings`, the payload and the `flow.condition_unmet` warnings the move returned, under `kind` `flow`. A retry of the advance's `op_id` returns it before the current stage is read, so a retry after the move succeeded gets the first reply rather than `flow.no_transition`. Every 0.4.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.4.0 result stays valid.
+        `store/result.schema.json` 0.5.0 stores the reply of `flow.advance` (bead `bhn-9rd01`): `reply` may be an `AdvanceReply`, with `from`, `stage`, `conditions` and `warnings`, the payload and the `flow.condition_unmet` warnings the move returned, then the `project.stage_unrecorded` warning of a start `.benchhand/flow-stage.json` couldn't record (bead `bhn-8p0z5`), under `kind` `flow`. A retry of the advance's `op_id` returns it before the current stage is read, so a retry after the move succeeded gets the first reply rather than `flow.no_transition`. Every 0.4.0 result stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.4.0 result stays valid.
         """,
     },
     #{
@@ -83,7 +83,7 @@ model ResultRecord {
     | AdvanceReply;
 }
 
-/** The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown. A retry of its op_id returns it */
+/** The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown, then the project.stage_unrecorded warning of a move whose start .benchhand/flow-stage.json couldn't record. A retry of its op_id returns it, after a kill between the install and the result too, whose recovery stores the reply the move put in its plan.json */
 model AdvanceReply {
   from: global.Project.Flow.FlowName;
   stage: global.Project.Flow.FlowName;

@@ -16,6 +16,9 @@ Relationships in diagram 1:
 |---|---|---|---|
 | one-path-plan.reply (store/one-path-plan) | inheritance (the source is the parent) | DecisionReply | — |
 | one-path-plan.reply (store/one-path-plan) | inheritance (the source is the parent) | ExplorationReply | — |
+| AdvanceReply | association via `conditions` | GuideCondition (flow/guide) | 0..* |
+| AdvanceReply | association via `warnings` | finding (common/finding) | 0..* |
+| one-path-plan.reply (store/one-path-plan) | inheritance (the source is the parent) | AdvanceReply | — |
 | PlanReply | composition via `recovered` | RecoveredSlot | 0..* |
 | PlanReply | composition via `decision` | DecisionReply | 0..1 |
 | PlanReply | composition via `exploration` | ExplorationReply | 0..1 |
@@ -24,8 +27,6 @@ Relationships in diagram 1:
 | result.reply | inheritance (the source is the parent) | UndeterminedReply | — |
 | result.reply | inheritance (the source is the parent) | ExplorationReply | — |
 | result.reply | inheritance (the source is the parent) | UndeterminedExplorationReply | — |
-| AdvanceReply | association via `conditions` | GuideCondition (flow/guide) | 0..* |
-| AdvanceReply | association via `warnings` | finding (common/finding) | 0..* |
 | result.reply | inheritance (the source is the parent) | AdvanceReply | — |
 | result | composition via `reply` | result.reply | 1 |
 
@@ -60,6 +61,17 @@ The reply of record.write_exploration (bead bhn-bn3w.9.28): the exploration's id
 | `created` | `boolean` | yes |  |
 | `written` | `ResultFilePath[1..26]` | yes |  |
 | `sha256` | `string` | yes |  |
+
+### `AdvanceReply`
+
+The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown, then the project.stage_unrecorded warning of a move whose start .benchhand/flow-stage.json couldn't record. A retry of its op_id returns it, after a kill between the install and the result too, whose recovery stores the reply the move put in its plan.json
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `from` | `FlowName` | yes |  |
+| `stage` | `FlowName` | yes |  |
+| `conditions` | `GuideCondition[]` | yes |  |
+| `warnings` | `finding[]` | yes |  |
 
 ### `RecoveredSlot`
 
@@ -120,14 +132,3 @@ An exploration write that a kill interrupted as it linked the new file to path, 
 | `exploration` | `ProjectExplorationId` | yes |  |
 | `path` | `ResultFilePath` | yes |  |
 | `kept` | `ResultFilePath[]` | yes |  |
-
-### `AdvanceReply`
-
-The reply of flow.advance, as the tool returned it (bead bhn-9rd01): from, the stage it started at, stage, the stage it moved to, conditions, each condition of the transition it took, evaluated before the move, and warnings, the flow.condition_unmet warning of each that failed or was unknown. A retry of its op_id returns it
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `from` | `FlowName` | yes |  |
-| `stage` | `FlowName` | yes |  |
-| `conditions` | `GuideCondition[]` | yes |  |
-| `warnings` | `finding[]` | yes |  |

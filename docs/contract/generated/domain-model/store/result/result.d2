@@ -28,6 +28,15 @@ direction: right
     "written": "ResultFilePath[1..26]" { constraint: "req" }
     "sha256": "string" { constraint: "req" }
   }
+  "store_result__AdvanceReply": {
+    class: owned
+    label: "AdvanceReply  «type»"
+    shape: sql_table
+    "from": "FlowName" { constraint: "req" }
+    "stage": "FlowName" { constraint: "req" }
+    "conditions": "GuideCondition[]" { constraint: "req" }
+    "warnings": "finding[]" { constraint: "req" }
+  }
   "store_result__RecoveredSlot": {
     class: owned
     label: "RecoveredSlot  «type»"
@@ -81,15 +90,6 @@ direction: right
     "path": "ResultFilePath" { constraint: "req" }
     "kept": "ResultFilePath[]" { constraint: "req" }
   }
-  "store_result__AdvanceReply": {
-    class: owned
-    label: "AdvanceReply  «type»"
-    shape: sql_table
-    "from": "FlowName" { constraint: "req" }
-    "stage": "FlowName" { constraint: "req" }
-    "conditions": "GuideCondition[]" { constraint: "req" }
-    "warnings": "finding[]" { constraint: "req" }
-  }
 }
 "stub__common_finding": {
   class: stub
@@ -109,15 +109,16 @@ direction: right
 
 "aggregate__store_result"."store_result__DecisionReply" -> "stub__store_one_path_plan__reply": { class: inheritance }
 "aggregate__store_result"."store_result__ExplorationReply" -> "stub__store_one_path_plan__reply": { class: inheritance }
+"aggregate__store_result"."store_result__AdvanceReply" -> "stub__store_one_path_plan__reply": { class: inheritance }
 "aggregate__store_result"."store_result__PlanReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__DecisionReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__UndeterminedReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__ExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__UndeterminedExplorationReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
 "aggregate__store_result"."store_result__AdvanceReply" -> "aggregate__store_result"."store_result__reply": { class: inheritance }
+"aggregate__store_result"."store_result__AdvanceReply"."conditions" -> "stub__flow_guide__GuideCondition": "conditions [0..*]" { class: association }
+"aggregate__store_result"."store_result__AdvanceReply"."warnings" -> "stub__common_finding": "warnings [0..*]" { class: association }
 "aggregate__store_result"."store_result__PlanReply"."recovered" -> "aggregate__store_result"."store_result__RecoveredSlot": "recovered [0..*]" { class: composition }
 "aggregate__store_result"."store_result__PlanReply"."decision" -> "aggregate__store_result"."store_result__DecisionReply": "decision [0..1]" { class: composition }
 "aggregate__store_result"."store_result__PlanReply"."exploration" -> "aggregate__store_result"."store_result__ExplorationReply": "exploration [0..1]" { class: composition }
-"aggregate__store_result"."store_result__AdvanceReply"."conditions" -> "stub__flow_guide__GuideCondition": "conditions [0..*]" { class: association }
-"aggregate__store_result"."store_result__AdvanceReply"."warnings" -> "stub__common_finding": "warnings [0..*]" { class: association }
 "aggregate__store_result"."store_result"."reply" -> "aggregate__store_result"."store_result__reply": "reply [1]" { class: composition }

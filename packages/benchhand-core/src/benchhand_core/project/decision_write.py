@@ -60,6 +60,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.project.decision_schema import ProjectApprovalBySource
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
 from benchhand_contracts.models.store.result_schema import (
+    AdvanceReply,
     DecisionReply,
     ExplorationReply,
     Kind,
@@ -261,17 +262,24 @@ def guarded(run: Callable[[], Written]) -> Written:
         return Written(None, (path_outside(outside.path),))
 
 
-type StoredReply = DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply
-"""A reply a write without a plan stores: a decision's or an exploration's, or the record of either whose install
-a kill hid."""
+type StoredReply = (
+    DecisionReply | UndeterminedReply | ExplorationReply | UndeterminedExplorationReply | AdvanceReply
+)
+"""A reply a write without a plan stores: a decision's, an exploration's or a ``flow.advance``'s, or the record of
+a decision's or an exploration's whose install a kill hid."""
+
+
+def _kind(reply: StoredReply) -> Kind:
+    if isinstance(reply, AdvanceReply):
+        return Kind.flow
+    return Kind.exploration if isinstance(reply, ExplorationReply | UndeterminedExplorationReply) else Kind.decision
 
 
 def _result(op_id: str, plan_id: str, reply: StoredReply) -> ResultRecord:
-    exploration = isinstance(reply, ExplorationReply | UndeterminedExplorationReply)
     return ResultRecord(
         format="benchhand.result/1",
         op_id=op_id,
-        kind=Kind.exploration if exploration else Kind.decision,
+        kind=_kind(reply),
         plan_id=plan_id,
         at=utc_now(),
         reply=reply,
@@ -284,7 +292,7 @@ def reply_too_large(op_id: str, reply: DecisionReply | ExplorationReply) -> Find
 
 
 def store_reply(
-    site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply | ExplorationReply
+    site: PlanSite, op_id: str, plan_id: str, reply: DecisionReply | ExplorationReply | AdvanceReply
 ) -> Finding | None:
     """Create the result of ``op_id`` with ``reply``; the refusal of a record that can't be read back, or None."""
     stored = write_result(site, _result(op_id, plan_id, reply))
@@ -567,7 +575,11 @@ def decision_recovery(site: PlanSite) -> Completion:
     create's number is never given again. For one whose install can't be told, it stores an ``UndeterminedReply``
     naming the files that keep its bytes, never the reply, which only an install earns: a retry is then
     ``decision.outcome_unknown``, and never gives a create a second number. A plan with no reply is no decision
-    write's."""
+    write's.
+
+    A ``flow.advance``'s plan holds its ``AdvanceReply``, stored the same way once the install happened, so a retry
+    returns the move it made, never ``flow.no_transition`` (bead bhn-sfrdp). One whose install can't be told stores
+    nothing: the path was saved over or removed since, and the retry moves from the stage an editor left there."""
 
     return Completion(partial(_recover_installed, site), partial(_recover_undetermined, site))
 
@@ -586,7 +598,7 @@ def _recover_undetermined(
     site: PlanSite, plan_id: str, plan: OnePathPlan, kept: tuple[str, ...]
 ) -> Finding | None:
     """:func:`decision_recovery`'s step for a plan whose install can't be told: an ``UndeterminedReply``."""
-    if plan.reply is None:
+    if plan.reply is None or isinstance(plan.reply, AdvanceReply):
         return None
     if (stored := _synced_result(site, plan.op_id)) is not False:
         return None if stored is True else stored

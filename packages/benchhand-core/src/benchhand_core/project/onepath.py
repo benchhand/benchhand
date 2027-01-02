@@ -82,7 +82,7 @@ from pathlib import Path, PurePosixPath
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
-from benchhand_contracts.models.store.result_schema import DecisionReply, ExplorationReply
+from benchhand_contracts.models.store.result_schema import AdvanceReply, DecisionReply, ExplorationReply
 from benchhand_contracts.models.store.slot_check_schema import PutBack
 from benchhand_contracts.schema_ids import contract_id
 
@@ -166,8 +166,8 @@ class OnePathWrite:
     replaces a file that exists: nothing at the path, when it is classified or when the displacement's rename
     finds it gone, refuses the write as ``missing``, and no file is created. ``finish`` runs once the path holds the
     goal, with the plan's id, before ``plan.json`` goes, such as to store the call's result [C-17]: a finding it
-    returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`). ``reply`` is a decision
-    write's reply, kept in ``plan.json`` for that recovery [C-17]."""
+    returns keeps the plan, so the next open's recovery finishes it (:data:`Installed`). ``reply`` is a decision,
+    exploration or ``flow.advance`` write's reply, kept in ``plan.json`` for that recovery [C-17]."""
 
     path: str
     start: str | None
@@ -178,7 +178,7 @@ class OnePathWrite:
     recheck: Callable[[], Finding | None] | None = None
     existing: bool = False
     finish: Callable[[str], Finding | None] | None = None
-    reply: DecisionReply | ExplorationReply | None = None
+    reply: DecisionReply | ExplorationReply | AdvanceReply | None = None
 
 
 @dataclass(frozen=True)
@@ -286,7 +286,7 @@ def _write_plan(staged: _Staged, plan: OnePathPlan, goal: bytes) -> None:
     with contained(staged.folder, staged.parts, staged.layout.tmp, create=True) as fd:
         assert fd is not None  # each missing folder was made
         _create_at(fd, GOAL_NAME, goal)
-        _publish_at(fd, PLAN_NAME, canonical_json(plan.model_dump(mode="json", exclude_none=True)))
+        _publish_at(fd, PLAN_NAME, canonical_json(plan.model_dump(mode="json", by_alias=True, exclude_none=True)))
         sync_fd(fd)
 
 

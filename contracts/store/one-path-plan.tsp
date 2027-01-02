@@ -17,6 +17,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.5.0",
+      note: """
+        `store/one-path-plan.schema.json` 0.5.0 lets `reply` be a `Store.Result.AdvanceReply` as well: `flow.advance` puts the reply it gives in its `plan.json` before it installs `benchhand.toml`, and the recovery after a kill stores it as the call's result once the install happened, so a retry of the `op_id` returns the move's reply rather than `flow.no_transition` (bead `bhn-sfrdp`). Every 0.4.0 plan stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.4.0 plan stays valid.
+        """,
+    },
+    #{
       version: "0.4.0",
       note: """
         `store/one-path-plan.schema.json` 0.4.0 lets `reply` be a `Store.Result.ExplorationReply` besides a `DecisionReply`: an exploration write of `record.write_exploration` puts the reply it gives in its `plan.json` before the install, and the recovery after a kill stores it as the call's result once the install happened, as for a decision (bead `bhn-bn3w.9.28`, M6.10b) [C-17]. Every 0.3.0 plan stays valid, and at 0.x the minor version goes up. Migration note: none, because a 0.3.0 plan stays valid.
@@ -44,10 +50,10 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.OnePathPlan;
 
-/** Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one, and reply the reply a decision write gives [C-17]. limit is the most bytes of the path each read of the write takes, when the write was given one: the next open reads the path and the plan's slots no further, and a file past it is never start or goal. existing is true for a write that only replaces a file that exists: no step of it, nor of the next open's recovery, makes a folder of the path that is gone. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes) */
+/** Provisional: a one-path write's plan, plan.json in .benchhand/tmp/write-<ulid>/, beside the goal's bytes in goal. path is the file the write replaces, relative to the project folder. start is the sha256 of the bytes the caller read there, or absent for a file the write creates; goal is the sha256 of the bytes it installs. op_id is the call's id, and allocated an id the write allocated, such as a new decision's number, when it allocated one, and reply the reply a decision, exploration or flow.advance write gives [C-17]. limit is the most bytes of the path each read of the write takes, when the write was given one: the next open reads the path and the plan's slots no further, and a file past it is never start or goal. existing is true for a write that only replaces a file that exists: no step of it, nor of the next open's recovery, makes a folder of the path that is gone. A reader goes by format first, and refuses any other with store.format_unknown before it reads anything else [C-40]. The object is closed (design-v8.7 §5, One-path writes) */
 @summary("OnePathPlan")
 @id("${ID_PREFIX}store/one-path-plan.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model OnePathPlan {
   format: "benchhand.plan/1";
@@ -60,8 +66,11 @@ model OnePathPlan {
   limit?: ReadLimit;
   existing?: boolean;
 
-  /** A decision or exploration write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17] */
-  reply?: Store.Result.DecisionReply | Store.Result.ExplorationReply;
+  /** A decision, exploration or flow.advance write's reply, written before the install, which the recovery after a kill stores as the call's result once the install happened [C-17] */
+  reply?:
+    | Store.Result.DecisionReply
+    | Store.Result.ExplorationReply
+    | Store.Result.AdvanceReply;
 }
 
 /** The most bytes of a file one read takes, at least one */
