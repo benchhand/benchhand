@@ -1,0 +1,137 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__KernelSweepBoundary": {
+  class: aggregate
+  label: "KernelSweepBoundary"
+  "provider_protocol__KernelSweepBoundary": {
+    class: owned
+    label: "KernelSweepBoundary  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "moving": "KernelInstancePath[0..5000]"
+    "engaged": "KernelInstancePath[0..5000]"
+    "envelope": "object[0..64]"
+    "status": "const unknown" { constraint: "req" }
+    "reason": "const sweep.fit_boundary" { constraint: "req" }
+    "boundary": "object[1..64]" { constraint: "req" }
+    "unbounded": "object[0..64]"
+  }
+  "provider_protocol__KernelSweepBoundary__envelope": {
+    class: owned
+    label: "KernelSweepBoundary.envelope  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepBoundary__boundary": {
+    class: owned
+    label: "KernelSweepBoundary.boundary  «type»"
+    shape: sql_table
+    "pose": "number" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "interface": "KernelLabel" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepBoundary__unbounded": {
+    class: owned
+    label: "KernelSweepBoundary.unbounded  «type»"
+    shape: sql_table
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "from": "number" { constraint: "req" }
+    "to": "number" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelSweepFit": {
+  class: aggregate
+  label: "KernelSweepFit"
+  "provider_protocol__KernelSweepFit": {
+    class: owned
+    label: "KernelSweepFit  «type»"
+    shape: sql_table
+    "id": "KernelLabel" { constraint: "req" }
+    "kind": "KernelSweepFitKind = fit|contact" { constraint: "req" }
+    "a": "KernelInstancePath" { constraint: "req" }
+    "b": "KernelInstancePath" { constraint: "req" }
+    "a_region": "object"
+    "b_region": "object"
+    "surfaces": "KernelSweepSurfaces"
+  }
+  "provider_protocol__KernelSweepFit__a_region": {
+    class: owned
+    label: "KernelSweepFit.a_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepFit__b_region": {
+    class: owned
+    label: "KernelSweepFit.b_region  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+  "provider_protocol__KernelSweepSurfaces": {
+    class: owned
+    label: "KernelSweepSurfaces  «type»"
+    shape: sql_table
+    "hole": "KernelInstancePath" { constraint: "req" }
+    "hole_feature": "FeatureSlug" { constraint: "req" }
+    "shaft_feature": "FeatureSlug" { constraint: "req" }
+    "hole_diameter_mm": "KernelDiameterRange"
+    "max_depth_mm": "number" { constraint: "req" }
+  }
+}
+"aggregate__provider_protocol__KernelSweepRun": {
+  class: aggregate
+  label: "KernelSweepRun"
+  "provider_protocol__KernelSweepRun": {
+    class: owned
+    label: "KernelSweepRun  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "unit": "KernelSweepUnit = deg|mm" { constraint: "req" }
+    "deflection_mm": "number" { constraint: "req" }
+    "samples": "integer" { constraint: "req" }
+    "left_out": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "moving": "KernelInstancePath[0..5000]"
+    "engaged": "KernelInstancePath[0..5000]"
+    "envelope": "object[0..64]"
+  }
+  "provider_protocol__KernelSweepRun__envelope": {
+    class: owned
+    label: "KernelSweepRun.envelope  «type»"
+    shape: sql_table
+    "min": "number[3]" { constraint: "req" }
+    "max": "number[3]" { constraint: "req" }
+  }
+}
+"stub__provider_protocol__KernelDiameterRange": {
+  class: stub
+  label: "KernelDiameterRange"
+  link: "./kernelinterferenceinput.svg"
+}
+"stub__provider_protocol__KernelSweepSubject": {
+  class: stub
+  label: "KernelSweepSubject"
+  link: "./kerneljointsweepoutput.svg"
+}
+
+"aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary" -> "stub__provider_protocol__KernelSweepSubject": { class: inheritance }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."a_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__a_region": "a_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."b_region" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit__b_region": "b_region [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepSurfaces"."hole_diameter_mm" -> "stub__provider_protocol__KernelDiameterRange": "hole_diameter_mm [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit"."surfaces" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepSurfaces": "surfaces [0..1]" { class: composition }
+"aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary"."left_out" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary"."envelope" -> "aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary__envelope": "envelope [0..64]" { class: composition }
+"aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary"."boundary" -> "aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary__boundary": "boundary [1..64]" { class: composition }
+"aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary"."unbounded" -> "aggregate__provider_protocol__KernelSweepBoundary"."provider_protocol__KernelSweepBoundary__unbounded": "unbounded [0..64]" { class: composition }
+"aggregate__provider_protocol__KernelSweepRun"."provider_protocol__KernelSweepRun"."left_out" -> "aggregate__provider_protocol__KernelSweepFit"."provider_protocol__KernelSweepFit": "left_out [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelSweepRun"."provider_protocol__KernelSweepRun"."envelope" -> "aggregate__provider_protocol__KernelSweepRun"."provider_protocol__KernelSweepRun__envelope": "envelope [0..64]" { class: composition }

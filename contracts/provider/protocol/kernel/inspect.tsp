@@ -291,6 +291,12 @@ model KernelJointSweepInput {
 
   /** A features.json (store/features FeaturesDocument) that holds the entry of each part a fit's `surfaces` name, with its sha256. Absent, no fit's surfaces resolve */
   features?: KernelFileRef;
+
+  /** The joints to sweep, by id, each a joint of `joints` and each once (provider protocol 2.38.0; bead `bhn-2nzqh`). The kernel still poses the scene from the whole joint table, and gives the subjects of these joints alone, in `joints`' order. A provider lists the feature `sweep-reuse` to be sent it. Absent, every joint */
+  @minItems(1)
+  @maxItems(5000)
+  @uniqueItems
+  sweep?: KernelSlug[];
 }
 
 /** One joint of the scene, as the record has it (design-v8.7 §2): its `parent` and `child` are instance paths of occurrences, its `axis` and `origin` are in the parent's frame, `nominal` is the pose the scene is built in and `range` the travel, [min, max], with `nominal` inside it. A revolute joint's values are degrees and a prismatic one's mm */
@@ -770,32 +776,37 @@ model KernelInterferenceOutput {
   values: {
     /** Each requested pair, or each overlapping pair when the request named none; at most 10,000 */
     @maxItems(10000)
-    pairs: {
-      a: KernelInstancePath;
-      b: KernelInstancePath;
-
-      /** The volume of every component together */
-      @minValue(0)
-      overlap_mm3: float64;
-
-      /** The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) */
-      @maxItems(256)
-      components: {
-        @minValue(0)
-        volume_mm3: float64;
-
-        bbox: KernelBounds;
-
-        /** The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0) */
-        @maxItems(64)
-        surfaces?: KernelSurfaceReading[];
-      }[];
-
-      /** Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0) */
-      @maxItems(64)
-      fits?: KernelSurfaceFit[];
-    }[];
+    pairs: KernelInterferencePairRow[];
   };
+}
+
+// One pair of an `interference` result: its two occurrences, the volume of its overlap, each component of the overlap
+// and each press fit the request named for it. A result-cache entry (store/result-cache-entry) holds one as it came.
+@extension("x-inline", true)
+model KernelInterferencePairRow {
+  a: KernelInstancePath;
+  b: KernelInstancePath;
+
+  /** The volume of every component together */
+  @minValue(0)
+  overlap_mm3: float64;
+
+  /** The pair's overlap, one entry for each disjoint solid of the common part, largest volume first, empty when the pair doesn't overlap; at most 256. A bbox is the component's axis-aligned bounds in world coordinates, in mm (design-v8 §14, M3.3b) */
+  @maxItems(256)
+  components: {
+    @minValue(0)
+    volume_mm3: float64;
+
+    bbox: KernelBounds;
+
+    /** The component's reading against each press fit of the pair that resolved, in the request's order (provider protocol 2.31.0) */
+    @maxItems(64)
+    surfaces?: KernelSurfaceReading[];
+  }[];
+
+  /** Each press fit the request named for the pair, in its order, resolved or not (provider protocol 2.31.0) */
+  @maxItems(64)
+  fits?: KernelSurfaceFit[];
 }
 
 model KernelInspectPartsOutput {
@@ -1059,7 +1070,7 @@ union KernelSweepSubject {
   KernelSweepFixed,
 }
 
-/** What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one */
+/** What every swept side records: the joint and side, the unit of its travel, the linear deflection δ in mm of the collision meshes that ordered its pairs, the poses the kernel took, and each fit region left out of its clearance bound, as the request gave it. The collision mesh orders pairs and never clears one: every overlap and distance is the kernel's exact one. A provider that lists the feature `sweep-reuse` also gives the side's `moving`, `engaged` and `envelope` (provider protocol 2.38.0), which let the host reuse the side while no occurrence they leave out changes */
 model KernelSweepRun {
   joint: KernelSlug;
   side: KernelSweepSide;
@@ -1074,6 +1085,20 @@ model KernelSweepRun {
 
   @maxItems(10000)
   left_out: KernelSweepFit[];
+
+  /** The occurrences that moved on this side: those that ride on the joint or on a joint below it, each once, in the request's occurrence order (provider protocol 2.38.0) */
+  @maxItems(5000)
+  @uniqueItems
+  moving?: KernelInstancePath[];
+
+  /** The static occurrences the kernel took an exact distance or an exact overlap with, or halved an interval for, on this side, each once, in the request's occurrence order: every static occurrence the side's result depends on beyond a box gap (provider protocol 2.38.0) */
+  @maxItems(5000)
+  @uniqueItems
+  engaged?: KernelInstancePath[];
+
+  /** The side's swept envelope in the world frame, in mm, at most 64 boxes (provider protocol 2.38.0): each the union of the moving occurrences' boxes over consecutive first-step samples, from `nominal` to the side's last sample, grown by the motion bound of those intervals and by the kernel's clearance slack. Every box a moving occurrence takes at a pose of the side lies inside one of them. Absent when more than 64 boxes would be needed, and then the side can't be reused */
+  @maxItems(64)
+  envelope?: KernelBounds[];
 }
 
 /** The side of `nominal` a sweep covers: `low` toward the range's minimum, `high` toward its maximum */
@@ -1963,6 +1988,7 @@ model KernelQueryInvalidOutput {
         a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
       }
     ],
+    sweep: #["j-001"],
   }
 );
 
@@ -2877,6 +2903,26 @@ model KernelQueryInvalidOutput {
         b: "fixed",
         a_region: #{ min: #[-15.0, -4.5, -4.5], max: #[15.0, 4.5, 4.5] },
       }
+    ],
+    status: "pass",
+    measured: 45.0,
+  }
+);
+
+@@example(
+  KernelSweepPass,
+  #{
+    joint: "j-001",
+    side: "low",
+    unit: "deg",
+    deflection_mm: 0.05,
+    samples: 46,
+    left_out: #[],
+    moving: #["moving"],
+    engaged: #["fixed"],
+    envelope: #[
+      #{ min: #[-15.1, -20.3, -4.6], max: #[15.1, 4.6, 12.8] },
+      #{ min: #[-15.1, -31.9, -4.6], max: #[15.1, -14.2, 24.7] }
     ],
     status: "pass",
     measured: 45.0,

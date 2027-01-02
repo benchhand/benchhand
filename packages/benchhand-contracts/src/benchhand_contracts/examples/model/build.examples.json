@@ -15,6 +15,10 @@
           ],
           "kernel": "build123d",
           "idempotency_key": "build:2026-12-18:01"
+        },
+        {
+          "version": "0.10.0",
+          "fresh": true
         }
       ],
       "invalid": [
@@ -81,6 +85,33 @@
             ],
             "kernel": "build123d",
             "idempotency_key": "build:2026-12-18:01"
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "remove-property",
+          "pointer": "/version",
+          "instance": {
+            "fresh": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "version": "0.10.0",
+            "fresh": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/version",
+          "instance": {
+            "version": 12345,
+            "fresh": true
           }
         }
       ]
@@ -184,6 +215,44 @@
               "stage": "process",
               "offset_s": 9.32,
               "seconds": 63.1
+            }
+          ]
+        },
+        {
+          "job_id": "01JDQ6A1B2C3D4E5F6G7H8J9K0",
+          "version": "0.10.0",
+          "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+          "parts": [
+            {
+              "pn": "SCL-0004",
+              "state": "built"
+            }
+          ],
+          "assembly": "built",
+          "stages": [
+            {
+              "stage": "sweep",
+              "detail": "j-arm/low",
+              "offset_s": 41.2,
+              "seconds": 28.4
+            },
+            {
+              "stage": "interference",
+              "detail": "31 pairs",
+              "offset_s": 69.6,
+              "seconds": 1.1
+            },
+            {
+              "stage": "fea",
+              "detail": "SCL-0003 tilt_left",
+              "offset_s": 70.7,
+              "seconds": 0,
+              "source": "reused",
+              "reused_from": {
+                "version": "0.9.1",
+                "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+              }
             }
           ]
         }
@@ -527,6 +596,135 @@
                 "stage": "process",
                 "offset_s": 9.32,
                 "seconds": 63.1
+              }
+            ]
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "remove-property",
+          "pointer": "/job_id",
+          "instance": {
+            "version": "0.10.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "SCL-0004",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "sweep",
+                "detail": "j-arm/low",
+                "offset_s": 41.2,
+                "seconds": 28.4
+              },
+              {
+                "stage": "interference",
+                "detail": "31 pairs",
+                "offset_s": 69.6,
+                "seconds": 1.1
+              },
+              {
+                "stage": "fea",
+                "detail": "SCL-0003 tilt_left",
+                "offset_s": 70.7,
+                "seconds": 0,
+                "source": "reused",
+                "reused_from": {
+                  "version": "0.9.1",
+                  "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                  "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "job_id": "01JDQ6A1B2C3D4E5F6G7H8J9K0",
+            "version": "0.10.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "SCL-0004",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "sweep",
+                "detail": "j-arm/low",
+                "offset_s": 41.2,
+                "seconds": 28.4
+              },
+              {
+                "stage": "interference",
+                "detail": "31 pairs",
+                "offset_s": 69.6,
+                "seconds": 1.1
+              },
+              {
+                "stage": "fea",
+                "detail": "SCL-0003 tilt_left",
+                "offset_s": 70.7,
+                "seconds": 0,
+                "source": "reused",
+                "reused_from": {
+                  "version": "0.9.1",
+                  "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                  "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 3,
+          "mutation": "wrong-type",
+          "pointer": "/job_id",
+          "instance": {
+            "job_id": 12345,
+            "version": "0.10.0",
+            "version_commit": "8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a393f2a9c1d",
+            "parts": [
+              {
+                "pn": "SCL-0004",
+                "state": "built"
+              }
+            ],
+            "assembly": "built",
+            "stages": [
+              {
+                "stage": "sweep",
+                "detail": "j-arm/low",
+                "offset_s": 41.2,
+                "seconds": 28.4
+              },
+              {
+                "stage": "interference",
+                "detail": "31 pairs",
+                "offset_s": 69.6,
+                "seconds": 1.1
+              },
+              {
+                "stage": "fea",
+                "detail": "SCL-0003 tilt_left",
+                "offset_s": 70.7,
+                "seconds": 0,
+                "source": "reused",
+                "reused_from": {
+                  "version": "0.9.1",
+                  "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+                  "job": "01JDQ4A1B2C3D4E5F6G7H8J9K0"
+                }
               }
             ]
           }

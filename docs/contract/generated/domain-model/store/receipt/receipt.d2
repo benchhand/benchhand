@@ -15,6 +15,7 @@ direction: right
     "expected": "ReceiptExpected[0..100000]" { constraint: "req" }
     "outputs": "ReceiptOutput[0..100000]" { constraint: "req" }
     "parts": "ReceiptPart[0..5000]" { constraint: "req" }
+    "reused_results": "ReceiptReusedResult[0..100000]"
   }
   "store_receipt__BuildRecipe": {
     class: owned
@@ -68,11 +69,32 @@ direction: right
     "measurements_sha256": "Sha256" { constraint: "req" }
     "process_sha256": "Sha256"
   }
+  "store_receipt__ReceiptReusedResult": {
+    class: owned
+    label: "ReceiptReusedResult  «type»"
+    shape: sql_table
+    "kind": "ReceiptReusedKind = sweep|pair|fea" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "key_document": "result-key" { constraint: "req" }
+    "entry": "string" { constraint: "req" }
+    "payload_sha256": "Sha256" { constraint: "req" }
+    "reused_from": "CheckResultReusedFrom" { constraint: "req" }
+  }
+}
+"stub__process_check_result__CheckResultReusedFrom": {
+  class: stub
+  label: "CheckResultReusedFrom\n(process/check-result)"
+  link: "../../process/check-result/check-result.svg"
 }
 "stub__store_part_key": {
   class: stub
   label: "part-key\n(store/part-key)"
   link: "../part-key/part-key.svg"
+}
+"stub__store_result_key": {
+  class: stub
+  label: "result-key\n(store/result-key)"
+  link: "../result-key/result-key.svg"
 }
 
 "aggregate__store_receipt"."store_receipt__ReceiptBuiltPart" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": { class: inheritance }
@@ -83,3 +105,6 @@ direction: right
 "aggregate__store_receipt"."store_receipt__ReceiptBuiltPart"."key_document" -> "stub__store_part_key": "key_document [0..1]" { class: association }
 "aggregate__store_receipt"."store_receipt__ReceiptReusedPart"."key_document" -> "stub__store_part_key": "key_document [1]" { class: association }
 "aggregate__store_receipt"."store_receipt"."parts" -> "aggregate__store_receipt"."store_receipt__ReceiptPart": "parts [0..5000]" { class: composition }
+"aggregate__store_receipt"."store_receipt__ReceiptReusedResult"."key_document" -> "stub__store_result_key": "key_document [1]" { class: association }
+"aggregate__store_receipt"."store_receipt__ReceiptReusedResult"."reused_from" -> "stub__process_check_result__CheckResultReusedFrom": "reused_from [1]" { class: association }
+"aggregate__store_receipt"."store_receipt"."reused_results" -> "aggregate__store_receipt"."store_receipt__ReceiptReusedResult": "reused_results [0..100000]" { class: composition }

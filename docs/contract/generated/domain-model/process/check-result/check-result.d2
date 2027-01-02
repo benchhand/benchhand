@@ -4,6 +4,14 @@ direction: right
 "aggregate__process_check_result": {
   class: aggregate
   label: "check-result"
+  "process_check_result__CheckResultReusedFrom": {
+    class: owned
+    label: "CheckResultReusedFrom  «type»"
+    shape: sql_table
+    "version": "ManifestSemver" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+    "job": "JobId" { constraint: "req" }
+  }
   "process_check_result": {
     class: document
     label: "check-result  «document»"
@@ -18,6 +26,8 @@ direction: right
     "limit": "CheckResultLimit"
     "message": "string" { constraint: "req" }
     "report": "object"
+    "source": "const reused"
+    "reused_from": "CheckResultReusedFrom"
   }
   "process_check_result__CheckResultMeasured": {
     class: owned
@@ -43,3 +53,4 @@ direction: right
 
 "aggregate__process_check_result"."process_check_result"."measured" -> "aggregate__process_check_result"."process_check_result__CheckResultMeasured": "measured [0..1]" { class: composition }
 "aggregate__process_check_result"."process_check_result"."limit" -> "aggregate__process_check_result"."process_check_result__CheckResultLimit": "limit [0..1]" { class: composition }
+"aggregate__process_check_result"."process_check_result"."reused_from" -> "aggregate__process_check_result"."process_check_result__CheckResultReusedFrom": "reused_from [0..1]" { class: composition }

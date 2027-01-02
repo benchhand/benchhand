@@ -850,3 +850,8 @@ reason = "new v8 test module: the wheel tests' stdio client fails within its rep
 path = "tests/test_build_speed.py"
 disposition = "keep"
 reason = "new v8 test module (bead bhn-7tkbu): the heavy tier's build speed record sums a build's top-level stages and two records compare stage by stage; ports no case of the prototype, which recorded no stage times"
+
+[[module]]
+path = "tests/test_result_cache_contract.py"
+disposition = "keep"
+reason = "new v8 test module: the result cache's key and entry contracts refuse a stale or incomplete sweep, interference or FEA entry, and a reused result carries its reuse marks"

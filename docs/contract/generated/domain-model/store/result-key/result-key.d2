@@ -1,0 +1,142 @@
+...@../../classes
+direction: right
+
+"aggregate__store_result_key": {
+  class: aggregate
+  label: "result-key"
+  "store_result_key": {
+    class: union
+    label: "result-key  «abstract»"
+    shape: sql_table
+    "kind": "discriminator" { constraint: "req" }
+  }
+  "store_result_key__SweepSideKeyDocument": {
+    class: owned
+    label: "SweepSideKeyDocument  «type»"
+    shape: sql_table
+    "schema": "const benchhand.sweep-side-key/1" { constraint: "req" }
+    "kind": "const sweep" { constraint: "req" }
+    "joint": "KernelSweepJoint" { constraint: "req" }
+    "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "parent_frame": "number[16]" { constraint: "req" }
+    "topology": "Sha256" { constraint: "req" }
+    "chain": "ResultKeyChainJoint[1..5000]" { constraint: "req" }
+    "moving": "ResultKeyOccurrence[1..5000]" { constraint: "req" }
+    "fits": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "fit_ends": "ResultKeyOccurrence[0..5000]" { constraint: "req" }
+    "features": "Sha256 by key" { constraint: "req" }
+    "near": "ResultKeyOccurrence[0..5000]" { constraint: "req" }
+    "provider": "ResultKeyProvider" { constraint: "req" }
+    "benchhand_version": "PluginVersion" { constraint: "req" }
+  }
+  "store_result_key__ResultKeyChainJoint": {
+    class: owned
+    label: "ResultKeyChainJoint  «type»"
+    shape: sql_table
+    "joint": "KernelSlug" { constraint: "req" }
+    "type": "KernelSweepJointType = revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "KernelInstancePath" { constraint: "req" }
+    "child": "KernelInstancePath" { constraint: "req" }
+    "axis": "number[3]" { constraint: "req" }
+    "origin": "number[3]" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+  }
+  "store_result_key__ResultKeyOccurrence": {
+    class: owned
+    label: "ResultKeyOccurrence  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+    "step_sha256": "Sha256" { constraint: "req" }
+  }
+  "store_result_key__ResultKeyProvider": {
+    class: owned
+    label: "ResultKeyProvider  «type»"
+    shape: sql_table
+    "name": "ProviderName" { constraint: "req" }
+    "runtime_key": "Sha256" { constraint: "req" }
+    "launch": "Sha256" { constraint: "req" }
+  }
+  "store_result_key__PairKeyDocument": {
+    class: owned
+    label: "PairKeyDocument  «type»"
+    shape: sql_table
+    "schema": "const benchhand.pair-key/1" { constraint: "req" }
+    "kind": "const pair" { constraint: "req" }
+    "a": "ResultKeyPairSide" { constraint: "req" }
+    "b": "ResultKeyPairSide" { constraint: "req" }
+    "fits": "KernelInterferenceFit[0..64]" { constraint: "req" }
+    "features": "Sha256 by key" { constraint: "req" }
+    "provider": "ResultKeyProvider" { constraint: "req" }
+    "benchhand_version": "PluginVersion" { constraint: "req" }
+  }
+  "store_result_key__ResultKeyPairSide": {
+    class: owned
+    label: "ResultKeyPairSide  «type»"
+    shape: sql_table
+    "occurrence": "KernelInstancePath" { constraint: "req" }
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "placement": "number[16]" { constraint: "req" }
+    "step_sha256": "Sha256" { constraint: "req" }
+    "chain": "ResultKeyChainJoint[0..5000]" { constraint: "req" }
+  }
+  "store_result_key__FeaCaseKeyDocument": {
+    class: owned
+    label: "FeaCaseKeyDocument  «type»"
+    shape: sql_table
+    "schema": "const benchhand.fea-case-key/1" { constraint: "req" }
+    "kind": "const fea" { constraint: "req" }
+    "pn": "ProjectPartNumber" { constraint: "req" }
+    "load_case": "LoadCase" { constraint: "req" }
+    "step_sha256": "Sha256" { constraint: "req" }
+    "features_sha256": "Sha256" { constraint: "req" }
+    "diagonal_mm": "number" { constraint: "req" }
+    "mechanical": "MaterialMechanical" { constraint: "req" }
+    "provider": "ResultKeyProvider" { constraint: "req" }
+    "tools_key": "Sha256" { constraint: "req" }
+    "images": "boolean" { constraint: "req" }
+    "benchhand_version": "PluginVersion" { constraint: "req" }
+  }
+}
+"stub__project_materials__MaterialMechanical": {
+  class: stub
+  label: "MaterialMechanical\n(project/materials)"
+  link: "../../project/materials/projectmaterial.svg"
+}
+"stub__project_part__LoadCase": {
+  class: stub
+  label: "LoadCase\n(project/part)"
+  link: "../../project/part/part.svg"
+}
+"stub__provider_protocol__KernelInterferenceFit": {
+  class: stub
+  label: "KernelInterferenceFit\n(provider/protocol)"
+  link: "../../provider/protocol/kernelinterferenceinput.svg"
+}
+"stub__provider_protocol__KernelSweepFit": {
+  class: stub
+  label: "KernelSweepFit\n(provider/protocol)"
+  link: "../../provider/protocol/kernelsweepboundary.svg"
+}
+"stub__provider_protocol__KernelSweepJoint": {
+  class: stub
+  label: "KernelSweepJoint\n(provider/protocol)"
+  link: "../../provider/protocol/kernelinspectinput.svg"
+}
+
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument" -> "aggregate__store_result_key"."store_result_key": { class: inheritance }
+"aggregate__store_result_key"."store_result_key__PairKeyDocument" -> "aggregate__store_result_key"."store_result_key": { class: inheritance }
+"aggregate__store_result_key"."store_result_key__FeaCaseKeyDocument" -> "aggregate__store_result_key"."store_result_key": { class: inheritance }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."joint" -> "stub__provider_protocol__KernelSweepJoint": "joint [1]" { class: association }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."chain" -> "aggregate__store_result_key"."store_result_key__ResultKeyChainJoint": "chain [1..5000]" { class: composition }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument" -> "aggregate__store_result_key"."store_result_key__ResultKeyOccurrence": "moving [1..5000]\nfit_ends, near [0..5000]" { class: composition }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."fits" -> "stub__provider_protocol__KernelSweepFit": "fits [0..10000]" { class: association }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."provider" -> "aggregate__store_result_key"."store_result_key__ResultKeyProvider": "provider [1]" { class: composition }
+"aggregate__store_result_key"."store_result_key__ResultKeyPairSide"."chain" -> "aggregate__store_result_key"."store_result_key__ResultKeyChainJoint": "chain [0..5000]" { class: composition }
+"aggregate__store_result_key"."store_result_key__PairKeyDocument" -> "aggregate__store_result_key"."store_result_key__ResultKeyPairSide": "a, b [1]" { class: composition }
+"aggregate__store_result_key"."store_result_key__PairKeyDocument"."fits" -> "stub__provider_protocol__KernelInterferenceFit": "fits [0..64]" { class: association }
+"aggregate__store_result_key"."store_result_key__PairKeyDocument"."provider" -> "aggregate__store_result_key"."store_result_key__ResultKeyProvider": "provider [1]" { class: composition }
+"aggregate__store_result_key"."store_result_key__FeaCaseKeyDocument"."load_case" -> "stub__project_part__LoadCase": "load_case [1]" { class: association }
+"aggregate__store_result_key"."store_result_key__FeaCaseKeyDocument"."mechanical" -> "stub__project_materials__MaterialMechanical": "mechanical [1]" { class: association }
+"aggregate__store_result_key"."store_result_key__FeaCaseKeyDocument"."provider" -> "aggregate__store_result_key"."store_result_key__ResultKeyProvider": "provider [1]" { class: composition }

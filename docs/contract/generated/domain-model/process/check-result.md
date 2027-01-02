@@ -16,8 +16,19 @@ Relationships in diagram 1:
 |---|---|---|---|
 | check-result | composition via `measured` | CheckResultMeasured | 0..1 |
 | check-result | composition via `limit` | CheckResultLimit | 0..1 |
+| check-result | composition via `reused_from` | CheckResultReusedFrom | 0..1 |
 
 ## Types
+
+### `CheckResultReusedFrom`
+
+Where reused output came from: the saved version, its commit and the build job that ran it and stored it in the result cache (store/result-cache-entry). The object is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version` | `ManifestSemver` | yes | The saved version that build read, such as 0.9.1 |
+| `version_commit` | `CommitId` | yes | That version's commit, the build's identity |
+| `job` | `JobId` | yes | The build job that ran it |
 
 ### `check-result`
 
@@ -33,6 +44,8 @@ Relationships in diagram 1:
 | `limit` | `CheckResultLimit` | no |  |
 | `message` | `string` | yes | What the report shows for this result |
 | `report` | `object` | no | The check's own detail for the report section |
+| `source` | `const reused` | no | reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads |
+| `reused_from` | `CheckResultReusedFrom` | no | The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record |
 
 ### `CheckResultMeasured`
 

@@ -9,10 +9,12 @@
 
 import "@typespec/json-schema";
 import "../jobs/job.tsp";
+import "../process/check-result.tsp";
 import "../project/shared.tsp";
 import "../provider/protocol.tsp";
 import "./manifest.tsp";
 import "./part-key.tsp";
+import "./result-key.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -21,6 +23,12 @@ using TypeSpec.JsonSchema;
 @extension(
   "x-history",
   #[
+    #{
+      version: "0.5.0",
+      note: """
+        `store/receipt.schema.json` moves from 0.4.0 to 0.5.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildReceipt` gains the optional `reused_results`, one `ReceiptReusedResult` for each sweep side, interference pair and load case whose output came from the result cache: its `kind`, `key` and whole `key_document` (`store/result-key`), the `entry` it came from, `result-cache/<kind>/<key>`, the `payload_sha256` the lookup verified and `reused_from`, the version, commit and job that ran it, so the key recomputes from the version's source after the entry is evicted. A release refuses a build whose receipt lists one. `ReceiptOutput`'s `producer` may name a load case's entry, `result-cache/fea/<key>`, for the picture it gave, and its most length grows from 75 to 81; a receipt with such an output requires `reused_results`, holding at least one load case, so a receipt that dropped its list can't read as fresh. No build writes either yet. Migration note: none: a 0.4.0 receipt still validates, and it reused no result.
+        """,
+    },
     #{
       version: "0.4.0",
       note: """
@@ -55,11 +63,36 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Receipt;
 
-/** Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree) */
+/** Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
 @id("${ID_PREFIX}store/receipt.schema.json")
-@extension("x-version", "0.4.0")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{
+          outputs: #{
+            contains: #{
+              properties: #{ producer: #{ pattern: "^result-cache/" } },
+            },
+          },
+        },
+      },
+      then: #{
+        required: #["reused_results"],
+        properties: #{
+          reused_results: #{
+            minItems: 1,
+            contains: #{ properties: #{ kind: #{ `const`: "fea" } } },
+          },
+        },
+      },
+    }
+  ]
+)
 model BuildReceipt {
   /** The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id */
   job_id: Jobs.Job.JobId;
@@ -84,6 +117,69 @@ model BuildReceipt {
   /** One row for each part the build built or reused, in part-number order, at most 5,000 */
   @maxItems(5000)
   parts: ReceiptPart[];
+
+  /** One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none, and required, with a load case, when an output's producer is a result-cache entry. A release refuses a build that lists one */
+  @maxItems(100000)
+  reused_results?: ReceiptReusedResult[];
+}
+
+/** One result whose output came from a result-cache entry: its kind, key and whole key document, the entry, the payload the lookup verified and the build that ran it, so the key recomputes from the version's source after the entry is evicted. Its entry is in the folder of its kind, and its key document is of that kind. The object is closed */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "sweep" } } },
+      then: #{
+        properties: #{
+          entry: #{ pattern: "^result-cache/sweep/" },
+          key_document: #{ properties: #{ kind: #{ `const`: "sweep" } } },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "pair" } } },
+      then: #{
+        properties: #{
+          entry: #{ pattern: "^result-cache/pair/" },
+          key_document: #{ properties: #{ kind: #{ `const`: "pair" } } },
+        },
+      },
+    },
+    #{
+      `if`: #{ properties: #{ kind: #{ `const`: "fea" } } },
+      then: #{
+        properties: #{
+          entry: #{ pattern: "^result-cache/fea/" },
+          key_document: #{ properties: #{ kind: #{ `const`: "fea" } } },
+        },
+      },
+    }
+  ]
+)
+model ReceiptReusedResult {
+  kind: ReceiptReusedKind;
+
+  /** The sha256 of the RFC 8785 bytes of the key document's typed form, a sweep side's near left out */
+  key: Provider.Protocol.Sha256;
+
+  key_document: Store.ResultKey.ResultKeyDocument;
+
+  /** The entry it came from, result-cache/<kind>/<key> */
+  @pattern("^result-cache/(sweep|pair|fea)/[0-9a-f]{64}$")
+  @maxLength(83)
+  entry: string;
+
+  /** The sha256 of the entry's payload, which the lookup verified */
+  payload_sha256: Provider.Protocol.Sha256;
+
+  reused_from: Process.CheckResult.CheckResultReusedFrom;
+}
+
+/** What a reused result is: one side of a joint's sweep, one interference pair or one load case */
+union ReceiptReusedKind {
+  "sweep",
+  "pair",
+  "fea",
 }
 
 /** One part a build built or reused: a ReceiptBuiltPart or a ReceiptReusedPart, told apart by its source (design-v8.7 §9 Part cache, Binding) */
@@ -163,9 +259,9 @@ model ReceiptOutput {
   @maxValue(9007199254740991)
   size: integer;
 
-  /** The provider that wrote the file, such as kernel-build123d, benchhand for the core, or part-cache/<key> for an output a reused part's part-cache entry gave */
-  @pattern("^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64})$")
-  @maxLength(75)
+  /** The provider that wrote the file, such as kernel-build123d, benchhand for the core, part-cache/<key> for an output a reused part's part-cache entry gave, or result-cache/fea/<key> for the picture a reused load case's entry gave */
+  @pattern("^([a-z][a-z0-9-]{0,63}|part-cache/[0-9a-f]{64}|result-cache/fea/[0-9a-f]{64})$")
+  @maxLength(81)
   producer: string;
 }
 
@@ -245,5 +341,42 @@ model BuildRecipe {
     },
     entry: "part-cache/8e1f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f",
     measurements_sha256: "3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e",
+  }
+);
+
+@@example(
+  ReceiptReusedResult,
+  #{
+    kind: "fea",
+    key: "5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+    key_document: #{
+      schema: "benchhand.fea-case-key/1",
+      kind: "fea",
+      pn: "SCL-0003",
+      load_case: #{
+        id: "tilt_left",
+        fixed: #["pivot_bore"],
+        forces: #[#{ feature: "head_mount", n: #[-5.0, 0.0, -10.0] }],
+      },
+      step_sha256: "4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a",
+      features_sha256: "8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e2a4c6e8a0c2e4a6c8e0a2c4e6a8c0e",
+      diagonal_mm: 212.5,
+      mechanical: #{ e_mpa: 2000, nu: 0.35, strength_mpa: 40 },
+      provider: #{
+        name: "solver-calculix",
+        runtime_key: "00000000000000000000000000000000000000000000000000000000000000d2",
+        launch: "00000000000000000000000000000000000000000000000000000000000000e2",
+      },
+      tools_key: "00000000000000000000000000000000000000000000000000000000000000f2",
+      images: false,
+      benchhand_version: "0.10.0",
+    },
+    entry: "result-cache/fea/5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e9a1c3e5a7c9e1a3c5e7a9c1e3a5c7e",
+    payload_sha256: "f3a5b7c9d1e3f5a7b9c1d3e5f7a9b1c3d5e7f9a1b3c5d7e9f1a3b5c7d9e1f3a5",
+    reused_from: #{
+      version: "0.9.1",
+      version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
+      job: "01JFZ8Q4K3V7X2M9N5P6R8S0TA",
+    },
   }
 );
