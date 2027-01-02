@@ -27,13 +27,17 @@ written on a thread the exit doesn't wait for. A call still running at the exit 
 gap). A job or provider that cleanup didn't reach is ended by its own supervisor once its owner is gone
 (``benchhand_core.jobs.supervisor``; spec 010, FR-024); this module adds no supervisor.
 
-Signal handlers only put an event on a queue that is safe to use from one; the shutdown itself runs on its own
-daemon thread."""
+An end signal is taken on the thread that reads the signal wakeup descriptor, not on the main thread: the kernel may
+give a signal sent to the process to any thread, and Python runs its handler only on the main thread, which may sit
+idle in its event loop with nothing to wake it. The C-level handler writes to the descriptor on whichever thread
+took the signal, so a second signal counts however it was delivered. The shutdown itself runs on its own daemon
+thread."""
 
 from __future__ import annotations
 
 import queue
 import signal
+import socket
 import sys
 import threading
 import time
@@ -52,6 +56,8 @@ STOP_ALLOWANCE_S = DEFAULT_GRACE_SECONDS + max(STOP_MARGIN_SECONDS, BUILD_STOP_A
 margin, for a command, and a build's stop allowance, for a build job whose provider request ends only after the
 provider's cancel grace and its group's kill (``benchhand_core.kernel.build_stage``)."""
 END_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+SIGNAL_READ = 1
+"""Bytes read from the wakeup descriptor at a time: one signal's, so each signal is one event."""
 POLL_S = 0.05
 """How often the shutdown thread looks again at the in-flight count and at cleanup while it waits."""
 THREAD_NAME = "benchhand-shutdown"
@@ -102,12 +108,25 @@ class Lifecycle:
         self._thread.start()
 
     def install_signal_handlers(self) -> None:
-        """Make SIGTERM, SIGINT and SIGHUP end signals. Only the main thread may install them."""
-        for each in END_SIGNALS:
-            signal.signal(each, self._signalled)
+        """Make SIGTERM, SIGINT and SIGHUP end signals. Only the main thread may install them.
 
-    def _signalled(self, _signum: int, _frame: object) -> None:
-        self._events.put(_End.signal)  # SimpleQueue.put is safe in a signal handler
+        Each signal writes one byte to a socket, whichever thread the kernel gave it to, and a daemon thread turns
+        each byte into an event. The Python handlers do nothing: they only replace the default disposition."""
+        reader, writer = socket.socketpair()
+        writer.setblocking(False)
+        signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+        for each in END_SIGNALS:
+            signal.signal(each, _taken)
+        threading.Thread(
+            target=self._signals, args=(reader, writer), name=f"{THREAD_NAME}-signals", daemon=True
+        ).start()
+
+    def _signals(self, reader: socket.socket, writer: socket.socket) -> None:
+        """Put an event for each end signal the wakeup descriptor reports. ``writer`` is held so the pair lives as long
+        as this thread."""
+        with reader, writer:
+            while reader.recv(SIGNAL_READ):
+                self._events.put(_End.signal)
 
     def end_of_input(self) -> None:
         """The client's input ended: an end signal, unless shutdown has started already."""
@@ -218,6 +237,10 @@ class Lifecycle:
         lines += [f"benchhand: abandoned the reply to a {method} request at shutdown\n" for method in methods]
         if lines:
             self._say("".join(lines))
+
+
+def _taken(_signum: int, _frame: object) -> None:
+    """The Python handler of an end signal, which needs none: the wakeup descriptor reports it."""
 
 
 def _write(stream: TextIO, text: str) -> None:

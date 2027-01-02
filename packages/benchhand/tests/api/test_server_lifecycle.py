@@ -548,9 +548,23 @@ def test_a_forced_stop_leaves_its_job_to_the_supervisors_and_a_restart_credits_n
     assert _eventually_gone(reaper) == []
 
 
-def test_a_second_signal_exits_while_a_call_holds_the_grace(tmp_path: Path, reaper: set[int]) -> None:
+def _signal_a_worker_thread(server: Server, number: signal.Signals) -> None:
+    """Send ``number`` to one thread of the server that isn't its main thread, as the kernel may when it picks the
+    thread to take a signal sent to the process."""
+    pid = server.process.pid
+    workers = sorted(int(tid) for tid in os.listdir(f"/proc/{pid}/task") if int(tid) != pid)
+    assert workers
+    libc = ctypes.CDLL(None, use_errno=True)
+    assert libc.tgkill(pid, workers[-1], number) == 0, os.strerror(ctypes.get_errno())
+
+
+@pytest.mark.parametrize("second", ["the process", "a worker thread"])
+def test_a_second_signal_exits_while_a_call_holds_the_grace(
+    tmp_path: Path, reaper: set[int], second: str
+) -> None:
     """A blocked call holds the first signal's shutdown for the whole grace, here its ceiling, longer than the
-    watchdog: only the second signal, which moves the exit deadline to now, ends the server in time."""
+    watchdog: only the second signal, which moves the exit deadline to now, ends the server in time. The main thread
+    is idle by then, and a signal the kernel gives to another thread must still count."""
     world = _world(tmp_path, "quiet")
     options = Options(limits=(f"server.shutdown_grace_s={GRACE_CEILING_S}",), block="flow.guide")
     server, _provider_of = _building(world, options)
@@ -558,7 +572,10 @@ def test_a_second_signal_exits_while_a_call_holds_the_grace(tmp_path: Path, reap
 
     _end(server, "SIGTERM")
     _shutting_down(server)
-    server.process.send_signal(signal.SIGTERM)
+    if second == "the process":
+        server.process.send_signal(signal.SIGTERM)
+    else:
+        _signal_a_worker_thread(server, signal.SIGTERM)
 
     assert server.exited() == 0
     assert _eventually_gone(reaper) == []
