@@ -34,17 +34,4 @@ direction: right
   shape: sql_table
   "job_id": "JobId" { constraint: "req" }
 }
-"jobs_tools__JobResult": {
-  class: owned
-  label: "JobResult  «type»"
-  shape: sql_table
-  "job": "JobHandle" { constraint: "req" }
-  "result": "object" { constraint: "req" }
-}
-"stub__jobs_job__JobHandle": {
-  class: stub
-  label: "JobHandle\n(jobs/job)"
-  link: "../job/job.svg"
-}
 
-"jobs_tools__JobResult"."job" -> "stub__jobs_job__JobHandle": "job [1]" { class: association }

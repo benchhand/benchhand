@@ -98,10 +98,11 @@ def test_the_tools_contract_is_provisional() -> None:
 
 def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() -> None:
     entries = {name: entry for name, entry in _entries().items() if name.startswith("jobs.")}
+    declared = _schema()["x-version"]  # the version the contract declares, never a copy of it
 
     assert sorted(entries) == sorted(NAMES)
     for name, entry in entries.items():
-        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": "0.3.0"}
+        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": declared}
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
             f"{name}.output.schema.json",

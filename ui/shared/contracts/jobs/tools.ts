@@ -49,7 +49,7 @@ export interface JobCancelInput {
   job_id: string;
 }
 /**
- * The payload of jobs.result: the job's handle and its kept, finalised result
+ * The payload of jobs.result: the job's handle, its kept, finalised result and its timing
  */
 export interface JobResult {
   job: JobHandle;
@@ -59,6 +59,7 @@ export interface JobResult {
   result: {
     [k: string]: unknown;
   };
+  timing: JobTiming;
 }
 export interface JobHandle {
   jobId: string;
@@ -105,4 +106,360 @@ export interface JobHandle {
 export interface JobProgress {
   fraction: number | null;
   message: string | null;
+}
+/**
+ * Where the job's time went: read from the handle's times and from the stages of the kept result's payload, which a model/build job lists
+ */
+export interface JobTiming {
+  /**
+   * Seconds from the job's createdAt to its startedAt, as the journal recorded them, launch included; absent for a job that never started or whose times read backwards
+   */
+  created_to_started_s?: number;
+  /**
+   * Seconds from the job's startedAt to its finishedAt, as the journal recorded them, the wait for the service to reap the job included; absent for a job that never started, has no end or whose times read backwards
+   */
+  started_to_finished_s?: number;
+  /**
+   * Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed.
+   */
+  stages_s?: number;
+  /**
+   * The top-level stages the result lists as run, each with the seconds of all its runs summed, in the order a build runs them.
+   *
+   * @maxItems 16
+   */
+  top_level:
+    | []
+    | [StageTotal]
+    | [StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ];
+  /**
+   * The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds
+   *
+   * @maxItems 5
+   */
+  slowest:
+    | []
+    | [TimedStage]
+    | [TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage, TimedStage, TimedStage];
+  /**
+   * What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape
+   *
+   * @maxItems 5000
+   */
+  cache_reused?: CacheReuse[];
+}
+/**
+ * One top-level stage of a build and the seconds of all its runs
+ */
+export interface StageTotal {
+  /**
+   * The stage's name, such as process
+   */
+  stage: string;
+  seconds: number;
+}
+/**
+ * One timed stage as the kept result's payload lists it: its name, what it ran on, when it started after the job's work did and how long it took, in seconds
+ */
+export interface TimedStage {
+  /**
+   * The stage's name, such as request
+   */
+  stage: string;
+  /**
+   * What the stage ran on: a provider, a part number, or a provider and its hook
+   */
+  detail?: string;
+  /**
+   * Seconds from the start of the job's work to the stage's
+   */
+  offset_s: number;
+  /**
+   * How long the stage took, in seconds
+   */
+  seconds: number;
+}
+/**
+ * Work the build's cache supplied instead of doing it: the stage that would have run and what it would have run on
+ */
+export interface CacheReuse {
+  /**
+   * The stage the cache stood in for, such as part
+   */
+  stage: string;
+  /**
+   * What the stage would have run on: a part number, for one
+   */
+  detail?: string;
+}
+/**
+ * The timing report of a finished job. It reports only what was recorded, each field named by what it measures. The two lifecycle fields are read from the handle's journal times, which are whole seconds: startedAt is written once the job's work was launched and finishedAt once the service reaped its end, which may be after the work exited, so neither is the work's own run time. An interval whose end reads before its start is absent, never 0. The stage fields come from the kept result's payload, in seconds as its build clock read them, and list each stage the build timed as doing its work: a build leaves out a stage that had nothing to do, such as export without a document or attach on a build of some parts. A kept result written before that rule may list such a stage. The build-speed record of PR #1851 is built from these fields: its total_s is stages_s, absent here when no stage was timed, and its top_level map is this top_level list keyed by stage, empty when no stage was timed
+ */
+export interface JobTiming1 {
+  /**
+   * Seconds from the job's createdAt to its startedAt, as the journal recorded them, launch included; absent for a job that never started or whose times read backwards
+   */
+  created_to_started_s?: number;
+  /**
+   * Seconds from the job's startedAt to its finishedAt, as the journal recorded them, the wait for the service to reap the job included; absent for a job that never started, has no end or whose times read backwards
+   */
+  started_to_finished_s?: number;
+  /**
+   * Seconds from the start of the job's work to the end of its last timed stage; absent when no stage was timed.
+   */
+  stages_s?: number;
+  /**
+   * The top-level stages the result lists as run, each with the seconds of all its runs summed, in the order a build runs them.
+   *
+   * @maxItems 16
+   */
+  top_level:
+    | []
+    | [StageTotal]
+    | [StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal, StageTotal]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ]
+    | [
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal,
+        StageTotal
+      ];
+  /**
+   * The longest stages of any level, slowest first, at most 5. A stage that holds others, such as parts, is listed as well as what it holds
+   *
+   * @maxItems 5
+   */
+  slowest:
+    | []
+    | [TimedStage]
+    | [TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage, TimedStage]
+    | [TimedStage, TimedStage, TimedStage, TimedStage, TimedStage];
+  /**
+   * What the build's cache supplied instead of doing it. Reserved: no build reports it yet, so it is absent, and a later build fills it without another change to the payload's shape
+   *
+   * @maxItems 5000
+   */
+  cache_reused?: CacheReuse[];
 }

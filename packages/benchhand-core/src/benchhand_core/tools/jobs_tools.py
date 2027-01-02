@@ -66,6 +66,7 @@ from benchhand_core.middleware import (
     JobServicePort,
     JobServiceShuttingDown,
     JobServiceUnavailable,
+    JournalReadPort,
     ToolBody,
 )
 from benchhand_core.record.finding import error
@@ -214,8 +215,10 @@ def jobs_result_body(*, jobs: JobServicePort) -> ToolBody:
         arguments = call.input
         if not isinstance(arguments, JobResultInput):
             raise TypeError("jobs.result runs only on its validated arguments")
-        outcome = _on_service(
-            call, "jobs.result", jobs, lambda service: job_result(service, arguments.job_id)
+        outcome = (
+            job_result(jobs.lookup, arguments.job_id)
+            if isinstance(jobs, JournalReadPort)
+            else _on_service(call, "jobs.result", jobs, lambda service: job_result(service, arguments.job_id))
         )
         if isinstance(outcome, Envelope):
             return outcome

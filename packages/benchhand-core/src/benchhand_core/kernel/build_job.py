@@ -372,7 +372,7 @@ from benchhand_core.kernel.sheet_stage import (
     uncredited,
     uncredited_limit,
 )
-from benchhand_core.kernel.stage_times import StageClock
+from benchhand_core.kernel.stage_times import StageClock, Timed
 from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, SWEEP_OUT, SweepKernel
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
@@ -873,24 +873,28 @@ def _after_parts(
         )
         _launched_exporter(built)
         _store_printed(built)
-    with clock.stage("plates"):
-        _plates(call, built, record)
-    with clock.stage("assemble"):
-        _assemble(kernel, built, call)
+    with clock.stage("plates") as timed:
+        _ran(timed, _plates(call, built, record))
+    with clock.stage("assemble") as timed:
+        _ran(timed, _assemble(kernel, built, call))
     with clock.stage("checks"):
         expected, swept = _swept(kernel, built, call, (record, flow, interfaces))
         expected, swept = _moved(call.dynamics, built, call, record, (expected, swept))
         expected = _judged(kernel, built, call, (record, flow, interfaces), expected)
-    with clock.stage("fea"):
-        if solver is not None:
-            _analysed(solver, built, (record, call, plan))
-        _hinted(call, built, record)
-    with clock.stage("export"):
-        if call.document is not None:
-            _document(call.document, built, call)
-    with clock.stage("drawings"):
-        _draw_sheets(call, built)
+    with clock.stage("fea") as timed:
+        solved = solver is not None and _analysed(solver, built, (record, call, plan))
+        _ran(timed, _hinted(call, built, record) or solved)
+    with clock.stage("export") as timed:
+        _ran(timed, call.document is not None and _document(call.document, built, call))
+    with clock.stage("drawings") as timed:
+        _ran(timed, _draw_sheets(call, built))
     return expected, swept
+
+
+def _ran(timed: Timed, worked: bool) -> None:
+    """Leave a stage that did none of its work out of the build's times (bead bhn-b6npy)."""
+    if not worked:
+        timed.skip()
 
 
 def _run_stages(
@@ -947,12 +951,12 @@ def _machines(call: BuildCall, built: _Rows) -> None:
     built.findings.extend(unread)
 
 
-def _plates(call: BuildCall, built: _Rows, record: Record) -> None:
+def _plates(call: BuildCall, built: _Rows, record: Record) -> bool:
     """Lay the build's made FDM parts out on print plates (:mod:`~benchhand_core.kernel.plate_stage`), in a build of
     every part whose call gives a plates kernel, each part from the geometry it is printed from, built or reused. A
     cancel first lays out none."""
     if call.plates is None or call.parts is not None or built.cancelled():
-        return
+        return False
     pns = sorted(
         pn
         for pn, part in record.parts.items()
@@ -979,6 +983,7 @@ def _plates(call: BuildCall, built: _Rows, record: Record) -> None:
     built.findings.extend(built.plates.findings)
     for role in built.plates.published:
         built.producers[role] = provider_of(PRINT_KERNEL)
+    return True
 
 
 def _processes(
@@ -1029,11 +1034,12 @@ def _processes(
         built.hinting = (given, plan.outputs)  # published after the static analysis (:func:`_hinted`)
 
 
-def _hinted(call: BuildCall, built: _Rows, record: Record) -> None:
+def _hinted(call: BuildCall, built: _Rows, record: Record) -> bool:
     """Publish ``print/hints.json`` once the static analysis ran, with each FDM part's infill suggestion from the
-    FEA results of the parts whose outputs are still the verified ones. Nothing here reaches ``checks.json``."""
+    FEA results of the parts whose outputs are still the verified ones. Nothing here reaches ``checks.json``. Whether it
+    published them."""
     if call.processes is None or built.hinting is None:
-        return
+        return False
     given, outputs = built.hinting
     kept = {
         pn: found for pn, found in (built.fea or {}).items() if built.rows.get(pn, {}).get("state") in DONE
@@ -1045,6 +1051,7 @@ def _hinted(call: BuildCall, built: _Rows, record: Record) -> None:
         built.findings.append(hinted)
     else:
         built.hints = hinted
+    return True
 
 
 def _process_geometry(pn: str, built: _Rows) -> PartFiles:
@@ -1175,17 +1182,18 @@ def _analyse(solver: Solver, built: _Rows, record: Record, call: BuildCall) -> N
     _store_solved(built, record, {} if changed else done.reports, again)
 
 
-def _analysed(solver: Solver, built: _Rows, over: tuple[Record, BuildCall, Sequence[PlannedOutput]]) -> None:
+def _analysed(solver: Solver, built: _Rows, over: tuple[Record, BuildCall, Sequence[PlannedOutput]]) -> bool:
     """:func:`_analyse`, unless a stage before it failed in a way no later stage mends (:func:`_doomed`): the
     build then fails whatever the solves give, so none runs, the FEA checks read ``check.not_built``, and the
-    warning ``build.fea_skipped`` says why (bead bhn-nzo1t)."""
+    warning ``build.fea_skipped`` says why (bead bhn-nzo1t). Whether the analysis ran."""
     record, call, plan = over
     doomed = _doomed(call, built, plan)
     if doomed is None:
         _analyse(solver, built, record, call)
-        return
+        return True
     message = f"no load case was solved: {doomed}, so this build fails whatever the solves give; fix it and build again"
     built.findings.append(warning(FEA_SKIPPED, FEA_OUT, message[:_MESSAGE_MAX], subject=call.version))
+    return False
 
 
 def _doomed(call: BuildCall, built: _Rows, plan: Sequence[PlannedOutput]) -> str | None:
@@ -1933,17 +1941,18 @@ def _record_geometry(
         built.manufacture.setdefault(pn, (made, manufactured.sha256))
 
 
-def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> None:
+def _assemble(kernel: BuildKernel, built: _Rows, call: BuildCall) -> bool:
     """The ``assemble`` stage (:mod:`~benchhand_core.kernel.assemble_stage`) of a build of every part that built
     them all, for a version with an assembly. A build of some parts, or one where a part didn't build, sends none
     and its assembly is ``not_run``; so is a version with no assembly file at all, ``assembly.toml`` or any
-    ``assembly/*.toml``, as the build read them with its record, before any part ran."""
+    ``assembly/*.toml``, as the build read them with its record, before any part ran. Whether it sent the stage."""
     rows = built.rows.values()
     if call.parts is not None or not rows or any(row["state"] not in DONE for row in rows):
-        return
+        return False
     if built.assembly_source == {}:
-        return
+        return False
     built.assembly_error = _assembly(kernel, built, call)
+    return True
 
 
 def _assembly(kernel: BuildKernel, built: _Rows, call: BuildCall) -> Finding | None:
@@ -2629,11 +2638,11 @@ def _plan_sheets(call: BuildCall, built: _Rows, record: Record) -> tuple[Planned
     return built.sheets.outputs
 
 
-def _draw_sheets(call: BuildCall, built: _Rows) -> None:
+def _draw_sheets(call: BuildCall, built: _Rows) -> bool:
     """Draw, paint and publish each planned sheet from its part's published STEP and verified features, built or
-    reused; the providers that answered count as served, and each refusal's findings are the build's."""
+    reused; the providers that answered count as served, and each refusal's findings are the build's. Whether it had a sheet to draw."""
     if call.sheets is None or not built.sheets.planned:
-        return
+        return False
     sources = {
         pn: SheetPart((built.job.folder / built.steps[pn][0], built.steps[pn][1]), _features_of(built, pn))
         for pn in built.sheets.planned
@@ -2642,6 +2651,7 @@ def _draw_sheets(call: BuildCall, built: _Rows) -> None:
     draw_sheets(call.sheets, built.sheets, built.job, (sources, call.cancelled))
     built.served |= built.sheets.served
     built.findings.extend(built.sheets.findings)
+    return bool(sources)
 
 
 def _without_withdrawn_sheets(plan: tuple[PlannedOutput, ...], built: _Rows) -> tuple[PlannedOutput, ...]:
@@ -2694,13 +2704,14 @@ def _document_plan(built: _Rows) -> tuple[PlannedOutput, ...]:
     return () if built.document_role is None else (PlannedOutput(built.document_role, PROJECT),)
 
 
-def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
+def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> bool:
     """The planned FreeCAD document (:mod:`~benchhand_core.kernel.document_stage`) of a build whose assembly is
     built: published at its role only when its reply is credited. A scene the record can't give, or a request the
-    host couldn't send, is a warning; a reply to a request that was sent that isn't credited fails the build."""
+    host couldn't send, is a warning; a reply to a request that was sent that isn't credited fails the build. Whether a request
+    was made."""
     role = built.document_role
     if role is None or built.assembly != "built" or call.cancelled():
-        return
+        return False
     found = _exported_document(document, built, role)
     if isinstance(found, Finding):
         if found.severity.value == "error":
@@ -2708,14 +2719,15 @@ def _document(document: DocumentExport, built: _Rows, call: BuildCall) -> None:
         else:
             built.document_gap = found
             built.findings.append(found)
-        return
+        return True
     published = _publish_document(built.job, role, found.data)
     if isinstance(published, Finding):
         built.document_error = published
-        return
+        return True
     built.producers[role] = DOCUMENT_PROVIDER
     built.served.add(DOCUMENT_PROVIDER)
     built.fcstd = (found.sha256, found.size)
+    return True
 
 
 def _exported_document(document: DocumentExport, built: _Rows, role: str) -> VerifiedArtifact | Finding:
