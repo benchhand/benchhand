@@ -70,7 +70,9 @@ bhn-ni4ib.8).
    scene places, reused or built (:func:`~benchhand_core.checks.sweep.sweep_input`). Its subjects are read against
    the record's joints (:func:`~benchhand_core.checks.sweep.sweep_results`), and a side the reply leaves out is
    ``check.not_run``. A build with no built assembly, a cancel before it, a request past its contract, or a call
-   that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why; the build goes on.
+   that gives no usable reply leaves each side ``unknown`` with ``sweep.not_run``, which says why, except a sweep
+   the host stopped at its hook deadline: each side is then ``unknown`` with ``sweep.timeout``, whose message names
+   the deadline and the ``benchhand.toml`` key that raises it (bead bhn-kfh1w). Either way the build goes on.
    The sweep is made again in every build, never cached (§9). Its inputs are the version's: the assembly's files and
    ``interfaces.toml`` are parsed from the very bytes the build read with its record, which must be the ones the
    version's manifest lists, else the build is ``build.source_changed`` before any part is asked (bead bhn-zr467),
@@ -442,7 +444,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import deadline_advice
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.environments.key import LaunchedEnvironment
-from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding
+from benchhand_core.providers.findings import HOST_SUBJECT, failure_finding, stderr_note_of
 from benchhand_core.providers.host import Preflight
 from benchhand_core.record.finding import Severity, error, warning
 from benchhand_core.report.build import ReportSource
@@ -2407,7 +2409,7 @@ def _sweep(
 ) -> list[CheckResult]:
     """Send the one ``joint_sweep`` request over the scene the assembly was built from, and read its subjects; each
     side is ``sweep.not_run`` when there is no built assembly, a cancel came first, the request breaks its contract
-    or the call gives no usable reply."""
+    or the call gives no usable reply, and ``sweep.timeout`` when the host stopped the sweep at its hook deadline."""
     joints, interfaces = table
     if built.assembly != "built" or built.scene is None:
         why = "the build has no assembly built from every part, so it has no scene to pose"
@@ -2433,7 +2435,7 @@ def _sweep(
             reply.deadline_s is not None
         ):  # the host stopped it at its deadline: a timeout, not a sweep not run
             built.served.add(reply.provider)
-            return _past_deadline(joints, reply.provider, reply.deadline_s, finding.code)
+            return _past_deadline(joints, reply.provider, reply.deadline_s, finding)
         why = f"{reply.provider} gave no sweep: {finding.message}"
         return sweeping.not_run(joints, why, {"code": finding.code})
     built.served.add(reply.provider)
@@ -2441,22 +2443,24 @@ def _sweep(
 
 
 def _past_deadline(
-    joints: Mapping[str, ProjectJoint], provider: str, seconds: float, code: str
+    joints: Mapping[str, ProjectJoint], provider: str, seconds: float, finding: Finding
 ) -> list[CheckResult]:
     """Each side ``sweep.timeout`` because the host stopped the sweep at its hook deadline of ``seconds`` (bead
-    bhn-kfh1w): the message opens with the operation, the provider, the hook, the deadline and the ``benchhand.toml``
-    key that raises it, and the report holds them."""
+    bhn-kfh1w), as the call's ``finding`` says: the message opens with the operation, the provider, the hook, the
+    deadline and the ``benchhand.toml`` key that raises it, and ends with the tail of the provider's standard error
+    the finding kept; the report holds them, but the tail."""
     key = f"{provider}:{SWEEP_HOOK}"
     advice = deadline_advice(provider, SWEEP_HOOK, seconds, SWEEP_OPERATION)
     report = {
-        "code": code,
+        "code": finding.code,
         "provider": provider,
         "hook": SWEEP_HOOK,
         "operation": SWEEP_OPERATION,
         "deadline_s": seconds,
         "setting": key,
     }
-    return sweeping.timed_out(joints, f"{advice}. {provider} gave no sweep, so the side isn't judged", report)
+    why = f"{advice}. {provider} gave no sweep, so the side isn't judged{stderr_note_of(finding.message)}"
+    return sweeping.timed_out(joints, why, report)
 
 
 def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:

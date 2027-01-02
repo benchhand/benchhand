@@ -60,7 +60,7 @@ from project.save_support import H2D_TOML, World, saved, world
 
 from kernel.test_build_job import MADE, unlink_after_checks
 from kernel.test_build_reuse import BUILD123D, KEYS, MANUFACTURED, Accessor, Kernel, _resolved
-from kernel.test_build_sweep import timed_out
+from kernel.test_build_sweep import STALLED_NOTE, timed_out
 
 PROVIDER = "kernel-cadquery"
 """The provider of the kernel the lamp's parts build on, which measures them."""
@@ -631,6 +631,7 @@ def test_a_measurement_the_host_stopped_at_its_deadline_is_a_timeout_of_its_part
             f"the wall_thickness request of {name}:kernel/inspect passed its deadline of 300 s; to allow longer, set "
             f'[providers.timeouts] "{name}:kernel/inspect" = <seconds> in benchhand.toml'
         ), each.message
+        assert each.message.endswith(STALLED_NOTE), each.message  # the provider's last words are kept
 
 
 def test_a_build_of_some_parts_runs_the_plugin_over_them_alone_and_publishes_no_hints(

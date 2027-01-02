@@ -27,6 +27,7 @@ from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.calls import HookOutcome
 from benchhand_core.providers.connection_waiters import HookRequest, _timeout_of, _Waiter
 from benchhand_core.providers.diagnostics import ProviderFailure
+from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.record.finding import error
 from project.save_support import World, saved, world
 
@@ -184,13 +185,21 @@ def test_a_sweep_the_kernel_refuses_leaves_each_side_unknown_and_the_build_goes_
     assert (done.job.folder / "receipt.json").is_file()
 
 
+STALLED_STDERR = b"OCCT: BRepAlgoAPI_Cut still running on the thread's helix\n"
+"""What the provider wrote to its standard error before it hung."""
+STALLED_NOTE = f"\n{STDERR_LABEL}:\n{STALLED_STDERR.decode()}"
+"""How a finding's message ends with :data:`STALLED_STDERR`, as the host keeps the tail of a failure."""
+
+
 def timed_out(provider: str, seconds: float = 300.0) -> ProviderFailure:
     """The failure the host's own timer gives a ``kernel/inspect`` request of ``provider`` it stopped at its deadline
-    of ``seconds``, the 300 s default unless given."""
+    of ``seconds``, the 300 s default unless given, with the tail :data:`STALLED_STDERR` of its standard error."""
     waiter = _Waiter(
         HookRequest("kernel", "inspect", {}), Future(), None, None, f"{provider}:kernel/inspect", seconds
     )
-    return _timeout_of(waiter)
+    failure = _timeout_of(waiter)
+    failure.stderr_tail = STALLED_STDERR
+    return failure
 
 
 def test_a_sweep_that_passed_its_hook_deadline_is_a_timeout_naming_the_operation_the_deadline_and_the_key_to_raise(
@@ -198,7 +207,8 @@ def test_a_sweep_that_passed_its_hook_deadline_is_a_timeout_naming_the_operation
 ) -> None:
     """The hook's own timeout failure, as the host's timer makes it for the 300 s default, reaches each side as
     ``sweep.timeout``, never ``sweep.not_run`` (bead bhn-kfh1w): the message opens with the operation, the hook, the
-    deadline and the setting to raise, and the report holds the same facts."""
+    deadline and the setting to raise, and ends with the tail of the provider's standard error (PR #1888 review r1);
+    the report holds the same facts."""
     project, version = lamp
     kernel = FakeKernel(swept=lambda _request: sweep_of("kernel-build123d", timed_out("kernel-build123d")))
 
@@ -224,6 +234,7 @@ def test_a_sweep_that_passed_its_hook_deadline_is_a_timeout_naming_the_operation
         '300 s; to allow longer, set [providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in '
         "benchhand.toml, at most 4800. "
     )
+    assert found["j-003/low"]["message"].endswith(STALLED_NOTE), found["j-003/low"]["message"]
 
 
 def test_a_build_of_some_parts_sends_no_sweep_and_each_side_is_unknown(lamp: tuple[World, str]) -> None:
