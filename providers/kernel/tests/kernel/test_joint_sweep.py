@@ -1073,3 +1073,52 @@ def test_a_static_part_the_lookup_reads_as_clear_of_a_side_s_envelope_by_its_rec
         assert not _meets(record, primed[name]["envelope"], margin), name
         assert fresh[name] == primed[name], name
         assert fresh[name]["engaged"] == [], name
+
+
+def test_an_overestimated_distance_at_an_interval_s_start_never_certifies_it_past_a_touch_at_its_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OCCT's distance isn't a certified lower bound (OCCT #1123 reports 0.083 mm for intersecting geometry where
+    other placements give near 0), so no sample's distance stands for another's. A 1/32 mm prismatic interval whose
+    boxes overlap, with one piece: 0.083 mm at its start, 0 at its end and an overlap at its middle. The middle's
+    hit is returned and the interval isn't certified. A walk that carried the start's distance, less the 1/32 mm the
+    slider moves, to its end certified it without measuring the end or the middle (737d7bf0)."""
+    from types import SimpleNamespace
+
+    from benchhand_kernel import sweep
+
+    end = 2 * FLOOR
+    middle = end / 2
+    parts = {"SLD-0001": box((0, 0, 0), (10, 10, 10)), "FIX-0001": box((5, 0, 0), (10, 10, 10))}
+    request = SimpleNamespace(
+        occurrences=[
+            SimpleNamespace(occurrence="slider", pn="SLD-0001", placement=IDENTITY),
+            SimpleNamespace(occurrence="fixed", pn="FIX-0001", placement=IDENTITY),
+        ]
+    )
+
+    def placements(values: dict[str, float]) -> dict[str, list[float]]:
+        moved = list(IDENTITY)
+        moved[3] = values["j"]
+        return {"slider": moved}
+
+    distances = {0.0: 0.083, end: 0.0}
+    monkeypatch.setattr(sweep.Pose, "apart", lambda pose, *_: distances.get(pose.travel, 0.0))
+
+    class Overlapping(sweep.Side):
+        def sample(self, travel: float, pairs: Any, found: sweep.Outcome) -> sweep.Hit | None:
+            self.samples += 1
+            return sweep.Hit(travel, "slider", "fixed", 1.0) if travel == middle else None
+
+    scene = sweep.Scene(request, parts.__getitem__)
+    joint = sweep.Joint("j", False, (0.0, 0.0, 0.0), 0.0, 0.0, 1.0)
+    pair = sweep.Pair("slider", "fixed")
+    run = sweep.Run(scene, SimpleNamespace(placements=placements), joint, frozenset({"slider"}), [pair])
+    side = Overlapping(run, "high")
+    found = sweep.Outcome()
+    assert side.pose(0.0).meet(pair) and side.pose(end).meet(pair)
+
+    hit = side.certify(0.0, end, [pair], found)
+
+    assert hit == sweep.Hit(middle, "slider", "fixed", 1.0)
+    assert found.certified < end

@@ -8,9 +8,13 @@ exact distance otherwise, so these cases sit on both sides of that line, kernel-
 
 from __future__ import annotations
 
+import math
+import random
+
 import pytest
 from benchhand_kernel.drawing.geometry import Box, Point, Segment, segments_cross
-from benchhand_kernel.drawing.lint import covers
+from benchhand_kernel.drawing.lint import CELL_MM, Painted, covers, geometry_findings
+from benchhand_kernel.drawing.primitives import Text
 
 BOX = Box(10.0, 10.0, 20.0, 20.0)
 
@@ -66,3 +70,58 @@ def test_a_stroke_just_past_its_reach_by_extent_covers_where_the_exact_distance_
 def test_segments_just_apart_by_extent_cross_where_the_exact_distance_rounds_inside() -> None:
     # The extents lie just over 1e-9 apart; the trimmed end's projection rounds to 9.999894245993346e-10.
     assert segments_cross(seg(0, 0, 0, 10), seg(200, 0.05, 1.0000000000000003e-9, 0.05)) is True
+
+
+def _strokes(seed: int) -> list[tuple[Segment, float]]:
+    """Strokes over a 420 by 297 mm sheet: short edges, long ones across many cells, some ending on a cell's edge or
+    0.2 mm from the probe boxes' edges, and one with no finite end."""
+    rng = random.Random(seed)
+    found = []
+    for _ in range(300):
+        ax, ay = rng.uniform(-10, 430), rng.uniform(-10, 307)
+        length = rng.choice((0.5, 3.0, 40.0, 500.0))
+        angle = rng.uniform(0, 2 * math.pi)
+        found.append(
+            (
+                seg(ax, ay, ax + length * math.cos(angle), ay + length * math.sin(angle)),
+                rng.choice((0.25, 0.5)),
+            )
+        )
+    found += [(seg(CELL_MM * k, 0, CELL_MM * k, 5), 0.5) for k in range(3)]
+    found += [(seg(0, math.inf, 1, 1), 0.5)]
+    return found
+
+
+def _boxes(seed: int) -> list[Box]:
+    rng = random.Random(seed + 1)
+    found = []
+    for _ in range(400):
+        x, y = rng.uniform(-20, 440), rng.uniform(-20, 317)
+        found.append(Box(x, y, x + rng.uniform(0.1, 30), y + rng.uniform(0.1, 10)))
+    return found + [Box(CELL_MM - 0.2, 1, CELL_MM + 0.1, 2), Box(2 * CELL_MM + 0.2, 1, 2 * CELL_MM + 1, 2)]
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_box_reads_against_the_filed_strokes_as_it_reads_against_every_stroke(seed: int) -> None:
+    """Bead bhn-dqwa3: ``Painted`` tests a box against only the strokes its grid files near it. Each box, on a cell's
+    edge or across many, covered or not, finds the same finding against the filed strokes as against the whole list."""
+    strokes = _strokes(seed)
+    filed = Painted(strokes)
+    found = []
+    for box in _boxes(seed):
+        solid = Text("A", 2.5, box, False, "label", "owner")
+        plain = geometry_findings(solid, strokes)
+        assert geometry_findings(solid, filed) == plain, box
+        found.append(bool(plain))
+    assert any(found) and not all(found)
+
+
+def test_a_stroke_on_a_cell_s_edge_covers_a_box_that_ends_in_the_cell_before_it() -> None:
+    """The stroke lies on ``x = 20``, filed in the cell from 20 only; the box ends 0.15 mm before it, in the cell
+    below, within the 0.25 mm stroke's reach. ``Painted`` widens the box by that reach before it reads the cells, so
+    the lone stroke is found."""
+    stroke = (seg(CELL_MM, 0, CELL_MM, 5), 0.5)
+    solid = Text("A", 2.5, Box(CELL_MM - 1, 1, CELL_MM - 0.15, 2), False, "label", "owner")
+
+    assert covers(*stroke, Box(CELL_MM - 1, 1, CELL_MM - 0.15, 2))
+    assert [each.code for each in geometry_findings(solid, Painted([stroke]))] == ["overlap.geometry"]

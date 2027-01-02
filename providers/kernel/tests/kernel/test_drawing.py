@@ -1490,6 +1490,43 @@ def test_auto_tries_each_scale_on_every_size_before_a_smaller_scale(
     assert not any(scale in {"1:1", "1:2"} for _, scale in tried)
 
 
+def test_a_sheet_request_removes_each_view_s_hidden_lines_and_casts_each_ray_once_across_its_scales(
+    brk_0001: Built, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-dqwa3: ``draw_sheet`` lays the sheet out at each scale ``auto`` tries, and the hidden-line removal
+    of a view and a ray toward the viewer are asked again at each; inside the request each is worked out once and
+    shared. This counts the work, which a passing sheet and a timing both hide."""
+    from benchhand_kernel.drawing import detail_draw
+    from benchhand_kernel.drawing.memo import ShapeMemo
+
+    asked: dict[str, int] = {}
+    made: dict[str, list[tuple[int, Any]]] = {}
+
+    class Counting(ShapeMemo):
+        def get(self, shape: Any, key: Any, make: Any) -> Any:
+            asked[self._name] = asked.get(self._name, 0) + 1  # noqa: SLF001 - the work is the behaviour under test
+
+            def counted() -> Any:
+                made.setdefault(self._name, []).append((id(shape), key))  # noqa: SLF001
+                return make()
+
+            return super().get(shape, key, counted)
+
+    monkeypatch.setattr(views, "HIDDEN_LINES", Counting("hidden-lines", limit=8))
+    monkeypatch.setattr(detail_draw, "RAYS_CLEAR", Counting("rays-clear", limit=8))
+    entry = json.loads(brk_0001.features.read_text(encoding="utf-8"))["parts"]["BRK-0001"]["features"]
+    title = Title("BRK-0001", TITLE["title"], TITLE["material"], TITLE["finish"], REVISION, DATE)
+    record = ProjectPartDrawing.model_validate(_auto("A4", "A3"))
+    asked_of = Asked(record, ProjectProductDrawing.model_validate(DEFAULTS))
+
+    sheet = compose_module.draw_sheet(bd.import_step(str(brk_0001.step)), entry, asked_of, title)
+
+    assert (sheet.size, sheet.scale) == ("A3", "2:1")
+    for name in ("hidden-lines", "rays-clear"):
+        assert len(made[name]) == len(set(made[name])), name
+        assert asked[name] > len(made[name]), (name, asked[name], len(made[name]))
+
+
 def test_auto_is_too_small_when_no_scale_it_tries_fits(
     brk_0001: Built, monkeypatch: pytest.MonkeyPatch
 ) -> None:

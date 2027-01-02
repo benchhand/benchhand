@@ -20,12 +20,16 @@ import build123d as bd
 
 from benchhand_kernel.drawing.findings import OVER_BUDGET, RENDER_FAILED, refused
 from benchhand_kernel.drawing.geometry import Box, Point, Segment
+from benchhand_kernel.drawing.memo import ShapeMemo
 from benchhand_kernel.drawing.plan import HIDDEN_MM, VISIBLE_MM, View, ViewPlan
 
 VIEWPOINT_DISTANCE = 1000.0
 MAX_SAGITTA_MM = 0.005  # sampling error of a curved edge on the sheet
 MAX_SAMPLES = 200_000  # sampled points of one view's edges
 MAX_SVG_BYTES = 4 * 1024 * 1024  # drawing/sheet's bound on one view's SVG
+HIDDEN_LINES = ShapeMemo("hidden-lines", limit=8)
+"""Each view's hidden-line removal by the part and the view's direction and up, which a layout at another scale
+asks again (bead bhn-dqwa3): the parts of the sheets being drawn and a section's kept side or two."""
 
 
 def samples(edge: bd.Edge, scale: float) -> int:
@@ -79,7 +83,11 @@ def draw_view(part: bd.Part, plan: ViewPlan, scale: float, hidden_edges: bool = 
     """The view with the model origin at sheet (0, 0); `moved` places it. A section view leaves its hidden edges
     out (``hidden_edges=False``)."""
     viewpoint = tuple(c * VIEWPOINT_DISTANCE for c in plan.direction)
-    visible, hidden = part.drawing_view(viewpoint, up=plan.up, look_at=(0, 0, 0))
+    visible, hidden = HIDDEN_LINES.get(
+        part,
+        (viewpoint, tuple(plan.up)),
+        lambda: part.drawing_view(viewpoint, up=plan.up, look_at=(0, 0, 0)),
+    )
     seen, unseen = list(visible), list(hidden) if hidden_edges else []
     seen_counts, unseen_counts = [samples(e, scale) for e in seen], [samples(e, scale) for e in unseen]
     points = sum(n + 1 for n in (*seen_counts, *unseen_counts))  # n segments of an edge take n + 1 points

@@ -14,13 +14,20 @@ an environment that has its kernel."""
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import threading
+import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
-from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, KernelJointSweepInput
+from benchhand_contracts.models.provider.protocol_schema import (
+    HookParamsBase,
+    KernelJointSweepInput,
+    KernelToolReachInput,
+)
 from benchhand_provider import Context
 from benchhand_provider.context import Request
 from pytest_codspeed import BenchmarkFixture
@@ -91,6 +98,16 @@ IDENTITY = (1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0
 SWEEP_TRAVEL_MM = 200
 SWEEP_POSTS = 6
 SWEEP_CLEARANCE_MM = 0.2
+REACH_MM = 100
+REACH_POST_MM = 0.3
+"""How far the post stands beside the envelope's path: within a step's motion, so every step takes its distance."""
+REACH_SLEEVES_MM = (2.0, 8.0, 30.0)
+"""How far each sleeve round the envelope's path clears the envelope's corners: its box holds the path, so only an
+exact distance clears it."""
+REACH_CORNER_MM = 5 * 2**0.5
+"""How far the envelope's vertical edges stand from its path's axis."""
+SHEET = REPOSITORY / "tests" / "fixtures" / "bracket-sheet"
+SHEET_PART = REPOSITORY / "providers" / "kernel" / "tests" / "fixtures" / "bracket-sheet-cq"
 
 
 def _translated(x: float, y: float, z: float) -> list[float]:
@@ -141,6 +158,49 @@ def sweep_request() -> KernelJointSweepInput:
                 *posts,
             ],
             "joints": [joint],
+        }
+    )
+
+
+def reach_request() -> KernelToolReachInput:
+    """A 10 mm cube envelope that backs out 100 mm up past a post 0.3 mm beside its path and inside three sleeves
+    round it, 2 to 30 mm clear of its edges, none of which it touches, so the walk certifies the whole travel."""
+    obstacles = [{"occurrence": "post", "pn": "RCH-0003", "placement": _translated(5 + REACH_POST_MM, 0, 0)}]
+    obstacles += [
+        {"occurrence": f"sleeve-{index}", "pn": f"RCH-001{index}", "placement": list(IDENTITY)}
+        for index in range(len(REACH_SLEEVES_MM))
+    ]
+    pns = ["RCH-0001", "RCH-0002", "RCH-0003", "RCH-0004", *(each["pn"] for each in obstacles[1:])]
+    geometry = [
+        {
+            "pn": pn,
+            "step": {"path": f"/unread/{pn}.step", "sha256": "0" * 64},
+            "glb": {"path": f"/unread/{pn}.glb", "sha256": "0" * 64},
+            "source": "built",
+        }
+        for pn in pns
+    ]
+    return KernelToolReachInput.model_validate(
+        {
+            "operation": "tool_reach",
+            "geometry": geometry,
+            "occurrences": [
+                {"occurrence": "base", "pn": "RCH-0001", "placement": list(IDENTITY)},
+                {"occurrence": "frame", "pn": "RCH-0002", "placement": list(IDENTITY)},
+                *obstacles,
+            ],
+            "reaches": [
+                {
+                    "id": "fasten/0",
+                    "base": "base",
+                    "unit": ["base"],
+                    "in_place": ["frame", *(each["occurrence"] for each in obstacles)],
+                    "receiving": "frame",
+                    "approach": [0.0, 0.0, -1.0],
+                    "reach_mm": REACH_MM,
+                    "envelope": {"pn": "RCH-0004"},
+                }
+            ],
         }
     )
 
@@ -211,6 +271,60 @@ def test_build123d_sweeps_a_slider_past_close_posts(bench_arch: str, benchmark: 
         ("low", "pass", 0.0, "mm"),
         ("high", "pass", float(SWEEP_TRAVEL_MM), "mm"),
     ]
+
+
+# walltime-justified: native OCCT distances spread over its thread pool, which the simulation can't see
+def test_build123d_backs_a_tool_out_past_posts(bench_arch: str, benchmark: BenchmarkFixture) -> None:
+    """The reach walk of ``tool_reach`` over 100 mm beside a close post and inside far sleeves, so a slower bound or
+    distance shows. The shapes are made here, outside the measured call, and the request reads no file."""
+    build123d = pytest.importorskip("build123d")
+    pytest.importorskip("fcl")
+    from benchhand_kernel import reach
+
+    shapes = {
+        "RCH-0001": build123d.Pos(0, 0, -45) * build123d.Box(10, 10, 10),
+        "RCH-0002": build123d.Pos(0, 0, -100) * build123d.Box(200, 200, 10),
+        "RCH-0003": build123d.Pos(2, 0, 60) * build123d.Box(4, 10, 200),
+        "RCH-0004": build123d.Box(10, 10, 10),
+    }
+    for index, clear in enumerate(REACH_SLEEVES_MM):
+        inner = REACH_CORNER_MM + clear
+        sleeve = build123d.Cylinder(inner + 3, 200) - build123d.Cylinder(inner, 200)
+        shapes[f"RCH-001{index}"] = build123d.Pos(0, 0, 60) * sleeve
+    request = reach_request()
+
+    def unread(ref: object) -> object:
+        raise AssertionError(f"the benchmark reads no file, asked for {ref}")
+
+    result = benchmark(lambda: reach.tool_reach(request, lambda pn: shapes[pn].wrapped, unread))
+
+    assert [(each["status"], each["measured"]) for each in result["reaches"]] == [("pass", float(REACH_MM))]
+
+
+# walltime-justified: native hidden-line removal and Boolean ray tests, the placer's pure Python beside them
+def test_build123d_draws_a_bracket_sheet(bench_arch: str, benchmark: BenchmarkFixture) -> None:
+    """The bracket's part sheet composed and checked in process, as ``draw_sheet`` does: its views drawn, the rims
+    probed and the annotations placed at each scale tried. The STEP is read inside the measured call, so no round
+    reuses what an earlier one asked of the part."""
+    build123d = pytest.importorskip("build123d")
+    from benchhand_contracts.models.project.drawing_schema import ProjectPartDrawing, ProjectProductDrawing
+    from benchhand_kernel.drawing.compose import Asked, draw_sheet
+    from benchhand_kernel.drawing.titleblock import Title
+
+    table = tomllib.loads((SHEET / "parts" / "BRK-0002" / "part.toml").read_text(encoding="utf-8"))["drawing"]
+    defaults = tomllib.loads((SHEET / "benchhand.toml").read_text(encoding="utf-8"))["drawing"]
+    entry = json.loads((SHEET_PART / "features.json").read_text(encoding="utf-8"))["parts"]["BRK-0002"][
+        "features"
+    ]
+    asked = Asked(ProjectPartDrawing.model_validate(table), ProjectProductDrawing.model_validate(defaults))
+    title = Title("BRK-0002", "L-bracket 2 mm", "PETG", "As printed", "v0.1.0", "2027-01-02")
+
+    def drawn() -> Any:
+        return draw_sheet(build123d.import_step(str(SHEET_PART / "BRK-0002.step")), entry, asked, title)
+
+    sheet = benchmark(drawn)
+
+    assert sheet.size == "A3"
 
 
 # walltime-justified: native kernel work over seconds, threaded, plus the STEP file write

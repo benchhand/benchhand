@@ -113,6 +113,7 @@ from benchhand_kernel.drawing.layout import (
     place,
 )
 from benchhand_kernel.drawing.marks import AREA_MARGIN, texture_corner, texture_symbol
+from benchhand_kernel.drawing.memo import sheet_request
 from benchhand_kernel.drawing.plan import Seen, View, ViewPlan, plan_views
 from benchhand_kernel.drawing.primitives import (
     Circle,
@@ -1289,8 +1290,10 @@ def compose(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, ti
 
 def draw_sheet(shape: bd.Shape, features_entry: Mapping[str, Any], asked: Asked, title: Title) -> Sheet:
     """The checked sheet of one part: stages 1 to 7 of the spike's pipeline. ``DrawingRefused`` names every finding
-    of the first stage that refused it."""
-    sheet = compose(shape, features_entry, asked, title)
+    of the first stage that refused it. What the layouts at each scale share of the part is kept for this request
+    alone (``memo.sheet_request``)."""
+    with sheet_request():
+        sheet = compose(shape, features_entry, asked, title)
     findings = check_sheet(sheet)
     if findings:
         raise DrawingRefused(findings)
