@@ -163,9 +163,13 @@ def test_a_lookup_drops_every_ended_build_not_only_the_one_it_asks_for(tmp_path:
     running = build_running.Running()
     ended = build_running.Builds(tmp_path, "a" * 40, None, None, False)
     live = build_running.Builds(tmp_path, "b" * 40, None, None, False)
-    work = (SimpleNamespace(supersede=lambda _job, _version: None), False)
-    running.started(ended, _handle("job-ended", "running"), "0.1.0", work)  # type: ignore[arg-type]
-    running.started(live, _handle("job-live", "running"), "0.1.0", work)  # type: ignore[arg-type]
+    work: Any = SimpleNamespace()
+    for job_id, builds in (("job-ended", ended), ("job-live", live)):
+        running.admitted(build_running.Admitted(job_id, tmp_path, "0.1.0", work, False, builds))
+    both = _Journal(
+        {"job-ended": _handle("job-ended", "running"), "job-live": _handle("job-live", "running")}
+    )
+    assert running.settle_admitted(both) == []  # type: ignore[arg-type]
     journal = _Journal(
         {"job-ended": _handle("job-ended", "succeeded"), "job-live": _handle("job-live", "running")}
     )

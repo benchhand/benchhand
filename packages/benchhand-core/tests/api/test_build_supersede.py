@@ -25,17 +25,21 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentity
+from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.work import WaitTimedOut
 from benchhand_core.kernel import build_job
+from benchhand_core.project.ulid import new_ulid
 from benchhand_core.tools import build_running, thread_work
 from launch_support import LOCKED, launch_in
 from project.save_support import World, saved, world
+from test_job_start_transaction import COMMIT, Faults, FaultyStateDatabase
 
 from api.test_build_tools import KNUCKLE, WAIT_SECONDS, Server, make_server
 
@@ -155,6 +159,37 @@ def test_a_build_of_a_newer_version_cancels_the_running_build_of_the_older_one_a
     assert kept["payload"]["superseded_by"] == {"job_id": new, "version": newer}
     assert server.finished(new)["payload"]["status"] == "succeeded"
     assert "superseded_by" not in server.call("jobs.result", {"job_id": new})["payload"]["result"]["payload"]
+
+
+@pytest.fixture
+def faults(monkeypatch: pytest.MonkeyPatch) -> Faults:
+    """The journal faults of the server's job service, made after this fixture (``test_job_start_transaction``)."""
+    armed = Faults()
+    monkeypatch.setattr(service_module, "JobsDatabaseFile", partial(FaultyStateDatabase, faults=armed))
+    return armed
+
+
+def test_a_build_whose_start_a_later_journal_access_confirmed_is_registered_and_superseded(
+    faults: Faults, server: Server, lamp: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-3qs3w (PR #1920 review r1, P2's build sibling): a start whose COMMIT raised after its row reached
+    the file answers ``jobs.start_undetermined``, and a later journal access confirms and launches it. The build
+    registers as it launches, supersedable since its version was the newest then, so a newer version's build
+    supersedes it (at dbf408731 only the call's own start registered, so the build was never registered and ran
+    on beside the new one)."""
+    held = _Held(monkeypatch, "checks")
+    faults.arm(COMMIT, "after")
+    undetermined = server.call("model.build", {"version": server.version})
+    assert "jobs.start_undetermined" in [each["code"] for each in undetermined["findings"]], undetermined
+    server.call("jobs.status", {"job_id": new_ulid()})  # a journal access confirms and launches it
+    assert held.reached.wait(WAIT_SECONDS)
+    newer = _newer(server, lamp)
+
+    answer = _started(server, {"version": newer})
+
+    [note] = _superseded(answer)
+    assert "was cancelled" in note and server.version in note, note
+    assert server.finished(answer["job"]["job_id"])["payload"]["status"] == "succeeded"
 
 
 def _kept_running(server: Server, held: _Held, old: str, answer: dict[str, Any]) -> None:
@@ -299,10 +334,14 @@ def _registered(tmp_path: Path, jobs: dict[str, str]) -> tuple[build_running.Run
     """A registry of a running, supersedable build of version ``jobs[job_id]`` for each job id."""
     running = build_running.Running()
     works = {job_id: _Work(tmp_path, job_id) for job_id in jobs}
+    builds = build_running.Builds(tmp_path, "a" * 40, None, None, False)
     for job_id, version in jobs.items():
-        builds = build_running.Builds(tmp_path, "a" * 40, None, None, False)
-        handle: Any = SimpleNamespace(job_id=job_id, status=JobStatus.running)
-        running.started(builds, handle, version, (works[job_id], True))
+        running.admitted(
+            build_running.Admitted(job_id, tmp_path, version, works[job_id], True, builds, False)
+        )
+    service: Any = _Service(works)
+    service.status = lambda job_id: SimpleNamespace(job_id=job_id, status=JobStatus.running)
+    assert running.settle_admitted(service) == []
     return running, works
 
 
@@ -351,3 +390,25 @@ def test_a_stop_that_times_out_after_its_cancel_was_accepted_keeps_the_first_sup
     assert note.message.endswith(build_running._STOPPING), note.message  # noqa: SLF001
     assert later == []
     assert works["job-old"].superseded_by() == second
+
+
+def test_work_that_concluded_refuses_a_later_cancel_and_one_that_came_first_keeps_its_superseder(
+    tmp_path: Path,
+) -> None:
+    """PR #1920 review r1 (P2): work concludes just before it writes its report, its failure's included, so a
+    cancel asked after a report that names no newer job is refused and never noted as cancelled; one accepted
+    before is named in the report (at dbf408731 a failed job read the reason, then stayed cancellable)."""
+    running, works = _registered(tmp_path, {"job-done": "0.1.0"})
+    taken = _Work(tmp_path, "job-taken")
+    first = build_running.Superseder("job-first", "0.2.0")
+    with taken.superseding(first):
+        assert taken.thread.accept_cancel()
+
+    reasons = [works["job-done"].thread.conclude(), taken.thread.conclude()]
+    [note] = running.supersede(tmp_path, build_running.Superseder("job-new", "0.3.0"), _Service(works))  # type: ignore[arg-type]
+
+    assert reasons == [None, first]
+    assert note.message.endswith(
+        "was past its commit point, so the cancel didn't take and it ended succeeded"
+    )
+    assert works["job-done"].superseded_by() is None

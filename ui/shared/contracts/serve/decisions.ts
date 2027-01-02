@@ -102,6 +102,7 @@ export interface DecisionFile {
    * @maxItems 100
    */
   dispositions?: ProjectDisposition[];
+  review?: ProjectDecisionReview;
   approval?: ProjectDecisionApproval;
 }
 /**
@@ -125,6 +126,35 @@ export interface ProjectDisposition {
    * via the `definition` "ProjectDispositionKind".
    */
   disposition: "resolved" | "declined" | "accepted_risk";
+}
+/**
+ * The scope of a reviewer's verdict: the saved version it reviewed, the commit that version's tag named, and which review it is. The flow reads it as stale unless both the version and the commit are the newest version's, and the critique's review conditions need one of each reviewer on the newest version (bead bhn-khv8h)
+ *
+ * This interface was referenced by `DecisionFile`'s JSON-Schema
+ * via the `definition` "ProjectDecisionReview".
+ */
+export interface ProjectDecisionReview {
+  /**
+   * A saved mainline version, such as 0.4.0: major, minor and patch, at most 64 characters
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectReviewedVersion".
+   */
+  version: string;
+  /**
+   * The commit a reviewed version's tag named: a git object id, 40 lowercase hex digits
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectReviewedCommit".
+   */
+  version_commit: string;
+  /**
+   * Which review a verdict is: mechanical (cad-mech-reviewer) or manufacturing (cad-dfm-reviewer)
+   *
+   * This interface was referenced by `DecisionFile`'s JSON-Schema
+   * via the `definition` "ProjectReviewer".
+   */
+  reviewer: "mechanical" | "manufacturing";
 }
 /**
  * The user's approval of an accepted or rejected status, as record.approve_decision writes it: who, on which channel, in their words, when, the status they chose, and the digest of the content they approved (design-v8.7 §5 Decisions). A status or digest other than the file's makes the decision read as proposed [C-13]

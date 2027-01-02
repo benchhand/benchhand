@@ -64,3 +64,8 @@ reason = "the CEL scopes of the shipped flow stay with flow.toml (O3 (c))"
 path = "packages/benchhand-core/tests/flow/test_advance_kills.py"
 disposition = "keep"
 reason = "new v8 test module: a flow.advance killed between its stage install and its result store replays the move it made, and a refused advance leaves the stage record as it was"
+
+[[module]]
+path = "packages/benchhand-core/tests/flow/test_review_verdicts.py"
+disposition = "keep"
+reason = "new v8 test module: a reviewer's verdict names the version it reviewed and its commit, and a verdict on an older version or another commit under the same name meets no review condition of the critique"

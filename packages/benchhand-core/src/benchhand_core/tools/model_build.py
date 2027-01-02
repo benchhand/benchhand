@@ -47,12 +47,10 @@ nothing and the job fails each part with the host's own ``provider.unselected``.
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import json
 import os
 from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -91,7 +89,15 @@ from benchhand_core.project.job import saved_commit
 from benchhand_core.project.open import Opened, inspect_project
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import error, info
-from benchhand_core.tools.build_running import Builds, Running, Superseder, newest_mainline
+from benchhand_core.tools.build_running import (
+    Admitted,
+    Builds,
+    Running,
+    SupersedableWork,
+    Superseder,
+    newest_mainline,
+    running_of,
+)
 from benchhand_core.tools.jobs_tools import refused_envelope, uncredited_build
 from benchhand_core.tools.ports import OPEN_BUILD_KEY_PREFIX
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
@@ -106,31 +112,31 @@ _NO_PROJECT = "model.build runs in an open project, and this call names none"
 _JOBS = "Call model.build on a surface that runs jobs, such as the MCP server."
 
 
-class _Building:
+class _Building(SupersedableWork):
     """The work of one build job: ``arguments`` built in ``opened`` on the host's kernel providers, reported to the
     job's own ``report``."""
 
     def __init__(
-        self, opened: Opened, arguments: BuildInput, host: ProviderHost | None, report: ToolReport
+        self,
+        opened: Opened,
+        arguments: BuildInput,
+        host: ProviderHost | None,
+        report: ToolReport,
+        registry: tuple[Running, Builds] | None = None,
     ) -> None:
         self._opened = opened
         self._arguments = arguments
         self._host = host
         self._report = report
+        self._registry = registry
         self._context = contextvars.copy_context()
-        self._work: ThreadWork | None = None
-
-    def superseding(self, by: Superseder) -> AbstractContextManager[None]:
-        """Offer ``by`` as the reason of a cancel the job service accepts while this holds (``Running.supersede``):
-        bound with the acceptance under the work's own gate."""
-        return contextlib.nullcontext() if self._work is None else self._work.offering(by)
-
-    def superseded_by(self) -> Superseder | None:
-        """The newer build whose cancel the job service accepted first, else None."""
-        reason = None if self._work is None else self._work.cancel_reason
-        return reason if isinstance(reason, Superseder) else None
 
     def launch(self, launch: WorkLaunch) -> ThreadWork:
+        """Start the build and hand it to the registry, as the job service launches it, whether the call's own
+        start or a later journal access confirmed it (bead bhn-3qs3w): supersedable when its version is the newest
+        mainline one now and Open didn't start it. The registry takes it without the lock the waiting call may hold
+        (``Running.admitted``)."""
+
         def run(work: ThreadWork) -> Callable[[], tuple[bytes | None, int]]:
             # The job's log, as the service opened it, kept open past the launch: never reopened by its path.
             log = os.dup(launch.log.file.fileno())
@@ -142,8 +148,23 @@ class _Building:
             )
             return lambda: self._context.run(self._timed_run, work, (launch.job_id, clock))
 
+        admitted = self._admitted(launch.job_id)
         self._work = start_thread(launch, run, "model-build-job", stop_allowance_s=STOP_ALLOWANCE_S)
+        if admitted is not None:
+            admitted[0].admitted(admitted[1])
         return self._work
+
+    def _admitted(self, job_id: str) -> tuple[Running, Admitted] | None:
+        """The registry and what it keeps of this build's job ``job_id``, decided as it launches; None for a build
+        of a version this project didn't save, which no call follows."""
+        if self._registry is None:
+            return None
+        running, builds = self._registry
+        arguments = self._arguments
+        from_open = (arguments.idempotency_key or "").startswith(OPEN_BUILD_KEY_PREFIX)
+        supersedable = not from_open and newest_mainline(self._opened, arguments.version)
+        sweeps = arguments.supersede is not False
+        return running, Admitted(job_id, builds.folder, arguments.version, self, supersedable, builds, sweeps)
 
     def _timed_run(self, work: ThreadWork, timed: tuple[str, StageClock]) -> tuple[bytes | None, int]:
         """``_run``, with the clock's log closed however it ends."""
@@ -171,7 +192,8 @@ class _Building:
             clock.watch(lambda: (*ended[0].errors, *ended[0].findings), lambda: ended[0].failed or ended[1])
         findings = [each.to_wire() for each in (*done.errors, *done.findings)]
         payload = {**done.payload(), "stages": [each.to_wire() for each in clock.times()]}
-        by = work.cancel_reason
+        # Settled before the report is written, so no cancel is accepted after a report that names no newer build.
+        by = work.conclude()
         if isinstance(by, Superseder):
             payload["superseded_by"] = {"job_id": by.job_id, "version": by.version}
         if done.failed or refused:
@@ -291,52 +313,57 @@ def _started(
     """Start the build, or follow the one of the same inputs this server already runs (``Running``). A keyed call
     never follows: its key is checked and claimed by the start alone, so a key another build holds is refused with
     ``jobs.key_conflict``, and a fresh key names the job it started, which a retry under it replays. Nor does a call
-    whose provider inputs changed since discovery follow: its own start refuses it, as any fresh call's would. A
-    build it started of the newest mainline version then supersedes this server's builds of older ones, and a start
-    that made a job registers it, supersedable when its version was the newest mainline one as it started and
-    Open didn't start it (:mod:`~benchhand_core.tools.build_running`). A replay registers and supersedes nothing."""
+    whose provider inputs changed since discovery follow: its own start refuses it, as any fresh call's would. The
+    registry takes each build as the job service launches it, a start a later journal access confirmed included
+    (bead bhn-3qs3w), and this call registers them under its lock before its lookup and after its start: one of the
+    newest mainline version as it launched, that Open didn't start, is supersedable, and unless ``supersede: false``
+    it supersedes this server's builds and topology runs of older ones
+    (:mod:`~benchhand_core.tools.build_running`). A replay starts nothing."""
     jobs, running = over
     builds = _builds_of(opened, arguments)
     if builds is None:
-        return _start(call, opened, arguments, host, jobs)[0]
-    from_open = (arguments.idempotency_key or "").startswith(OPEN_BUILD_KEY_PREFIX)
-    supersedable = not from_open and newest_mainline(opened, arguments.version)
+        return _start(call, (opened, arguments), host, jobs)
     with running.lock:
+        admitted = running.settle_admitted(jobs)
         found = running.running(builds, jobs) if _may_follow(arguments, host) else None
         if found is not None:
-            return _coalesced(arguments, found)
-        envelope, work = _start(call, opened, arguments, host, jobs)
-        if work is None or envelope.status is not EnvelopeStatus.pending or envelope.job is None:
-            return envelope
-        running.started(builds, envelope.job, arguments.version, (work, supersedable))
-        if not supersedable or arguments.supersede is False:
-            return envelope
-        notes = running.supersede(opened.folder, Superseder(envelope.job.job_id, arguments.version), jobs)
-        return envelope.model_copy(update={"findings": [*envelope.findings, *notes]}) if notes else envelope
+            return _with(_coalesced(arguments, found), admitted)
+        envelope = _start(call, (opened, arguments), host, jobs, (running, builds))
+        return _with(envelope, [*admitted, *running.settle_admitted(jobs)])
+
+
+def _with(envelope: Envelope, notes: list[Finding]) -> Envelope:
+    """``envelope`` with the supersession ``notes`` after its own findings."""
+    return envelope.model_copy(update={"findings": [*envelope.findings, *notes]}) if notes else envelope
 
 
 def _start(
-    call: CallState, opened: Opened, arguments: BuildInput, host: ProviderHost | None, jobs: JobServicePort
-) -> tuple[Envelope, _Building | None]:
-    """The call's answer, with the work of the job it started, None when it started none, as on a replay."""
+    call: CallState,
+    build_of: tuple[Opened, BuildInput],
+    host: ProviderHost | None,
+    jobs: JobServicePort,
+    registry: tuple[Running, Builds] | None = None,
+) -> Envelope:
+    """The call's answer: ``pending`` with the job's handle, or why no job started. A job's work hands itself to
+    ``registry`` as it launches."""
+    opened, arguments = build_of
     assert call.arguments is not None  # the body runs only on validated arguments
     report = ToolReport(call.context)
-    work = _Building(opened, arguments, host, report)
+    work = _Building(opened, arguments, host, report, registry)
     start = parent_start(
         call.arguments, work.launch, finaliser=call.job_finaliser(report, success_report=True)
     )
     try:
         outcome = jobs.run(lambda service: start_job(service, start))
     except JobServiceUnavailable:
-        return _job_unavailable(call.arguments), None
+        return _job_unavailable(call.arguments)
     if isinstance(outcome, Refused):
-        return refused_envelope(outcome), None
+        return refused_envelope(outcome)
     if isinstance(outcome, Replayed):  # a succeeded build the key started is credited only from its evidence
         uncredited = uncredited_build(call, jobs, outcome.handle, None)
         if uncredited is not None:
-            return uncredited, None
-        return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle)), None
-    return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle)), work
+            return uncredited
+    return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 
 def model_build_body(
@@ -347,8 +374,9 @@ def model_build_body(
 ) -> ToolBody:
     """The body of ``model.build`` over the run's job service ``jobs`` and provider host ``host``. A server whose
     session ``project.open`` bound after start has no host of the start: ``hosts`` gives the host of the bound
-    project, made once. A call for a build this body's server already runs follows that job (``Running``)."""
-    running = Running()
+    project, made once. A call for a build this body's server already runs follows that job (``Running``), in the
+    registry ``analysis.topopt`` shares over ``jobs`` (``running_of``)."""
+    running = running_of(jobs)
 
     def body(call: CallState) -> Envelope:
         arguments = call.input

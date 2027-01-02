@@ -19,6 +19,12 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "0.3.0",
+      note: """
+        `serve/decisions.schema.json` 0.3.0 follows `project/decision` 0.5.0: a `ServeDecision`'s `decision`, that contract's closed `DecisionFile`, may now hold `review`, the table of a reviewer's verdict: the saved `version` it reviewed, the `version_commit` that version's tag named, and the `reviewer`, `mechanical` or `manufacturing` (bead `bhn-khv8h`). Every body that validated before still validates, but a strict reader of 0.2.0 refuses a body whose decision holds `review`, so on this 0.x contract the minor version goes up. Migration note: a consumer that validates the body against 0.2.0's closed `DecisionFile` takes 0.3.0's schema, or ignores `review`, before it reads a project whose critique recorded a verdict.
+        """,
+    },
+    #{
       version: "0.2.0",
       note: """
         `serve/decisions.schema.json` 0.2.0 adds two required fields to each `ServeDecision`: `status`, the status the decision reads as, which is the file's `accepted` or `rejected` only while its `[approval]` names the file's digest and status, and otherwise `proposed` (O18; design-v8.7 §5 Decisions; bead `bhn-bn3w.9.7`), and `approval`, `ServeApprovalState`: `valid`, `missing`, `stale`, or `none` for a file that states `proposed`. The schema refuses an `accepted` or `rejected` `status` without a `valid` approval. The companion shows these, never the file's own `status`, so a hand edit or a stale approval never reads as accepted. A body without them is refused, so on this 0.x contract the minor version goes up. Migration note: none, because the route derives both from the file it reads.
@@ -37,7 +43,7 @@ namespace Serve.Decisions;
 /** Provisional: the body of GET /api/decisions, from decisions/DR-nnn-<slug>.md of a saved version's tree (design-v8.8-m6 §M6.1). Each decision is its front matter, with the status and approval as the file states them, its body, and the status it reads as with whether its approval holds, as the record's reader decides them (O18). The object is closed */
 @summary("ServeDecisions")
 @id("${ID_PREFIX}serve/decisions.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-route", "GET /api/decisions")
 model ServeDecisions {
