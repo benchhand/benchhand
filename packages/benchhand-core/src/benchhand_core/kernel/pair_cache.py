@@ -20,6 +20,7 @@ Nothing here writes into the job directory or judges a pair: the build does
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -32,6 +33,7 @@ from benchhand_contracts.models.store.result_cache_entry_schema import PairCache
 from benchhand_contracts.models.store.result_key_schema import PairKeyDocument
 from pydantic import ValidationError
 
+from benchhand_core.jobs.paths import RECEIPT_MAX_BYTES
 from benchhand_core.kernel.part_key import typed
 from benchhand_core.kernel.result_cache import (
     RESULT_CACHE_DIR,
@@ -48,23 +50,31 @@ from benchhand_core.storage.lock import StorageBusyError
 
 __all__ = [
     "PAIR_SCHEMA",
+    "REUSED_RECEIPT_MAX_BYTES",
     "Looked",
     "PairKeys",
     "chains",
     "evicted_results",
+    "receipt_bytes",
     "pair_documents",
     "reused_rows",
+    "sorted_pair",
     "store_findings",
 ]
 
 PAIR_SCHEMA = "benchhand.pair-key/1"
+REUSED_RECEIPT_MAX_BYTES = RECEIPT_MAX_BYTES // 8
+"""The most bytes the ``reused_results`` rows of one build's receipt take: 8 MiB of the receipt's 64 MiB. Each row
+repeats its pair's whole key document, both joint chains included, so a large articulated scene's rows could
+otherwise push a warm build's receipt past the bound a fresh build's fits in; a hit past it is left to the kernel,
+which measures the pair and lists no row for it."""
 
 
 @dataclass(frozen=True)
 class PairKeys:
     """What a build's interference reuses and stores pairs with: the project's result cache, the assembling
-    kernel's ``provider`` and the ``runtime_key`` every document names, and each pair's key document, by the pair as
-    the request asks it."""
+    kernel's ``provider`` and the ``runtime_key`` every document names, and each pair's key document, by the pair with
+    its occurrences sorted (:func:`sorted_pair`)."""
 
     cache: ResultCache
     provider: str
@@ -82,6 +92,13 @@ class Looked:
     origins: dict[tuple[str, str], CheckResultReusedFrom] = field(default_factory=dict)
     receipt: list[dict[str, Any]] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+
+
+def sorted_pair(pair: tuple[str, str]) -> tuple[str, str]:
+    """``pair``'s occurrences sorted: how the ``interference`` request names it
+    (:func:`~benchhand_core.checks.interference.interference_input`) and its key documents are found."""
+    one, other = pair
+    return (one, other) if one <= other else (other, one)
 
 
 def _covers(child: str, path: str) -> bool:
@@ -153,8 +170,8 @@ def pair_documents(
     provider: Mapping[str, str],
     version: str,
 ) -> dict[tuple[str, str], PairKeyDocument]:
-    """The key document of each pair ``request``, the ``interference`` request as JSON, names, by the pair as it
-    names it: projected from the request, with ``joint_chains``, each occurrence's chain (:func:`chains`),
+    """The key document of each pair ``request``, the ``interference`` request as JSON, names, by the pair with its
+    occurrences sorted (:func:`sorted_pair`): projected from the request, with ``joint_chains``, each occurrence's chain (:func:`chains`),
     ``entries``, the features entry of each part the request's features file holds, by part number, ``provider``,
     the assembling kernel's provider with its ``name``, ``runtime_key`` and ``launch``, and ``version``, the core's.
     A pair with no document, such as one whose occurrence has no chain, is never reused or stored."""
@@ -162,8 +179,7 @@ def pair_documents(
     steps = {each["pn"]: each["step"]["sha256"] for each in request["geometry"]}
     found: dict[tuple[str, str], PairKeyDocument] = {}
     for pair in request.get("pairs") or []:
-        one, other = pair["a"], pair["b"]
-        first, second = sorted((one, other))
+        first, second = sorted_pair((pair["a"], pair["b"]))
         first_side = _side(first, placed, steps, joint_chains[first]) if first in joint_chains else None
         second_side = _side(second, placed, steps, joint_chains[second]) if second in joint_chains else None
         if first_side is None or second_side is None:
@@ -172,7 +188,7 @@ def pair_documents(
         named = {first_side["pn"], second_side["pn"]} if fits else set()
         try:
             features = {pn: canonical_sha256(typed(entries[pn])) for pn in sorted(named) if pn in entries}
-            found[(one, other)] = PairKeyDocument.model_validate(
+            found[(first, second)] = PairKeyDocument.model_validate(
                 {
                     "schema": PAIR_SCHEMA,
                     "kind": "pair",
@@ -189,12 +205,22 @@ def pair_documents(
     return found
 
 
-def reused_rows(keys: PairKeys, asked: Sequence[tuple[str, str]]) -> Looked:
-    """The row of each pair of ``asked`` that a verified entry of exactly its key holds, in the order asked; a
-    miss, a damaged entry among them, leaves the pair to the kernel."""
+def receipt_bytes(rows: Sequence[Mapping[str, Any]]) -> int:
+    """The bytes ``rows``, receipt rows, take in the receipt as :func:`~benchhand_core.project.job.write_receipt`
+    writes it, each with the comma after it."""
+    return sum(
+        len(json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False)) + 1 for row in rows
+    )
+
+
+def reused_rows(keys: PairKeys, asked: Sequence[tuple[str, str]], budget: int) -> Looked:
+    """The row of each pair of ``asked`` that a verified entry of exactly its key holds, in the order asked, while
+    their receipt rows fit in ``budget`` bytes (:func:`receipt_bytes`); a miss, a damaged entry or a hit past the
+    budget leaves the pair to the kernel. The budget is settled before a hit is taken, so no row is dropped from the
+    receipt of a pair the build reused."""
     looked = Looked()
     for pair in asked:
-        document = keys.documents.get(pair)
+        document = keys.documents.get(sorted_pair(pair))
         if document is None:
             continue
         found = lookup_pair(keys.cache, document)
@@ -209,18 +235,21 @@ def reused_rows(keys: PairKeys, asked: Sequence[tuple[str, str]]) -> Looked:
         origin = CheckResultReusedFrom(
             version=produced.version, version_commit=produced.version_commit, job=produced.job
         )
+        listed = {
+            "kind": "pair",
+            "key": found.entry.key,
+            "key_document": document.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "entry": f"{RESULT_CACHE_DIR}/pair/{found.entry.key}",
+            "payload_sha256": found.entry.payload_sha256,
+            "reused_from": origin.model_dump(mode="json", by_alias=True, exclude_none=True),
+        }
+        size = receipt_bytes([listed])
+        if size > budget:
+            continue
+        budget -= size
         looked.rows[pair] = row
         looked.origins[pair] = origin
-        looked.receipt.append(
-            {
-                "kind": "pair",
-                "key": found.entry.key,
-                "key_document": document.model_dump(mode="json", by_alias=True, exclude_none=True),
-                "entry": f"{RESULT_CACHE_DIR}/pair/{found.entry.key}",
-                "payload_sha256": found.entry.payload_sha256,
-                "reused_from": origin.model_dump(mode="json", by_alias=True, exclude_none=True),
-            }
-        )
+        looked.receipt.append(listed)
     return looked
 
 

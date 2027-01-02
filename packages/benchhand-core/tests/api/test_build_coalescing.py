@@ -135,6 +135,23 @@ def test_a_build_after_its_providers_manifest_changed_never_follows_the_running_
     assert again.get("job", {}).get("job_id") != running, again
 
 
+def test_a_fresh_build_never_follows_the_running_build_of_its_inputs(
+    server: Server, held: tuple[str, threading.Event]
+) -> None:
+    """PR #1909 (result cache slice 5): a ``fresh`` build reuses no result, which the running build may, so it starts
+    a job of its own instead of following that one. Over 1 s: provider processes."""
+    running, release = held
+
+    fresh = server.call("model.build", {"version": server.version, "fresh": True})
+    release.set()
+
+    assert fresh["status"] == "pending", fresh
+    assert (COALESCED in _codes(fresh), fresh["job"]["job_id"] != running) == (False, True), fresh
+    assert server.finished(fresh["job"]["job_id"])["payload"]["status"] == "succeeded"
+    server.finished(running)
+    assert _build_rows(server.folder) == sorted([running, fresh["job"]["job_id"]])
+
+
 class _Journal:
     """A job service port over fixed job handles, by job id: an id it doesn't hold is an unknown job."""
 

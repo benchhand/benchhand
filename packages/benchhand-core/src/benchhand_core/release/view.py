@@ -241,16 +241,22 @@ def _snapshots(pinned: Pinned) -> dict[str, str | None]:
 
 
 def _reuse(store: Store, opened: Opened, pinned: Pinned) -> str | None:
-    """Why a receipt part row's key doesn't bind to the version's source, staged from git, or why the kept build
-    can't be released because it reused a result from the result cache (result cache design §5.3): a release
-    takes only a build that ran every sweep side, interference pair and load case itself; else None."""
-    reused = pinned.build.receipt.get("reused_results") or []
-    if reused:
-        return (
-            f"the kept build reused {len(reused)} results from the result cache instead of running them, and a "
-            "release takes only a build that ran every one: build the version again with fresh"
-        )
+    """Why a receipt part row's key doesn't bind to the version's source, staged from git, or None."""
     return reuse_unbound(store, opened, pinned.tag, pinned.manifest, pinned.build)
+
+
+def _reused_results(pinned: Pinned) -> str | None:
+    """Why the kept build can't be released because its receipt lists a result it reused from the result cache
+    (result cache design §5.3), or None: a release takes only a build that ran every sweep side, interference pair
+    and load case itself. It reads the receipt's list alone; binding the reused marks of the build's checks and stage
+    times to it is slice 7's."""
+    reused = pinned.build.receipt.get("reused_results") or []
+    if not reused:
+        return None
+    return (
+        f"the kept build reused {len(reused)} results from the result cache instead of running them, and a "
+        "release takes only a build that ran every one: build the version again with fresh"
+    )
 
 
 def reuse_unbound(
@@ -307,6 +313,7 @@ def _facts(store: Store, opened: Opened, pinned: Pinned, parts: Mapping[str, Par
         machines=dict(pinned.manifest.machines),
         snapshots=_snapshots(pinned),
         reuse_unbound=_reuse(store, opened, pinned),
+        reused_results=_reused_results(pinned),
     )
 
 

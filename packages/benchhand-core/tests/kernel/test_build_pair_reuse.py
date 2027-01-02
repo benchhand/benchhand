@@ -12,24 +12,25 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
-from benchhand_contracts.models.project.assembly_schema import ProjectJoint
+import pytest
+from benchhand_contracts.models.project.assembly_schema import ProjectJoint, ProjectRole
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildPartsInput,
     KernelInterferenceInput,
     KernelName,
 )
+from benchhand_core.checks import interference as interfering
 from benchhand_core.kernel import pair_cache
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, KernelParts, build_version
 from benchhand_core.kernel.interference_stage import KernelInterference
 from benchhand_core.kernel.result_cache import RESULT_CACHE_DIR, result_key
+from benchhand_core.kernel.scene import Instance
 from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.project.store import Store, find_store, project_store_dir
 from benchhand_core.project.ulid import new_ulid
 from benchhand_core.providers.environments.key import LaunchedEnvironment
-from benchhand_core.release import view
 from project.save_support import World
 
 from kernel.test_build_job import LAMP_PAIRS, interference_hook, interference_reply
@@ -69,8 +70,12 @@ def _run(
 
 
 def _asked(kernel: Kernel) -> set[str]:
-    """Every pair the kernel was asked about, over each interference request it got."""
-    return {f"{pair.a}+{pair.b}" for _, _, request in kernel.interferences for pair in request.pairs or []}
+    """Every lamp pair the kernel was asked about, over each interference request it got, by its subject: the request
+    names a pair's occurrences sorted, the subject in scene order."""
+    sent = {
+        frozenset((pair.a, pair.b)) for _, _, request in kernel.interferences for pair in request.pairs or []
+    }
+    return {subject for subject in LAMP_PAIRS if frozenset(subject.split("+")) in sent}
 
 
 def _checks(done: BuildDone) -> dict[str, dict[str, Any]]:
@@ -114,6 +119,37 @@ def test_a_rebuild_reuses_every_pair_judges_it_again_and_marks_it(tmp_path: Path
     assert all(row["reused_from"] == origin for row in listed)
     (row,) = [each.to_wire() for each in clock.times() if each.stage == "interference"]
     assert (row["seconds"], row["source"], row["reused_from"]) == (0.0, "reused", origin)
+
+
+OVERLAP = [{"volume_mm3": 2.0, "bbox": {"min": [0.0, 0.0, 0.0], "max": [1.0, 1.0, 1.0]}}]
+"""One overlap component, inside IF-006's region once it states one."""
+SAVED_END = 'a = { occ = "upper-link", feature = "head_clevis" }'
+REGION_END = 'a = { occ = "upper-link", feature = "head_clevis", region = { min = [-500, -500, -500], max = [500, 500, 500] } }'
+"""IF-006's end on the upper link as saved, and with a region around the whole link: a judge-only edit, since IF-006
+states no limits, so it is no press fit the request carries."""
+
+
+def _overlapping(request: KernelInterferenceInput) -> KernelInterference:
+    """The reply that gives ``upper-link+head`` the one component :data:`OVERLAP`, and every other pair none."""
+    return interference_hook(
+        "kernel-cadquery", interference_reply(request, {("head", "upper-link"): OVERLAP})
+    )
+
+
+def test_a_judge_only_edit_changes_a_reused_pair_s_verdict_without_asking_the_kernel(tmp_path: Path) -> None:
+    """PR-justified: design §4 Pairs, a reused row is judged with the current record: a region the request doesn't
+    carry turns an unlocalized overlap into an intended one with no interference request at all."""
+    project = _lamp(tmp_path)
+    first, _, _ = _run(project, _save(project, "0.1.0"), kernel=Kernel(interfered=_overlapping))
+    assert (_checks(first)["upper-link+head"]["status"], "source" in _checks(first)["upper-link+head"]) == (
+        "unknown",
+        False,
+    )
+    _edit(project.folder / "interfaces.toml", SAVED_END, REGION_END)
+    done, kernel, _ = _run(project, _save(project, "0.2.0"))
+    assert kernel.interferences == []
+    found = _checks(done)["upper-link+head"]
+    assert (found["status"], found["source"]) == ("pass", "reused")
 
 
 def test_a_changed_part_asks_the_kernel_only_for_its_pairs(tmp_path: Path) -> None:
@@ -160,17 +196,63 @@ def test_a_reply_whose_coverage_is_not_pass_stores_none_of_its_rows(tmp_path: Pa
     assert not _pair_cache(project).exists() or not any(_pair_cache(project).iterdir())
     _, kernel, _ = _run(project, version)
     assert _asked(kernel) == set(LAMP_PAIRS)
+    _, kernel, _ = _run(project, version)
+    assert kernel.interferences == []  # the positive control: the passing reply's rows were stored
 
 
-def test_a_fresh_build_asks_for_every_pair_and_stores_what_it_finds(tmp_path: Path) -> None:
-    """PR-justified: design §5.3, a fresh build looks up nothing but stores its results."""
+@pytest.mark.parametrize("second", ["equal", "other"])
+def test_a_passing_reply_with_two_rows_for_a_pair_stores_neither_and_the_pair_runs_again(
+    tmp_path: Path, second: str
+) -> None:
+    """PR #1909 review r1 (P1): the judge credits no pair a reply holds two rows of, so the store keeps none of them,
+    and a later build asks the kernel again and fails an overlap it finds (at 1d3cdb9 the first row was stored and a
+    rebuild passed the pair from it)."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+
+    def twice(request: KernelInterferenceInput) -> KernelInterference:
+        reply = interference_reply(request)
+        (row,) = [each for each in reply.values.pairs if {each.a, each.b} == {"base", "head"}]
+        overlapped = interference_reply(request, {("base", "head"): OVERLAP}).values.pairs
+        (other,) = [each for each in overlapped if {each.a, each.b} == {"base", "head"}]
+        reply.values.pairs.append(row.model_copy() if second == "equal" else other)
+        return interference_hook("kernel-cadquery", reply)
+
+    done, _, _ = _run(project, version, kernel=Kernel(interfered=twice))
+    assert (_checks(done)["base+head"]["status"], _checks(done)["base+head"]["reason"]) == (
+        "unknown",
+        "interference.not_run",
+    )
+
+    def colliding(request: KernelInterferenceInput) -> KernelInterference:
+        return interference_hook("kernel-cadquery", interference_reply(request, {("base", "head"): OVERLAP}))
+
+    again, kernel, _ = _run(project, version, kernel=Kernel(interfered=colliding))
+    assert _asked(kernel) == {"base+head"}
+    found = _checks(again)["base+head"]
+    assert (found["status"], "source" in found) == ("fail", False)
+    assert "cache.store_conflict" not in {each.code for each in again.findings}
+
+
+def test_a_fresh_build_on_a_warm_cache_asks_for_every_pair(tmp_path: Path) -> None:
+    """PR-justified: design §5.3, a fresh build looks up nothing."""
     project = _lamp(tmp_path)
     version = _save(project, "0.1.0")
     _run(project, version)
+    _, kernel, _ = _run(project, version)
+    assert kernel.interferences == []  # the positive control: the cache is warm
     done, kernel, _ = _run(project, version, fresh=True)
     assert _asked(kernel) == set(LAMP_PAIRS)
     assert all("source" not in each for each in _checks(done).values())
     assert "reused_results" not in _receipt(done)
+
+
+def test_a_fresh_build_on_a_cold_cache_stores_what_it_finds(tmp_path: Path) -> None:
+    """PR-justified: design §5.3, a fresh build stores its results, so the next build reuses them."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _run(project, version, fresh=True)
+    assert len(list(_pair_cache(project).iterdir())) == len(LAMP_PAIRS)
     _, kernel, _ = _run(project, version)
     assert kernel.interferences == []
 
@@ -179,9 +261,11 @@ def test_a_provider_with_no_launch_digest_keys_no_pair(tmp_path: Path) -> None:
     """PR-justified: design §2, every key holds the provider's launch digest, so without one nothing is reused."""
     project = _lamp(tmp_path)
     version = _save(project, "0.1.0")
-    _run(project, version, keys=Accessor())
+    _run(project, version)
     _, kernel, _ = _run(project, version, keys=Accessor())
-    assert _asked(kernel) == set(LAMP_PAIRS)
+    assert _asked(kernel) == set(LAMP_PAIRS)  # every pair's entry is there, and none is keyed
+    _, kernel, _ = _run(project, version)
+    assert kernel.interferences == []  # the positive control: with the digest, each is a hit
 
 
 @dataclass
@@ -234,14 +318,45 @@ def test_a_damaged_entry_is_a_miss_that_the_kernel_answers_again(tmp_path: Path)
     assert "source" not in _checks(done)[pair]
 
 
-def test_a_release_takes_no_build_that_reused_a_result() -> None:
-    """PR-justified: design §5.3, a release takes only a build that ran every result itself; slice 7 gives it its
-    own code."""
-    pinned = SimpleNamespace(
-        build=SimpleNamespace(receipt={"parts": [], "reused_results": [{"kind": "pair"}]})
-    )
-    why = view._reuse(None, None, pinned)  # type: ignore[arg-type]  # the receipt is all it reads of a reused build
-    assert why is not None and "fresh" in why
+def test_a_warm_build_reuses_only_the_pairs_whose_receipt_rows_fit_its_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR #1909 review r1 (P2): each receipt row repeats its pair's key document, so a warm build takes a hit only
+    while its row fits the receipt's budget for them and measures the rest, listing a row for each pair it reused
+    (at 1d3cdb9 every hit was taken, whatever its rows came to)."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _run(project, version)
+    warm, _, _ = _run(project, version)
+    rows = _receipt(warm)["reused_results"]
+    assert len(rows) == len(LAMP_PAIRS)
+    monkeypatch.setattr(pair_cache, "REUSED_RECEIPT_MAX_BYTES", pair_cache.receipt_bytes(rows[:3]))
+    done, kernel, _ = _run(project, version)
+    listed = _receipt(done)["reused_results"]
+    reused = {subject for subject, each in _checks(done).items() if each.get("source") == "reused"}
+    assert (len(listed), len(reused)) == (3, 3)
+    assert _asked(kernel) == set(LAMP_PAIRS) - reused
+    assert pair_cache.receipt_bytes(listed) <= pair_cache.REUSED_RECEIPT_MAX_BYTES
+
+
+def test_a_reordered_assembly_asks_each_pair_the_same_way_round_and_stores_no_conflict(
+    tmp_path: Path,
+) -> None:
+    """PR #1909 review r1 (P2): the request names each pair's occurrences sorted, so an assembly that declares two
+    occurrences the other way round sends the kernel the same pair and a fresh build's row is the one stored (at
+    1d3cdb9 the reversed request's echoed row marked the entry not reusable)."""
+    project = _lamp(tmp_path)
+    _run(project, _save(project, "0.1.0"))
+    upper = '[occurrence.upper-link]\npn = "LMP-0003"\nparent = "arm_sub"\n\n'
+    head = '[occurrence.head]\npn = "LMP-0004"\nparent = "arm_sub"\n\n'
+    _edit(project.folder / "assembly.toml", upper + head, head + upper)
+    version = _save(project, "0.2.0")
+    done, kernel, _ = _run(project, version, fresh=True)
+    assert "head+upper-link" in _checks(done)  # the scene now orders the head first
+    assert all(pair.a < pair.b for _, _, request in kernel.interferences for pair in request.pairs or [])
+    assert "cache.store_conflict" not in {each.code for each in done.findings}
+    _, kernel, _ = _run(project, version)
+    assert kernel.interferences == []
 
 
 # the key, projected from the request
@@ -299,7 +414,7 @@ def _key(
         provider or {"name": "kernel-cadquery", "runtime_key": "a" * 64, "launch": "b" * 64},
         version,
     )
-    return result_key(found[("base", "arm")])
+    return result_key(found[("arm", "base")])
 
 
 def test_every_input_of_a_pair_s_request_changes_its_key_and_its_range_does_not() -> None:
@@ -349,3 +464,17 @@ def test_every_input_of_a_pair_s_request_changes_its_key_and_its_range_does_not(
         "0.10.0",
     )
     assert result_key(found[("arm", "base")]) == base  # a before b by path, whichever way it is asked
+
+
+def test_the_request_names_a_pair_the_same_way_round_whichever_way_the_scene_orders_it() -> None:
+    """PR #1909 review r1 (P2): the kernel echoes a pair's operands in its row, so the request sorts them, and a pair
+    asked either way round is the same request, its fits kept (at 1d3cdb9 it sent them as the scene ordered them)."""
+    placement = tuple(IDENTITY)
+    instances = [
+        Instance("base", "LMP-0001", ProjectRole.product, placement),
+        Instance("arm", "LMP-0003", ProjectRole.product, placement),
+    ]
+    fit = {"id": "IF-001", "hole": "base", "hole_feature": "seat", "shaft_feature": "knurl"}
+    one = interfering.interference_input(instances, [], [("base", "arm")], {("base", "arm"): [fit]})
+    other = interfering.interference_input(instances, [], [("arm", "base")], {("arm", "base"): [fit]})
+    assert one["pairs"] == other["pairs"] == [{"a": "arm", "b": "base", "fits": [fit]}]

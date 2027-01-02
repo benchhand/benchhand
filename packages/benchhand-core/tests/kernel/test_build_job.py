@@ -371,10 +371,11 @@ def interference_reply(
     request: KernelInterferenceInput, overlaps: dict[tuple[str, str], list[dict[str, Any]]] | None = None
 ) -> KernelInterferenceOutput:
     """An ``interference`` reply with a row for each pair of ``request``, in its order: no overlap, unless
-    ``overlaps`` gives the components of the pair, each ``{volume_mm3, bbox}``."""
+    ``overlaps`` gives the components of the pair, either way round, each ``{volume_mm3, bbox}``."""
     rows = []
     for pair in request.pairs or []:
-        components = (overlaps or {}).get((pair.a, pair.b), [])
+        given = overlaps or {}
+        components = given.get((pair.a, pair.b), given.get((pair.b, pair.a), []))
         total = sum(each["volume_mm3"] for each in components)
         rows.append({"a": pair.a, "b": pair.b, "overlap_mm3": total, "components": components})
     kernel_id = {"name": "build123d", "version": "0.13.0"}

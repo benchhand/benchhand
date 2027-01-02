@@ -2220,7 +2220,9 @@ def _interference(
     """The ``interference`` of the scene the assembly was built from, and each pair of it judged
     (:func:`~benchhand_core.checks.interference.interference_results`): each pair whose key a verified result-cache
     entry holds is judged from that entry's row and marked reused (:mod:`~benchhand_core.kernel.pair_cache`), unless
-    the build is ``fresh``, and one request asks the kernel for the others. Every pair is judged with the current
+    the build is ``fresh`` or the pair's receipt row would pass the receipt's budget for reused results
+    (:data:`~benchhand_core.kernel.pair_cache.REUSED_RECEIPT_MAX_BYTES`), and one request asks the kernel for the
+    others. Every pair is judged with the current
     record, reused or not. A pair the kernel is asked is ``interference.not_run`` when there is no built assembly, a
     cancel came first, the request breaks its contract or the call gives no usable reply."""
     request = _interference_request(built, call, interfaces)
@@ -2228,7 +2230,10 @@ def _interference(
         return interfering.not_run(subjects, request)
     asked, value = request
     keys = _pair_keys(built, value)
-    looked = pair_cache.Looked() if keys is None or call.fresh else pair_cache.reused_rows(keys, asked)
+    budget = pair_cache.REUSED_RECEIPT_MAX_BYTES - pair_cache.receipt_bytes(built.reused_results)
+    looked = (
+        pair_cache.Looked() if keys is None or call.fresh else pair_cache.reused_rows(keys, asked, budget)
+    )
     built.findings.extend(looked.findings)
     built.reused_results.extend(looked.receipt)
     instances = (
@@ -2275,7 +2280,7 @@ def _measured_pairs(
     folder = make_new_job_folder(built.job, INTERFERENCE_OUT)
     if isinstance(folder, Finding):
         return interfering.not_run(subjects, folder.message)
-    wanted = set(remaining)
+    wanted = {pair_cache.sorted_pair(pair) for pair in remaining}  # the request names each pair sorted
     subset = {**value, "pairs": [each for each in value["pairs"] if (each["a"], each["b"]) in wanted]}
     body = _with_features(
         built, subset, _inspect_input(INTERFERENCE_OUT, "features.json"), KernelInterferenceInput
@@ -2354,7 +2359,8 @@ def _store_pairs(
     still holds (:func:`_pair_key_refused`)."""
     if _pair_key_refused(built, keys.provider, keys.runtime_key, storing=True):
         return
-    documents = {(min(pair), max(pair)): keys.documents[pair] for pair in remaining if pair in keys.documents}
+    sorted_pairs = (pair_cache.sorted_pair(pair) for pair in remaining)
+    documents = {pair: keys.documents[pair] for pair in sorted_pairs if pair in keys.documents}
     job = built.job
     try:
         produced = CheckResultReusedFrom(
