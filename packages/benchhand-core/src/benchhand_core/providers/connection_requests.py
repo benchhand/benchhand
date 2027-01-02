@@ -34,6 +34,7 @@ from benchhand_core.providers.connection_waiters import (
     _timeout_of,
     _Waiter,
     log,
+    watch_event,
 )
 from benchhand_core.providers.diagnostics import (
     DISPLACED_BY,
@@ -254,6 +255,7 @@ def _run_sender(self: Connection) -> None:
     once its slot went on and another thread took over the handoffs, so a callback that waits for a later
     request can't hold that request back."""
     while (waiter := self._next_handoff()) is not None:
+        watch_event(waiter.watch, "sent")  # every handoff waited in the queue
         owed: list[Callable[[], None]] = []
         with suppress(ProviderFailure):
             self._send_request(waiter, owed)

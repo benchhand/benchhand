@@ -373,7 +373,13 @@ from benchhand_core.kernel.sheet_stage import (
     uncredited_limit,
 )
 from benchhand_core.kernel.stage_times import StageClock
-from benchhand_core.kernel.sweep_stage import SWEEP_HOOK, SWEEP_KERNEL, SWEEP_OUT, SweepKernel
+from benchhand_core.kernel.sweep_stage import (
+    SWEEP_HOOK,
+    SWEEP_KERNEL,
+    SWEEP_OPERATION,
+    SWEEP_OUT,
+    SweepKernel,
+)
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.infill import suggestions as infill_suggestions
 from benchhand_core.process.fdm.plates import plate_roles
@@ -2409,24 +2415,34 @@ def _sweep(
         finding = reply.finding
         if finding is None:
             return sweeping.not_run(joints, f"{reply.provider} gave no sweep")
-        why = f"{reply.provider} gave no sweep: {finding.message}"
-        if reply.deadline_s is not None:  # the request went out and ran past its deadline: the provider ran
+        if (
+            reply.deadline_s is not None
+        ):  # the host stopped it at its deadline: a timeout, not a sweep not run
             built.served.add(reply.provider)
-            return _past_deadline(joints, reply.provider, reply.deadline_s, why, finding.code)
+            return _past_deadline(joints, reply.provider, reply.deadline_s, finding.code)
+        why = f"{reply.provider} gave no sweep: {finding.message}"
         return sweeping.not_run(joints, why, {"code": finding.code})
     built.served.add(reply.provider)
     return sweeping.sweep_results(joints, reply.output.values.subjects, request.fits or ())
 
 
 def _past_deadline(
-    joints: Mapping[str, ProjectJoint], provider: str, seconds: float, why: str, code: str
+    joints: Mapping[str, ProjectJoint], provider: str, seconds: float, code: str
 ) -> list[CheckResult]:
-    """Each side ``sweep.not_run`` because the sweep's hook passed its deadline of ``seconds``: the message opens with
-    the provider, the hook, the deadline and the ``benchhand.toml`` key that raises it, and the report holds them."""
+    """Each side ``sweep.timeout`` because the host stopped the sweep at its hook deadline of ``seconds`` (bead
+    bhn-kfh1w): the message opens with the operation, the provider, the hook, the deadline and the ``benchhand.toml``
+    key that raises it, and the report holds them."""
     key = f"{provider}:{SWEEP_HOOK}"
-    advice = deadline_advice(provider, SWEEP_HOOK, seconds)
-    report = {"code": code, "provider": provider, "hook": SWEEP_HOOK, "deadline_s": seconds, "setting": key}
-    return sweeping.not_run(joints, f"{advice}. {why}", report)
+    advice = deadline_advice(provider, SWEEP_HOOK, seconds, SWEEP_OPERATION)
+    report = {
+        "code": code,
+        "provider": provider,
+        "hook": SWEEP_HOOK,
+        "operation": SWEEP_OPERATION,
+        "deadline_s": seconds,
+        "setting": key,
+    }
+    return sweeping.timed_out(joints, f"{advice}. {provider} gave no sweep, so the side isn't judged", report)
 
 
 def _geometry(built: _Rows, scene: Built) -> list[dict[str, Any]] | str:

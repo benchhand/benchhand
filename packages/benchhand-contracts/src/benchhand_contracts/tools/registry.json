@@ -633,11 +633,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
-        "version": "0.5.1"
+        "version": "0.6.0"
       },
       "input_schema": "model.build.input.schema.json",
       "output_schema": "model.build.output.schema.json"

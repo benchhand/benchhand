@@ -61,7 +61,7 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.providers.calls import HookOutcome, PendingCall, failed, missing_hook, send_hook
-from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback
+from benchhand_core.providers.connection import CRASHED, Connection, HookRequest, ProgressCallback, SlotWatch
 from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from benchhand_core.providers.delivery import inside_callback
 from benchhand_core.providers.diagnostics import (
@@ -171,7 +171,7 @@ class ProviderLease:
         except RuntimeError:
             return frozenset()
 
-    def call(
+    def call(  # noqa: PLR0913 - the request and its keyword-only options, each read by name
         self,
         method: str,
         params: dict[str, Any],
@@ -179,6 +179,7 @@ class ProviderLease:
         progress: ProgressCallback | None = None,
         reply_headroom: float | None = None,
         budget_cap: float | None = None,
+        watch: SlotWatch | None = None,
     ) -> LeasedCall:
         """Send the hook `method` (`<kind>/<id>`) with `params`. The call is complete already, UNKNOWN with its
         failure, when the lease was released or holds none, the hook isn't declared or the request is refused
@@ -188,7 +189,8 @@ class ProviderLease:
         `reply_headroom` is the dispatch seam (FR-019; `Connection.call`): as the request's first byte goes out, the
         host writes the seconds left on its deadline, which started at this call, so a slot wait has taken its
         share, less the headroom and at most `budget_cap`, into it as `input.budget_s`. A request with no more than
-        the headroom left isn't sent: the call ends UNKNOWN with `provider-timeout` and its slot goes on."""
+        the headroom left isn't sent: the call ends UNKNOWN with `provider-timeout` and its slot goes on. `watch`
+        hears the request's wait for a slot (`Connection.call`)."""
         kind, _, hook_id = method.partition("/")
         request = HookRequest(kind, hook_id, params)
         with self._lock:
@@ -203,7 +205,12 @@ class ProviderLease:
             owner,
             process,
             lambda connection: send_hook(
-                connection, request, progress, reply_headroom=reply_headroom, budget_cap=budget_cap
+                connection,
+                request,
+                progress,
+                reply_headroom=reply_headroom,
+                budget_cap=budget_cap,
+                watch=watch,
             ),
             started=started,
         )

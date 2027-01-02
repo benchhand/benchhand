@@ -49,6 +49,7 @@ from benchhand_core.checks.outputs import PlannedOutput
 from benchhand_core.kernel.assemble_stage import PartFiles
 from benchhand_core.kernel.build_stage import REPLY_INVALID, provider_of
 from benchhand_core.kernel.process_stage import PRINT_KERNEL, ProcessKernel
+from benchhand_core.kernel.replies import deadline_finding
 from benchhand_core.kernel.staging import ExpectedOutput, KernelStagingError, match_outputs
 from benchhand_core.process.fdm import measured
 from benchhand_core.process.fdm.hints import orientation_of
@@ -66,6 +67,7 @@ from benchhand_core.project.job import PATH_REFUSED, Job, make_new_job_folder, p
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.calls import PASS, HookOutcome, failed
+from benchhand_core.providers.findings import failure_finding
 from benchhand_core.record.finding import error, warning
 
 __all__ = ["PLATES_OUT", "PLATES_UNRUN", "PlateInputs", "PlateRun", "Plates", "folded", "run_plates"]
@@ -132,6 +134,21 @@ def _geometry(pn: str, files: PartFiles) -> dict[str, Any]:
     }
 
 
+def _call_failure(
+    name: str, outcome: HookOutcome | ProviderFailure, method: str, operation: str
+) -> Finding | None:
+    """The finding of a call that failed, never a reply that breaks its contract: a request the host stopped at its
+    deadline names the operation, the deadline and the setting that raises it (bead bhn-kfh1w), any other failure is
+    its own finding. None for a call that answered."""
+    failure = outcome if isinstance(outcome, ProviderFailure) else outcome.failure
+    if failure is None:
+        return None
+    kind, _, hook_id = method.partition("/")
+    return deadline_finding(failure, name, method, operation, PLATES_OUT) or failure_finding(
+        failure, name, kind, hook_id
+    )
+
+
 def _reply(outcome: HookOutcome | ProviderFailure, schema: str) -> tuple[HookOutcome, dict[str, Any]] | None:
     """The outcome and output of a ``pass`` reply of the generated ``schema`` that names
     :data:`PRINT_KERNEL`, else None."""
@@ -174,9 +191,11 @@ class _Stage:
         folder = self._folder()
         if isinstance(folder, Finding):
             return folder
-        reply = _reply(
-            self.plates.kernel.request(self.name, folder, asked, "kernel/inspect"), _INSPECT_OUTPUT
-        )
+        outcome = self.plates.kernel.request(self.name, folder, asked, "kernel/inspect")
+        stopped = _call_failure(self.name, outcome, "kernel/inspect", "inspect")
+        if stopped is not None:
+            return stopped
+        reply = _reply(outcome, _INSPECT_OUTPUT)
         if reply is None:
             return _invalid(self.name, "bounds")
         rows = reply[1].get("values", {}).get("parts", [])
@@ -276,6 +295,10 @@ class _Stage:
 
     def _credit(self, folder: Path, asked: Mapping[str, Any], outcome: HookOutcome | ProviderFailure) -> None:
         """Publish and keep each plate of a reply that agrees with what was asked."""
+        stopped = _call_failure(self.name, outcome, "kernel/export", "plates")
+        if stopped is not None:
+            self.run.findings.append(stopped)
+            return
         reply = _reply(outcome, _EXPORT_OUTPUT)
         if reply is None:
             self.run.findings.append(_invalid(self.name, "plates"))

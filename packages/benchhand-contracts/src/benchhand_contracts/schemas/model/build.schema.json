@@ -4,7 +4,7 @@
   "title": "model.build arguments, provisional",
   "description": "Provisional: the arguments of model.build, which builds the record into a staged build (spec 016, FR-014 to FR-020, FR-064). The root carries the ModelBuildTool descriptor, whose idempotency key field is idempotency_key, and the payload is BuildPayload. parts limits the build to those parts, and kernel, when given, must be the kernel of every part's model.py (FR-008)",
   "x-status": "provisional",
-  "x-version": "0.5.1",
+  "x-version": "0.6.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -233,12 +233,13 @@
       }
     },
     "BuildStageName": {
-      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start) and one provider request (request)",
+      "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too (request_wait), and one provider request (request), from the slot it waited for when it waited",
       "enum": [
         "parts",
         "kernel",
         "part",
         "provider_start",
+        "request_wait",
         "request",
         "process",
         "plates",

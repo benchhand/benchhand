@@ -81,6 +81,7 @@ __all__ = [
     "fit_regions",
     "not_run",
     "sweep_input",
+    "timed_out",
     "sweep_results",
 ]
 
@@ -91,6 +92,7 @@ CLEARANCE_UNBOUNDED: Final = "sweep.clearance_unbounded"
 FIT_BOUNDARY: Final = "sweep.fit_boundary"
 REPLY_INCONSISTENT: Final = "sweep.reply_inconsistent"
 NOT_RUN: Final = "sweep.not_run"
+TIMEOUT: Final = "sweep.timeout"
 
 SweepSubject = KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown | KernelSweepFixed
 _Swept = KernelSweepPass | KernelSweepFail | KernelSweepBoundary | KernelSweepUnknown
@@ -230,8 +232,21 @@ def not_run(
     """An ``unknown`` result with ``sweep.not_run`` for each side of each revolute or prismatic joint of ``joints``,
     when the build couldn't send the sweep or its kernel gave no usable reply: ``why`` says which. A fixed joint keeps
     the ``not_applicable`` the registry declares for it."""
+    return _unknown_sides(joints, NOT_RUN, why, report)
+
+
+def timed_out(joints: Mapping[str, ProjectJoint], why: str, report: dict[str, Any]) -> list[CheckResult]:
+    """An ``unknown`` result with ``sweep.timeout`` for each side :func:`not_run` gives one for, when the host stopped
+    the sweep at its hook deadline: ``why`` names the operation, the deadline and the setting that raises it, and
+    ``report`` holds them (bead bhn-kfh1w)."""
+    return _unknown_sides(joints, TIMEOUT, why, report)
+
+
+def _unknown_sides(
+    joints: Mapping[str, ProjectJoint], code: str, why: str, report: dict[str, Any] | None
+) -> list[CheckResult]:
     found = []
-    verdict = _Verdict(CheckResultStatus.unknown, NOT_RUN, report)
+    verdict = _Verdict(CheckResultStatus.unknown, code, report)
     for ident, joint in joints.items():
         if joint.type is ProjectJointType.fixed:
             continue

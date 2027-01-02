@@ -40,7 +40,7 @@ class _Lease:
         held, self._held = tuple(self._held), []
         return held
 
-    def call(self, hook: str, _params: dict[str, Any]) -> SimpleNamespace:
+    def call(self, hook: str, _params: dict[str, Any], **_options: Any) -> SimpleNamespace:
         outcome = missing_hook(*hook.split("/"))
         return SimpleNamespace(
             result=lambda _timeout: outcome, uses=(), dispatched=False, cancel=lambda: None

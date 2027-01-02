@@ -14,12 +14,15 @@ in: the displacement itself needs two jobs on one resident provider that ignores
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from benchhand_core.kernel.build_stage import HostPartsKernel
+from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.providers import ProviderFailure
 from benchhand_core.providers.calls import HookOutcome, failed
 from benchhand_core.providers.diagnostics import DISPLACED_BY, PROVIDER_EXITED, host_failure
@@ -35,9 +38,12 @@ class _Lease:
     failure = None
     features = frozenset[str]()
 
-    def __init__(self, outcomes: list[HookOutcome], sent: list[str]) -> None:
+    def __init__(
+        self, outcomes: list[HookOutcome], sent: list[str], waits: list[tuple[str, ...]] | None = None
+    ) -> None:
         self._outcomes = outcomes
         self._sent = sent
+        self._waits = waits or []
 
     def __enter__(self) -> _Lease:
         return self
@@ -45,17 +51,23 @@ class _Lease:
     def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
         return None
 
-    def call(self, hook: str, _params: dict[str, Any]) -> SimpleNamespace:
+    def call(self, hook: str, _params: dict[str, Any], **options: Any) -> SimpleNamespace:
         self._sent.append(hook)
+        for event in self._waits.pop(0) if self._waits else ():  # what the host tells the call's slot watch
+            getattr(options["watch"], event)()
         outcome = self._outcomes.pop(0)
         return SimpleNamespace(result=lambda _timeout: outcome, uses=(), dispatched=True, cancel=lambda: None)
 
 
 def _kernel(
-    root: Path, outcomes: list[HookOutcome], sent: list[str], cancelled: bool = False
+    root: Path,
+    outcomes: list[HookOutcome],
+    sent: list[str],
+    cancelled: bool = False,
+    waits: list[tuple[str, ...]] | None = None,
 ) -> HostPartsKernel:
-    """A kernel over a stand-in host of the project folder ``root``."""
-    lease = _Lease(outcomes, sent)
+    """A kernel over a stand-in host of the project folder ``root``, whose calls' slot watches hear ``waits``."""
+    lease = _Lease(outcomes, sent, waits)
     host = SimpleNamespace(
         project_root=root,
         open_inputs=lambda _report, _names: (),
@@ -114,3 +126,45 @@ def test_a_displaced_request_whose_folder_is_now_a_link_is_never_sent_again_and_
 
     found = outcome.failure if isinstance(outcome, HookOutcome) else outcome
     assert (len(sent), found, sentinel.read_bytes()) == (1, DISPLACED, b"the user's file")
+
+
+def _ticks() -> Callable[[], float]:
+    """A clock that moves one second each time it is read."""
+    counter = itertools.count()
+    return lambda: float(next(counter))
+
+
+@pytest.mark.parametrize(
+    ("first", "waits", "stages"),
+    [
+        pytest.param(ANSWERED, [()], ["request"], id="a-free-slot-times-the-request-alone"),
+        pytest.param(ANSWERED, [("queued", "sent")], ["request_wait", "request"], id="a-wait-then-the-run"),
+        pytest.param(
+            DISPLACED,
+            [("queued",), ()],
+            ["request_wait", "request"],
+            id="displaced-in-the-queue-waited-and-never-ran-there",
+        ),
+    ],
+)
+def test_a_request_s_wait_for_its_provider_s_slot_is_a_stage_of_its_own_before_its_run(
+    tmp_path: Path, first: HookOutcome | ProviderFailure, waits: list[tuple[str, ...]], stages: list[str]
+) -> None:
+    """Bead bhn-1zdp5: a request that waited for a slot behind another request of its shared provider has a
+    ``request_wait`` stage, from the send to the slot it took, or to its end when the host killed the process it
+    waited on, and a ``request`` stage only for a run; each on the same ``<provider> <hook>``, the wait before the
+    run. The full path through the provider host and a cancelled build is ``api/test_build_tools.py``'s."""
+    outcome = first if isinstance(first, HookOutcome) else failed(first)
+    kernel = _kernel(tmp_path, [outcome, ANSWERED], [], waits=waits)
+    kernel.stages = clock = StageClock(clock=_ticks())
+
+    kernel.request("kernel-build123d", tmp_path / "process" / "LMP-0001" / "4", {})
+
+    timed = clock.times()
+    assert [(each.stage, each.detail) for each in timed] == [
+        (stage, "kernel-build123d kernel/build") for stage in stages
+    ]
+    assert all(
+        earlier.offset_s + earlier.seconds <= later.offset_s for earlier, later in itertools.pairwise(timed)
+    ), timed
+    assert all(each.seconds > 0 for each in timed), timed

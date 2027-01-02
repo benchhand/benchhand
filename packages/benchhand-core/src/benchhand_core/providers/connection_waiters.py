@@ -17,7 +17,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, InvalidStateError
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import IO, Any
+from typing import IO, Any, Literal, Protocol
 
 from benchhand_provider import contract
 
@@ -71,6 +71,31 @@ ProgressCallback = Callable[[dict[str, Any]], None]
 McpLogSink = Callable[[str, str], None]
 
 
+class SlotWatch(Protocol):
+    """What a caller hears of a hook request's wait for one of the provider's `maxInFlight` slots, so it can tell
+    the wait from the request's run (bead bhn-1zdp5). Each runs on a host thread, the caller's or the sender's, and
+    must return at once; what one raises is logged and goes no further."""
+
+    def queued(self) -> None:
+        """The request found no free slot and waits for one."""
+        ...
+
+    def sent(self) -> None:
+        """A request that waited took a slot and is about to go out."""
+        ...
+
+
+def watch_event(watch: SlotWatch | None, event: Literal["queued", "sent"]) -> None:
+    """Tell ``watch`` of ``event``, ``queued`` or ``sent``, as a callback of the caller's: what it raises is logged."""
+    if watch is None:
+        return
+    try:
+        with callbacks_run():
+            getattr(watch, event)()
+    except Exception:
+        log.exception("the slot watch's %s raised", event)
+
+
 @dataclass(eq=False)
 class _Waiter:
     """A hook request that is admitted or queued: where its answer goes and what it holds once it is sent."""
@@ -92,6 +117,7 @@ class _Waiter:
     on_result: Callable[[Any], Any] | None = None
     headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
     cap: float | None = None  # the most the send budget may be
+    watch: SlotWatch | None = None  # told when the request waits for a slot, and when it takes one
 
 
 @dataclass

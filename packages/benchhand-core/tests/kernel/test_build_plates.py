@@ -46,6 +46,7 @@ from kernel.test_attach import _attached
 from kernel.test_build_core_checks import _after_checks, _surfaces
 from kernel.test_build_lock import Launching
 from kernel.test_build_reuse import MANUFACTURED, Accessor
+from kernel.test_build_sweep import timed_out
 
 __all__ = ["no_signing_key"]  # git reads an empty home in each case, so the release tag is unsigned
 
@@ -246,6 +247,38 @@ def test_a_reply_that_lists_no_plate_keeps_none_and_each_planned_plate_is_output
     assert found[("outputs_present", "project")]["report"]["missing"] == list(PLATE)
     assert not (done.job.folder / "print" / "plates").exists()
     assert "kernel.reply_invalid" in {each.code for each in done.findings}
+
+
+@dataclass
+class _SlowBounds(Plating):
+    """:class:`Plating` whose plates' bounds ``inspect`` the host stopped at its deadline of 300 s."""
+
+    def request(self, name: str, out_dir: Path, stage: Any, hook: str = "kernel/build") -> HookOutcome:
+        if hook == "kernel/inspect" and out_dir.parent.name == plate_stage.PLATES_OUT:
+            self.requests.append((name, out_dir, json.loads(json.dumps(stage)), hook))
+            return failed(timed_out(name))
+        return super().request(name, out_dir, stage, hook)
+
+
+def test_a_bounds_request_the_host_stopped_at_its_deadline_is_a_timeout_naming_the_operation_not_an_invalid_reply(
+    tmp_path: Path,
+) -> None:
+    """Bead bhn-kfh1w: the plates' bounds ``inspect`` ran past its deadline, as on a modelled thread, and the host
+    stopped it. The build says so, with the operation, the hook, the deadline and the setting that raises it, never
+    that the reply breaks its contract, and lays out no plate."""
+    project, version = lamp(tmp_path)
+    kernel = _SlowBounds()
+
+    done = build(project, version, kernel)
+
+    timeouts = [each for each in done.findings if each.code == "infra.provider.timeout"]
+    assert [each.severity.value for each in timeouts] == ["error"], done.findings
+    assert timeouts[0].message.startswith(
+        "the inspect request of kernel-build123d:kernel/inspect passed its deadline of 300 s; to allow longer, set "
+        '[providers.timeouts] "kernel-build123d:kernel/inspect" = <seconds> in benchhand.toml'
+    ), timeouts[0].message
+    assert "kernel.reply_invalid" not in {each.code for each in done.findings}, done.findings
+    assert kernel.plates_asked() == []
 
 
 def test_two_builds_ask_for_the_same_plates_and_publish_the_same_bytes_the_second_from_reused_parts(
