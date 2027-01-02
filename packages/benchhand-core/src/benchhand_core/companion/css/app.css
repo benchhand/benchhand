@@ -105,7 +105,7 @@ code { font-family: inherit; font-size: inherit; }
 .follow[aria-pressed="true"] .icon, .view-toggle[aria-pressed="true"] .icon { color: var(--color-accent); }
 /* A view toggle that is off: muted words, a struck icon, and no accent; the word stays so the state reads. */
 .view-toggle[aria-pressed="false"] { color: var(--color-ink-muted); }
-.view-toggle[aria-pressed="false"] .icon { opacity: 0.55; }
+.view-toggle[aria-pressed="false"] .icon { opacity: 0.8; }
 .view-toggle { gap: var(--space-1); padding: 0 var(--space-2); }
 .btn-icon { width: var(--size-target); padding: 0; flex: none; }
 .btn-quiet { border-color: transparent; background: transparent; }
@@ -224,6 +224,10 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .brand { display: flex; align-items: baseline; gap: var(--space-2); flex: none; }
 .product { font-weight: var(--weight-bold); font-size: var(--text-lg); }
 .project { font-size: var(--text-sm); color: var(--color-ink-muted); }
+/* A body that failed its contract: named in the band, where it is read, beside the parts that did load. */
+.band-error { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; font-size: var(--text-sm); }
+.band-error .band-error-why { overflow-wrap: anywhere; }
+.band-error .btn { min-height: var(--size-step); padding: 0 var(--space-2); }
 .band-end { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; flex: none; }
 
 .pad-label { font-size: var(--text-xs); color: var(--color-ink-muted); padding-right: var(--space-1); }
@@ -443,6 +447,15 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .panel-heading { font-size: var(--text-lg); font-weight: var(--weight-bold); line-height: var(--leading-tight); margin-bottom: var(--space-3); }
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
 .group-heading { margin: var(--space-5) 0 var(--space-1); font-size: var(--text-sm); font-weight: var(--weight-bold); }
+/* The Group by and Sort by choices of the Checks and Parts lists, and each group's heading with its eye. */
+.arrange-bar { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); padding: var(--space-2) 0; border-bottom: var(--line-1) solid var(--color-line); }
+.arrange-bar .select { min-width: 7rem; }
+.group-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-top: var(--space-5); }
+.group-bar .group-heading { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-width: 0; }
+.group-count { font-weight: var(--weight-regular, 400); }
+.group-eye[aria-pressed="false"] { color: var(--color-ink-muted); }
+.group-eye[aria-pressed="mixed"] .icon { color: var(--color-ink-muted); }
+.change-kind { font-weight: var(--weight-bold); }
 .note { margin-bottom: var(--space-2); font-size: var(--text-sm); }
 .rows { display: grid; }
 .row, .check { padding: var(--space-2) 0; border-bottom: var(--line-1) solid var(--color-line); }
@@ -629,7 +642,7 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
 @media (max-width: 719.98px) {
   :root { --size-target: 2.5rem; }
   body { min-width: 0; }
-  .visually-hidden-phone, .follow > span:not(.icon), .view-toggle > span:not(.icon) {
+  .visually-hidden-phone, .follow > span:not(.icon), .view-toggle > span:not(.icon), .seg > span:not(.icon) {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
 

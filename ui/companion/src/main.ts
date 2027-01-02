@@ -122,7 +122,8 @@ async function onLive(rec: RecordModel, e: ServeEvent): Promise<void> {
       if (await reread(rec)) announce(l.saved(e.version));
       break;
     case "flow.stage_changed": {
-      if (await reread(rec)) announce(l.stage(rec.flow.stages.find((s) => s.id === e.to)?.title ?? e.to));
+      if (await reread(rec))
+        announce(l.stage((rec.flow.ok ? rec.flow.value.stages.find((s) => s.id === e.to)?.title : undefined) ?? e.to));
       break;
     }
     case "release.composed":
@@ -164,7 +165,7 @@ async function boot(): Promise<void> {
     page: asked.page ?? null,
   });
   onConnection((c) => set({ connection: c }));
-  initBand(rec);
+  initBand(rec, () => void reread(rec));
   initViewer(rec);
   initTimeline(rec, () => void reread(rec));
   initPanel(rec);
@@ -174,8 +175,9 @@ async function boot(): Promise<void> {
   onModelShown((label) => {
     if (label === announceWhenShown) announce(copy.live.announceRelease(label));
     announceWhenShown = null;
-    // The Parts tab says which part has no geometry in the model, or a stand-in: it knows once the model shows.
-    if (state.tab === "parts") redrawPanel();
+    // The Parts tab says which part has no geometry in the model, or a stand-in, and the Checks and Parts lists group
+    // by the marks the model paints: they know once the model shows.
+    if (state.tab === "parts" || state.tab === "checks") redrawPanel();
   });
   await drawViewer(true);
   onEvent((e) => void onLive(rec, e));

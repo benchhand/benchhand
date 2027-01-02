@@ -111,57 +111,76 @@ function bulk(pns: string[]): HTMLElement {
   );
 }
 
+/** Where focus goes when the bulk button that had it has disabled itself: the next enabled one of the group, after it,
+ * else the one before it, else the close button. Select all, Clear, Show all and Hide all pair up, so a press leaves its
+ * opposite next to take the focus; the foldout stays open and Escape still closes it. */
+function nextBulk(disabled: HTMLElement): HTMLElement | null {
+  const group = disabled.closest(".fold-bulk");
+  const all = [...(group?.querySelectorAll<HTMLElement>("button") ?? [])];
+  const at = all.indexOf(disabled);
+  const enabled = (b: HTMLElement) => !b.matches(":disabled");
+  return (
+    all.slice(at + 1).find(enabled) ??
+    all.slice(0, at).reverse().find(enabled) ??
+    document.querySelector<HTMLElement>('#parts-fold [data-key="fold:close"]')
+  );
+}
+
 /** Draw the foldout into its host in the model's stage, or leave the host empty while it is closed. */
 export function drawPartsFold(): void {
   const host = document.getElementById("parts-fold-host");
   if (!host || !source) return;
   const from = source;
-  keepFocus(host, () => {
-    if (!open) {
-      host.replaceChildren();
-      return;
-    }
-    const parts = from.parts();
-    const pns = parts.map((p) => p.pn);
-    fill(
-      host,
-      h(
-        "section.parts-fold#parts-fold",
-        {
-          "aria-labelledby": "parts-fold-title",
-          onKeydown: (e) => {
-            if (e.key !== "Escape") return;
-            e.stopPropagation();
-            setOpen(false, true);
-          },
-        },
+  keepFocus(
+    host,
+    () => {
+      if (!open) {
+        host.replaceChildren();
+        return;
+      }
+      const parts = from.parts();
+      const pns = parts.map((p) => p.pn);
+      fill(
+        host,
         h(
-          "div.fold-head",
-          {},
-          h("h3.fold-heading", { id: "parts-fold-title" }, copy.fold.heading(parts.length)),
-          h(
-            "button.btn.btn-icon.btn-quiet",
-            {
-              type: "button",
-              "data-key": "fold:close",
-              "aria-label": copy.fold.close,
-              title: copy.fold.close,
-              onClick: () => setOpen(false, true),
+          "section.parts-fold#parts-fold",
+          {
+            "aria-labelledby": "parts-fold-title",
+            onKeydown: (e) => {
+              if (e.key !== "Escape") return;
+              e.stopPropagation();
+              setOpen(false, true);
             },
-            icon("x"),
+          },
+          h(
+            "div.fold-head",
+            {},
+            h("h3.fold-heading", { id: "parts-fold-title" }, copy.fold.heading(parts.length)),
+            h(
+              "button.btn.btn-icon.btn-quiet",
+              {
+                type: "button",
+                "data-key": "fold:close",
+                "aria-label": copy.fold.close,
+                title: copy.fold.close,
+                onClick: () => setOpen(false, true),
+              },
+              icon("x"),
+            ),
           ),
+          parts.length ? bulk(pns) : null,
+          parts.length
+            ? h(
+                "ul.fold-list",
+                {},
+                parts.map((p) => row(p, from)),
+              )
+            : h("p.muted.fold-empty", {}, copy.fold.none),
         ),
-        parts.length ? bulk(pns) : null,
-        parts.length
-          ? h(
-              "ul.fold-list",
-              {},
-              parts.map((p) => row(p, from)),
-            )
-          : h("p.muted.fold-empty", {}, copy.fold.none),
-      ),
-    );
-  });
+      );
+    },
+    nextBulk,
+  );
 }
 
 export function initPartsFold(from: FoldSource): void {

@@ -223,8 +223,8 @@ test("the Stage term says on hover and on focus what the stage is and what it st
   await expect(tip).toBeVisible();
   await expect.poll(() => tipReadable(page)).toBe(true);
   await expect(tip).toContainText("Specify, in Brief");
-  await expect(tip).toContainText("It writes requirements.toml, interfaces.toml.");
-  await expect(tip).toContainText("2 conditions are unmet");
+  await expect(tip).toContainText("This stage writes requirements.toml, interfaces.toml.");
+  await expect(tip).toContainText("2 conditions are still unmet");
   // The unmet count is a disclosure, not a question mark that promises a tooltip.
   await expect(page.locator('[data-key="unmet-toggle"] .icon-circle-help')).toHaveCount(0);
   // From the keyboard: the pointer leaves, focus comes to the term, and the same tooltip opens readable.
@@ -466,7 +466,7 @@ test("a flow read that lacks a condition's evaluation, or whose stage isn't in t
   await page.goto(site.url);
   await expect(page.locator(".unmet-unknown")).toContainText("Conditions not known");
   await page.locator('[data-key="stage"]').hover();
-  await expect(tip).toContainText("What it still needs isn't known");
+  await expect(tip).toContainText("Which conditions are unmet isn't known");
   await expect(tip).not.toContainText("is met");
   // One of the two: what is listed is unmet, and the rest is still not known.
   site.override("flow", { body: JSON.stringify({ ...flow, conditions: flow.conditions.slice(0, 1) }) });
