@@ -40,6 +40,7 @@ from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import (
     EnvelopeLeftOut,
     EnvelopeLeftOutFindings,
+    EnvelopeNextAction,
     EnvelopeStatus,
     EnvelopeTruncation,
 )
@@ -415,6 +416,7 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
     shown = [item for item in envelope.findings if not item.after_cut and not item.synthetic]
     held = process_store() if store is None else store
     handle = RetrieveHandle(str(truncated.handle))
+    envelope = _without_continuation(call, envelope, held, handle)
     found = held.lookup(call.context, handle)
     if isinstance(found, PartFound):
         sent, handle = _fallback_over_saved(call, envelope, budget, later, (held, handle, found))
@@ -427,6 +429,27 @@ def _fallen_back(call: CallState, envelope: Envelope, budget: int, store: Result
         # a finding the chain added is in no part, so nothing of the result was served whole
         held.mark_lossy(call.context, handle, dropped=True)
     return sent
+
+
+def _without_continuation(call: CallState, envelope: Envelope, store: ResultStore, handle: str) -> Envelope:
+    """``envelope`` without the ``result.retrieve`` actions that continue the saved result ``handle`` names. The
+    fallback names its own continuation over that result, and one the cut or a retrieve call issued starts past
+    what the fallback no longer shows, so a caller following it would skip that. Every other action stays, and the
+    handles those actions named stay issued with their cursors."""
+    from benchhand_core.envelope.bounded import RETRIEVE_TOOL  # noqa: PLC0415
+
+    def continues(action: EnvelopeNextAction) -> bool:
+        named = None if action.arguments is None else action.arguments.get("handle")
+        return (
+            action.tool == RETRIEVE_TOOL
+            and isinstance(named, str)
+            and (named == handle or store.same_result(call.context, named, handle))
+        )
+
+    kept = [action for action in envelope.next_actions if not continues(action)]
+    if len(kept) == len(envelope.next_actions):
+        return envelope
+    return envelope.model_copy(update={"next_actions": kept})
 
 
 def _fallback_over_saved(
