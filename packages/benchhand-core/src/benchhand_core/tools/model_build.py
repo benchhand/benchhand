@@ -54,6 +54,7 @@ import os
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.jobs import Refused, Replayed, WorkLaunch, start_job
 from benchhand_core.jobs.paths import RECEIPT_FILE
+from benchhand_core.jobs.provisional import PROVISIONAL
 from benchhand_core.kernel.attach import ATTACH_STOPPED, FAILED, attach
 from benchhand_core.kernel.build_job import BuildCall, BuildDone, HostKernel, build_version
 from benchhand_core.kernel.build_stage import STOP_ALLOWANCE_S
@@ -132,7 +134,12 @@ class _Building:
         def run(work: ThreadWork) -> Callable[[], tuple[bytes | None, int]]:
             # The job's log, as the service opened it, kept open past the launch: never reopened by its path.
             log = os.dup(launch.log.file.fileno())
-            clock = StageClock(log, max_bytes=launch.log.max_bytes, progress=work.report_progress)
+            clock = StageClock(
+                log,
+                max_bytes=launch.log.max_bytes,
+                progress=work.report_progress,
+                found=partial(PROVISIONAL.keep, launch.job_id),
+            )
             return lambda: self._context.run(self._timed_run, work, (launch.job_id, clock))
 
         self._work = start_thread(launch, run, "model-build-job", stop_allowance_s=STOP_ALLOWANCE_S)
@@ -159,6 +166,9 @@ class _Building:
             if self._arguments.parts:  # a build of some parts is never attached, so the stage did nothing
                 attaching.skip()
             done, refused = self._attach(done, work.cancel.is_set())
+            ended = (done, refused)
+            # the findings and refusal of the receipt and the attach, as the attach stage ends (bead bhn-8uino)
+            clock.watch(lambda: (*ended[0].errors, *ended[0].findings), lambda: ended[0].failed or ended[1])
         findings = [each.to_wire() for each in (*done.errors, *done.findings)]
         payload = {**done.payload(), "stages": [each.to_wire() for each in clock.times()]}
         by = work.cancel_reason

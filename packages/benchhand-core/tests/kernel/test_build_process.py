@@ -38,6 +38,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_contracts.models.store.part_key_schema import PartKeyDocument
 from benchhand_core.freecad.lock import PLACEHOLDER_VERSION
+from benchhand_core.jobs.provisional import Provisional
 from benchhand_core.kernel import build_job
 from benchhand_core.kernel.assemble_stage import KernelAssembly
 from benchhand_core.kernel.build_evidence import build_evidence
@@ -45,6 +46,7 @@ from benchhand_core.kernel.build_job import BuildCall, BuildDone, build_version
 from benchhand_core.kernel.build_stage import KernelParts
 from benchhand_core.kernel.part_key import part_key
 from benchhand_core.kernel.process_stage import Processes
+from benchhand_core.kernel.stage_times import StageClock
 from benchhand_core.machines.snapshot import SNAPSHOT_DIR, read_snapshot
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.process.fdm.plugin import FdmPlugin
@@ -1909,6 +1911,34 @@ def test_an_export_reply_that_contradicts_its_artifact_credits_no_print_file(
     assert [(each.code, each.subject) for each in done.findings if each.path == PRINTER] == [
         ("kernel.reply_invalid", pn) for pn in MADE
     ]
+    assert {_fdm(done)[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "readback.missing")}
+
+
+def test_a_rejected_print_export_is_reported_as_errors_so_far_while_the_build_succeeds(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """bhn-8uino (PR #1858 review, P2): a print export the kernel's reply contradicts leaves a
+    ``kernel.reply_invalid`` error, yet the build writes its receipt and succeeds. While it runs, its provisional
+    findings report that error as found so far and never say the build will fail; the job then succeeds, with the
+    readback ``unknown``."""
+    project, version, _ = lamp
+    kept: list[Provisional] = []
+    reported: list[str | None] = []
+    clock = StageClock(progress=lambda _fraction, message: reported.append(message), found=kept.append)
+    kernel = ProcessFake(contradict=_no_files)
+    call = BuildCall(
+        version, new_ulid(), None, processes=Processes(ProcessRegistry.of(FdmPlugin()), kernel), stages=clock
+    )
+
+    done = build_version(project.open(), kernel, call, None)
+
+    assert isinstance(done, BuildDone), done
+    codes = [each.finding.code for each in kept[-1].findings]
+    assert "kernel.reply_invalid" in codes
+    assert not any(each.fails for each in kept)
+    assert any(message is not None and "errors found so far" in message for message in reported)
+    assert not any(message is not None and "will fail" in message for message in reported)
+    assert not done.failed
     assert {_fdm(done)[("fdm.print_readback", pn)] for pn in MADE} == {("unknown", "readback.missing")}
 
 

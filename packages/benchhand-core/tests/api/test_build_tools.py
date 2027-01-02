@@ -390,15 +390,20 @@ def test_a_build_recorded_as_failed_fails_its_job_and_the_same_key_builds_again_
     has no ``env/lock.txt``, so attach records it under ``build-failed/<V>/<ulid>``. The job fails, and its result
     keeps the payload with that attach and ``output.missing``; no ``builds/<V>`` is written. With the providers
     launched in their environments again, the same call under the same key starts a new job, which attaches the
-    version's one ``builds/<V>``. Over 1 s: provider processes."""
+    version's one ``builds/<V>``. The attach stage's findings and its failure reach the job's log as that stage ends
+    (PR #1858 review, P2: on the PR's first head they reached only the final result). Over 1 s: provider processes."""
     arguments = {"version": server.version, "idempotency_key": "build:attach:retry"}
     locked.clear()
     job_id = server.build(arguments)
 
-    assert server.finished(job_id)["payload"]["status"] == "failed"
+    ended = server.finished(job_id)["payload"]
+    assert ended["status"] == "failed"
     kept = server.call("jobs.result", {"job_id": job_id})["payload"]["result"]
     assert kept["status"] == "error", kept
     assert "output.missing" in _codes(kept), kept
+    log = Path(ended["logPath"]).read_text(encoding="utf-8")
+    assert " finding attach warning output.missing project: " in log, log
+    assert " build will fail: no stage left to run (provisional)\n" in log, log
     failed = kept["payload"]["attach"]
     assert failed["outcome"] == "failed", failed
     assert _build_refs(server) == {failed["ref"]: failed["build_commit"]}
