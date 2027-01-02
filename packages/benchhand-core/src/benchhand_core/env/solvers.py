@@ -89,6 +89,7 @@ __all__ = [
     "PartUnreadable",
     "SolverSource",
     "Tool",
+    "has_load_cases",
 ]
 
 SOLVER_STEP = f"{SOLVER_STEP_PREFIX}freecad"
@@ -236,7 +237,7 @@ class SolverSource:
         self._host = Host.current() if host is None else host
 
     def plan(self, context: SetupContext) -> Sequence[SetupStep]:
-        if not _has_load_cases(context.root, context.opener):
+        if not has_load_cases(context.root, context.opener):
             return []
         bundles, skipped = pinned_installs(self._host, shipped_versions(context))
         installed = {tool.name: self._installed(tool, bundles) for tool in TOOLS}
@@ -426,7 +427,7 @@ def _part_names(parts: Path) -> list[str]:
     return names
 
 
-def _has_load_cases(root: Path, opener: Opener | None = None) -> bool:
+def has_load_cases(root: Path, opener: Opener | None = None) -> bool:
     """Whether any part of the project at ``root`` has a ``[[load_case]]``. A project with no ``parts`` folder has
     none. Each part file it reads is read once, through ``opener`` in a tool call, so the stamp names the bytes that
     decided the plan (spec 009, FR-058). A part file that can't be read as a document, or more than ``MAX_PARTS``

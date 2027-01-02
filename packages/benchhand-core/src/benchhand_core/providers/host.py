@@ -147,9 +147,16 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     pinned_files,
 )
+from benchhand_core.providers.environments.record import (
+    RecordedEnvironment,
+    declared_inputs,
+    recorded_environment,
+)
 from benchhand_core.providers.environments.store import (
     ENV_KEY_VARIABLE,
+    PROGRAM_FOLDER,
     locate_environment,
+    program_problem,
     provider_files_variables,
 )
 from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer, WarmStart
@@ -198,6 +205,8 @@ from benchhand_core.providers.uses import UseLedger
 
 ADDON_FETCH_TIMEOUT_LIMIT = "freecad.addon_fetch_timeout_s"
 """The limit of a ``freecad`` environment build's addon fetches, which the host resolves once from its settings."""
+_NO_STORE = "the host has no environment cache to read, as BENCHHAND_CACHE_DIR names none"
+"""Why the store isn't read by a host given no cache folder: fixed text, no path."""
 
 Reload = Callable[[], LoadedConfig[BenchhandConfig]]
 """A fresh load of the session's settings files, made as the host's own ``loaded`` was (bead bhn-krsec)."""
@@ -261,6 +270,10 @@ class HostEvidence:
     def launch(self, name: str) -> str | None:
         """The launch digest of the runnable provider ``name`` in the snapshot, or None when it isn't runnable."""
         return self.snapshot.launch(name)
+
+    def recorded(self, name: str) -> RecordedEnvironment:
+        """``ProviderHost.recorded`` of the snapshot's provider ``name``."""
+        return self.host.recorded(name, self.snapshot)
 
 
 def _changed_launches(held: Mapping[str, str], found: Mapping[str, str]) -> set[str]:
@@ -391,7 +404,8 @@ class ProviderHost:
     a ``uv`` provider isn't started. ``uv_missing`` says the host has no builder because it has no uv on ``PATH``, so
     those refusals say how to get uv. ``cache_refusal`` is the finding of a ``BENCHHAND_CACHE_DIR`` that names no
     cache, the reason a host with uv has no builder, which a caller such as setup reports rather than build nothing. ``input_roots`` are the folders of the named roots the call's context names, which
-    place the files of ``input_files``. One lock guards the discovery, the managed providers and the close."""
+    place the files of ``input_files``. ``record_cache`` is the cache folder a host with no builder reads the
+    environment receipts from (``recorded``). One lock guards the discovery, the managed providers and the close."""
 
     def __init__(  # noqa: PLR0913 - the loader output, the project and the three discovery inputs, each named
         self,
@@ -409,12 +423,14 @@ class ProviderHost:
         cache_refusal: Finding | None = None,
         reload: Reload | None = None,
         reload_wait_s: float = RELOAD_WAIT_SECONDS,
+        record_cache: Path | None = None,
     ) -> None:
         from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
 
         self._input_roots = input_roots or InputRoots(project=project_root)
         self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
+        self._record_cache = record_cache
         self._uv_missing = uv_missing and builder is None
         self._cache_refusal = None if builder is not None else cache_refusal
         self._first = loaded  # the load the first snapshot is made from, at the first discovery
@@ -728,6 +744,24 @@ class ProviderHost:
         if self._warmer is None:
             return EnvironmentState(name, "missing", "unavailable")
         return self._warmer.state(name, snapshot.launch(name) or "")
+
+    def recorded(self, name: str, snapshot: HostSnapshot | None = None) -> RecordedEnvironment:
+        """What the environment store records of the runnable provider ``name`` of ``snapshot``, or of the one the
+        host holds now (``record.recorded_environment``): read only, so it resolves, builds, downloads and repairs
+        nothing, and sees an environment another process built (bead bhn-kv5q6). The cache is the builder's, else
+        the warmer's, else ``record_cache``, which a host with no ``uv`` is given, so the store is read whether or not
+        uv is found. ``unreadable`` when there is none, ``absent`` for a provider that isn't runnable. A pinned file
+        larger than the builder's download cap is refused unread."""
+        provider = (snapshot or self._current()).provider(name)
+        if provider is None:
+            return RecordedEnvironment("absent")
+        builder = self._builder or (None if self._warmer is None else self._warmer.builder)
+        cache = self._record_cache if builder is None else builder.cache
+        if cache is None:
+            return RecordedEnvironment("unreadable", reason=_NO_STORE)
+        if builder is None:
+            return recorded_environment(cache, provider.manifest)
+        return recorded_environment(cache, provider.manifest, max_file_bytes=builder.download_max_bytes)
 
     @property
     def input_roots(self) -> InputRoots:
@@ -1579,6 +1613,7 @@ def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
         lock,
         tuple(getattr(environment, "files", None) or ()),
         _release_pins(provider),
+        declared_inputs(provider.manifest),
     )
 
 
@@ -1633,8 +1668,8 @@ def _environment_command(
     name there, ``python`` or an installed script; one that isn't is refused, so a ``uv`` provider never runs
     under a program the build didn't make."""
     program, *arguments = provider.manifest.command
-    found = built.path / "bin" / program
-    if "/" in program or not found.is_file():
+    found = built.path / PROGRAM_FOLDER / program
+    if program_problem(built.path, program) is not None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
             f"the command of {provider.name} must name a program in its environment's bin folder, "

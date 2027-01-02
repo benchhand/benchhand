@@ -559,10 +559,10 @@ def test_doctor_stamp_inputs(
     ]
     assert envelope.payload is not None
     checks = _checks(envelope.payload)
-    assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (
+    assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (  # bead bhn-kv5q6
         "skip",
-        "The doctor doesn't assess the FEA solver: the project's files have no FEA setting yet, so a pass doesn't "
-        "say a strength simulation can run.",
+        "The FEA solver provider solver-calculix is selected. No part of the project has a load case yet, so "
+        "nothing runs.",
     )
     assert checks["provider.manifest.installed"]["status"] == "pass"
     assert checks["provider.manifest.listed"]["status"] == "pass"

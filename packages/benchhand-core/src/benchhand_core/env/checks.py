@@ -16,10 +16,13 @@ reasons and fixes beyond the contract's examples are provisional (bhn-cegg)."""
 
 from __future__ import annotations
 
+import io
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from io import BufferedIOBase
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
@@ -28,6 +31,8 @@ from benchhand_contracts.schema_ids import contract_id
 
 from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.project import system_git
+from benchhand_core.project.read import TOML_CAP_BYTES
+from benchhand_core.providers.discovery import select_fix
 from benchhand_core.providers.environments.builder import GET_UV
 from benchhand_core.storage.inside import read_regular
 
@@ -429,16 +434,41 @@ _FEA_V8 = (
     "The doctor doesn't assess the FEA solver: the project's files have no FEA setting yet, so a pass doesn't say "
     "a strength simulation can run."
 )
+_FEA_AVAILABLE = "The FEA solver provider {solver} is selected"
+_FEA_NOTHING_OPEN = "{available}. No project is open, so there is no load case to analyse."
+_FEA_NO_LOAD_CASE = "{available}. No part of the project has a load case yet, so nothing runs."
+_FEA_LOAD_CASES = (
+    "{available}, and a build analyses the project's load cases. The doctor runs no solve, so a pass doesn't say a "
+    "strength simulation succeeds."
+)
+_FEA_PART_UNREADABLE = (
+    "{available}. A part file can't be read, so whether the project has a load case is unknown."
+)
+_FEA_UNSELECTED = "The FEA solver provider {solver} isn't selected, so a build analyses no load case."
+_FEA_REFUSED = "A name collision refused the FEA solver provider {solver}, so a build analyses no load case."
+_FEA_MISSING = "No FEA solver provider {solver} is found, so a build analyses no load case."
+
+
+@dataclass(frozen=True)
+class FeaSolver:
+    """The provider FEA solves on (``kernel.fea_stage.SOLVER``) and what the host's inspection says of it:
+    ``selected`` when it is runnable, ``unselected`` when ``providers.select`` leaves it out, ``refused`` when a name
+    collision refused it, ``missing`` when discovery found none of that name."""
+
+    name: str
+    state: Literal["selected", "unselected", "refused", "missing"]
 
 
 class FeaSolverCheck:
-    """``fea.solver`` (owner ``solver-provider``): passive, and it reads nothing. It always skips, with no project and
-    on a project, whose files hold no FEA setting until the solver beads (design-v8.7 §6; bead bhn-yxm1r.7). It assesses
+    """``fea.solver`` (owner ``solver-provider``): passive, and it always skips: it runs no solve. It assesses
     nothing, so it isn't required: a required check that skips counts toward ``pass``, and a report that passed on
-    a check that looked at nothing read as "FEA is ready" (bead bhn-izxe2). Its reason says that a pass doesn't cover
-    FEA. The old
-    layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with that layout (M5.7 slice (f2)): a
-    folder that holds it is refused before any check runs."""
+    a check that looked at nothing read as "FEA is ready" (bead bhn-izxe2). Its reason says what a build would do
+    (bead bhn-kv5q6): with ``solver``, the FEA solver provider the host reports, whether it is selected, and only for
+    one ``providers.select`` leaves out the fix that selects it; for a selected one, on a
+    project whether any part has a ``[[load_case]]`` (``solvers.has_load_cases``), so a skip on a project with no load
+    case doesn't read as FEA missing. With no ``solver``, a run with no provider host, the reason says only that the
+    doctor doesn't assess it. The old layout's ``product.yaml``, which held ``flow.profile.fea.enabled``, went with
+    that layout (M5.7 slice (f2)): a folder that holds it is refused before any check runs."""
 
     id = "fea.solver"
     title = "FEA solver"
@@ -446,13 +476,59 @@ class FeaSolverCheck:
     required = False
     probe: Probe | None = None
 
-    def __init__(self, project_root: Path | None) -> None:
+    def __init__(
+        self,
+        project_root: Path | None,
+        solver: FeaSolver | None = None,
+        on_read: Callable[[str, bytes], None] | None = None,
+    ) -> None:
         self._root = project_root
+        self._solver = solver
+        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
-        reason = _FEA_NO_PROJECT if self._root is None else _FEA_V8
-        return [DoctorCheck(**identity, status=CheckStatus.skip, reason=reason)]
+        solver = self._solver
+        if solver is None:
+            reason = _FEA_NO_PROJECT if self._root is None else _FEA_V8
+            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=reason)]
+        if solver.state == "unselected":
+            reason = _FEA_UNSELECTED.format(solver=solver.name)
+            return [
+                DoctorCheck(**identity, status=CheckStatus.skip, reason=reason, fix=select_fix(solver.name))
+            ]
+        if solver.state != "selected":
+            template = _FEA_REFUSED if solver.state == "refused" else _FEA_MISSING
+            return [
+                DoctorCheck(**identity, status=CheckStatus.skip, reason=template.format(solver=solver.name))
+            ]
+        return [DoctorCheck(**identity, status=CheckStatus.skip, reason=self._available(solver.name))]
+
+    def _available(self, solver: str) -> str:
+        available = _FEA_AVAILABLE.format(solver=solver)
+        if self._root is None:
+            return _FEA_NOTHING_OPEN.format(available=available)
+        # Imported here: env.solvers reaches freecad.install through env.freecad_download, and freecad.install imports
+        # the env package, whose init imports this module (bhn-gduyp).
+        from benchhand_core.env.solvers import PartUnreadable, has_load_cases  # noqa: PLC0415
+
+        try:
+            cases = has_load_cases(self._root, self._opener(self._root))
+        except (PartUnreadable, OSError):
+            return _FEA_PART_UNREADABLE.format(available=available)
+        return (_FEA_LOAD_CASES if cases else _FEA_NO_LOAD_CASE).format(available=available)
+
+    def _opener(self, root: Path) -> Callable[[Path], BufferedIOBase]:
+        """Each part file read once, as a regular file within the loader's cap, its bytes given to ``on_read`` by
+        their project-relative path, so the doctor's stamp names the bytes that decided the reason (FR-058)."""
+
+        def opened(path: Path) -> BufferedIOBase:
+            data = read_regular(path, TOML_CAP_BYTES)
+            if self._on_read is not None:
+                self._on_read(path.relative_to(root).as_posix(), data)
+            return io.BytesIO(data)
+
+        return opened
 
 
 # --- the viewer ------------------------------------------------------------------------------------------------
@@ -518,6 +594,8 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
     providers: Sequence[CheckSource] = (),
     hosts: CheckSource | None = None,
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+    fea_solver: FeaSolver | None = None,
+    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
     (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
@@ -530,6 +608,6 @@ def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only an
         *providers,
         ViewerCheck(),
         freecad,
-        FeaSolverCheck(project_root),
+        FeaSolverCheck(project_root, fea_solver, on_read),
         *(() if hosts is None else (hosts,)),
     )

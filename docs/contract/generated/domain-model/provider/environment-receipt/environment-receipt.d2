@@ -1,0 +1,26 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_environment_receipt": {
+  class: aggregate
+  label: "environment-receipt"
+  "provider_environment_receipt": {
+    class: document
+    label: "environment-receipt  «document»"
+    shape: sql_table
+    "provider": "ProviderName" { constraint: "req" }
+    "key": "Sha256" { constraint: "req" }
+    "inputs": "Sha256" { constraint: "req" }
+    "files": "PinnedFileRef[0..64]" { constraint: "req" }
+    "at": "ReceiptTime" { constraint: "req" }
+  }
+  "provider_environment_receipt__PinnedFileRef": {
+    class: owned
+    label: "PinnedFileRef  «type»"
+    shape: sql_table
+    "name": "PinnedFileName" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_environment_receipt"."provider_environment_receipt"."files" -> "aggregate__provider_environment_receipt"."provider_environment_receipt__PinnedFileRef": "files [0..64]" { class: composition }

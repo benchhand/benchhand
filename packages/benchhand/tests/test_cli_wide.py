@@ -212,7 +212,8 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # bhn-hiwen: `init` in the world's project, which open_project made, opens it again: `project.open` with `init`
     # writes no new id and nothing but the project's audit entry.
     ("init",): (Row(tool="project.open", audit="project"),),
-    # The doctor's verdict here is `unknown`, exit 1: no FreeCAD is found, and the provider environments aren't built.
+    # The doctor's verdict here is `fail`, exit 1: no FreeCAD is found, and the environment store records no built
+    # provider environment (bead bhn-kv5q6).
     # #1183: `doctor` binds a v8 project, so its provider checks run there and its audit entry goes to the project.
     ("doctor",): (Row(tool="env.doctor", code=1, audit="project"),),
     ("mcp",): (Row(audit=None, stdin=True),),
@@ -281,7 +282,7 @@ ROWS: dict[Words, tuple[Row, ...]] = {
             celcheck=True,
         ),
     ),
-    # The tool it calls is the doctor's, with the doctor's verdict `unknown`, exit 1.
+    # The tool it calls is the doctor's, with the doctor's verdict `fail`, exit 1.
     ("debug", "call"): (Row(("env.doctor",), "env.doctor", code=1, audit="project"),),
     ("recovered", "list"): (Row(tool="recovered.list", audit="project"),),
     ("recovered", "clear"): (Row(("--all",), "recovered.clear", audit="project"),),
