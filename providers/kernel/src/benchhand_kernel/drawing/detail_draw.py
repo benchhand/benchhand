@@ -124,6 +124,24 @@ def seen_points(shape: bd.Shape, patches: list[Any], direction: Vector) -> tuple
     return tuple(seen)
 
 
+def seen_behind(shape: bd.Shape, patches: list[Any], origin: Vector, direction: Vector) -> tuple[Vector, ...]:
+    """The points of a feature a section sees: each of its witness ``patches`` on the kept side of the cutting plane
+    through ``origin`` with unit normal ``direction``, the viewer on the normal's side, that faces the viewer, with a
+    ray toward the viewer from its point meeting no material before the plane, as the cut removes what lies beyond it
+    (bead bhn-y9xhv: a section through a pocket sees the pocket). Only the first ``MAX_PATCH_PROBES`` are probed."""
+    seen = []
+    for patch in patches[:MAX_PATCH_PROBES]:
+        normal, point = tuple(patch["normal"]), tuple(float(c) for c in patch["point_mm"])
+        behind = -dot(tuple(p - o for p, o in zip(point, origin, strict=True)), direction)
+        if behind <= RAY_MET_MM or dot(normal, direction) <= FACING:
+            continue
+        start = bd.Vector(*point)
+        met = shape.intersect(bd.Edge.make_line(start, start + bd.Vector(*direction) * behind))
+        if met is None or sum(e.length for e in met.edges()) <= RAY_MET_MM:
+            seen.append((point[0], point[1], point[2]))
+    return tuple(seen)
+
+
 def _boxes(shape: bd.Shape) -> list[tuple[bd.Face, bd.BoundBox]]:
     return [(face, face.bounding_box()) for face in shape.faces()]
 
