@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sqlite3
 import sys
@@ -35,6 +36,7 @@ from benchhand import flags
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand.server import job_wait
+from benchhand_contracts.models.model.build_schema import BuildStageName
 from benchhand_core.freecad.locator import FreeCADLocator
 from benchhand_core.jobs.changes import JobChange, JobChanges
 from benchhand_core.jobs.service import JobService
@@ -840,6 +842,16 @@ def test_a_build_whose_print_export_failed_solves_no_load_case_and_says_why(
     assert not analysed.exists()  # the probe after the solves, which an analysis that solved a part runs
     skipped = [each["message"] for each in built["result"]["findings"] if each["code"] == "build.fea_skipped"]
     assert len(skipped) == 1 and f"left print/{BLOCK}.3mf unmade" in skipped[0], skipped
+    saved = json.loads((analysed.parents[1] / "checks.json").read_bytes())["checks"]
+    statuses = [
+        (each["check"], each["status"], each.get("reason"))
+        for each in saved
+        if each["check"].startswith("fea.")
+    ]
+    assert statuses == [
+        ("fea.strength", "unknown", "check.not_built"),
+        ("fea.stiffness", "unknown", "check.not_built"),
+    ], saved
 
 
 def test_env_doctor_of_a_server_that_project_open_bound_checks_the_projects_providers(
@@ -992,19 +1004,11 @@ def test_a_settings_edit_before_flow_advance_is_taken_and_the_build_succeeds(
 # bhn-qbxte, bhn-u5t3d and bhn-2folh): a job ends when its work does, its result says which providers started cold,
 # its payload and log time each stage, and a build of the same version while one runs follows that job.
 
-TOP_STAGES = {
-    "parts",
-    "process",
-    "plates",
-    "assemble",
-    "checks",
-    "fea",
-    "export",
-    "drawings",
-    "finish",
-    "attach",
-}
-"""The build's top-level stages, listed here as the contract names them, never read from the code."""
+SUB_STAGES = {"kernel", "part", "provider_start", "request"}
+"""The stages the contract's ``BuildStageName`` names within a top-level one: a kernel's request, a part's own time,
+a provider's start and one provider request."""
+TOP_STAGES = {each.value for each in BuildStageName} - SUB_STAGES
+"""The build's top-level stages: the contract's stage names, less those within a stage, never read from the code."""
 
 
 def _row(lamp: Path, job_id: str) -> dict[str, Any]:
@@ -1065,7 +1069,11 @@ def test_a_build_ends_when_its_work_does_and_its_result_says_what_ran_and_where_
     }, stages
     assert {"LMP-0001", "LMP-0004"} <= {each["detail"] for each in stages if each["stage"] == "part"}, stages
     assert all(each["seconds"] >= 0 and each["offset_s"] >= 0 for each in stages), stages
-    assert " stage parts start\n" in log and " stage attach end " in log, log
+    for stage in sorted(
+        TOP_STAGES
+    ):  # one start line, then one end line with its seconds, per top-level stage
+        lines = re.findall(rf" stage {stage} (start|end \d+\.\d{{3}} s)\n", log)
+        assert [each.split(" ")[0] for each in lines] == ["start", "end"], (stage, log)
 
 
 def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follows_that_job(
