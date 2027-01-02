@@ -6,7 +6,7 @@
 // by status, check or part, sorted; the Parts tab groups by kind, check status or change. A group's eye hides or shows
 // the parts it stands for on the model. On the latch, whose 0.6.0 has one of every status.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;

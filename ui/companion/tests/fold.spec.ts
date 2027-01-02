@@ -5,7 +5,7 @@
 // The parts foldout from the keyboard (bhn-bcunu): a bulk button that disables itself once used must not drop focus to
 // the body, where Escape would clear the selection instead of closing the foldout.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { type Site, startSite } from "./site";
 
 let site: Site;

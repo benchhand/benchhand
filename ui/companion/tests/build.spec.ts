@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import { buildInto, root, scratchDir } from "./site";
 
 /** Every file under `dir`, by path relative to it, with the sha256 of its bytes. */

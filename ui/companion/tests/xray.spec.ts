@@ -5,7 +5,7 @@
 // X-ray (bhn-m43t7): a toggle in the model's tools that draws every part see-through, so hidden and inner parts and
 // the fit between parts show. The canvas's `data-opacity` lists each shown part with the opacity it is drawn at.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { type Site, startSite } from "./site";
 
 let site: Site;

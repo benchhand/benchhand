@@ -7,7 +7,7 @@
 // only LMP-0004's `cap_wall`, and 0.3.0's build holds no STEP for LMP-0004. Comparing 0.1.0 and 0.2.0 tints and labels
 // LMP-0004 alone in each mode; the URL reopens the same view; the Checks tab shows each result as the build recorded it.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;
@@ -39,9 +39,13 @@ for (const { mode, panes } of MODES) {
   test(`comparing 0.1.0 and 0.2.0 tints and labels LMP-0004 alone in ${mode}`, async ({ page }) => {
     await open(page, `version=0.2.0&compare=0.1.0&mode=${mode}`, panes);
     await expect(page.locator(`[data-key="mode:${mode}"]`)).toHaveAttribute("aria-pressed", "true");
-    // Every pane tints LMP-0004 as changed and no other part.
-    for (const canvas of await page.locator("#views canvas").all()) {
-      await expect(canvas).toHaveAttribute("data-tinted", "LMP-0004:changed");
+    // Every pane tints LMP-0004 as changed and no other part, except where its build's checks failed it: side by side's
+    // first pane draws 0.1.0 with 0.1.0's results, and a known failure keeps its tint on every tab.
+    const canvases = await page.locator("#views canvas").all();
+    for (const [i, canvas] of canvases.entries()) {
+      const failed = mode === "side" && i === 0;
+      await expect(canvas).toHaveAttribute("data-tinted", failed ? "" : "LMP-0004:changed");
+      if (failed) await expect(canvas).toHaveAttribute("data-paint", /(^| )LMP-0004:fail( |$)/);
     }
     // One label per pane, on LMP-0004, and on no other part.
     await expect(page.locator("#callouts .callout")).toHaveCount(panes);

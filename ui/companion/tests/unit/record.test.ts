@@ -338,6 +338,8 @@ describe("resultMarks", () => {
       );
       expect([...out.marks], subject).toEqual([["A-0002", "warn"]]);
       expect(out.unplaced, subject).toBe(1);
+      // The withheld pass is said apart, so the page can tell it from a part no check names.
+      expect([...out.withheld], subject).toEqual(["A-0001"]);
     }
     // Only passes and results that don't apply leave the passes standing.
     const clean = record.resultMarks(
@@ -346,6 +348,7 @@ describe("resultMarks", () => {
     );
     expect([...clean.marks]).toEqual([["A-0001", "pass"]]);
     expect(clean.unplaced).toBe(0);
+    expect([...clean.withheld]).toEqual([]);
   });
 });
 

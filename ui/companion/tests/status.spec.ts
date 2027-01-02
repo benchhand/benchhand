@@ -6,7 +6,7 @@
 // missing reads in its own word and shape, in the timeline and in the Checks tab, and a version passes only when its
 // kept build's counts say so.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;

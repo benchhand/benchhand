@@ -304,6 +304,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; o
 .viewer-title { font-size: var(--text-xl); font-weight: var(--weight-bold); line-height: var(--leading-tight); }
 .viewer-title .muted { font-size: var(--text-md); font-weight: var(--weight-regular); }
 .viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin-left: auto; }
+.viewer-shade { margin-left: auto; }
+.viewer-shade + .viewer-controls { margin-left: 0; }
 div.stage { position: relative; min-height: 0; overflow: hidden; }
 .views { position: absolute; inset: 0; display: grid; }
 .views.side { grid-template-columns: 1fr 1fr; }
@@ -314,7 +316,9 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .view canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .view canvas:focus-visible { outline-offset: -3px; }
 .view .tag {
-  position: absolute; bottom: var(--space-3); left: 50%; transform: translateX(-50%); padding: 0 var(--space-2);
+  /* At the pane's top left, clear of the legend and the tools at the bottom; the left column of labels starts below
+     it (labels.ts). */
+  position: absolute; top: var(--space-2); left: var(--space-3); padding: 0 var(--space-2); z-index: 3;
   background: var(--color-surface); border: var(--line-1) solid var(--color-line-strong); border-radius: var(--radius-1);
   font-size: var(--text-sm); font-weight: var(--weight-bold); pointer-events: none;
 }
@@ -341,6 +345,13 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .callout.change-added { border-color: var(--color-added); }
 .callout.change-removed { border-color: var(--color-removed); }
 .callout.change-same { border-color: var(--color-line-strong); }
+/* A check's mark on a part's label: its border in the colour the model outlines the part in, and the status's shape and
+   word beside the part number, so the result never rests on colour alone. */
+.callout.result-fail { border-color: var(--color-fail); }
+.callout.result-unknown { border-color: var(--color-unverified); }
+.callout.result-warn { border-color: var(--color-warn); }
+.callout.result-pass { border-color: var(--color-pass); }
+.callout-head > .status { padding-inline-end: var(--space-2); white-space: nowrap; }
 .callout.is-selected { outline: var(--kit-rule) solid var(--color-select); outline-offset: 2px; }
 .callout.is-past { visibility: hidden; }
 .callout.right { justify-items: end; }
@@ -378,8 +389,9 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
   border-radius: var(--radius-2); box-shadow: var(--shadow-float); z-index: 8;
 }
 .legend {
-  position: absolute; left: var(--space-4); bottom: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3);
-  font-size: var(--text-xs); max-width: calc(100% - 7rem); z-index: 3;
+  position: absolute; left: var(--space-4); bottom: var(--space-4); display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2);
+  /* It wraps before the tools at the bottom right: Parts and up to four buttons. */
+  font-size: var(--text-xs); max-width: calc(100% - 17.5rem); z-index: 3;
   padding: var(--space-1) var(--space-2); background: var(--color-surface); border-radius: var(--radius-2); border: var(--line-1) solid var(--color-line);
 }
 .legend:empty { display: none; }
@@ -398,6 +410,38 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .swatch-warn .chip { background: var(--color-warn); }
 .swatch-pass .chip { background: var(--color-pass); }
 .swatch-select .chip { background: var(--color-select); }
+/* A legend group of keys, with no title. Shade by's leads, one key and count per category, on a row per build's
+   geometry, named by its version when there are two. */
+.legend-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.shade-legend:has(.shade-version) { flex-direction: column; align-items: flex-start; }
+.shade-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.shade-version { font-weight: var(--weight-bold); font-variant-numeric: tabular-nums; }
+.shade-count { font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+/* The outline and edge cues a shade doesn't count: ring chips, apart from the shade's filled ones. */
+.legend-outlines .chip { box-sizing: border-box; background: none; border: 3px solid; }
+.legend-outlines .swatch-fail .chip { border-color: var(--color-fail); }
+.legend-outlines .swatch-unknown .chip { border-color: var(--color-unverified); }
+.legend-outlines .swatch-warn .chip { border-color: var(--color-warn); }
+.legend-outlines .swatch-pass .chip { border-color: var(--color-pass); }
+.legend-outlines .swatch-changed .chip { border-color: var(--color-changed); }
+.legend-outlines .swatch-added .chip { border-color: var(--color-added); }
+.legend-outlines .swatch-removed .chip { border-color: var(--color-removed); }
+.legend-outlines .swatch-same .chip { border-color: var(--color-same); }
+.legend-outlines .swatch-uncompared .chip { border: var(--line-1) dashed var(--color-ink-muted); }
+.legend-cues { display: contents; }
+.swatch-shade-unavailable .chip { box-sizing: border-box; border: var(--line-1) dashed var(--color-ink-muted); }
+.swatch-shade-fail .chip { background: var(--color-fail); }
+.swatch-shade-unknown .chip { background: var(--color-unverified); }
+.swatch-shade-warn .chip { background: var(--color-warn); }
+.swatch-shade-pass .chip { background: var(--color-pass); }
+.swatch-shade-none .chip { box-sizing: border-box; border: var(--line-1) solid var(--color-ink-muted); }
+.swatch-shade-added .chip { background: var(--shade-added); }
+.swatch-shade-changed .chip { background: var(--shade-changed); }
+.swatch-shade-removed .chip { background: var(--shade-removed); }
+.swatch-shade-same .chip { background: var(--shade-same); }
+.swatch-shade-made .chip { background: var(--shade-made); }
+.swatch-shade-bought .chip { background: var(--shade-bought); }
+.swatch-shade-standIn .chip { background: var(--shade-stand-in); outline: var(--line-1) dashed var(--color-ink); outline-offset: 1px; }
 
 /* The timeline. */
 .timeline {
@@ -479,6 +523,7 @@ div.stage { position: relative; min-height: 0; overflow: hidden; }
 .hidden-note { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .hidden-note:empty { display: none; }
 .hidden-count { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-ink-muted); }
+.hidden-failed { display: inline-flex; }
 .row:focus-visible, .check:focus-visible { outline-offset: -2px; }
 .change-mark { width: var(--space-2); height: var(--space-2); border-radius: var(--radius-1); background: var(--color-changed); flex: none; }
 .change-added .change-mark { background: var(--color-added); }
@@ -561,6 +606,8 @@ p.row-head > * + * { margin-left: var(--space-2); }
   width: min(22rem, calc(100% - 2 * var(--space-3))); max-height: calc(100% - 2 * var(--space-3) - var(--size-target) - var(--space-4));
   background: var(--color-surface); border: var(--kit-rule) solid var(--color-ink); box-shadow: var(--shadow-float);
 }
+/* Side by side, the foldout opens under the first pane's version tag, so it never covers it. */
+.views.side ~ .parts-fold-host .parts-fold { top: calc(var(--space-2) + 1.75rem + var(--space-2)); }
 .fold-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3); border-bottom: var(--line-1) solid var(--color-line); }
 .fold-heading { margin: 0; font-size: var(--text-md); font-weight: var(--weight-bold); }
 .fold-bulk { display: flex; flex-wrap: wrap; gap: var(--space-1); padding: var(--space-1) var(--space-2); border-bottom: var(--line-1) solid var(--color-line); }
@@ -685,7 +732,7 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .panel-body { padding: var(--space-3) var(--space-3) var(--space-5); }
 
   .viewer-bar { padding: var(--space-1) var(--space-3); gap: var(--space-1) var(--space-2); }
-  .viewer-title { font-size: var(--text-lg); flex: 1 1 100%; }
+  .viewer-title { font-size: var(--text-lg); flex: 1 1 auto; }
   .viewer-controls { margin-left: 0; flex: 1 1 100%; gap: var(--space-1) var(--space-2); }
   .viewer-bar .field-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .seg { padding: 0 var(--space-2); }
@@ -694,7 +741,16 @@ ins.new { padding: 0 var(--space-1); background: var(--color-changed-tint); text
   .views.side { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr 1fr; }
   .views.side .view + .view { border-left: 0; border-top: var(--kit-rule) solid var(--color-line-strong); }
   .viewer-tools { right: var(--space-2); bottom: var(--space-2); }
-  .legend { left: var(--space-2); bottom: var(--space-2); }
+  /* On a phone the legend sits above the tools, as wide as the pane, so it stays short. */
+  .legend { left: var(--space-2); bottom: calc(var(--space-2) + var(--size-target) + var(--space-1)); max-width: calc(100% - 2 * var(--space-2)); }
+  /* Side by side stacks the panes on a phone, and a legend over them would cover the lower pane and its version tag: it
+     takes a row of its own under the panes instead, and the tools stay over the lower pane. */
+  div.stage:has(> .views.side) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+  div.stage:has(> .views.side) > .views { position: relative; inset: auto; grid-row: 1; grid-column: 1; }
+  div.stage:has(> .views.side) > .viewer-tools {
+    position: relative; right: auto; bottom: auto; grid-row: 1; grid-column: 1; align-self: end; justify-self: end; margin: var(--space-2);
+  }
+  div.stage:has(> .views.side) > .legend { position: static; grid-row: 2; max-width: none; border-radius: 0; border-width: var(--line-1) 0 0; }
   .timeline { padding: var(--space-1) var(--space-3) var(--space-2); }
   .step { flex-basis: 2.75rem; }
 

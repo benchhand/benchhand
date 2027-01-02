@@ -8,7 +8,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import { fixture, root, type Site, startSite } from "./site";
 
 let site: Site;

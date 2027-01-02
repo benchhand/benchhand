@@ -6,7 +6,7 @@
 // four tabs of the workbench and the four pages (design-v8.8-m6 §M6.2, bead bhn-bn3w.9.8). Each test loads every view
 // once and asserts one property on all of them, so a failure names the view, the width and the theme.
 
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "./fixture";
 import { axeViolations, lowContrastMarks, moving, settled, sideways, smallTargets, tabWalk, watchMotion } from "./a11y";
 import { fixture, type Site, startSite } from "./site";
 
@@ -104,6 +104,74 @@ test.describe("with reduced motion asked for", () => {
     });
   }
 });
+
+// The matrix above runs the fast preview (fixture.ts); the detailed render, the default, gets one phone walk. Its
+// reduced-motion case is in look.spec.ts.
+const PHONE = WIDTHS[3];
+test.describe("in the detailed render", () => {
+  test.use({ look: "detail" });
+  test(`the keyboard reaches every viewer control in order, each with a focus ring, in the detailed render: ${PHONE.width} px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize(PHONE);
+    await page.goto(`${site.url}?tab=changes`);
+    await settled(page);
+    await expect(page.locator("#preview-toggle")).toHaveAttribute("aria-pressed", "false");
+    const walk = await tabWalk(page);
+    expect(walk.stops.filter((s, i) => walk.reached[i] !== s)).toEqual([]);
+    expect(walk.noRing).toEqual([]);
+  });
+});
+
+/** The boxes on screen that overlap a pane's version tag: a control, a label or the legend, by what each is. */
+async function onTags(page: Page, also: string[] = []): Promise<string[]> {
+  return page.evaluate((extra) => {
+    const shown = (el: Element) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden" ? r : null;
+    };
+    const tags = [...document.querySelectorAll(".view .tag")].flatMap((el) => {
+      const r = shown(el);
+      return r ? [{ name: el.textContent ?? "", r }] : [];
+    });
+    const others = [
+      ...document.querySelectorAll(
+        ["#viewer button", "#viewer select", "#viewer summary", "#legend", ".callout", ...extra].join(", "),
+      ),
+    ];
+    const meets = (a: DOMRect, b: DOMRect) =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    return tags.flatMap(({ name, r }) =>
+      others.flatMap((el) => {
+        const o = shown(el);
+        const what = el.id || el.getAttribute("data-key") || el.className;
+        return o && meets(r, o) ? [`${name} meets ${what}`] : [];
+      }),
+    );
+  }, also);
+}
+
+for (const size of [WIDTHS[0], { width: 390, height: 844 }])
+  for (const mode of ["side", "overlay"]) {
+    test(`no pane's version tag meets a control, a label or the legend, ${mode}: ${size.width} px`, async ({
+      page,
+    }) => {
+      // Shade by status gives the legend its most keys; every part's label shows.
+      await page.addInitScript(() => sessionStorage.setItem("bh.shade", "status"));
+      await page.setViewportSize(size);
+      await page.goto(`${site.url}?version=0.6.0&compare=0.2.0&mode=${mode}&tab=checks`);
+      await settled(page);
+      await expect(page.locator("#shade-legend")).toBeVisible();
+      // Side by side shows a tag in each pane; the overlay shows none.
+      await expect(page.locator(".view .tag:visible")).toHaveCount(mode === "side" ? 2 : 0);
+      await expect.poll(() => onTags(page)).toEqual([]);
+      if (size.width < 720) return;
+      // The parts foldout opens below the first pane's tag.
+      await page.locator("#parts-fold-toggle").click();
+      await expect(page.locator(".parts-fold")).toBeVisible();
+      expect(await onTags(page, [".parts-fold"])).toEqual([]);
+    });
+  }
 
 interface Box {
   left: number;

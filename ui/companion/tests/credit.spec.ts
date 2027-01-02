@@ -7,7 +7,7 @@
 // and `waived` are no status of a serve check result (a waiver is a requirement's outcome, serve/requirements), so a
 // body that carries one is a body the page refuses to read, and it draws no result at all, in the pass colour or any.
 
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;

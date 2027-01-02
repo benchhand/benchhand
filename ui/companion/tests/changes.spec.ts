@@ -5,7 +5,7 @@
 // The Changes tab claims "Nothing changed" only from a compare that answered for every part. A compare that could
 // not judge a part says so, and the page never reads that as unchanged.
 
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./fixture";
 import { fixture, type Site, startSite } from "./site";
 
 let site: Site;

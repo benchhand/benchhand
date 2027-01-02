@@ -26,8 +26,9 @@ from repo_support import CHECKOUT
 
 ROOT = CHECKOUT / "ui" / "companion" / "fixtures"
 SERVE = "https://benchhand.dev/contracts/serve/"
-# The latch (every check status) and the lamp (lamp-fdm's part numbers and versions, with entity changes).
-PROJECTS = {"latch": ROOT, "lamp": ROOT / "lamp"}
+# The latch (every check status), the lamp (lamp-fdm's part numbers and versions, with entity changes) and the knob
+# (turned parts in four materials, in the kernel's GLB shape).
+PROJECTS = {"latch": ROOT, "lamp": ROOT / "lamp", "knob": ROOT / "knob"}
 
 
 def _read(project: str, name: str) -> Any:
