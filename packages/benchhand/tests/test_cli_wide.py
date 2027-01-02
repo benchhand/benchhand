@@ -290,6 +290,9 @@ ROWS: dict[Words, tuple[Row, ...]] = {
     # bhn-b6npy: `jobs timing` reads the journal of the world's project, which holds no job: `jobs.unknown_job`, exit 1.
     # The lookup is read-only: it creates no journal file and writes nothing but the project's audit entry.
     ("jobs", "timing"): (Row(("job-nope",), "jobs.result", code=1, audit="project"),),
+    # bhn-ttpum: the world's project has no jobs journal, so the job is `jobs.unknown_job`, outcome error, exit 5
+    # (jobs_watch.py), with no call made and no journal made to say so.
+    ("jobs", "watch"): (Row(("01KDG0A1B2C3D4E5F6G7H8J9K0",), code=5, audit=None),),
     # bhn-ve3j8: `prime` reads the map, then the topic of the stage the world's project is at: two flow.guide calls.
     ("prime",): (Row(tool="flow.guide", calls=2, audit="project"),),
     ("providers",): (Row(tool="provider.list", audit="project"),),
@@ -792,6 +795,7 @@ JSON_RESULTS: dict[Words, JsonResult | None] = {
     ("recovered", "clear"): RECOVERED,
     ("gc",): JsonResult("ok", (), tuple(sorted(GcCollected.model_fields))),  # the contract's keys
     ("jobs", "timing"): JsonResult("error", ("jobs.unknown_job",), ()),
+    ("jobs", "watch"): None,  # prints jobs/watch lines: it takes no --json
     ("prime",): JsonResult("ok", (), ("overview", "stage", "topics")),
     ("providers",): JsonResult("ok", (), ("all", "providers")),
     ("completion",): None,  # prints a shell script: it takes no --json

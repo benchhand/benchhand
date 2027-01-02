@@ -158,6 +158,11 @@ DEBUG_CALL = ("debug", "call")
 JOBS_TIMING = ("jobs", "timing")
 """The command path of ``benchhand jobs timing``, whose ``jobs.result`` reads the project's journal read-only
 (``JournalReadPort``): no job service opens, so no start's prune deletes the result it was asked for."""
+JOBS_WATCH = ("jobs", "watch")
+"""The command path of ``benchhand jobs watch``, which follows a job through the project's journal read-only, as
+``jobs timing`` reads it (bead bhn-ttpum)."""
+JOURNAL_READERS = frozenset({JOBS_TIMING, JOBS_WATCH})
+"""The commands whose ``jobs.result`` reads the journal read-only (``JournalReadPort``), with no job service."""
 INIT_COMMAND = ("init",)
 """The command path of ``benchhand init [FOLDER]``, the one command whose run binds a folder that holds no project
 yet: its ``FOLDER`` argument, or the working directory, is the run's project folder, so its ``project.open`` call with
@@ -855,7 +860,7 @@ def build_edge(
     runtime = _runtime(session, (paths, roots, host), bound_limits) if jobs_wanted else None
     reader: dict[str, Any] = (
         {"jobs": JournalReadPort(JournalLookup(binding.root))}
-        if not server and tuple(command) == JOBS_TIMING and binding is not None
+        if not server and tuple(command) in JOURNAL_READERS and binding is not None
         else {}
     )
     inputs = EdgeInputs(

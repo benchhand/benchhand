@@ -136,6 +136,8 @@ def _leaf_commands() -> list[list[str]]:
 USAGE = 2
 REFUSED = 1
 OK = 0
+WATCH_ERROR = 5
+"""``jobs watch``'s exit for a job it couldn't follow (``jobs_watch.EXIT_CODES``)."""
 SWEEP = [
     # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message.
     (["version"], [], OK, "0."),
@@ -170,6 +172,10 @@ SWEEP = [
     (["gc"], ["a"], USAGE, "unexpected extra argument"),
     (["jobs", "timing"], [], USAGE, "Missing argument"),
     (["jobs", "timing"], ["job-1", "--no-such-option"], USAGE, "No such option"),
+    # bhn-ttpum: the project has no jobs journal, so the job is unknown: outcome error, exit 5 (jobs_watch.py).
+    (["jobs", "watch"], ["01KDG0A1B2C3D4E5F6G7H8J9K0"], WATCH_ERROR, '"code":"jobs.unknown_job"'),
+    (["jobs", "watch"], [], USAGE, "Missing argument"),
+    (["jobs", "watch"], ["--no-such-option"], USAGE, "No such option"),
     (["prime"], ["paging"], OK, "# Paging"),
     (["prime"], ["no-such-topic"], REFUSED, "error guide.topic_unknown"),
     (["prime"], ["fits", "--list"], USAGE, "not both"),

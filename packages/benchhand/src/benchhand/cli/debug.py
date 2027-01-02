@@ -47,7 +47,6 @@ from benchhand_core.jobs import Answered, job_status
 from benchhand_core.jobs.errors import NotFinalised
 from benchhand_core.middleware import JobServiceShuttingDown, JobServiceUnavailable, Surface
 from benchhand_core.record.finding import argument, error
-from pydantic import ValidationError
 
 from benchhand.cli.edge import Edge, JsonOption, LimitOption, ProjectOption
 from benchhand.cli.output import print_envelope, render_json, show_payload
@@ -119,9 +118,9 @@ def _final(edge: Edge, pending: Envelope) -> Envelope:
     except KeyboardInterrupt:
         return _interrupted(job_id)
     if not ended:
-        return _timed_out(job_id, _wait_limit(edge))
+        return wait_timed_out(job_id, wait_limit(edge))
     result = edge.call(JOBS_RESULT, json.dumps({"job_id": job_id}).encode(), surface=Surface.debug)
-    return _kept(result) if result.status is EnvelopeStatus.ok else result
+    return kept_envelope(result) if result.status is EnvelopeStatus.ok else result
 
 
 def _pause() -> None:
@@ -132,18 +131,18 @@ def _now() -> float:
     return time.monotonic()
 
 
-def _wait_limit(edge: Edge) -> float:
+def wait_limit(edge: Edge) -> float:
     """The most seconds the wait for a job takes: the job's deadline, the long hook deadline in force, and a margin."""
     return edge.limits.values["providers.long_hook_timeout_s"].value + WAIT_MARGIN_SECONDS
 
 
 def _wait_for_end(edge: Edge, job_id: str) -> bool:
     """Ask the job service for the job's status, between pauses, until the job ended, which is True; False when the
-    job is still not over after ``_wait_limit``. Each ask reaps the job if its work is over, which is what finalises
+    job is still not over after ``wait_limit``. Each ask reaps the job if its work is over, which is what finalises
     it (spec 004). An answer that isn't a status, or a service that is gone, ends the wait: ``jobs.result`` then gives
     the reason."""
     assert edge.runtime is not None  # noqa: S101 - _final checked it
-    due = _now() + _wait_limit(edge)
+    due = _now() + wait_limit(edge)
     while True:
         _pause()
         try:
@@ -156,13 +155,13 @@ def _wait_for_end(edge: Edge, job_id: str) -> bool:
             return False
 
 
-def _kept(result: Envelope) -> Envelope:
+def kept_envelope(result: Envelope) -> Envelope:
     """The final envelope inside an ``ok`` ``jobs.result``: the one the finaliser kept, as it kept it."""
     payload = result.payload
     kept = payload.get("result") if isinstance(payload, dict) else None
     try:
         return Envelope.model_validate(kept)
-    except ValidationError:
+    except ValueError:  # a ValidationError, or the ContractRefusal of a kept result that isn't an envelope
         finding = error(
             JOB_RESULT_UNREADABLE,
             JOBS_RESULT,
@@ -183,7 +182,7 @@ def _interrupted(job_id: str) -> Envelope:
     return _not_waited(NotFinalised.code, message, ReRunCall(tool=JOBS_RESULT, arguments={"job_id": job_id}))
 
 
-def _timed_out(job_id: str, seconds: float) -> Envelope:
+def wait_timed_out(job_id: str, seconds: float) -> Envelope:
     """The result of a wait past its bound: ``refused`` with ``jobs.wait_timed_out``, and ``jobs.status`` of the job
     as the next action, because the job is not over and may be another process's."""
     message = (

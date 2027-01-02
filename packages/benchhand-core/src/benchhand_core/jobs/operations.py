@@ -204,7 +204,16 @@ def start_kind_job(
     return start_job(service, start)
 
 
-def job_status(service: JobService, job_id: str) -> JobOutcome:
+class StatusReads(Protocol):
+    """What ``job_status`` reads: a job service, or the read-only ``JournalLookup`` of ``benchhand jobs watch``."""
+
+    @property
+    def journal_off_reason(self) -> JournalOffReason | None: ...
+
+    def status_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]: ...
+
+
+def job_status(service: StatusReads, job_id: str) -> JobOutcome:
     """The handle of `job_id`, from this session's memory or the job's judged row (FR-011, FR-030, FR-032)."""
     try:
         return _answered(*service.status_answer(job_id))
@@ -245,7 +254,9 @@ def _answered(handle: JobHandle, rerun: ReRunCall | None) -> Answered:
     return Answered(handle) if rerun is None else Answered(handle, rerun)
 
 
-def _not_answered(service: KeptResults, error: BaseException, tool: str) -> Unknown | Unverifiable | Refused:
+def _not_answered(
+    service: KeptResults | StatusReads, error: BaseException, tool: str
+) -> Unknown | Unverifiable | Refused:
     if isinstance(error, UnknownJob):
         return Unknown(_finding(UNKNOWN_JOB, tool, _unknown(service, error)))
     if isinstance(error, JobUnverifiable | RecordError):
@@ -253,7 +264,7 @@ def _not_answered(service: KeptResults, error: BaseException, tool: str) -> Unkn
     return _refused(error, tool)
 
 
-def _unknown(service: KeptResults, error: UnknownJob) -> str:
+def _unknown(service: KeptResults | StatusReads, error: UnknownJob) -> str:
     """The unknown job's message. With the journal off it says so, since the id may have been journaled (R7)."""
     reason = service.journal_off_reason
     if reason is None:
