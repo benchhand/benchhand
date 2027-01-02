@@ -84,3 +84,15 @@ condition = "AND"
 paths = ['''(^|/)environment-record(\.schema|\.examples)?\.(tsp|json|md)$''']
 regexTarget = "match"
 regexes = ['''key"?: "[0-9a-f]{64}"''']
+
+[[allowlists]]
+description = "An environment receipt keys its environment by a sha256 content hash (contracts/provider/environment-receipt.tsp)."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = [
+  '''^contracts/provider/environment-receipt\.tsp$''',
+  '''^docs/contract/generated/provider/environment-receipt\.md$''',
+  '''^packages/benchhand-contracts/src/benchhand_contracts/(schemas|examples)/provider/environment-receipt\.(schema|examples)\.json$''',
+]
+regexTarget = "match"
+regexes = ['''key"?: "[0-9a-f]{64}"''']
