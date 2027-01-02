@@ -26,7 +26,8 @@ strict Boolean argument check is a report in the values, never a gate.
 - **Section drawing.** Written only when the host negotiated ``artifacts``, through ``Context.write_artifact`` with its
   path relative to ``outDir``, so it can't land outside it (FR-055). Without the feature the provider writes nothing:
   the result keeps the section's measurements, and its coverage is ``unknown`` with the reason.
-- **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply;
+- **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply or
+  the request didn't ask for it;
   ``unknown`` for a section whose drawing wasn't written, a wall sample that is indeterminate and a tool reach left
   ``unknown``; ``fail`` for a refused one, with the finding's message. None
   judges the record.
@@ -325,7 +326,7 @@ class Parts:
         self._shapes: dict[tuple[str, str], Any] = {}
         self._bounds: dict[tuple[str, str], measure.Bounds] = {}
         self._mass: dict[tuple[str, str], measure.Mass] = {}
-        self._static: dict[tuple[str, str], dict[str, Any]] = {}
+        self._static: dict[tuple[str, str, bool], dict[str, Any]] = {}
 
     def select(self, wanted: Sequence[str] | None) -> list[str]:
         """The part numbers of ``wanted``, each once, in order, or every part when None."""
@@ -367,13 +368,14 @@ class Parts:
             self._mass[key] = measure.mass_of(self.shape(pn))
         return self._mass[key]
 
-    def static(self, pn: str) -> dict[str, Any]:
-        """The static checks of a part's shape: validity, solid and face counts and the strict Boolean."""
-        key = self._key(pn)
+    def static(self, pn: str, *, strict: bool = True) -> dict[str, Any]:
+        """The static checks of a part's shape: validity, solid and face counts and, with ``strict``, the strict
+        Boolean; without it the check is ``not_run`` and OCCT never runs it."""
+        key = (*self._key(pn), strict)
         if key not in self._static:
             shape = self.shape(pn)
             solids = measure.count_solids(shape)
-            status, failures = measure.strict_boolean(shape, solids)
+            status, failures = measure.strict_boolean(shape, solids) if strict else ("not_run", [])
             self._static[key] = {
                 "valid": measure.is_valid(shape),
                 "solids": solids,
@@ -740,15 +742,21 @@ def op_mount_distance(request: KernelMountDistanceInput, work: Work) -> Outcome:
 
 
 def op_inspect(request: KernelInspectPartsInput, work: Work) -> Outcome:
+    """Each part's static checks and bounds. A request with ``strict_boolean`` false skips the strict Boolean check,
+    whose self-intersection mode can take many minutes on a modelled thread (bead bhn-zoiar): every part's check is
+    ``not_run``, and the reason says so."""
     parts = Parts(request.geometry, work)
+    strict = request.strict_boolean is not False
     rows, skipped = [], []
     for pn in parts.select(request.parts):
-        static = parts.static(pn)
-        if static["strict_boolean"]["status"] == "not_run":
+        static = parts.static(pn, strict=strict)
+        if strict and static["strict_boolean"]["status"] == "not_run":
             skipped.append(pn)
         rows.append({"pn": pn, **static, "bounds_mm": _bounds_value(parts.bounds(pn))})
     reason = None
-    if skipped:
+    if not strict:
+        reason = "the strict Boolean check was not run: the request didn't ask for it"
+    elif skipped:
         reason = f"the strict Boolean check is not applicable to {', '.join(skipped)}: no solid to check"
     return Outcome({"parts": rows}, reason=reason)
 

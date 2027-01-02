@@ -1147,6 +1147,7 @@ In diagram 5.
 | `operation` | `const inspect` | yes |  |
 | `geometry` | `PartGeometry[1..5000]` | yes |  |
 | `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+| `strict_boolean` | `boolean` | no | Whether to run OCCT's strict Boolean argument check on each part. `false` skips it: each part's `strict_boolean` is `not_run`, and the coverage reason says the request didn't ask for it. A caller that reads only the bounds, such as the FDM process checks and the plate layout, sends `false`, since the check can take many minutes on a part with a modelled thread. Absent, it is `true` |
 
 ### `KernelWallThicknessInput`
 
@@ -3708,7 +3709,7 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelReadbackStatus` | `pass`, `fail`, `unknown` | What a print-file readback found |
 | `KernelSweepJointType` | `revolute`, `prismatic`, `fixed` | A joint's kind: revolute, prismatic or fixed |
 | `KernelSweepFitKind` | `fit`, `contact` | An interface's kind that can touch by design: fit or contact |
-| `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check |
+| `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check or the request didn't ask for the check |
 | `KernelWallThicknessStatus` | `sampled`, `indeterminate` | Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) |
 | `KernelSupportMapStatus` | `mapped`, `unmapped` | Whether a part is mapped |
 | `KernelSupportUnclassifiedReason` | `curved`, `boundary`, `shadowed`, `ambiguous` | Why a face is unclassified |

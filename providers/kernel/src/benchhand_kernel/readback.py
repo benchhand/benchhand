@@ -17,7 +17,8 @@ can't stand behind. Its answer is one of:
   mesh that lies beyond its budget from the B-rep, or two meshes too large to compare. Never a pass.
 
 How it judges. The GLB is meshed at a linear deflection ``d`` (``benchhand_kernel.glb``). The STEP shape is meshed
-again, on a copy, at ``d / 2``: the *reference*, which stands for the B-rep. The reference holds its deflection only
+again, on a copy, at ``d / 2``, a free-form face's interior at ``d`` (``FREE_FORM_INTERIOR_FACTOR``): the
+*reference*, which stands for the B-rep. The reference holds its deflection only
 if the mesher did, so the code measures it first: the largest triangles of each curved face, other than a plane, a
 cylinder or a cone, whose chord sag is the mesher's own, are projected onto the face's surface, and a distance past
 the budget, ``BUDGET_FACTOR * d``, makes the verdict unknown (the prototype's rule). The reach is
@@ -36,6 +37,11 @@ AGREE, DISAGREE, UNKNOWN = "agree", "disagree", "unknown"
 REACH_MARGIN = 2.0
 EPS_MM = 0.005
 REFERENCE_FACTOR = 0.5
+FREE_FORM_INTERIOR_FACTOR = 2.0
+"""The deflection a reference holds a free-form face's interior to, as a share of its own: the GLB's deflection ``d``.
+Meshing a long helical face's interior at ``d / 2`` is what makes a modelled thread's reference slow (bead bhn-zoiar).
+It is safe because it is measured: ``face_deviations`` measures every free-form face, and the reference must still lie
+within ``BUDGET_FACTOR * d`` of it, and the reach, which bounds two meshes within ``d`` and that budget, is unchanged."""
 BUDGET_FACTOR = 1.25
 """The most a reference mesh may lie from its surface, as a share of the GLB's deflection."""
 MAX_SAMPLES = 600
@@ -92,12 +98,13 @@ def reference_mesh(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.
 
 
 def remeshed(shape: Any, linear_mm: float) -> tuple[Any, glb.FaceMesh]:
-    """A copy of ``shape`` meshed at ``linear_mm``, and that mesh in mm, one group a face of the copy."""
+    """A copy of ``shape`` meshed at ``linear_mm``, and that mesh in mm, one group a face of the copy. A free-form
+    face's interior is held to ``FREE_FORM_INTERIOR_FACTOR`` times ``linear_mm`` (``glb.mesh_shape``)."""
     import numpy as np  # noqa: PLC0415
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
 
     copy = BRepBuilderAPI_Copy(shape, True).Shape()
-    glb.mesh_shape(copy, linear_mm)
+    glb.mesh_shape(copy, linear_mm, free_form_interior_mm=FREE_FORM_INTERIOR_FACTOR * linear_mm)
     points: list[Any] = []
     triangles: list[Any] = []
     groups: list[tuple[int, int]] = []

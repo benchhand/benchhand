@@ -49,6 +49,13 @@ using TypeSpec.JsonSchema;
   "x-history",
   #[
     #{
+      version: "2.38.0",
+      note: """
+        `provider/protocol.schema.json` 2.38.0 gives `KernelInspectPartsInput` the optional `strict_boolean` (bead `bhn-zoiar`): `false` skips OCCT's strict Boolean argument check, so each part's `strict_boolean` is `not_run` and the coverage reason says the request didn't ask for it. The host's FDM process checks and plate layout read only the bounds of `inspect`, and send `false`: the check's self-intersection mode takes many minutes on a part with a modelled thread. `KernelStrictBooleanStatus` says `not_run` also means a check that wasn't asked for. No other shape changes; the wire protocol stays 1.
+        Migration note: a request that 2.37.0 accepted still validates and means what it did, as an omitted `strict_boolean` is `true`. A kernel provider that predates it would drop the field, as a receiver drops a field its schema doesn't define (section 9), and run the check: the reply is the same shape, only slower.
+        """,
+    },
+    #{
       version: "2.37.0",
       note: """
         `provider/protocol.schema.json` 2.37.0 lets kernel-build123d's `draw_sheet` draw a part on several sheets (design-v8.8 §M6.4d; bead `bhn-ap1t7`), when the host negotiated the protocol feature `multi-sheet` in `initialize`. A view's `sheet` in the part's `[drawing]` table puts it on that sheet, a detail view goes on its parent's, and the principal view is on sheet 1, with no sheet number skipped. With `multi_sheet = true`, a view that finds no room on its sheet goes to the next one before a larger sheet size is tried. A view off sheet 1 with no letter of its own is named by a reference arrow and its letter, as a rear view out of its place is. The reply's `sheet` holds every sheet, `drawing/sheet.schema.json` 0.5.0's `sheets` after the first, each with its own title block, whose Sheet field reads `n/m`. No shape of this schema changes; the wire protocol stays 1.
@@ -385,7 +392,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("${ID_PREFIX}provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.37.0")
+@extension("x-version", "2.38.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

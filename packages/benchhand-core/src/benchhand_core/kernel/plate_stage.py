@@ -166,6 +166,7 @@ class _Stage:
             "operation": "inspect",
             "geometry": [_geometry(pn, self.inputs.geometry[pn]) for pn in pns],
             "parts": list(pns),
+            "strict_boolean": False,  # the layout reads only bounds_mm (bead bhn-zoiar)
         }
         try:
             KernelInspectInput.model_validate(asked)

@@ -98,7 +98,8 @@ def _inspected(
     rows = []
     for pn in asked["parts"]:
         if asked["operation"] == "inspect":
-            strict = {"status": "pass", "failures": []}
+            asked_strict = asked.get("strict_boolean") is not False
+            strict = {"status": "pass" if asked_strict else "not_run", "failures": []}
             x = extents.get(steps[pn], BOUNDS["max"][0])
             row = {
                 "pn": pn,
@@ -338,6 +339,23 @@ def test_each_made_fdm_part_gets_the_plugin_s_checks_from_its_measured_geometry(
         "sha256": hashlib.sha256(step.read_bytes()).hexdigest(),
     }
     assert {name for name, _, _, hook in kernel.requests if hook == "kernel/inspect"} == {PROVIDER}
+
+
+def test_the_process_stage_asks_the_kernel_for_bounds_with_no_strict_boolean_check(
+    lamp: tuple[World, str, pygit2.Oid],
+) -> None:
+    """The FDM plugin reads only ``bounds_mm`` of ``inspect``, so its request skips the strict Boolean check, which
+    takes many minutes on a modelled thread (bead bhn-zoiar), and the bounds still fit the part on the bed."""
+    project, version, _ = lamp
+    kernel = ProcessFake()
+
+    done = _built(project, version, kernel)
+
+    bounds = [asked for _, _, asked, _ in kernel.requests if asked.get("operation") == "inspect"]
+    assert sorted(pn for asked in bounds for pn in asked["parts"]) == sorted(MADE)
+    assert [asked["strict_boolean"] for asked in bounds] == [False] * len(MADE)
+    fits = {pn: found for (check, pn), found in _fdm(done).items() if check == "fdm.fits_build_volume"}
+    assert fits == dict.fromkeys(MADE, ("pass", None))
 
 
 def test_a_part_that_protects_a_face_is_mapped_over_its_own_verified_features_document(

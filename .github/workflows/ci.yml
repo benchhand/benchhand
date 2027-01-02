@@ -621,6 +621,7 @@ jobs:
               providers/kernel/tests/kernel/test_kernel_probe.py
               providers/kernel/tests/kernel/test_step_faces.py
               providers/kernel/tests/kernel/test_step_faces_ribbed.py
+              providers/kernel/tests/kernel/test_threaded_parts.py
           - leg: kernel-build123d-2
             timeout: 50
             suite: build123d
