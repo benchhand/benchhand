@@ -3110,17 +3110,20 @@ def _inspected_files(
     built: _Rows, results: Sequence[CheckResult]
 ) -> Iterator[tuple[tuple[str, str], frozenset[str]]]:
     """Each result of a check a ``kernel/inspect`` request answered, with the STEP and GLB of each part whose
-    verified geometry that request carried, and each file a reused one's part-cache entry gave."""
+    verified geometry that request carried, each file a reused one's part-cache entry gave, and each file of the
+    assembly the request's scene was built from (bead bhn-lv50v): a scene file or a product file lost leaves no
+    assembly row credited."""
     owned: dict[str, set[str]] = {}
     for files in (built.steps, built.glbs):
         for pn, (role, _) in files.items():
             owned.setdefault(pn, set()).add(role)
     for role, (pn, _) in built.reused.items():
         owned.setdefault(pn, set()).add(role)
+    assembly = frozenset(built.assembled)
     for each in results:
         pns = built.inspected.get(each.check)
         if pns is not None:
-            yield (each.check, each.subject), frozenset(role for pn in pns for role in owned.get(pn, ()))
+            yield (each.check, each.subject), assembly.union(role for pn in pns for role in owned.get(pn, ()))
 
 
 def _plate_files(

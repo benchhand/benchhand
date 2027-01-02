@@ -306,3 +306,37 @@ def test_a_step_the_mount_measured_removed_after_checks_json_withdraws_its_pass(
         (surface, "j-007", "unknown", "build.output_changed")
         for surface in ("checks", "checks.json", "report")
     ]
+
+
+@pytest.mark.parametrize(
+    "role",
+    [
+        "assemble/models/assembly/scene.step",
+        "assemble/models/assembly/scene.glb",
+        "step/product.step",
+        "viewer/product.glb",
+    ],
+)
+@pytest.mark.parametrize("check", ["mount", "joint_sweep"])
+def test_a_file_of_the_assembly_removed_after_checks_json_withdraws_each_assembly_row_judged_from_its_scene(
+    seated: tuple[World, str], monkeypatch: pytest.MonkeyPatch, role: str, check: str
+) -> None:
+    """Bead bhn-lv50v: the mount and the joint sweep were measured over the scene the assemble stage wrote. When a
+    scene or product file of that stage is removed just after ``checks.json``, the build has no receipt and each of
+    those rows reads unknown with ``build.output_changed`` in ``checks.json``, the build's own checks and the
+    report, as a row judged from a removed part file does. The old code withdrew only rows judged from a part's
+    files, so these stayed as published."""
+    unlink_after_checks(monkeypatch, role)
+
+    done, _ = _build(*seated)
+
+    assert not (done.job.folder / "receipt.json").exists()
+    found = late_lost(done, check)
+    assert found, "the build made the rows"
+    kept = {("not_applicable", "joint.fixed")}  # a declared exemption is never withdrawn
+    judged = [each for each in found if each[2:] not in kept]
+    assert judged, "the build measured a row"
+    assert {(status, reason) for _, _, status, reason in judged} == {("unknown", "build.output_changed")}, (
+        found
+    )
+    assert {surface for surface, *_ in judged} == {"checks", "checks.json", "report"}, found

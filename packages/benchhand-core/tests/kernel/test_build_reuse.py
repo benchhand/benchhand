@@ -1511,6 +1511,81 @@ def test_an_entry_marked_not_reusable_while_a_build_verifies_it_is_built_again(t
     assert _rows(done)["LMP-0001"]["source"] == "built"
 
 
+@dataclass
+class _Locks(Accessor):
+    """An :class:`Accessor` that serves the host's lock check (``LockCheck``): the lock of each provider in ``stale``
+    reads changed, and every ask is kept in ``asked``."""
+
+    stale: set[str] = field(default_factory=set)
+    asked: list[tuple[str, ...]] = field(default_factory=list)
+
+    def check_locks(self, names: Any) -> Any:
+        self.asked.append(tuple(names))
+        hit = next((name for name in names if name in self.stale), None)
+        return None if hit is None else host_failure(PROVIDER_ENVIRONMENT_FAILED, f"{hit}'s lock changed")
+
+
+def _assert_not_reused_unkeyed(done: BuildDone, provider: str) -> None:
+    """``LMP-0001`` is neither credited as reused nor named with a key in the receipt, and the build says why."""
+    assert "LMP-0001" not in {row["pn"] for row in done.rows if row["state"] == "reused"}, done.rows
+    receipt = done.job.folder / "receipt.json"
+    if receipt.exists():
+        parts = {each["pn"]: each for each in json.loads(receipt.read_bytes())["parts"]}
+        assert parts.get("LMP-0001", {}).get("source") != "reused", parts
+    named = {each.subject for each in (*done.errors, *done.findings) if each.code == "kernel.reuse_unkeyed"}
+    assert provider in named, done.findings
+
+
+def test_a_lock_changed_while_a_build_verifies_an_entry_credits_no_reused_part(tmp_path: Path) -> None:
+    """Bead bhn-ret52: the kernel's lock is read before the lookup, then changes once the entry's ``entry.json`` read
+    reusable and before its files are hashed (``cache.verifying``). The hit is credited only once the locks its key
+    names are read again, so the part isn't reused. The gate is the fault point, so no timing decides it."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _build(project, version, parts=["LMP-0001"])
+    keys = _Locks()
+    changed: list[str] = []
+
+    def during(point: str) -> None:
+        if point == "cache.verifying(LMP-0001)":
+            assert keys.asked, "the lock was read before the lookup"
+            keys.stale.add("kernel-cadquery")
+            changed.append(point)
+
+    with fault_hook(during):
+        done, _ = _run(project, version, keys, parts=["LMP-0001"])
+
+    assert changed == ["cache.verifying(LMP-0001)"], changed
+    _assert_not_reused_unkeyed(done, "kernel-cadquery")
+
+
+def test_a_lock_changed_as_a_verified_hit_is_placed_credits_no_reused_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bead bhn-ret52: the kernel's lock changes once the hit verified and was placed, as its files are staged, before
+    ``reused`` is recorded. The locks are read again before the hit is credited, so the part isn't reused and nothing
+    it staged is published. The gate is the staging call, so no timing decides it."""
+    project = _lamp(tmp_path)
+    version = _save(project, "0.1.0")
+    _build(project, version, parts=["LMP-0001"])
+    keys = _Locks()
+    real = build_job.stage_reused
+    changed: list[str] = []
+
+    def stage_then_change(job: Any, out_dir: Path, placed: Any) -> Any:
+        staged = real(job, out_dir, placed)
+        keys.stale.add("kernel-cadquery")
+        changed.append(placed.pn)
+        return staged
+
+    monkeypatch.setattr(build_job, "stage_reused", stage_then_change)
+    done, _ = _run(project, version, keys, parts=["LMP-0001"])
+
+    assert changed == ["LMP-0001"], changed
+    _assert_not_reused_unkeyed(done, "kernel-cadquery")
+    assert not [each for each in (done.job.folder / "step").glob("LMP-0001*")], "nothing staged is published"
+
+
 def _other_volume(pn: str, record: dict[str, Any]) -> None:
     record["metrics"]["volume_mm3"] = 1300.0
 
