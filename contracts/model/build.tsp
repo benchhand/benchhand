@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.8.0",
       note: """
-        `model/build.schema.json` moves from 0.7.0 to 0.8.0 (owner's 277 s clamp export, where a build's request waited for its shared kernel process behind another build's; bead `bhn-1zdp5`). `BuildStageName` gains `request_wait`: one provider request's wait for a slot of its provider, from the send to the slot it took, or to its end when it never took one, as when the host killed the process it waited on for another request's cancel, with the same `detail` as its `request` stage. A request that waited has its `request` stage from the slot it took to its reply, and one that never took a slot has none. A request that took a slot at once has no `request_wait` stage, and its `request` stage runs from the send as before. The job's log writes a `request_wait` stage as an `end` line alone, with its seconds. Migration note: a consumer that reads `BuildPayload.stages` may meet the new stage name; one that adds a request's time adds its `request_wait` to its `request`.
+        `model/build.schema.json` moves from 0.7.0 to 0.8.0 (owner's 277 s clamp export, where a build's request waited for its shared kernel process behind another build's; bead `bhn-1zdp5`). `BuildStageName` gains `request_wait`: one provider request's wait for a slot of its provider, from the send to the moment it went out to the provider, or to its end when it never did, as when the host killed the process it waited on for another request's cancel, or its deadline passed after it took a slot and before its first byte, with the same `detail` as its `request` stage. A request that waited has its `request` stage from the moment it went out to its reply, and one that never went out has none. A request that took a slot at once has no `request_wait` stage, and its `request` stage runs from the send as before. The job's log writes a `request_wait` stage as an `end` line alone, with its seconds. Migration note: a consumer that reads `BuildPayload.stages` may meet the new stage name; one that adds a request's time adds its `request_wait` to its `request`.
         """,
     },
     #{
@@ -201,7 +201,7 @@ model BuildStage {
   reused_from?: Process.CheckResult.CheckResultReusedFrom;
 }
 
-/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too (request_wait), one provider request (request), from the slot it waited for when it waited, one side of one joint's sweep (sweep) and one batch of interference pairs (interference), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) */
+/** A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request's wait for a slot of its provider behind another request, another build's too, until it went out (request_wait), one provider request (request), from the moment it went out when it waited, one side of one joint's sweep (sweep) and one batch of interference pairs (interference), one side of one joint's sweep (sweep) and one batch of interference pairs (interference) */
 union BuildStageName {
   "parts",
   "kernel",

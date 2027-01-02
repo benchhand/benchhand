@@ -361,11 +361,13 @@ class Connection:
         deadline, which started at this call, and sends the send budget, those seconds less the headroom and at
         most `budget_cap`, as `input.budget_s`. A request with no more than the headroom left is sent at no point:
         it fails with `provider-timeout` and gives its slot on, whether it waits for a slot, for the write lock or
-        for room in the pipe. No caller code runs as the request is sent.
+        for room in the pipe. No caller code runs as the request is sent, apart from its `watch`'s `sent()`.
 
-        `watch`, when given, hears `queued()` when the request finds no free slot and waits for one, and `sent()`
-        once a request that waited took a slot and is about to go out; a request that never gets one, as one
-        stopped or displaced in the queue, hears no `sent()`. The caller tells the wait from the run by them (bead
+        `watch`, when given, hears `queued()` when the request finds no free slot and waits for one, `admitted()`
+        once a request that waited took a slot, and `sent()` as the first bytes of any request go out, under the
+        lock that registers it, so before its reply can be read. A request that never gets a slot, as one stopped or
+        displaced in the queue, hears no `admitted()`, and one that ends unsent, as one whose deadline passed
+        between its slot and its first byte, hears no `sent()`. The caller tells the wait from the run by them (bead
         bhn-1zdp5); the wait still counts against the deadline (FR-019)."""
         if not self._ready:
             raise RuntimeError("no hook request before initialize and initialized have completed")
@@ -615,6 +617,8 @@ class Connection:
                     self._pending[request_id] = entry
                     if entry.waiter is not None:
                         entry.waiter.pending = entry
+                        # on the wire, and told before its reply can be read: it is registered under this lock
+                        watch_event(entry.waiter.watch, "sent")
                     self._next_id = request_id + 1
                     return view[written:]
             _wait_writable(stream, WRITABLE_POLL_SECONDS)

@@ -255,7 +255,7 @@ def _run_sender(self: Connection) -> None:
     once its slot went on and another thread took over the handoffs, so a callback that waits for a later
     request can't hold that request back."""
     while (waiter := self._next_handoff()) is not None:
-        watch_event(waiter.watch, "sent")  # every handoff waited in the queue
+        watch_event(waiter.watch, "admitted")  # every handoff waited in the queue; it isn't sent yet
         owed: list[Callable[[], None]] = []
         with suppress(ProviderFailure):
             self._send_request(waiter, owed)

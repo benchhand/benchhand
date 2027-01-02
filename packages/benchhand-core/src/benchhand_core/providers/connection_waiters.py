@@ -72,21 +72,26 @@ McpLogSink = Callable[[str, str], None]
 
 
 class SlotWatch(Protocol):
-    """What a caller hears of a hook request's wait for one of the provider's `maxInFlight` slots, so it can tell
-    the wait from the request's run (bead bhn-1zdp5). Each runs on a host thread, the caller's or the sender's, and
-    must return at once; what one raises is logged and goes no further."""
+    """What a caller hears of a hook request's wait for one of the provider's `maxInFlight` slots, and of its send,
+    so it can tell the wait from the request's run (bead bhn-1zdp5). Each runs on a host thread, the caller's or the
+    sender's, and must return at once: `sent` runs under the connection's lock, so it only notes the time. What one
+    raises is logged and goes no further."""
 
     def queued(self) -> None:
         """The request found no free slot and waits for one."""
         ...
 
+    def admitted(self) -> None:
+        """A request that waited took a slot. It may still end unsent, as when its deadline passes first."""
+        ...
+
     def sent(self) -> None:
-        """A request that waited took a slot and is about to go out."""
+        """The request's first bytes went out to the provider, whether it waited or not: it is on the wire."""
         ...
 
 
-def watch_event(watch: SlotWatch | None, event: Literal["queued", "sent"]) -> None:
-    """Tell ``watch`` of ``event``, ``queued`` or ``sent``, as a callback of the caller's: what it raises is logged."""
+def watch_event(watch: SlotWatch | None, event: Literal["queued", "admitted", "sent"]) -> None:
+    """Tell ``watch`` of ``event`` as a callback of the caller's: what it raises is logged."""
     if watch is None:
         return
     try:

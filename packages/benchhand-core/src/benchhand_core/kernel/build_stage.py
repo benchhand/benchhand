@@ -389,8 +389,9 @@ def _asked(hook: str, stage: Mapping[str, Any] | None) -> str:
 
 
 class _SlotWait:
-    """When one request of the build waited for a slot of its provider, and when it took one, on the build's
-    ``clock`` (``Connection.call``'s ``watch``; bead bhn-1zdp5)."""
+    """When one request of the build waited for a slot of its provider, and when it went out to the provider, on the
+    build's ``clock`` (``Connection.call``'s ``watch``; bead bhn-1zdp5). A request that took a slot may still end
+    unsent, so only its send starts its run."""
 
     def __init__(self, clock: StageClock) -> None:
         self._clock = clock
@@ -400,8 +401,10 @@ class _SlotWait:
     def queued(self) -> None:
         self.waited = True
 
+    def admitted(self) -> None:
+        self.waited = True  # also when the sender took it before the caller's thread heard it queued
+
     def sent(self) -> None:
-        self.waited = True
         self.sent_at = self._clock.since_start()
 
 
@@ -412,12 +415,13 @@ def _timed(
     uses: Sequence[ProviderUse],
 ) -> None:
     """Keep one request's times on ``clock``: ``provider_start``, from the lease to the send, when the request's
-    provider process started for it (its import of the kernel included); ``request_wait``, from the send to the slot
-    it took, or to its end when it never took one, when it waited for one behind another request of its shared
-    provider, another build's too (bead bhn-1zdp5); and ``request``, from the send, or the slot it waited for, to the
-    reply, on ``<provider> <hook>``, with the operation of an inspection (``kernel-build123d kernel/inspect
-    joint_sweep``), so the time of each check's request is told apart. A request that never took the slot it waited
-    for has no ``request``: it never ran."""
+    provider process started for it (its import of the kernel included); ``request_wait``, from the send to the
+    moment it went out to the provider, or to its end when it never did, when it waited for a slot behind another
+    request of its shared provider, another build's too (bead bhn-1zdp5); and ``request``, from the send, or from
+    the moment a request that waited went out, to the reply, on ``<provider> <hook>``, with the operation of an
+    inspection (``kernel-build123d kernel/inspect joint_sweep``), so the time of each check's request is told apart.
+    A request that waited and never went out, as one displaced in the queue or one whose deadline passed between its
+    slot and its first byte, has no ``request``: it never ran."""
     name, hook = asked
     leased, sent, watch = at
     if any(use.name == name and use.started for use in uses):
