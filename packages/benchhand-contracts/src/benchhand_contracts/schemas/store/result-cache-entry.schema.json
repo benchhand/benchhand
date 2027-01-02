@@ -131,6 +131,24 @@
           ]
         },
         "side": "low",
+        "parent_frame": [
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          1
+        ],
         "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
         "chain": [
           {
@@ -177,6 +195,7 @@
           }
         ],
         "fits": [],
+        "fit_ends": [],
         "features": {},
         "near": [
           {
@@ -419,7 +438,7 @@
       }
     },
     "SweepSideCacheEntry": {
-      "description": "One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed",
+      "description": "One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -473,13 +492,15 @@
                   ],
                   "properties": {
                     "moving": {
-                      "type": "array"
+                      "type": "array",
+                      "minItems": 1
                     },
                     "engaged": {
                       "type": "array"
                     },
                     "envelope": {
-                      "type": "array"
+                      "type": "array",
+                      "minItems": 1
                     }
                   }
                 }
@@ -533,7 +554,7 @@
       }
     },
     "FeaCaseCacheEntry": {
-      "description": "One load case, stored only when it converged. The object is closed",
+      "description": "One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -589,6 +610,42 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "key_document": {
+                "properties": {
+                  "images": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "required": [
+                  "image"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "payload": {
+                "properties": {
+                  "image": false
+                }
+              }
+            }
+          }
         }
       ]
     },
@@ -638,7 +695,7 @@
       }
     },
     "ResultCacheFeaPayload": {
-      "description": "A load case's output: its converged report and, when the build asked for one, its picture. The object is closed",
+      "description": "A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed",
       "type": "object",
       "additionalProperties": false,
       "required": [

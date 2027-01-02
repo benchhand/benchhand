@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/result-cache-entry.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultCacheEntry`, is `entry.json` of `<C>/result-cache/<kind>/<key>/`, one of three closed entries told apart by `kind`. Each holds `format` (`benchhand.result-cache-entry/1`), the `key` and its whole `key_document` (`store/result-key`), `payload_sha256`, the sha256 of the RFC 8785 bytes of its `payload`'s typed form, `reusable`, false once two stores of the key disagreed, and `produced`, the version, commit and job that ran it and when it was stored. A `SweepSideCacheEntry`'s payload is the kernel's identity and the side's subject, `pass` or `fail` only, with its `moving`, `engaged` and `envelope` required; a `PairCacheEntry`'s is the kernel's identity and the pair's row as the kernel gave it; a `FeaCaseCacheEntry`'s is the case's `solver/analysis` report, `converged` only, and its picture, a file of the entry's folder with its sha256 and size. Migration note: none, because the contract is new.
+        `store/result-cache-entry.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultCacheEntry`, is `entry.json` of `<C>/result-cache/<kind>/<key>/`, one of three closed entries told apart by `kind`. Each holds `format` (`benchhand.result-cache-entry/1`), the `key` and its whole `key_document` (`store/result-key`), `payload_sha256`, the sha256 of the RFC 8785 bytes of its `payload`'s typed form, `reusable`, false once two stores of the key disagreed, and `produced`, the version, commit and job that ran it and when it was stored. A `SweepSideCacheEntry`'s payload is the kernel's identity and the side's subject, `pass` or `fail` only, with its `moving`, `engaged` and `envelope` required, and `moving` and `envelope` each holding at least one item, since a side with no envelope can't be reused; a `PairCacheEntry`'s is the kernel's identity and the pair's row as the kernel gave it; a `FeaCaseCacheEntry`'s is the case's `solver/analysis` report, `converged` only, and its picture, a file of the entry's folder with its sha256 and size, present exactly when the key document's `images` is true, so a failed render is never stored and a hit never drops the picture. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -58,7 +58,7 @@ model ResultCacheCommon {
   produced: ResultCacheProduced;
 }
 
-/** One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed */
+/** One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed */
 @extension(
   "allOf",
   #[
@@ -68,9 +68,9 @@ model ResultCacheCommon {
           properties: #{
             subject: #{
               properties: #{
-                moving: #{ type: "array" },
+                moving: #{ type: "array", minItems: 1 },
                 engaged: #{ type: "array" },
-                envelope: #{ type: "array" },
+                envelope: #{ type: "array", minItems: 1 },
               },
               required: #["moving", "engaged", "envelope"],
             },
@@ -95,7 +95,7 @@ model PairCacheEntry {
   payload: ResultCachePairPayload;
 }
 
-/** One load case, stored only when it converged. The object is closed */
+/** One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed */
 @extension(
   "allOf",
   #[
@@ -107,6 +107,22 @@ model PairCacheEntry {
           },
         },
       },
+    },
+    #{
+      `if`: #{
+        properties: #{
+          key_document: #{ properties: #{ images: #{ `const`: true } } },
+        },
+      },
+      then: #{
+        properties: #{
+          payload: #{
+            properties: #{ image: #{ type: "object" } },
+            required: #["image"],
+          },
+        },
+      },
+      `else`: #{ properties: #{ payload: #{ properties: #{ image: false } } } },
     }
   ]
 )
@@ -136,7 +152,7 @@ model ResultCachePairPayload {
   pair: Provider.Protocol.KernelInterferencePairRow;
 }
 
-/** A load case's output: its converged report and, when the build asked for one, its picture. The object is closed */
+/** A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed */
 model ResultCacheFeaPayload {
   report: Solver.Analysis.AnalysisReport;
   image?: ResultCacheFile;
@@ -266,6 +282,24 @@ model ResultCacheProduced {
         range: #[-45.0, 90.0],
       },
       side: "low",
+      parent_frame: #[
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
       topology: "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
       chain: #[
         #{
@@ -304,6 +338,7 @@ model ResultCacheProduced {
         }
       ],
       fits: #[],
+      fit_ends: #[],
       features: #{},
       near: #[
         #{

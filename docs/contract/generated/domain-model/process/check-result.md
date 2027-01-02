@@ -44,7 +44,8 @@ Where reused output came from: the saved version, its commit and the build job t
 | `limit` | `CheckResultLimit` | no |  |
 | `message` | `string` | yes | What the report shows for this result |
 | `report` | `object` | no | The check's own detail for the report section |
-| `reused_from` | `CheckResultReusedFrom` | no | The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record |
+| `source` | `const reused` | no | reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads |
+| `reused_from` | `CheckResultReusedFrom` | no | The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record |
 
 ### `CheckResultMeasured`
 

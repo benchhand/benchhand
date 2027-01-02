@@ -6,14 +6,20 @@
  */
 export type ResultCacheEntry = SweepSideCacheEntry | PairCacheEntry | FeaCaseCacheEntry;
 /**
- * One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed
+ * One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed
  */
 export type SweepSideCacheEntry = {
   payload?: {
     subject?: {
-      moving: unknown[];
+      /**
+       * @minItems 1
+       */
+      moving: [unknown, ...unknown[]];
       engaged: unknown[];
-      envelope: unknown[];
+      /**
+       * @minItems 1
+       */
+      envelope: [unknown, ...unknown[]];
       [k: string]: unknown;
     };
     [k: string]: unknown;
@@ -43,7 +49,7 @@ export type SweepSideCacheEntry = {
  */
 export type ResultCacheSweepSubject = KernelSweepPass | KernelSweepFail;
 /**
- * One load case, stored only when it converged. The object is closed
+ * One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed
  */
 export type FeaCaseCacheEntry = {
   payload?: {
@@ -214,6 +220,30 @@ export interface SweepSideKeyDocument {
    */
   side: "low" | "high";
   /**
+   * The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  parent_frame: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+  /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   topology: string;
@@ -237,6 +267,12 @@ export interface SweepSideKeyDocument {
    * @maxItems 10000
    */
   fits: KernelSweepFit[];
+  /**
+   * Each static occurrence that a fit of fits names, once, in the request's occurrence order. Its placement decides whether the fit's regions hold the joint's origin, so whether the fit qualifies and what left_out holds, and its part is what the fit's region cuts: keyed whether or not it is near
+   *
+   * @maxItems 5000
+   */
+  fit_ends: ResultKeyOccurrence[];
   /**
    * The sha256 of the RFC 8785 bytes of the typed form of each part's features entry that a fit's surfaces name, by part number
    */
@@ -921,9 +957,9 @@ export interface FeaCaseKeyDocument {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  tools_key?: string;
+  tools_key: string;
   /**
-   * Whether the build asks for the case's picture
+   * Whether the build asks for the case's picture, which the render hook draws with the same solver provider and launch. An entry of a case that asks for one holds its picture
    */
   images: boolean;
   /**
@@ -988,7 +1024,7 @@ export interface MaterialMechanical {
   strength_mpa?: number;
 }
 /**
- * A load case's output: its converged report and, when the build asked for one, its picture. The object is closed
+ * A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed
  */
 export interface ResultCacheFeaPayload {
   report: AnalysisReport;

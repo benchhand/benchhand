@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.1.0",
       note: """
-        `store/result-key.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultKeyDocument`, is one of three closed key documents, told apart by `schema` and `kind`. A `SweepSideKeyDocument` (`benchhand.sweep-side-key/1`, kind `sweep`) keys one side of one joint's sweep: the joint's whole row and `side`, the `topology` digest of every joint's type, parent and child, the `chain` of each joint at or below it without its range, the `moving` occurrences, the `fits` with an end among them, the digest of each features entry their surfaces use, and the `near` static occurrences. A `PairKeyDocument` (`benchhand.pair-key/1`, kind `pair`) keys one interference pair: each occurrence with its placement, STEP and the chain of joints on its path to the world, the pair's press fits as sent and their features digests. A `FeaCaseKeyDocument` (`benchhand.fea-case-key/1`, kind `fea`) keys one load case: the part, the case table, the part's STEP and features digests, the bounds diagonal that sets the mesh sizes, the material's `mechanical` table, the solver's tools key and whether a picture is drawn. Each names the `provider` that runs it, with its environment key and launch digest, and the `benchhand_version`. The key is the sha256 of the RFC 8785 bytes of the document's typed form, as `store/part-key` defines it, with a sweep side's `near` left out: an entry is found by the rest, and then reused only when `near` matches and no other static occurrence meets the side's envelope. Migration note: none, because the contract is new.
+        `store/result-key.schema.json` (version `0.1.0`) is provisional and new (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). Its root, `ResultKeyDocument`, is one of three closed key documents, told apart by `schema` and `kind`. A `SweepSideKeyDocument` (`benchhand.sweep-side-key/1`, kind `sweep`) keys one side of one joint's sweep: the joint's whole row and `side`, the `parent_frame`, the world placement of the joint's parent occurrence that takes its axis and origin into the world, the `topology` digest of every joint's type, parent and child, the `chain` of each joint at or below it without its range, the `moving` occurrences, the `fits` with an end among them, the `fit_ends`, each static occurrence those fits name, whose placement decides which fits the joint turns in and whose part a fit region cuts, the digest of each features entry their surfaces use, and the `near` static occurrences. The parent frame and the fit ends are keyed whether or not they are near. A `PairKeyDocument` (`benchhand.pair-key/1`, kind `pair`) keys one interference pair: each occurrence with its placement, STEP and the chain of joints on its path to the world, the pair's press fits as sent and their features digests. A `FeaCaseKeyDocument` (`benchhand.fea-case-key/1`, kind `fea`) keys one load case: the part, the case table, the part's STEP and features digests, the bounds diagonal that sets the mesh sizes, the material's `mechanical` table, the solver's tools key, the probe's digest of its mesher and solver, which is required because a solver that reports none can't be keyed, and whether a picture is drawn, which the same solver provider and launch render. Each names the `provider` that runs it, with its environment key and launch digest, and the `benchhand_version`. The key is the sha256 of the RFC 8785 bytes of the document's typed form, as `store/part-key` defines it, with a sweep side's `near` left out: an entry is found by the rest, and then reused only when `near` matches and no other static occurrence meets the side's envelope. Migration note: none, because the contract is new.
         """,
     }
   ]
@@ -55,6 +55,11 @@ model SweepSideKeyDocument {
 
   side: Provider.Protocol.KernelSweepSide;
 
+  /** The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key */
+  @minItems(16)
+  @maxItems(16)
+  parent_frame: float64[];
+
   /** The sha256 of the RFC 8785 bytes of the typed list of every joint's id, type, parent and child, in the request's joint order: a joint added, removed or re-parented changes it */
   topology: Provider.Protocol.Sha256;
 
@@ -71,6 +76,10 @@ model SweepSideKeyDocument {
   /** Each fit or contact interface with an end in moving, as the request sends it, in its order */
   @maxItems(10000)
   fits: Provider.Protocol.KernelSweepFit[];
+
+  /** Each static occurrence that a fit of fits names, once, in the request's occurrence order. Its placement decides whether the fit's regions hold the joint's origin, so whether the fit qualifies and what left_out holds, and its part is what the fit's region cuts: keyed whether or not it is near */
+  @maxItems(5000)
+  fit_ends: ResultKeyOccurrence[];
 
   /** The sha256 of the RFC 8785 bytes of the typed form of each part's features entry that a fit's surfaces name, by part number */
   @maxProperties(5000)
@@ -139,10 +148,10 @@ model FeaCaseKeyDocument {
 
   provider: ResultKeyProvider;
 
-  /** The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx; absent when it reports none */
-  tools_key?: Provider.Protocol.Sha256;
+  /** The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx. A solver whose probe reports none can't be keyed, and its cases are never cached */
+  tools_key: Provider.Protocol.Sha256;
 
-  /** Whether the build asks for the case's picture */
+  /** Whether the build asks for the case's picture, which the render hook draws with the same solver provider and launch. An entry of a case that asks for one holds its picture */
   images: boolean;
 
   benchhand_version: Store.PartKey.PluginVersion;
@@ -202,6 +211,24 @@ model ResultKeyProvider {
       range: #[-60.0, 60.0],
     },
     side: "low",
+    parent_frame: #[
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
     topology: "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
     chain: #[
       #{
@@ -240,6 +267,7 @@ model ResultKeyProvider {
       }
     ],
     fits: #[],
+    fit_ends: #[],
     features: #{},
     near: #[
       #{

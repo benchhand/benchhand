@@ -42,6 +42,24 @@
         ]
       },
       "side": "low",
+      "parent_frame": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
       "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
       "chain": [
         {
@@ -88,6 +106,7 @@
         }
       ],
       "fits": [],
+      "fit_ends": [],
       "features": {},
       "near": [
         {
@@ -247,10 +266,12 @@
         "kind",
         "joint",
         "side",
+        "parent_frame",
         "topology",
         "chain",
         "moving",
         "fits",
+        "fit_ends",
         "features",
         "near",
         "provider",
@@ -269,6 +290,15 @@
         },
         "side": {
           "$ref": "../provider/protocol.schema.json#/$defs/KernelSweepSide"
+        },
+        "parent_frame": {
+          "description": "The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key",
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "type": "number"
+          }
         },
         "topology": {
           "description": "The sha256 of the RFC 8785 bytes of the typed list of every joint's id, type, parent and child, in the request's joint order: a joint added, removed or re-parented changes it",
@@ -298,6 +328,14 @@
           "maxItems": 10000,
           "items": {
             "$ref": "../provider/protocol.schema.json#/$defs/KernelSweepFit"
+          }
+        },
+        "fit_ends": {
+          "description": "Each static occurrence that a fit of fits names, once, in the request's occurrence order. Its placement decides whether the fit's regions hold the joint's origin, so whether the fit qualifies and what left_out holds, and its part is what the fit's region cuts: keyed whether or not it is near",
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/ResultKeyOccurrence"
           }
         },
         "features": {
@@ -430,6 +468,7 @@
         "diagonal_mm",
         "mechanical",
         "provider",
+        "tools_key",
         "images",
         "benchhand_version"
       ],
@@ -468,11 +507,11 @@
           "$ref": "#/$defs/ResultKeyProvider"
         },
         "tools_key": {
-          "description": "The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx; absent when it reports none",
+          "description": "The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx. A solver whose probe reports none can't be keyed, and its cases are never cached",
           "$ref": "../provider/protocol.schema.json#/$defs/Sha256"
         },
         "images": {
-          "description": "Whether the build asks for the case's picture",
+          "description": "Whether the build asks for the case's picture, which the render hook draws with the same solver provider and launch. An entry of a case that asks for one holds its picture",
           "type": "boolean"
         },
         "benchhand_version": {

@@ -1442,6 +1442,7 @@
               "detail": "SCL-0003 tilt_left",
               "offset_s": 70.7,
               "seconds": 0,
+              "source": "reused",
               "reused_from": {
                 "version": "0.9.1",
                 "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
@@ -1453,7 +1454,7 @@
       ]
     },
     "model.build.BuildStage": {
-      "description": "One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds",
+      "description": "One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1481,11 +1482,46 @@
           "type": "number",
           "minimum": 0
         },
+        "source": {
+          "description": "reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it",
+          "const": "reused"
+        },
         "reused_from": {
-          "description": "On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0",
+          "description": "The version, commit and job that ran a reused row's output; it and source come together",
           "$ref": "#/$defs/process.check-result.CheckResultReusedFrom"
         }
-      }
+      },
+      "dependentRequired": {
+        "source": [
+          "reused_from"
+        ],
+        "reused_from": [
+          "source"
+        ]
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "source"
+            ]
+          },
+          "then": {
+            "properties": {
+              "stage": {
+                "enum": [
+                  "sweep",
+                  "interference",
+                  "fea"
+                ]
+              },
+              "seconds": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
     },
     "model.build.BuildStageName": {
       "description": "A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)",

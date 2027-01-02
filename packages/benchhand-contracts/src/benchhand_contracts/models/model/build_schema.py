@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Literal
 from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
@@ -158,7 +158,7 @@ class BuildPartError(ContractModel):
 
 class BuildStage(ContractModel):
     """
-    One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+    One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0
     """
 
     model_config = ConfigDict(
@@ -178,9 +178,13 @@ class BuildStage(ContractModel):
     """
     How long the stage took, in seconds
     """
+    source: Literal["reused"] | None = None
+    """
+    reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it
+    """
     reused_from: check_result_schema.CheckResultReusedFrom | None = None
     """
-    On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0
+    The version, commit and job that ran a reused row's output; it and source come together
     """
 
 

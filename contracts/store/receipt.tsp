@@ -26,7 +26,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.5.0",
       note: """
-        `store/receipt.schema.json` moves from 0.4.0 to 0.5.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildReceipt` gains the optional `reused_results`, one `ReceiptReusedResult` for each sweep side, interference pair and load case whose output came from the result cache: its `kind`, `key` and whole `key_document` (`store/result-key`), the `entry` it came from, `result-cache/<kind>/<key>`, the `payload_sha256` the lookup verified and `reused_from`, the version, commit and job that ran it, so the key recomputes from the version's source after the entry is evicted. A release refuses a build whose receipt lists one. `ReceiptOutput`'s `producer` may name a load case's entry, `result-cache/fea/<key>`, for the picture it gave, and its most length grows from 75 to 81. No build writes either yet. Migration note: none: a 0.4.0 receipt still validates, and it reused no result.
+        `store/receipt.schema.json` moves from 0.4.0 to 0.5.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildReceipt` gains the optional `reused_results`, one `ReceiptReusedResult` for each sweep side, interference pair and load case whose output came from the result cache: its `kind`, `key` and whole `key_document` (`store/result-key`), the `entry` it came from, `result-cache/<kind>/<key>`, the `payload_sha256` the lookup verified and `reused_from`, the version, commit and job that ran it, so the key recomputes from the version's source after the entry is evicted. A release refuses a build whose receipt lists one. `ReceiptOutput`'s `producer` may name a load case's entry, `result-cache/fea/<key>`, for the picture it gave, and its most length grows from 75 to 81; a receipt with such an output requires `reused_results`, holding at least one load case, so a receipt that dropped its list can't read as fresh. No build writes either yet. Migration note: none: a 0.4.0 receipt still validates, and it reused no result.
         """,
     },
     #{
@@ -63,11 +63,36 @@ using TypeSpec.JsonSchema;
 )
 namespace Store.Receipt;
 
-/** Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree) */
+/** Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree) */
 @summary("BuildReceipt")
 @id("${ID_PREFIX}store/receipt.schema.json")
 @extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{
+        properties: #{
+          outputs: #{
+            contains: #{
+              properties: #{ producer: #{ pattern: "^result-cache/" } },
+            },
+          },
+        },
+      },
+      then: #{
+        required: #["reused_results"],
+        properties: #{
+          reused_results: #{
+            minItems: 1,
+            contains: #{ properties: #{ kind: #{ `const`: "fea" } } },
+          },
+        },
+      },
+    }
+  ]
+)
 model BuildReceipt {
   /** The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id */
   job_id: Jobs.Job.JobId;
@@ -93,7 +118,7 @@ model BuildReceipt {
   @maxItems(5000)
   parts: ReceiptPart[];
 
-  /** One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one */
+  /** One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none, and required, with a load case, when an output's producer is a result-cache entry. A release refuses a build that lists one */
   @maxItems(100000)
   reused_results?: ReceiptReusedResult[];
 }
@@ -342,6 +367,7 @@ model BuildRecipe {
         runtime_key: "00000000000000000000000000000000000000000000000000000000000000d2",
         launch: "00000000000000000000000000000000000000000000000000000000000000e2",
       },
+      tools_key: "00000000000000000000000000000000000000000000000000000000000000f2",
       images: false,
       benchhand_version: "0.10.0",
     },

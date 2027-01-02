@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from ..common import quantity_schema
 
 
@@ -168,7 +168,11 @@ class CheckResult(ContractModel):
     """
     The check's own detail for the report section
     """
+    source: Literal["reused"] | None = None
+    """
+    reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads
+    """
     reused_from: CheckResultReusedFrom | None = None
     """
-    The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record
+    The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record
     """

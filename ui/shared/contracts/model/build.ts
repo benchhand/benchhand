@@ -10,6 +10,29 @@ export type BuildPartState = "built" | "reused" | "failed" | "cancelled" | "not_
  */
 export type BuildAttachOutcome = "attached" | "kept" | "failed";
 /**
+ * One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0
+ */
+export type BuildStage = {
+  stage: BuildStageName;
+  /**
+   * What the stage ran on: a provider, a part number, or a provider and its hook
+   */
+  detail?: string;
+  /**
+   * Seconds from the build's start to the stage's
+   */
+  offset_s: number;
+  /**
+   * How long the stage took, in seconds
+   */
+  seconds: number;
+  /**
+   * reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it
+   */
+  source?: "reused";
+  reused_from?: CheckResultReusedFrom;
+};
+/**
  * A build stage: the build's top-level stages, one kernel's parts request (kernel), one part's own time as its kernel provider reports it (part), a provider process started for a request (provider_start), one provider request (request), one side of one joint's sweep (sweep) and one batch of interference pairs (interference)
  */
 export type BuildStageName =
@@ -140,26 +163,7 @@ export interface BuildAttach {
   build_commit: string;
 }
 /**
- * One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
- */
-export interface BuildStage {
-  stage: BuildStageName;
-  /**
-   * What the stage ran on: a provider, a part number, or a provider and its hook
-   */
-  detail?: string;
-  /**
-   * Seconds from the build's start to the stage's
-   */
-  offset_s: number;
-  /**
-   * How long the stage took, in seconds
-   */
-  seconds: number;
-  reused_from?: CheckResultReusedFrom;
-}
-/**
- * On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0
+ * The version, commit and job that ran a reused row's output; it and source come together
  */
 export interface CheckResultReusedFrom {
   /**

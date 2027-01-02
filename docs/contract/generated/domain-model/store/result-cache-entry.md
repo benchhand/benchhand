@@ -63,7 +63,7 @@ In diagram 1.
 
 In diagram 1.
 
-One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed
+One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -90,9 +90,9 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `moving` | `any[]` | yes |  |
+| `moving` | `any[1..*]` | yes |  |
 | `engaged` | `any[]` | yes |  |
-| `envelope` | `any[]` | yes |  |
+| `envelope` | `any[1..*]` | yes |  |
 
 ### `PairCacheEntry`
 
@@ -126,7 +126,7 @@ An interference pair's output: the kernel that checked it and the pair's row as 
 
 In diagram 1.
 
-One load case, stored only when it converged. The object is closed
+One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -193,7 +193,7 @@ A stored side's subject: pass or fail, never unknown
 
 In diagram 2.
 
-A load case's output: its converged report and, when the build asked for one, its picture. The object is closed
+A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed
 
 | Field | Type | Required | Description |
 |---|---|---|---|

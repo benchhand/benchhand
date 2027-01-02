@@ -203,6 +203,7 @@ class ReceiptReusedResult(ContractModel):
                         "range": [-60, 60],
                     },
                     "side": "low",
+                    "parent_frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
                     "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
                     "chain": [
                         {
@@ -224,6 +225,7 @@ class ReceiptReusedResult(ContractModel):
                         }
                     ],
                     "fits": [],
+                    "fit_ends": [],
                     "features": {},
                     "near": [
                         {
@@ -318,7 +320,7 @@ class ReceiptReusedResult(ContractModel):
 
 class BuildReceipt(ContractModel):
     """
-    Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)
+    Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree)
     """
 
     model_config = ConfigDict(
@@ -356,5 +358,5 @@ class BuildReceipt(ContractModel):
     """
     reused_results: Annotated[list[ReceiptReusedResult] | None, Field(max_length=100000)] = None
     """
-    One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one
+    One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none, and required, with a load case, when an output's producer is a result-cache entry. A release refuses a build that lists one
     """

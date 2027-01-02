@@ -39,6 +39,24 @@ Example:
     ]
   },
   "side": "low",
+  "parent_frame": [
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    1
+  ],
   "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
   "chain": [
     {
@@ -85,6 +103,7 @@ Example:
     }
   ],
   "fits": [],
+  "fit_ends": [],
   "features": {},
   "near": [
     {
@@ -259,10 +278,12 @@ Type: object
 | `kind` | `"sweep"` | yes |  |
 | `joint` | [`KernelSweepJoint`](../provider/protocol.md#kernelsweepjoint) | yes | The swept joint's whole row, its range included |
 | `side` | [`KernelSweepSide`](../provider/protocol.md#kernelsweepside) | yes |  |
+| `parent_frame` | array of number | yes | The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key `minItems: 16`, `maxItems: 16` |
 | `topology` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the RFC 8785 bytes of the typed list of every joint's id, type, parent and child, in the request's joint order: a joint added, removed or re-parented changes it |
 | `chain` | array of [`ResultKeyChainJoint`](#resultkeychainjoint) | yes | Each joint at or below the swept one, the swept one first, then in the request's joint order, without its range `minItems: 1`, `maxItems: 5000` |
 | `moving` | array of [`ResultKeyOccurrence`](#resultkeyoccurrence) | yes | Each occurrence that rides on the joint or on a joint below it, in the request's occurrence order `minItems: 1`, `maxItems: 5000` |
 | `fits` | array of [`KernelSweepFit`](../provider/protocol.md#kernelsweepfit) | yes | Each fit or contact interface with an end in moving, as the request sends it, in its order `maxItems: 10000` |
+| `fit_ends` | array of [`ResultKeyOccurrence`](#resultkeyoccurrence) | yes | Each static occurrence that a fit of fits names, once, in the request's occurrence order. Its placement decides whether the fit's regions hold the joint's origin, so whether the fit qualifies and what left_out holds, and its part is what the fit's region cuts: keyed whether or not it is near `maxItems: 5000` |
 | `features` | object | yes | The sha256 of the RFC 8785 bytes of the typed form of each part's features entry that a fit's surfaces name, by part number `maxProperties: 5000` |
 | `near` | array of [`ResultKeyOccurrence`](#resultkeyoccurrence) | yes | Each static occurrence whose box meets the side's envelope grown by the margin, in the request's occurrence order. Not hashed into the key: a lookup compares it `maxItems: 5000` |
 | `provider` | [`ResultKeyProvider`](#resultkeyprovider) | yes |  |
@@ -322,8 +343,8 @@ Type: object
 | `diagonal_mm` | number | yes | The diagonal of the part's bounds in mm, which sets the mesh sizes of the ladder `exclusiveMinimum: 0` |
 | `mechanical` | [`MaterialMechanical`](../project/materials.md#materialmechanical) | yes | The material's mechanical table, its elastic data and its strength |
 | `provider` | [`ResultKeyProvider`](#resultkeyprovider) | yes |  |
-| `tools_key` | [`Sha256`](../provider/protocol.md#sha256) | no | The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx; absent when it reports none |
-| `images` | boolean | yes | Whether the build asks for the case's picture |
+| `tools_key` | [`Sha256`](../provider/protocol.md#sha256) | yes | The sha256 of the mesher and solver binaries the solver provider's probe reports, gmsh and ccx. A solver whose probe reports none can't be keyed, and its cases are never cached |
+| `images` | boolean | yes | Whether the build asks for the case's picture, which the render hook draws with the same solver provider and launch. An entry of a case that asks for one holds its picture |
 | `benchhand_version` | [`PluginVersion`](part-key.md#pluginversion) | yes |  |
 
 No other properties are allowed.

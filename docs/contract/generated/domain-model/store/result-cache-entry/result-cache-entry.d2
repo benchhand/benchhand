@@ -33,9 +33,9 @@ direction: right
     class: owned
     label: "SweepSideCacheEntry.payload.subject  «type»"
     shape: sql_table
-    "moving": "any[]" { constraint: "req" }
+    "moving": "any[1..*]" { constraint: "req" }
     "engaged": "any[]" { constraint: "req" }
-    "envelope": "any[]" { constraint: "req" }
+    "envelope": "any[1..*]" { constraint: "req" }
   }
   "store_result_cache_entry__PairCacheEntry": {
     class: owned

@@ -218,6 +218,7 @@ Example:
       "detail": "SCL-0003 tilt_left",
       "offset_s": 70.7,
       "seconds": 0,
+      "source": "reused",
       "reused_from": {
         "version": "0.9.1",
         "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
@@ -230,7 +231,7 @@ Example:
 
 ### `BuildStage`
 
-One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0
 
 Type: object
 
@@ -240,9 +241,36 @@ Type: object
 | `detail` | string | no | What the stage ran on: a provider, a part number, or a provider and its hook `minLength: 1`, `maxLength: 200` |
 | `offset_s` | number | yes | Seconds from the build's start to the stage's `minimum: 0` |
 | `seconds` | number | yes | How long the stage took, in seconds `minimum: 0` |
-| `reused_from` | [`CheckResultReusedFrom`](../process/check-result.md#checkresultreusedfrom) | no | On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0 |
+| `source` | `"reused"` | no | reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it |
+| `reused_from` | [`CheckResultReusedFrom`](../process/check-result.md#checkresultreusedfrom) | no | The version, commit and job that ran a reused row's output; it and source come together |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "source"
+    ]
+  },
+  "then": {
+    "properties": {
+      "stage": {
+        "enum": [
+          "sweep",
+          "interference",
+          "fea"
+        ]
+      },
+      "seconds": {
+        "const": 0
+      }
+    }
+  }
+}
+```
 
 ### `BuildStageName`
 

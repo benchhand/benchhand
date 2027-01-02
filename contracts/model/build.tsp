@@ -24,7 +24,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.6.0",
       note: """
-        `model/build.schema.json` moves from 0.5.0 to 0.6.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildInput` gains the optional `fresh`: `true` runs every sweep side, interference pair and load case of the build and looks none of them up in the result cache (`store/result-cache-entry`), though it stores what it finds, and the part cache is still used; a release takes only a build with none reused. `BuildStageName` gains `sweep`, one side of one joint's sweep, and `interference`, one batch of pairs. `BuildStage` gains the optional `reused_from`, a `process/check-result` `CheckResultReusedFrom`: on a `sweep`, `interference` or `fea` row whose output the result cache gave, the version, commit and job that ran it, with `seconds` 0. No build sets either yet. Migration note: a client that sends no `fresh` sees no change; a consumer that reads `BuildPayload` may ignore the new stage names and `reused_from`.
+        `model/build.schema.json` moves from 0.5.0 to 0.6.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `BuildInput` gains the optional `fresh`: `true` runs every sweep side, interference pair and load case of the build and looks none of them up in the result cache (`store/result-cache-entry`), though it stores what it finds, and the part cache is still used; a release takes only a build with none reused. `BuildStageName` gains `sweep`, one side of one joint's sweep, and `interference`, one batch of pairs. `BuildStage` gains the optional `source`, `reused` alone, and `reused_from`, a `process/check-result` `CheckResultReusedFrom`, which come together: on a `sweep`, `interference` or `fea` row whose output the result cache gave, the version, commit and job that ran it, and such a row's `seconds` must be 0. No build sets either yet. Migration note: a client that sends no `fresh` sees no change; a consumer that reads `BuildPayload` may ignore the new stage names and `reused_from`.
         """,
     },
     #{
@@ -129,7 +129,25 @@ model BuildPayload {
   stages?: BuildStage[];
 }
 
-/** One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds */
+/** One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0 */
+@extension(
+  "allOf",
+  #[
+    #{
+      `if`: #{ required: #["source"] },
+      then: #{
+        properties: #{
+          stage: #{ `enum`: #["sweep", "interference", "fea"] },
+          seconds: #{ `const`: 0 },
+        },
+      },
+    }
+  ]
+)
+@extension(
+  "dependentRequired",
+  #{ source: #["reused_from"], reused_from: #["source"] }
+)
 model BuildStage {
   stage: BuildStageName;
 
@@ -146,7 +164,10 @@ model BuildStage {
   @minValue(0)
   seconds: float64;
 
-  /** On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0 */
+  /** reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it */
+  source?: "reused";
+
+  /** The version, commit and job that ran a reused row's output; it and source come together */
   reused_from?: Process.CheckResult.CheckResultReusedFrom;
 }
 
@@ -368,6 +389,7 @@ model BuildPartError {
         detail: "SCL-0003 tilt_left",
         offset_s: 70.7,
         seconds: 0,
+        source: "reused",
         reused_from: #{
           version: "0.9.1",
           version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",

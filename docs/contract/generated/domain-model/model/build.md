@@ -99,7 +99,7 @@ A build's attach: outcome attached when this build's commit is now \<P>/builds/\
 
 In diagram 2.
 
-One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds
+One timed stage of a build: its name, what it ran on, when it started after the build did and how long it took, in seconds. A reused stage, source reused, is a sweep, interference or fea row whose output the result cache gave: it names reused_from and its seconds are 0
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -107,7 +107,8 @@ One timed stage of a build: its name, what it ran on, when it started after the 
 | `detail` | `string` | no | What the stage ran on: a provider, a part number, or a provider and its hook |
 | `offset_s` | `number` | yes | Seconds from the build's start to the stage's |
 | `seconds` | `number` | yes | How long the stage took, in seconds |
-| `reused_from` | `CheckResultReusedFrom` | no | On a sweep, interference or fea row whose output the result cache gave instead of a run: the version, commit and job that ran it. Such a row's seconds are 0 |
+| `source` | `const reused` | no | reused on a sweep, interference or fea row whose output the result cache gave instead of a run; it and reused_from come together, and such a row's seconds are 0. Absent, the build ran it |
+| `reused_from` | `CheckResultReusedFrom` | no | The version, commit and job that ran a reused row's output; it and source come together |
 
 ## Enums
 

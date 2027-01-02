@@ -312,6 +312,10 @@ export interface CheckResult {
   report?: {
     [k: string]: unknown;
   };
+  /**
+   * reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads
+   */
+  source?: "reused";
   reused_from?: CheckResultReusedFrom;
 }
 /**
@@ -454,7 +458,7 @@ export interface CheckResultLimit {
     | "per_K";
 }
 /**
- * The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record
+ * The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record
  */
 export interface CheckResultReusedFrom {
   /**

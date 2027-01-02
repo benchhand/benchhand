@@ -18,10 +18,12 @@ direction: right
     "kind": "const sweep" { constraint: "req" }
     "joint": "KernelSweepJoint" { constraint: "req" }
     "side": "KernelSweepSide = low|high" { constraint: "req" }
+    "parent_frame": "number[16]" { constraint: "req" }
     "topology": "Sha256" { constraint: "req" }
     "chain": "ResultKeyChainJoint[1..5000]" { constraint: "req" }
     "moving": "ResultKeyOccurrence[1..5000]" { constraint: "req" }
     "fits": "KernelSweepFit[0..10000]" { constraint: "req" }
+    "fit_ends": "ResultKeyOccurrence[0..5000]" { constraint: "req" }
     "features": "Sha256 by key" { constraint: "req" }
     "near": "ResultKeyOccurrence[0..5000]" { constraint: "req" }
     "provider": "ResultKeyProvider" { constraint: "req" }
@@ -92,7 +94,7 @@ direction: right
     "diagonal_mm": "number" { constraint: "req" }
     "mechanical": "MaterialMechanical" { constraint: "req" }
     "provider": "ResultKeyProvider" { constraint: "req" }
-    "tools_key": "Sha256"
+    "tools_key": "Sha256" { constraint: "req" }
     "images": "boolean" { constraint: "req" }
     "benchhand_version": "PluginVersion" { constraint: "req" }
   }
@@ -128,7 +130,7 @@ direction: right
 "aggregate__store_result_key"."store_result_key__FeaCaseKeyDocument" -> "aggregate__store_result_key"."store_result_key": { class: inheritance }
 "aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."joint" -> "stub__provider_protocol__KernelSweepJoint": "joint [1]" { class: association }
 "aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."chain" -> "aggregate__store_result_key"."store_result_key__ResultKeyChainJoint": "chain [1..5000]" { class: composition }
-"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument" -> "aggregate__store_result_key"."store_result_key__ResultKeyOccurrence": "moving [1..5000]\nnear [0..5000]" { class: composition }
+"aggregate__store_result_key"."store_result_key__SweepSideKeyDocument" -> "aggregate__store_result_key"."store_result_key__ResultKeyOccurrence": "moving [1..5000]\nfit_ends, near [0..5000]" { class: composition }
 "aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."fits" -> "stub__provider_protocol__KernelSweepFit": "fits [0..10000]" { class: association }
 "aggregate__store_result_key"."store_result_key__SweepSideKeyDocument"."provider" -> "aggregate__store_result_key"."store_result_key__ResultKeyProvider": "provider [1]" { class: composition }
 "aggregate__store_result_key"."store_result_key__ResultKeyPairSide"."chain" -> "aggregate__store_result_key"."store_result_key__ResultKeyChainJoint": "chain [0..5000]" { class: composition }

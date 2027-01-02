@@ -22,7 +22,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.4.0",
       note: """
-        `process/check-result.schema.json` moves from 0.3.1 to 0.4.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `CheckResult` gains the optional `reused_from`, a closed `CheckResultReusedFrom`: the saved `version`, its `version_commit` and the build `job` whose kernel or solver output the result was judged from, when that output came from the result cache (`store/result-cache-entry`) instead of a run in this build. The check still judged it again, with the current record, so its status, reason, measured value and message are what a fresh run's would be; `reused_from` is a mark, not a finding. No build sets it yet. Migration note: none for a reader that ignores it; a result without it was judged from output of its own build.
+        `process/check-result.schema.json` moves from 0.3.1 to 0.4.0 (bead `bhn-2nzqh`; result cache design, beads `bhn-kagsv` and `bhn-f01qs`). `CheckResult` gains the optional `source`, `reused` alone, and `reused_from`, a closed `CheckResultReusedFrom`, which come together, so a row that says it was reused can't lose its provenance: the saved `version`, its `version_commit` and the build `job` whose kernel or solver output the result was judged from, when that output came from the result cache (`store/result-cache-entry`) instead of a run in this build. The check still judged it again, with the current record, so its status, reason, measured value and message are what a fresh run's would be; `source` and `reused_from` are a mark, not a finding. A row without them reads as run in its build, so the build receipt's `reused_results` (`store/receipt` 0.5.0) is what a release checks. No build sets it yet. Migration note: none for a reader that ignores it; a result without it was judged from output of its own build.
         """,
     },
     #{
@@ -61,7 +61,10 @@ namespace Process.CheckResult;
 @extension("x-status", "provisional")
 @extension("if", #{ properties: #{ status: #{ `const`: "not_applicable" } } })
 @extension("then", #{ required: #["reason"] })
-@extension("dependentRequired", #{ limit: #["measured"] })
+@extension(
+  "dependentRequired",
+  #{ limit: #["measured"], source: #["reused_from"], reused_from: #["source"] }
+)
 model CheckResult {
   milestone: CheckResultMilestone;
 
@@ -89,7 +92,10 @@ model CheckResult {
   /** The check's own detail for the report section */
   report?: Record<unknown>;
 
-  /** The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record */
+  /** reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads */
+  source?: "reused";
+
+  /** The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record */
   reused_from?: CheckResultReusedFrom;
 }
 
@@ -211,6 +217,7 @@ union CheckResultComparison {
     subject: "arm-upper|shelf",
     status: "pass",
     message: "arm-upper and shelf don't overlap",
+    source: "reused",
     reused_from: #{
       version: "0.9.1",
       version_commit: "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",

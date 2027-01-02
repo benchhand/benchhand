@@ -23,7 +23,8 @@ Type: object
 | `limit` | [`CheckResultLimit`](#checkresultlimit) | no |  |
 | `message` | string | yes | What the report shows for this result `minLength: 1` |
 | `report` | object | no | The check's own detail for the report section |
-| `reused_from` | [`CheckResultReusedFrom`](#checkresultreusedfrom) | no | The build whose kernel or solver output this result was judged from, when the result cache gave that output instead of a run in this build; absent when this build ran it. The check judged it again with the current record |
+| `source` | `"reused"` | no | reused when the result cache gave the kernel or solver output this result was judged from, instead of a run in this build; it and reused_from come together. Absent, this build ran it. A reused result is also listed in its build receipt's reused_results, which a release reads |
+| `reused_from` | [`CheckResultReusedFrom`](#checkresultreusedfrom) | no | The build whose kernel or solver output this result was judged from, when source is reused; it and source come together. The check judged it again with the current record |
 
 No other properties are allowed.
 
@@ -79,6 +80,7 @@ Example:
   "subject": "arm-upper|shelf",
   "status": "pass",
   "message": "arm-upper and shelf don't overlap",
+  "source": "reused",
   "reused_from": {
     "version": "0.9.1",
     "version_commit": "3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/store/receipt.schema.json",
   "title": "BuildReceipt",
-  "description": "Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)",
+  "description": "Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree)",
   "x-status": "provisional",
   "x-version": "0.5.0",
   "type": "object",
@@ -58,7 +58,7 @@
       }
     },
     "reused_results": {
-      "description": "One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one",
+      "description": "One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none, and required, with a load case, when an output's producer is a result-cache entry. A release refuses a build that lists one",
       "type": "array",
       "maxItems": 100000,
       "items": {
@@ -66,6 +66,40 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outputs": {
+            "contains": {
+              "properties": {
+                "producer": {
+                  "pattern": "^result-cache/"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reused_results"
+        ],
+        "properties": {
+          "reused_results": {
+            "minItems": 1,
+            "contains": {
+              "properties": {
+                "kind": {
+                  "const": "fea"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "examples": [
     {
       "job_id": "01JH0000000000000000000001",
@@ -250,6 +284,7 @@
               "runtime_key": "00000000000000000000000000000000000000000000000000000000000000d2",
               "launch": "00000000000000000000000000000000000000000000000000000000000000e2"
             },
+            "tools_key": "00000000000000000000000000000000000000000000000000000000000000f2",
             "images": false,
             "benchhand_version": "0.10.0"
           },

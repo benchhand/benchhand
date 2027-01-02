@@ -133,6 +133,24 @@ Example:
       ]
     },
     "side": "low",
+    "parent_frame": [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1
+    ],
     "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
     "chain": [
       {
@@ -179,6 +197,7 @@ Example:
       }
     ],
     "fits": [],
+    "fit_ends": [],
     "features": {},
     "near": [
       {
@@ -414,7 +433,7 @@ No other properties are allowed.
 
 ### `SweepSideCacheEntry`
 
-One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed
+One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed
 
 Type: object
 
@@ -452,7 +471,7 @@ No other properties are allowed.
 
 ### `FeaCaseCacheEntry`
 
-One load case, stored only when it converged. The object is closed
+One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed
 
 Type: object
 
@@ -468,6 +487,47 @@ Type: object
 | `payload` | [`ResultCacheFeaPayload`](#resultcachefeapayload) | yes |  |
 
 No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "key_document": {
+        "properties": {
+          "images": {
+            "const": true
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "payload": {
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "payload": {
+        "properties": {
+          "image": false
+        }
+      }
+    }
+  }
+}
+```
 
 ### `ResultCacheSweepPayload`
 
@@ -503,7 +563,7 @@ No other properties are allowed.
 
 ### `ResultCacheFeaPayload`
 
-A load case's output: its converged report and, when the build asked for one, its picture. The object is closed
+A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed
 
 Type: object
 

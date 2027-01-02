@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
-from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, RootModel
+from benchhand_contracts.base import ContractModel
 from ..provider import protocol_schema
 from . import result_key_schema
 from ..solver import analysis_schema
@@ -15,9 +15,9 @@ class Subject(ContractModel):
     model_config = ConfigDict(
         populate_by_name=True,
     )
-    moving: list[Any]
+    moving: Annotated[list[Any], Field(min_length=1)]
     engaged: list[Any]
-    envelope: list[Any]
+    envelope: Annotated[list[Any], Field(min_length=1)]
 
 
 class Payload(ContractModel):
@@ -128,7 +128,7 @@ class ResultCacheCommon(ContractModel):
 
 class SweepSideCacheEntry(ContractModel):
     """
-    One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, engaged and envelope. The object is closed
+    One sweep side, stored only from a reply whose coverage was pass: its subject is pass or fail, and holds the side's moving, at least one occurrence, engaged and envelope, at least one box. A side with no envelope can't be reused, so it is never stored. The object is closed
     """
 
     model_config = ConfigDict(
@@ -213,7 +213,7 @@ class PairCacheEntry(ContractModel):
 
 class FeaCaseCacheEntry(ContractModel):
     """
-    One load case, stored only when it converged. The object is closed
+    One load case, stored only when it converged. An entry whose key document asks for the picture holds it, a file the store verified, so a render that failed is never stored and a hit always gives the picture; one that asks for none holds none. The object is closed
     """
 
     model_config = ConfigDict(
@@ -241,7 +241,7 @@ class FeaCaseCacheEntry(ContractModel):
 
 class ResultCacheFeaPayload(ContractModel):
     """
-    A load case's output: its converged report and, when the build asked for one, its picture. The object is closed
+    A load case's output: its converged report and, exactly when the key document's images is true, its picture. The object is closed
     """
 
     model_config = ConfigDict(
@@ -319,6 +319,7 @@ class ResultCacheEntry(RootModel[SweepSideCacheEntry | PairCacheEntry | FeaCaseC
                             "range": [-45, 90],
                         },
                         "side": "low",
+                        "parent_frame": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
                         "topology": "1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a5c7e9b1d3f5a7c9e1b3d",
                         "chain": [
                             {
@@ -340,6 +341,7 @@ class ResultCacheEntry(RootModel[SweepSideCacheEntry | PairCacheEntry | FeaCaseC
                             }
                         ],
                         "fits": [],
+                        "fit_ends": [],
                         "features": {},
                         "near": [
                             {

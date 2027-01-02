@@ -630,10 +630,16 @@ union RequirementsMetUnknownStatus {
   "warn",
 }
 
-/** The fields of a CheckResult besides its milestone, check, subject and status. requirements_met sets no typed limit: the requirement's own limit is the row's. It is evaluated for each reply, so nothing of it is reused: it carries no reused_from */
+/** The fields of a CheckResult besides its milestone, check, subject and status. requirements_met sets no typed limit: the requirement's own limit is the row's. It is evaluated for each reply, so nothing of it is reused: it carries no source or reused_from */
 alias RequirementsMetDetail = OmitProperties<
   Process.CheckResult.CheckResult,
-  "milestone" | "check" | "subject" | "status" | "limit" | "reused_from"
+  | "milestone"
+  | "check"
+  | "subject"
+  | "status"
+  | "limit"
+  | "source"
+  | "reused_from"
 >;
 
 @@example(

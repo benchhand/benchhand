@@ -2,6 +2,10 @@
 // Source: contracts/store/receipt.tsp
 
 /**
+ * Provisional: what a build was made from. An output whose producer is a result-cache entry needs reused_results with a load case in it, so a receipt that lost its list can't read as fresh. The object is closed (design-v8.7 §3 Build tree)
+ */
+export type BuildReceipt = BuildReceipt1;
+/**
  * One part a build built or reused: a ReceiptBuiltPart or a ReceiptReusedPart, told apart by its source (design-v8.7 §9 Part cache, Binding)
  */
 export type ReceiptPart = ReceiptBuiltPart | ReceiptReusedPart;
@@ -41,10 +45,7 @@ export type ResultKeyDocument = SweepSideKeyDocument | PairKeyDocument | FeaCase
  */
 export type ProjectVec3 = [number, number, number];
 
-/**
- * Provisional: what a build was made from. The object is closed (design-v8.7 §3 Build tree)
- */
-export interface BuildReceipt {
+export interface BuildReceipt1 {
   /**
    * The build job that wrote the receipt: its job directory is job-<job_id>, and its BuildPayload names the same id
    */
@@ -77,7 +78,7 @@ export interface BuildReceipt {
    */
   parts: ReceiptPart[];
   /**
-   * One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none. A release refuses a build that lists one
+   * One row for each sweep side, interference pair and load case whose output came from the result cache, in the order the build looked them up, at most 100,000; absent when the build reused none, and required, with a load case, when an output's producer is a result-cache entry. A release refuses a build that lists one
    *
    * @maxItems 100000
    */
@@ -445,6 +446,30 @@ export interface SweepSideKeyDocument {
    */
   side: "low" | "high";
   /**
+   * The nominal world placement of the joint's parent occurrence, a 4×4 row-major matrix in mm: the kernel takes the joint's axis and origin into the world through it. Keyed whether or not the parent is near, so a parent that moves outside the envelope still changes the key
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  parent_frame: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
+  /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   topology: string;
@@ -468,6 +493,12 @@ export interface SweepSideKeyDocument {
    * @maxItems 10000
    */
   fits: KernelSweepFit[];
+  /**
+   * Each static occurrence that a fit of fits names, once, in the request's occurrence order. Its placement decides whether the fit's regions hold the joint's origin, so whether the fit qualifies and what left_out holds, and its part is what the fit's region cuts: keyed whether or not it is near
+   *
+   * @maxItems 5000
+   */
+  fit_ends: ResultKeyOccurrence[];
   /**
    * The sha256 of the RFC 8785 bytes of the typed form of each part's features entry that a fit's surfaces name, by part number
    */
@@ -882,9 +913,9 @@ export interface FeaCaseKeyDocument {
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
-  tools_key?: string;
+  tools_key: string;
   /**
-   * Whether the build asks for the case's picture
+   * Whether the build asks for the case's picture, which the render hook draws with the same solver provider and launch. An entry of a case that asks for one holds its picture
    */
   images: boolean;
   /**
