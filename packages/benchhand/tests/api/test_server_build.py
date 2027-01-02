@@ -1104,9 +1104,68 @@ def test_an_open_names_the_build_it_starts_and_a_build_of_the_same_version_follo
     assert opened["builds"] == [{"version": version, "job_id": row["jobId"]}], opened
     assert (running["status"], running["progress"]) == (
         "running",
-        {"fraction": 0.3, "message": "assemble running"},
-    ), running
+        {"fraction": 0.3, "message": "assemble running; so far 1 warning, 2 info (provisional)"},
+    ), running  # the parts stage's findings, provisional (bhn-8uino)
     assert (again["status"], again["job"]["jobId"]) == ("pending", row["jobId"]), again
     assert [(each["code"], each["severity"]) for each in again["findings"]] == [("build.coalesced", "info")]
     assert [each["jobId"] for each in _builds(world.lamp)] == [row["jobId"]]
     assert handle["status"] == "succeeded", handle
+
+
+def test_a_part_that_fails_is_reported_as_its_stage_ends_and_says_the_build_will_fail(
+    world: World, served: list[Served], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-8uino: a part fails in the parts stage. While the build is held in its assemble stage, ``jobs.status``
+    already carries that part's error as a provisional finding of the parts stage, says the build will fail and names
+    the stages still to run, in its payload and its progress message, and the job's log holds the finding's line. The
+    final result is the one that fails the job and lists the error; once the job ended, ``jobs.status`` carries no
+    provisional findings (on main the error reached the agent only in the final result, 937 s late in the owner's
+    walkthrough).
+
+    Over 1 s: a server and a provider process. PR-justified: the early report is what the walkthrough lacked, and
+    ``jobs/tools`` 0.3.0's ``JobStatusPayload`` is the status contract it pins."""
+    part = world.lamp / "parts" / "LMP-0001" / "part.toml"
+    part.write_text(part.read_text(encoding="utf-8").replace("[parameters]\n", "[parameters]\nfail = true\n"))
+    assembling, release = threading.Event(), threading.Event()
+    assemble = build_job._assemble
+
+    def held(*args: Any) -> None:
+        assembling.set()
+        assert release.wait(WAIT_S), "the test never released the assemble stage"
+        assemble(*args)
+
+    monkeypatch.setattr(build_job, "_assemble", held)
+    _initialised(world, served)
+    server = _serve(world, world.lamp, served)
+    _ok(server.call("project.open", {}))
+    version = _save(server)
+    started = server.call("model.build", {"version": version})
+    assert started["status"] == "pending", started
+    job_id = started["job"]["jobId"]
+    try:
+        assert assembling.wait(WAIT_S), "the build never reached its assemble stage"
+        running = _ok(server.call("jobs.status", {"job_id": job_id}))
+    finally:
+        release.set()
+    handle = _finished(server, job_id)
+    result = _ok(server.call("jobs.result", {"job_id": job_id}))["result"]
+    log = Path(handle["logPath"]).read_text(encoding="utf-8")
+
+    found = running["provisional"]
+    failed = [each for each in found["findings"] if each["finding"]["severity"] == "error"]
+    assert running["status"] == "running", running
+    assert (found["fails"], found["stages_done"][:1], found["left_out"]) == (True, ["parts"], 0), found
+    assert found["stages_left"] == ["checks", "fea", "export", "drawings", "finish", "attach"], found
+    assert [(each["stage"], each["finding"]["code"], each["finding"].get("subject")) for each in failed] == [
+        ("parts", "kernel.model_failed", "LMP-0001")
+    ], found
+    message = running["progress"]["message"]
+    assert message.startswith("assemble running; so far 1 error"), message
+    assert "the build will fail, still to run: checks, fea, export, drawings, finish, attach" in message, (
+        message
+    )
+    assert " finding parts error kernel.model_failed LMP-0001: " in log, log
+    assert " build will fail: still to run: " in log, log
+    assert handle["status"] == "failed", handle
+    assert "provisional" not in handle, handle
+    assert "kernel.model_failed" in {each["code"] for each in result["findings"]}, result

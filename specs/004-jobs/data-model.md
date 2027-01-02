@@ -116,7 +116,7 @@ The job's files are user data. The log holds the worker's output text as written
 | `JobStatusInput`, `JobResultInput`, `JobCancelInput` | the fields of `JobIdInput` | one input model per tool, so that each carries its own `x-tool` and `x-tool-payload` (task-level review T4, spec 011 research R2) |
 | `JobResult` | `job`: `JobHandle`; `result`: the kept, finalised result as a JSON object | the payload of `jobs.result` (research R11, owner question Q4) |
 
-`jobs.status` and `jobs.cancel` name `JobHandle` as their payload. `jobs.start` names `Tool.Descriptor.NoPayload`: its handle travels in the envelope's `job` field, because its result is `pending`.
+`jobs.cancel` names `JobHandle` as its payload, and `jobs.status` names `JobStatusPayload`: the handle's fields and, while a build of this server runs, `provisional`, the findings of its ended stages (bead `bhn-8uino`). `jobs.start` names `Tool.Descriptor.NoPayload`: its handle travels in the envelope's `job` field, because its result is `pending`.
 
 ### Tool descriptors
 
@@ -134,7 +134,7 @@ Source: `contracts/jobs/tools.tsp`. Each is a TypeSpec `const` typed by `Tool.De
 | `flag` | `jobs-start` | absent | absent | absent |
 | `v8_layout` | true | true | true | true |
 | input contract | `JobStartInput` | `JobStatusInput` | `JobResultInput` | `JobCancelInput` |
-| payload contract | `NoPayload` | `JobHandle` | `JobResult` | `JobHandle` |
+| payload contract | `NoPayload` | `JobStatusPayload` | `JobResult` | `JobHandle` |
 | `read_only` | false | true | true | false |
 | `destructive` | false | false | false | true |
 | `idempotent` | false | true | true | true |

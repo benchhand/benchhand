@@ -15,8 +15,12 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | JobResult | association via `job` | JobHandle (jobs/job) | 1 |
+| JobStatusPayload | association via `progress` | JobProgress (jobs/job) | 1 |
+| JobStageFinding | association via `finding` | finding (common/finding) | 1 |
+| JobProvisional | composition via `findings` | JobStageFinding | 0..50 |
+| JobStatusPayload | composition via `provisional` | JobProvisional | 0..1 |
 
-Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
+Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](job.md).
 
 ## Types
 
@@ -25,6 +29,48 @@ Types of other contracts, drawn as stubs: [`jobs/job`](job.md).
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `job_id` | `JobId` | yes |  |
+
+### `JobStatusPayload`
+
+The payload of jobs.status: every field of the job's handle and, while a build that this server runs is queued or running, provisional: what its ended stages found so far. A job that ended, or that another server runs, carries none
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `jobId` | `JobId` | yes |  |
+| `kind` | `JobKind` | yes |  |
+| `idempotencyKey` | `IdempotencyKey or null` | yes | The key the job runs under, or null. |
+| `inputsDigest` | `Sha256` | yes | The sha256 of the starting call's arguments without the idempotency key, in RFC 8785 JSON. |
+| `status` | `JobStatus = queued\|running\|succeeded\|failed\|cancelled\|interrupted` | yes |  |
+| `progress` | `JobProgress` | yes |  |
+| `resultPath` | `JobFilePath or null` | yes | The job's result file. Set only once the job succeeded and wrote it; null otherwise. |
+| `logPath` | `JobFilePath` | yes |  |
+| `exitCode` | `integer or null` | yes | The job's exit status, -255 to 255, or null until it ends. A negative value is the signal that ended it. A JobWork that isn't a POSIX process reports 0 for success and 1 for failure. |
+| `error` | `JobText or null` | yes |  |
+| `createdAt` | `UtcTimestamp` | yes |  |
+| `startedAt` | `OptionalUtcTimestamp` | yes |  |
+| `finishedAt` | `OptionalUtcTimestamp` | yes |  |
+| `provisional` | `JobProvisional` | no |  |
+
+### `JobProvisional`
+
+What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. fails is true once a finding here is an error, so the build will fail; stages_left names the stages still to run, in the order they run
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stages_done` | `JobStageName[0..32]` | yes | The stages that ended, in the order they ended |
+| `stages_left` | `JobStageName[0..32]` | yes | The stages still to run, in the order they run |
+| `fails` | `boolean` | yes | Whether a finding here is an error: the build will fail |
+| `findings` | `JobStageFinding[0..50]` | yes | The findings, in the order their stages ended: at most 50, the errors first kept |
+| `left_out` | `integer` | yes | How many more findings the stages found than findings holds |
+
+### `JobStageFinding`
+
+One finding of a build stage, provisional
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `stage` | `JobStageName` | yes | The stage that found it |
+| `finding` | `finding` | yes |  |
 
 ### `JobStartInput`
 
@@ -38,7 +84,7 @@ The arguments of jobs.start. Its payload is NoPayload: the handle travels in the
 
 ### `JobStatusInput`
 
-The arguments of jobs.status, whose payload is the job's handle
+The arguments of jobs.status, whose payload is JobStatusPayload: the job's handle and, while a build runs, the findings of its ended stages, provisional
 
 | Field | Type | Required | Description |
 |---|---|---|---|
