@@ -420,8 +420,8 @@ def _timed(
     request of its shared provider, another build's too (bead bhn-1zdp5); and ``request``, from the send, or from
     the moment a request that waited went out, to the reply, on ``<provider> <hook>``, with the operation of an
     inspection (``kernel-build123d kernel/inspect joint_sweep``), so the time of each check's request is told apart.
-    A request that waited and never went out, as one displaced in the queue or one whose deadline passed between its
-    slot and its first byte, has no ``request``: it never ran."""
+    A request that never went out, as one displaced in the queue, or one whose deadline passed before its first byte
+    while it waited for its slot, for the write lock or for room in the pipe, has no ``request``: it never ran."""
     name, hook = asked
     leased, sent, watch = at
     if any(use.name == name and use.started for use in uses):
@@ -429,7 +429,8 @@ def _timed(
     ended = clock.since_start()
     detail = f"{name} {hook}"
     if watch is None or not watch.waited:
-        clock.add("request", detail, sent, ended - sent)
+        if watch is None or watch.sent_at is not None:  # one that never went out never ran (bead bhn-uoykc)
+            clock.add("request", detail, sent, ended - sent)
         return
     ran = watch.sent_at
     clock.add("request_wait", detail, sent, (ended if ran is None else ran) - sent)
