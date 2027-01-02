@@ -159,6 +159,7 @@ INVALID_AT_HOOK: dict[str, Builder] = {
     "ErrorObject": lambda request_id, bad: [_error_response(request_id, bad)],
     "HookResultBase": lambda request_id, bad: [messages.success(request_id, bad)],
     "Coverage": _in_result("coverage", lambda bad: bad),
+    "HookWarm": _in_result("warm", lambda bad: bad),
     "Artifact": _in_result("artifacts", lambda bad: [bad]),
 }
 """The definitions a hook's answer, or a message beside it, carries."""

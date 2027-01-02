@@ -73,6 +73,7 @@ from benchhand_core.providers.diagnostics import (
     provider_failure,
 )
 from benchhand_core.providers.environments.key import LaunchedEnvironment
+from benchhand_core.providers.hook_warm import HookReply
 from benchhand_core.providers.process import Cancellation
 
 CLOSE_JOIN_SECONDS = (
@@ -97,7 +98,8 @@ class ProviderUse:
     provider's own report, or None; `runtime` is the runtime report the provider's process sent in `initialize`, or
     None (spec 015, FR-033); `started` is whether the provider process started for this call; `environment` is the
     environment the host built and launched that process in, or None when it built none, as for a `system`
-    provider."""
+    provider. `hook` holds the warm report of the request's result once the host read it (`HookReply`; ADR-0036):
+    it takes no part in equality, so a use compares as the provider it names."""
 
     name: str
     version: str
@@ -105,6 +107,7 @@ class ProviderUse:
     started: bool
     runtime: RuntimeReport | None = None
     environment: LaunchedEnvironment | None = None
+    hook: HookReply = field(default_factory=HookReply, compare=False, repr=False)
 
     @property
     def environment_key(self) -> str | None:
@@ -204,13 +207,14 @@ class ProviderLease:
         return self._send(
             owner,
             process,
-            lambda connection: send_hook(
+            lambda connection, heard: send_hook(
                 connection,
                 request,
                 progress,
                 reply_headroom=reply_headroom,
                 budget_cap=budget_cap,
                 watch=watch,
+                heard=heard,
             ),
             started=started,
         )
@@ -260,16 +264,16 @@ class ProviderLease:
     def _send(
         owner: ManagedProvider,
         process: _Process,
-        send: Callable[[Connection], Future[HookOutcome]],
+        send: Callable[[Connection, Callable[[dict[str, Any]], None]], Future[HookOutcome]],
         *,
         started: bool,
     ) -> LeasedCall:
-        """Send a request whose in-flight slot is reserved, with `send` on the process's connection; the slot is
-        given back once the call is over."""
+        """Send a request whose in-flight slot is reserved, with `send` on the process's connection, which hands
+        the validated result to the use's `hook`; the slot is given back once the call is over."""
         connection = process.connection
         use = owner.use_of(connection, started=started)
         try:
-            future = send(connection)
+            future = send(connection, use.hook.heard)
         except ProviderFailure as failure:
             owner.request_ends(process)
             return LeasedCall((use,), outcome=failed(failure))

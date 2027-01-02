@@ -255,6 +255,11 @@
         {
           "kind": "kernel",
           "id": "build123d"
+        },
+        {
+          "kind": "kernel",
+          "id": "inspect",
+          "idempotent": true
         }
       ],
       "invalid": [
@@ -283,6 +288,36 @@
           "instance": {
             "kind": 12345,
             "id": "build123d"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/kind",
+          "instance": {
+            "id": "inspect",
+            "idempotent": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "kind": "kernel",
+            "id": "inspect",
+            "idempotent": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/kind",
+          "instance": {
+            "kind": 12345,
+            "id": "inspect",
+            "idempotent": true
           }
         }
       ]
@@ -1241,6 +1276,70 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/HookWarm",
+      "valid": [
+        {
+          "warm": true
+        },
+        {
+          "warm": false,
+          "reason": "no fork on the platform"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/warm",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "warm": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/warm",
+          "instance": {
+            "warm": "not-a-boolean"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/warm",
+          "instance": {
+            "reason": "no fork on the platform"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "warm": false,
+            "reason": "no fork on the platform",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/warm",
+          "instance": {
+            "warm": "not-a-boolean",
+            "reason": "no fork on the platform"
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/HookResultBase",
       "valid": [
         {
@@ -1257,6 +1356,17 @@
             }
           ],
           "output": {}
+        },
+        {
+          "coverage": {
+            "status": "pass"
+          },
+          "artifacts": [],
+          "output": {},
+          "warm": {
+            "warm": false,
+            "reason": "forced cold run"
+          }
         }
       ],
       "invalid": [
@@ -1316,6 +1426,52 @@
               }
             ],
             "output": {}
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/coverage",
+          "instance": {
+            "artifacts": [],
+            "output": {},
+            "warm": {
+              "warm": false,
+              "reason": "forced cold run"
+            }
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "coverage": {
+              "status": "pass"
+            },
+            "artifacts": [],
+            "output": {},
+            "warm": {
+              "warm": false,
+              "reason": "forced cold run"
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/coverage",
+          "instance": {
+            "coverage": [
+              "not-an-object"
+            ],
+            "artifacts": [],
+            "output": {},
+            "warm": {
+              "warm": false,
+              "reason": "forced cold run"
+            }
           }
         }
       ]

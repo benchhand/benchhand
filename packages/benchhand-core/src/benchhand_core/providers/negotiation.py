@@ -42,6 +42,7 @@ HOST_FEATURES: tuple[str, ...] = (
     "reach-insertion",
     "fit-diameter",
     "multi-sheet",
+    "deadline",
 )
 """The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
 copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`).
@@ -54,7 +55,8 @@ part's own insertion path. `fit-diameter` says the host checks a fit painted on 
 feature no size dimension gives, bound to that feature by the reply's annotation model, and expects its stated
 limits' `drawing.limit_source` (schema 2.30.0, `kernel/sheet_stage.py`). `multi-sheet` says the host reads a
 `draw_sheet` reply of several sheets, `drawing/sheet` 0.5.0's `sheets`, and paints and checks each sheet (schema 2.37.0,
-`drawing/guard.py`)."""
+`drawing/guard.py`). `deadline` says the host writes the seconds left on a hook request's deadline into its
+`deadlineSeconds` as the request goes out (schema 2.41.0, `connection_waiters._budgeted`)."""
 RICH_UNFOLD = "rich-unfold"
 """The feature a provider lists, required or optional, when its `cad-app/unfold` takes the richer input: a provider
 that doesn't list it gets only scalar-K calls (design-v8.7 §6 Sheet metal, C-24)."""
@@ -85,6 +87,10 @@ MULTI_SHEET = "multi-sheet"
 replies with every sheet (provider protocol schema 2.37.0, bead bhn-ap1t7): a reply of several sheets under a
 connection without it is refused, `kernel.reply_invalid` (`kernel/sheet_stage.py`)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
+DEADLINE = "deadline"
+"""The feature a provider lists, required or optional, to be sent each hook request's remaining deadline in
+`deadlineSeconds` (provider protocol schema 2.41.0; ADR-0036): a provider that doesn't list it is sent none, as one
+that predates the field."""
 
 
 @dataclass(frozen=True)
@@ -100,6 +106,10 @@ class Negotiated:
     max_in_flight: int
     features: frozenset[str] = frozenset()
     """The features both sides use: those the host offered that the provider listed, required or optional."""
+    idempotent: frozenset[tuple[str, str]] = frozenset()
+    """The hooks, as `(kind, id)`, that both the registered manifest and the `initialize` reply declare `idempotent`
+    (ADR-0028 decision 5, ADR-0036). It fails closed: a hook either leaves out, or declares false, isn't idempotent,
+    so nothing may replay it."""
 
 
 def initialize_params(
@@ -223,4 +233,12 @@ def accept_reply(manifest: ProviderManifest, reply: dict[str, Any], proposed_byt
             for name in (*reply["features"]["required"], *reply["features"]["optional"])
             if name in HOST_FEATURES
         ),
+        idempotent=_idempotent(manifest, reply),
     )
+
+
+def _idempotent(manifest: ProviderManifest, reply: dict[str, Any]) -> frozenset[tuple[str, str]]:
+    """The hooks that the manifest and the reply both declare `idempotent` true."""
+    listed = {(hook.kind.value, hook.id) for hook in manifest.hooks if hook.idempotent is True}
+    declared = {(hook["kind"], hook["id"]) for hook in reply["hooks"] if hook.get("idempotent") is True}
+    return frozenset(listed & declared)

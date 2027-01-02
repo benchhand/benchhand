@@ -49,6 +49,13 @@ export type Coverage = {
   reason?: string;
 };
 /**
+ * Whether the job ran on a warm process, and why not when it didn't. Absent reads as cold
+ */
+export type HookWarm = {
+  warm: boolean;
+  reason?: string;
+};
+/**
  * The measured value of a finding about a measured quantity; the message still names it
  */
 export type Quantity = {
@@ -172,6 +179,10 @@ export interface HookParamsBase {
   input: {
     [k: string]: unknown;
   };
+  /**
+   * The seconds left on the host's deadline for this request as its first byte went out: a slot wait has taken its share (ADR-0028 decision 5, ADR-0036). The host sends it only to a provider that lists the feature `deadline`, so a provider that doesn't list it gets none
+   */
+  deadlineSeconds?: number;
 }
 export interface CadAppDocumentExportResult {
   coverage: Coverage;
@@ -180,6 +191,7 @@ export interface CadAppDocumentExportResult {
   output?: {
     [k: string]: unknown;
   };
+  warm?: HookWarm;
 }
 export interface Artifact {
   /**

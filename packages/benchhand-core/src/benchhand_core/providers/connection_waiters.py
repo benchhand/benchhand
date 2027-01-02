@@ -123,6 +123,7 @@ class _Waiter:
     headroom: float | None = None  # the reply headroom: with it, the send budget goes in `input.budget_s`
     cap: float | None = None  # the most the send budget may be
     watch: SlotWatch | None = None  # told when the request waits for a slot, and when it takes one
+    deadline: bool = False  # the provider listed `deadline`: its seconds left go in `deadlineSeconds`
     queued_at: float = 0.0  # when the call was made, on the monotonic clock, for its metrics
     sent_at: float | None = None  # when its first byte went out, on the monotonic clock; None while unsent
 
@@ -191,8 +192,8 @@ def _handshake_timeout() -> ProviderFailure:
 
 def _remade(entry: _Pending) -> bool:
     """Whether the frame of `entry` is made again at its write: a hook request with a reply headroom, whose send
-    budget is read off the clock then."""
-    return entry.waiter is not None and entry.waiter.headroom is not None
+    budget is read off the clock then, or one that carries its deadline, read off the clock too."""
+    return entry.waiter is not None and (entry.waiter.headroom is not None or entry.waiter.deadline)
 
 
 def _message_maker(method: str, params: Any) -> Callable[[int], dict[str, Any]]:
@@ -252,6 +253,7 @@ def _headroom_timeout(waiter: _Waiter, left: float) -> ProviderFailure:
 BUDGET_FIELD = (
     "budget_s"  # where a request with a reply headroom carries its send budget, in `input` (spec 016)
 )
+DEADLINE_FIELD = "deadlineSeconds"  # where a request carries the seconds left on its deadline (schema 2.41.0)
 
 
 def _seconds_above_zero(name: str, value: float | None) -> float | None:
@@ -285,8 +287,11 @@ def _checked_budget_ask(
 
 
 def _budgeted(waiter: _Waiter, left: float) -> dict[str, Any]:
-    """The params to send: the request's, and, when it has a reply headroom, the send budget in `input`."""
+    """The params to send: the request's, with the `left` seconds in `deadlineSeconds` when the provider listed
+    `deadline`, and, when it has a reply headroom, the send budget in `input`."""
     params = waiter.request.params
+    if waiter.deadline:
+        params = {**params, DEADLINE_FIELD: left}
     if waiter.headroom is None:
         return params
     budget = left - waiter.headroom
