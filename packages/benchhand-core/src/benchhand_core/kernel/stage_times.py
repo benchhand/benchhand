@@ -13,9 +13,10 @@ done and the one running.
 
 As each top-level stage ends, the clock also takes the findings the build holds that no earlier stage ended with, from
 the source the build gave ``watch`` (bead bhn-8uino): it writes a ``finding`` line for each to the log, gives the
-whole :class:`~benchhand_core.jobs.provisional.Provisional` to ``found``, and says it in the progress message, with
-the stages still to run when one is an error, so the build will fail. They are provisional: the job's final result
-alone credits anything.
+whole :class:`~benchhand_core.jobs.provisional.Provisional`, with the progress it reports, to ``found``, and says it in
+the progress message. An error alone says only that errors were found so far; the clock says the build will fail, with
+the stages still to run, only once ``watch``'s ``failed`` says the build recorded a condition that fails it. They are
+provisional: the job's final result alone credits anything.
 
 The log holds at most ``max_bytes``, the job's ``jobs.log_max_bytes``: a line that doesn't fit is not written, and the
 payload keeps every stage. The clock writes to a descriptor of the log the job service opened, which it owns and
@@ -32,13 +33,12 @@ import os
 import threading
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from time import monotonic
 from typing import Any
 
 from benchhand_contracts import Finding
-from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.jobs.provisional import Provisional, StageFinding
 
@@ -70,6 +70,7 @@ _FINDING_MAX = 300
 Progress = Callable[[float | None, str | None], None]
 Found = Callable[[Provisional], None]
 Findings = Callable[[], Iterable[Finding]]
+Failed = Callable[[], bool]
 
 log = logging.getLogger(__name__)
 
@@ -124,11 +125,15 @@ class StageClock:
         self._findings: list[StageFinding] = []
         self._ended: list[str] = []
         self._running: str | None = None
+        self._failed: Failed | None = None
+        self._fails = False
 
-    def watch(self, source: Findings) -> None:
+    def watch(self, source: Findings, failed: Failed | None = None) -> None:
         """Take the build's findings from ``source`` as each top-level stage ends: every finding it gives that no
-        earlier stage ended with is that stage's."""
+        earlier stage ended with is that stage's. ``failed`` says whether the build recorded a condition that fails
+        it; once it says so, the build will fail."""
         self._source = source
+        self._failed = failed
 
     @contextmanager
     def stage(self, name: str, detail: str | None = None) -> Iterator[None]:
@@ -139,7 +144,6 @@ class StageClock:
         if top:
             with self._lock:
                 self._running = name
-            self._keep_found()
             self._report(f"{name} running")
         try:
             yield
@@ -181,28 +185,22 @@ class StageClock:
             self._done.add(name)
             self._ended.append(name)
             self._running = None
-            failing = any(each.finding.severity is Severity.error for each in self._findings)
+            failing = self._fails
         try:
             new = self._take(name)
+            fails = self._failed is not None and self._failed()
         except Exception:  # noqa: BLE001 - the build's own end reports what went wrong; this never fails it
             log.warning("the findings of the build stage %s could not be taken", name, exc_info=True)
-            new = []
+            new, fails = [], False
         for each in new:
             self._line(_finding_line(each))
-        provisional = self.provisional()
-        if provisional.fails and not failing:
-            self._line(f"build will fail: {_left_text(provisional.left)} (provisional)")
-        self._keep_found()
-        if (
-            new
-        ):  # at once, not only as the next stage begins: the build may do more before it (bead bhn-8uino)
+        if fails and not failing:
+            with self._lock:
+                self._fails = True
+            self._line(f"build will fail: {_left_text(self.provisional().left)} (provisional)")
+        if self.provisional().findings:
+            # at once, not only as the next stage begins: the build may do more before it (bead bhn-8uino)
             self._report(f"{name} done")
-
-    def _keep_found(self) -> None:
-        """Give ``found`` what the ended stages found so far, once there is a finding."""
-        provisional = self.provisional()
-        if self._found is not None and provisional.findings:
-            self._found(provisional)
 
     def _take(self, stage: str) -> list[StageFinding]:
         """The findings of ``source`` that no earlier stage ended with, each now ``stage``'s."""
@@ -223,16 +221,20 @@ class StageClock:
         """What the ended stages found so far, with the stages ended and those still to run."""
         with self._lock:
             left = tuple(each for each in BUILD_STAGES if each not in self._done and each != self._running)
-            return Provisional(tuple(self._ended), left, tuple(self._findings))
+            return Provisional(tuple(self._ended), left, tuple(self._findings), fails=self._fails)
 
     def _report(self, message: str) -> None:
-        if self._progress is None:
-            return
+        """Report ``message`` as the progress, with what the ended stages found so far, and give ``found`` those
+        findings with that same progress, one snapshot of both."""
         with self._lock:
-            fraction = len(self._done) / len(BUILD_STAGES)
-        summary = _summary(self.provisional())
-        text = message if summary is None else f"{message}; {summary}"
-        self._progress(round(fraction, 3), text[:_MESSAGE_MAX])
+            fraction = round(len(self._done) / len(BUILD_STAGES), 3)
+        provisional = self.provisional()
+        summary = _summary(provisional)
+        text = (message if summary is None else f"{message}; {summary}")[:_MESSAGE_MAX]
+        if self._found is not None and provisional.findings:
+            self._found(replace(provisional, fraction=fraction, message=text))
+        if self._progress is not None:
+            self._progress(fraction, text)
 
     def _line(self, text: str) -> None:
         """Write one line of ``text`` to the log, stamped."""
@@ -255,9 +257,15 @@ class StageClock:
         self._line(f"stage {name}{on} {what}")
 
 
+_BREAKS = frozenset({"\u2028", "\u2029"})
+"""The Unicode line and paragraph separators, which break a displayed line as a control character does."""
+
+
 def _one_line(text: str) -> str:
-    """``text`` on one line: each control character a space."""
-    return "".join(" " if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F else char for char in text)
+    """``text`` on one line: each control character and each line or paragraph separator a space."""
+    return "".join(
+        " " if ord(char) < 0x20 or 0x7F <= ord(char) <= 0x9F or char in _BREAKS else char for char in text
+    )
 
 
 def _finding_line(each: StageFinding) -> str:
@@ -273,8 +281,9 @@ def _left_text(left: tuple[str, ...]) -> str:
 
 
 def _summary(found: Provisional) -> str | None:
-    """The progress message's account of ``found``: how many findings of each severity, provisional, and, with an
-    error among them, that the build will fail and the stages still to run. None with no finding."""
+    """The progress message's account of ``found``: how many findings of each severity, provisional; with an error
+    among them, that errors were found so far, or, once the build recorded a condition that fails it, that it will
+    fail and the stages still to run. None with no finding."""
     if not found.findings:
         return None
     counts: dict[str, int] = {}
@@ -285,5 +294,7 @@ def _summary(found: Provisional) -> str | None:
     )
     text = f"so far {told} (provisional)"
     if found.fails:
-        text += f": the build will fail, {_left_text(found.left)}"
+        return f"{text}: the build will fail, {_left_text(found.left)}"
+    if found.errors:
+        return f"{text}: errors found so far"
     return text

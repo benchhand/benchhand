@@ -82,7 +82,7 @@ Use it before the first build and when a tool fails on the environment. It repor
 
 ## jobs.status
 
-Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. While a build runs, its payload's `provisional` lists what each ended stage found: when `fails` is true, an error means the build will fail, and `stages_left` names the stages still to run. Tell the user then, and fix the cause while it runs. Provisional findings count for nothing: the job's result is the outcome. When the job has ended, read its result.
+Use it to follow a job that a tool started, with the job id of its handle, until the job ends. It only reads, and it never needs the user. Poll it while the job is queued or running. While a build runs, its payload's `provisional` lists what each ended stage found: when `fails` is true, the build will fail, and `stages_left` names the stages still to run: tell the user, and fix the cause while it runs. An error alone may not fail it. Provisional findings count for nothing: the job's result is the outcome. When the job has ended, read its result.
 
 ## result.retrieve
 

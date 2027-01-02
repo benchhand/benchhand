@@ -173,11 +173,12 @@ def _handle(outcome: object, call: CallState, jobs: JobServicePort, *, provision
 
 def _provisional(handle: JobHandle) -> dict[str, object]:
     """The ``provisional`` of ``jobs.status``'s payload: what the ended stages of a build of this server still queued
-    or running found so far; nothing for a job that ended, whose final result alone counts."""
+    or running found so far, with the progress the build reported with them, both from one snapshot; nothing for a
+    job that ended, whose final result alone counts."""
     if handle.status not in (JobStatus.queued, JobStatus.running):
         return {}
     found = PROVISIONAL.of(handle.job_id)
-    return {} if found is None else {"provisional": found.to_wire()}
+    return {} if found is None else {"provisional": found.to_wire(), "progress": found.progress()}
 
 
 def _on_service[T](

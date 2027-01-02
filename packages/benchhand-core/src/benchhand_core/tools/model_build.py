@@ -148,6 +148,9 @@ class _Building:
             return _report({"findings": [done.to_wire()]}), WORK_FAILED
         with clock.stage("attach"):
             done, refused = self._attach(done, work.cancel.is_set())
+            ended = (done, refused)
+            # the findings and refusal of the receipt and the attach, as the attach stage ends (bead bhn-8uino)
+            clock.watch(lambda: (*ended[0].errors, *ended[0].findings), lambda: ended[0].failed or ended[1])
         findings = [each.to_wire() for each in (*done.errors, *done.findings)]
         payload = {**done.payload(), "stages": [each.to_wire() for each in clock.times()]}
         if done.failed or refused:

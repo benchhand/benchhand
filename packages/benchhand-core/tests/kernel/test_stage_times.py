@@ -10,9 +10,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from benchhand_core.jobs.provisional import MAX_FINDINGS, Provisional
+from benchhand_core.jobs.provisional import MAX_FINDINGS, MAX_FINDINGS_BYTES, MAX_TEXT, Provisional
 from benchhand_core.kernel.stage_times import BUILD_STAGES, StageClock
 from benchhand_core.record.finding import error, warning
+from pydantic_core import to_json
 
 
 def test_a_log_path_replaced_by_a_link_between_stages_is_never_written_through(tmp_path: Path) -> None:
@@ -56,14 +57,17 @@ def test_the_attach_stage_is_reported_as_the_progress_while_it_runs_and_the_last
     assert [each.stage for each in clock.times()] == list(BUILD_STAGES)
 
 
-def test_each_stage_s_findings_go_out_as_it_ends_and_an_error_says_the_build_will_fail(
+def test_each_stage_s_findings_go_out_as_it_ends_and_only_a_recorded_failure_says_the_build_will_fail(
     tmp_path: Path,
 ) -> None:
     """bhn-8uino: the findings the build holds as a top-level stage ends are that stage's, sent at once: to the job's
-    log, one line each and one that the build will fail, to ``found`` and in the progress, with the stages still to
-    run; a later stage adds only what is new (on main nothing left the build before its final result)."""
+    log, one line each, to ``found`` with the progress reported with them, and in the progress. An error alone says
+    only that errors were found so far (PR #1858 review, P2: a build can hold one and succeed); once the build
+    records a condition that fails it, the clock says the build will fail, with the stages still to run. A later
+    stage adds only what is new."""
     log = tmp_path / "job.log"
     findings = [warning("fcstd.freecad_missing", "freecad", "no FreeCAD", subject="project")]
+    failed = [False]
     kept: list[Provisional] = []
     reported: list[tuple[float | None, str | None]] = []
     with open(log, "ab") as opened:
@@ -73,14 +77,17 @@ def test_each_stage_s_findings_go_out_as_it_ends_and_an_error_says_the_build_wil
             progress=lambda fraction, message: reported.append((fraction, message)),
             found=kept.append,
         )
-    clock.watch(lambda: findings)
+    clock.watch(lambda: findings, lambda: failed[0])
     with clock.stage("parts"):
         findings.append(
-            error("kernel.model_failed", "kernel", "LMP-0001: its model\nraised", subject="LMP-0001")
+            error(
+                "kernel.model_failed", "kernel", "LMP-0001: its model\nraised\u2028here", subject="LMP-0001"
+            )
         )
     done_parts = reported[-1]
+    parts_kept = kept[-1]
     with clock.stage("process"):
-        pass
+        failed[0] = True
     clock.close()
 
     last = kept[-1]
@@ -89,27 +96,31 @@ def test_each_stage_s_findings_go_out_as_it_ends_and_an_error_says_the_build_wil
         ("parts", "fcstd.freecad_missing"),
         ("parts", "kernel.model_failed"),
     ]
-    assert (last.fails, last.done, last.left) == (True, ("parts", "process"), BUILD_STAGES[2:])
-    assert done_parts == (
-        0.1,
-        "parts done; so far 1 error, 1 warning (provisional): the build will fail, still to run: "
-        + ", ".join(BUILD_STAGES[1:]),
+    assert (parts_kept.fails, last.fails, last.done, last.left) == (
+        False,
+        True,
+        ("parts", "process"),
+        BUILD_STAGES[2:],
     )
-    assert reported[-1][1] == (
-        "process running; so far 1 error, 1 warning (provisional): the build will fail, still to run: "
-        + ", ".join(BUILD_STAGES[2:])
+    assert done_parts == (0.1, "parts done; so far 1 error, 1 warning (provisional): errors found so far")
+    assert reported[-1] == (
+        0.2,
+        "process done; so far 1 error, 1 warning (provisional): the build will fail, still to run: "
+        + ", ".join(BUILD_STAGES[2:]),
     )
-    assert [line for line in lines if not line.startswith("stage ")] == [
+    assert [(each.fraction, each.message) for each in (parts_kept, last)] == [done_parts, reported[-1]]
+    found_lines = [line for line in lines if not line.startswith("stage ")]
+    assert found_lines == [
         "finding parts warning fcstd.freecad_missing project: no FreeCAD (provisional)",
-        "finding parts error kernel.model_failed LMP-0001: LMP-0001: its model raised (provisional)",
-        f"build will fail: still to run: {', '.join(BUILD_STAGES[1:])} (provisional)",
+        "finding parts error kernel.model_failed LMP-0001: LMP-0001: its model raised here (provisional)",
+        f"build will fail: still to run: {', '.join(BUILD_STAGES[2:])} (provisional)",
     ]
-    assert lines.index("stage process start") == 5
+    assert lines.index(found_lines[1]) < lines.index("stage process start")
 
 
 def test_past_the_bound_the_errors_are_kept_first_and_the_rest_counted() -> None:
     """bhn-8uino: a stage with more findings than ``jobs.status`` lists keeps its errors, in their order, and counts
-    the findings it leaves out."""
+    the findings it leaves out; an error alone never says the build fails."""
     found = [warning("check.note", "checks", f"note {n}", subject="project") for n in range(MAX_FINDINGS)]
     found.append(error("kernel.model_failed", "kernel", "raised", subject="LMP-0009"))
     kept: list[Provisional] = []
@@ -119,8 +130,32 @@ def test_past_the_bound_the_errors_are_kept_first_and_the_rest_counted() -> None
         pass
 
     wire = kept[-1].to_wire()
-    assert (len(wire["findings"]), wire["left_out"], wire["fails"]) == (MAX_FINDINGS, 1, True)
+    assert (len(wire["findings"]), wire["left_out"], wire["fails"]) == (MAX_FINDINGS, 1, False)
     assert wire["findings"][-1]["finding"]["code"] == "kernel.model_failed"
+
+
+def test_long_findings_are_cut_and_bounded_in_bytes_before_they_are_sent() -> None:
+    """bhn-8uino (PR #1858 review, P2): each listed message and action is cut to ``MAX_TEXT`` characters, and the
+    findings that don't fit ``MAX_FINDINGS_BYTES`` are left out and counted, the errors kept first, so a status is
+    never cut for its findings."""
+    long = "x" * 5_000
+    found = [
+        warning("check.note", "checks", f"{n} {long}", subject="project", action=long) for n in range(40)
+    ]
+    found.append(error("kernel.model_failed", "kernel", long, subject="LMP-0009"))
+    kept: list[Provisional] = []
+    clock = StageClock(found=kept.append)
+    clock.watch(lambda: found)
+    with clock.stage("checks"):
+        pass
+
+    wire = kept[-1].to_wire()
+    listed = [each["finding"] for each in wire["findings"]]
+    assert len(to_json(wire["findings"])) <= MAX_FINDINGS_BYTES
+    assert wire["left_out"] == len(found) - len(listed) > 0
+    assert "kernel.model_failed" in [each["code"] for each in listed]
+    assert all(len(each["message"]) == MAX_TEXT for each in listed)
+    assert all(len(each["action"]) == MAX_TEXT for each in listed if "action" in each)
 
 
 def test_findings_that_can_t_be_taken_never_fail_the_stage() -> None:

@@ -25,7 +25,7 @@ using TypeSpec.JsonSchema;
     #{
       version: "0.3.0",
       note: """
-        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's walkthrough: a failed build's failure was known at +508 s and reported at +1,445 s, because its findings appeared only in its final result; bead `bhn-8uino`). The payload of `jobs.status` is the new `JobStatusPayload`: the job's handle, every field of `JobHandle` as before, and the optional `provisional`, a `JobProvisional`. A build this server runs sets it while the job is queued or running: the findings each top-level stage found, each with its stage, as that stage ended, at most 50, with `left_out` counting the rest, the stages ended and the stages still to run, and `fails`, true once one of them is an error, so the build will fail. Nothing credits them and the job's final result is unchanged: it is the only outcome. Once the job ends the payload carries no `provisional`. The job's progress message and its log say the same as each stage ends. The change is additive, so the minor version goes up. Migration note: none. A consumer pinned to 0.2.2's closed `JobHandle` refuses a status payload that carries `provisional`.
+        `jobs/tools.schema.json` moves from 0.2.2 to 0.3.0 (owner's walkthrough: a failed build's failure was known at +508 s and reported at +1,445 s, because its findings appeared only in its final result; bead `bhn-8uino`). The payload of `jobs.status` is the new `JobStatusPayload`: the job's handle, every field of `JobHandle` as before, and the optional `provisional`, a `JobProvisional`. A build this server runs sets it while the job is queued or running: the findings each top-level stage found, each with its stage, as that stage ended, at most 50, with `left_out` counting the rest, the stages ended and the stages still to run, and `fails`, true once the build recorded a condition that fails it (a part that didn't build, a stage that stopped or an attach that refused); an error finding alone says only that errors were found so far. The findings are bounded before they are sent (at most 8,000 bytes, each message and action cut to 300 characters), and the payload's progress is the one the build reported with them. Nothing credits them and the job's final result is unchanged: it is the only outcome. Once the job ends the payload carries no `provisional`. The job's progress message and its log say the same as each stage ends. The change is additive, so the minor version goes up. Migration note: none. A consumer pinned to 0.2.2's closed `JobHandle` refuses a status payload that carries `provisional`.
         """,
     },
     #{
@@ -177,7 +177,7 @@ model JobStatusPayload {
 @maxLength(32)
 scalar JobStageName extends string;
 
-/** What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. fails is true once a finding here is an error, so the build will fail; stages_left names the stages still to run, in the order they run */
+/** What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them */
 model JobProvisional {
   /** The stages that ended, in the order they ended */
   @maxItems(32)
@@ -187,10 +187,10 @@ model JobProvisional {
   @maxItems(32)
   stages_left: JobStageName[];
 
-  /** Whether a finding here is an error: the build will fail */
+  /** Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one */
   fails: boolean;
 
-  /** The findings, in the order their stages ended: at most 50, the errors first kept */
+  /** The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters */
   @maxItems(50)
   findings: JobStageFinding[];
 

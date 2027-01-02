@@ -53,14 +53,14 @@ The payload of jobs.status: every field of the job's handle and, while a build t
 
 ### `JobProvisional`
 
-What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. fails is true once a finding here is an error, so the build will fail; stages_left names the stages still to run, in the order they run
+What the ended stages of a running build found, each stage's findings sent as the stage ended. Provisional until the job ends: nothing credits them, and the job's final result, which holds every finding, is its only outcome. An error here says only that errors were found so far: a build can hold one and succeed. fails is true once the build recorded a condition that fails it, a part that didn't build, a stage that stopped or an attach that refused; stages_left names the stages still to run, in the order they run. The findings are bounded before they are sent: at most 50 in at most 8,000 bytes of compact JSON, each message and action cut to 300 characters. The job's progress in the same payload is the one the build reported with them
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `stages_done` | `JobStageName[0..32]` | yes | The stages that ended, in the order they ended |
 | `stages_left` | `JobStageName[0..32]` | yes | The stages still to run, in the order they run |
-| `fails` | `boolean` | yes | Whether a finding here is an error: the build will fail |
-| `findings` | `JobStageFinding[0..50]` | yes | The findings, in the order their stages ended: at most 50, the errors first kept |
+| `fails` | `boolean` | yes | Whether the build recorded a condition that fails it: a part that didn't build, a stage that stopped or an attach that refused. An error finding alone is not one |
+| `findings` | `JobStageFinding[0..50]` | yes | The findings, in the order their stages ended: at most 50 in at most 8,000 bytes, the errors kept first, each message and action cut to 300 characters |
 | `left_out` | `integer` | yes | How many more findings the stages found than findings holds |
 
 ### `JobStageFinding`

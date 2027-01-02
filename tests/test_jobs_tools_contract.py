@@ -33,6 +33,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.json"
 DATA_MODEL = REPO_ROOT / "specs" / "004-jobs" / "data-model.md"
 TOOLS = files("benchhand_contracts") / "tools"
+TOOLS_VERSION = json.loads(
+    (files("benchhand_contracts") / "schemas" / "jobs" / "tools.schema.json").read_text()
+)["x-version"]
+"""The version of ``jobs/tools``, read from its published schema rather than copied here."""
 NAMES = ["jobs.start", "jobs.status", "jobs.result", "jobs.cancel"]
 INPUT_MODELS = {
     "jobs.start": "JobStartInput",
@@ -102,7 +106,7 @@ def test_the_registry_has_one_entry_per_jobs_tool_each_with_its_own_schemas() ->
 
     assert sorted(entries) == sorted(NAMES)
     for name, entry in entries.items():
-        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": "0.3.0"}
+        assert entry["input"] == {"id": f"{TOOLS_ID}#/$defs/{INPUT_MODELS[name]}", "version": TOOLS_VERSION}
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",
             f"{name}.output.schema.json",

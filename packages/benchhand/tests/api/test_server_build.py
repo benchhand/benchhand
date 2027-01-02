@@ -1145,11 +1145,11 @@ def test_a_part_that_fails_is_reported_as_its_stage_ends_and_says_the_build_will
     try:
         assert assembling.wait(WAIT_S), "the build never reached its assemble stage"
         running = _ok(server.call("jobs.status", {"job_id": job_id}))
+        log = Path(running["logPath"]).read_text(encoding="utf-8")  # while the build is still held
     finally:
         release.set()
     handle = _finished(server, job_id)
     result = _ok(server.call("jobs.result", {"job_id": job_id}))["result"]
-    log = Path(handle["logPath"]).read_text(encoding="utf-8")
 
     found = running["provisional"]
     failed = [each for each in found["findings"] if each["finding"]["severity"] == "error"]
@@ -1160,6 +1160,8 @@ def test_a_part_that_fails_is_reported_as_its_stage_ends_and_says_the_build_will
         ("parts", "kernel.model_failed", "LMP-0001")
     ], found
     message = running["progress"]["message"]
+    # the progress and the findings of one snapshot (PR #1858 review, P2)
+    assert running["progress"]["fraction"] == len(found["stages_done"]) / 10, running
     assert message.startswith("assemble running; so far 1 error"), message
     assert "the build will fail, still to run: checks, fea, export, drawings, finish, attach" in message, (
         message
