@@ -22,6 +22,13 @@ describe("categoryOf", () => {
     expect(categoryOf("status", {})).toBe("none");
   });
 
+  it("Status says a part whose results can't be shown is unavailable, not a part no check names", () => {
+    expect(categoryOf("status", { known: false })).toBe("unavailable");
+    expect(categoryOf("status", { known: true })).toBe("none");
+    // A mark is a read result: it stands whatever else is unknown.
+    expect(categoryOf("status", { mark: "fail", known: false })).toBe("fail");
+  });
+
   it("Change leaves a part the compare gave no answer for, or with no compare, unshaded", () => {
     expect(categoryOf("change", { change: "uncompared" })).toBeNull();
     expect(categoryOf("change", {})).toBeNull();

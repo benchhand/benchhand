@@ -196,15 +196,15 @@ const marksFrom = (
 
 /** The model that stands for the compared version at the last draw: its version and whether it is that version's own
  * (not the nearest built one's). */
-let standIn: { version: string; own: boolean } | null = null;
+let comparedModel: { version: string; own: boolean } | null = null;
 
 /** Where one pane's geometry comes from. Side by side's first pane draws the compared version's model, with that
  * build's results; the other pane the shown version's, with its own, and in overlay the compared model's removed
  * parts with the compared build's results. */
 function paneSource(v: View, index: number, side: boolean): PaneSource {
   const base = (occurrences: ReadonlyMap<string, string>): Source | null =>
-    standIn && {
-      ...standIn,
+    comparedModel && {
+      ...comparedModel,
       marks: marksFrom(checksBase?.results, checksBase?.titles.keys() ?? [], occurrences),
     };
   const shown: Source = {
@@ -380,10 +380,11 @@ function paintedAs(kind: keyof Colours | null, mark: string | undefined, c: Colo
   return kind && mark === c[kind] ? kind : "other";
 }
 
-/** Whether the shade a part was given is the one its surface shows: a category with no colour keeps the material. */
+/** Whether the shade a part was given is the one its surface shows: its colour, or for a category with no colour its
+ * own material, which a selection paints over. */
 const shadeShows = (category: ShadeCategory, drawn: Drawn, shades: ReturnType<typeof shadeColours>): boolean => {
   const colour = shades[category];
-  return colour === undefined || drawn.shade === colour;
+  return colour === undefined ? !drawn.selected : drawn.shade === colour;
 };
 
 /** Paint one view, and say on its canvas what it drew, so the paint can be read without reading pixels: `data-tinted`
@@ -544,7 +545,7 @@ function checksNotes(): HTMLElement[] {
   const sources = paneSources.flatMap((s) => [s.main, ...(s.borrowed ? [s.borrowed] : [])]);
   const unplaced = Math.max(0, ...sources.map((s) => s.marks?.unplaced ?? 0));
   if (unplaced) out.push(note(p.unplaced(unplaced)));
-  if (standIn && !checksBase && (paneSources.length > 1 || borrowed.size > 0)) out.push(note(p.noBaseChecks));
+  if (comparedModel && !checksBase && (paneSources.length > 1 || borrowed.size > 0)) out.push(note(p.noBaseChecks));
   return out;
 }
 
@@ -730,7 +731,13 @@ function syncFull(): void {
  * of sight and out of mind. */
 function hiddenNote(): (HTMLElement | null)[] {
   if (!state.hidden.length) return [];
-  const failed = state.hidden.filter((pn) => paneSources.some((src) => markIn(src, pn) === "fail")).length;
+  // Before a draw's first paint, the shown build's results by part number alone.
+  const shown: PaneSource = {
+    main: { version: state.version, marks: marksFrom(checksNow, titles.keys(), new Map()), own: true },
+    borrowed: null,
+  };
+  const sources = paneSources.length ? paneSources : [shown];
+  const failed = state.hidden.filter((pn) => sources.some((src) => markIn(src, pn) === "fail")).length;
   return [
     h("span.hidden-count", {}, icon("eye-off"), copy.viewer.hiddenCount(state.hidden.length)),
     failed ? h("span.hidden-failed", { id: "hidden-failed" }, status("fail", copy.viewer.hiddenFailed(failed))) : null,
@@ -961,7 +968,8 @@ export async function drawViewer(force = false): Promise<void> {
   // Only the newest draw publishes what it read, on failure as on success: a superseded one never paints the model.
   if (gen !== drawn) return;
   ({ changes, same, titles, checks: checksNow, base: checksBase, madeNow, madeBase } = data);
-  standIn = baseModel ? { version: baseModel.version, own: baseModel === want } : null;
+  comparedModel = baseModel ? { version: baseModel.version, own: baseModel === want } : null;
+  paneSources = [];
   borrowed = new Set();
   borrowedOccurrences = new Map();
   clearLabels();

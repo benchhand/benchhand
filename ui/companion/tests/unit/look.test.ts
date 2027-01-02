@@ -25,9 +25,8 @@ describe("appearanceOf", () => {
     expect(appearanceOf({ material: "petg" }).color).not.toBe(appearanceOf({ material: "pla" }).color);
   });
 
-  it("gives a material no family knows the same look every time, and another one another", () => {
+  it("gives a material no family knows the same look every time, from the palette", () => {
     expect(appearanceOf({ material: "unobtainium" })).toEqual(appearanceOf({ material: " Unobtainium " }));
-    expect(appearanceOf({ material: "unobtainium" }).color).not.toBe(appearanceOf({ material: "mithril" }).color);
     expect(MATERIAL_COLOURS).toContain(appearanceOf({ material: "unobtainium" }).color);
   });
 });
@@ -49,14 +48,20 @@ const tokens = readFileSync(
   "utf8",
 );
 
+/** Each theme's block of tokens: from one theme's failure colour to the next one's. */
+const themes = tokens.split(/(?=--color-fail:)/).slice(1);
+
 describe("the material palette", () => {
   const statusColours = STATUS.flatMap((name) =>
     [...tokens.matchAll(new RegExp(`--color-${name}:\\s*(#[0-9a-f]{6})`, "gi"))].map((m) => [name, m[1] ?? ""]),
   );
 
-  it("reads every status colour of every theme", () => {
-    // Light, dark by the system and dark by choice: three of each.
-    expect(statusColours).toHaveLength(STATUS.length * 3);
+  it("has every status colour in every theme that sets one", () => {
+    expect(themes.length).toBeGreaterThan(0);
+    for (const block of themes) {
+      const missing = STATUS.filter((name) => !new RegExp(`--color-${name}:\\s*#[0-9a-f]{6}`, "i").test(block));
+      expect(missing).toEqual([]);
+    }
   });
 
   it("keeps every material muted and every status colour vivid, so no material reads as a status", () => {

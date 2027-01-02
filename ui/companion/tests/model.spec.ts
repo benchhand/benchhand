@@ -233,8 +233,11 @@ for (const { name, query, panes } of LABEL_MODES) {
         );
       })
       .toBe(true);
-    // Clicking the label again never steps to another part: the selection stays.
+    // Clicking the label again never steps to another part: the selection stays. The foldout closes first: side by
+    // side it opens below the first pane's version tag, over the labels there.
+    await page.locator("#parts-fold-toggle").click();
     await label.locator(".callout-pn").click();
+    await page.locator("#parts-fold-toggle").click();
     expect(await selected(page)).toEqual(["LMP-0004"]);
   });
 }
@@ -408,17 +411,18 @@ test("on a short pane no label sits under the clip where the keyboard could reac
   await page.setViewportSize({ width: 1440, height: 420 });
   await open(page, latch, "version=0.6.0&compare=none");
   await expect(page.locator("#callouts .callout").first()).toBeVisible();
-  await page.waitForTimeout(600); // the labels ease into place
-  const hidden = await page.evaluate(() => {
-    const pane = document.querySelector("#views .view")?.getBoundingClientRect();
-    if (!pane) return ["no pane"];
-    return [...document.querySelectorAll<HTMLElement>("#callouts button")].flatMap((b) => {
-      if (b.closest("[inert]") || getComputedStyle(b).visibility === "hidden") return [];
-      const r = b.getBoundingClientRect();
-      return r.bottom > pane.bottom + 1 ? [b.closest<HTMLElement>(".callout")?.dataset.pn ?? "?"] : [];
+  // The labels ease into place: once they have, none under the clip is a tab stop.
+  const reachable = () =>
+    page.evaluate(() => {
+      const pane = document.querySelector("#views .view")?.getBoundingClientRect();
+      if (!pane) return ["no pane"];
+      return [...document.querySelectorAll<HTMLElement>("#callouts button")].flatMap((b) => {
+        if (b.closest("[inert]") || getComputedStyle(b).visibility === "hidden") return [];
+        const r = b.getBoundingClientRect();
+        return r.bottom > pane.bottom + 1 ? [b.closest<HTMLElement>(".callout")?.dataset.pn ?? "?"] : [];
+      });
     });
-  });
-  expect(hidden).toEqual([]);
+  await expect.poll(reachable).toEqual([]);
   expect(await page.locator("#callouts .callout:not([inert])").count()).toBeGreaterThan(0);
 });
 

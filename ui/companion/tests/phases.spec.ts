@@ -73,6 +73,43 @@ test("the band lists each stage under its own phase, and leaves out a phase the 
   await expect(page.locator("ol.phases")).not.toContainText("No stages");
 });
 
+test("a phase shows its row of stages only when it holds more than one, in the flows the host serves", async ({
+  page,
+}) => {
+  // The lamp's flow, as the host's GET /api/flow gives it, holds several stages in each phase: each keeps its row.
+  const flow = await lampFlow();
+  await page.goto(site.url);
+  // Each phase the flow gives a stage, with the stages its row shows; a phase shown for its page alone is left out.
+  const rows = (f: FlowBody) => async () => {
+    const shown = await page
+      .locator("li.phase")
+      .evaluateAll((els) =>
+        els.map((el) => [
+          el.getAttribute("data-phase") ?? "",
+          [...el.querySelectorAll("li.phase-stage")].map((s) => s.getAttribute("data-stage")),
+        ]),
+      );
+    return shown.filter(([phase]) => f.stages.some((s) => s.phase === phase));
+  };
+  const grouped = (f: FlowBody): [string, string[]][] =>
+    [...new Set(f.stages.map((s) => s.phase))].map((phase) => {
+      const ids = f.stages.filter((s) => s.phase === phase).map((s) => s.id);
+      return [phase, ids.length > 1 ? ids : []];
+    });
+  expect(grouped(flow).some(([, ids]) => ids.length > 1)).toBe(true);
+  await expect.poll(rows(flow)).toEqual(grouped(flow));
+  // The latch's served flow gives each phase one stage, Develop and verify's named as the phase is: no phase shows a
+  // row that only repeats it, and the current phase is still marked.
+  const single = (await fixture("flow", "latch")) as FlowBody;
+  expect(grouped(single).every(([, ids]) => ids.length === 0)).toBe(true);
+  site.override("flow", { body: JSON.stringify(single) });
+  await page.reload();
+  await expect.poll(rows(single)).toEqual(grouped(single));
+  await expect(page.locator("ol.phase-stages")).toHaveCount(0);
+  const at = single.stages.find((s) => s.id === single.current)?.phase ?? "";
+  await expect(page.locator(`li.phase[data-phase="${at}"]`)).toHaveAttribute("aria-current", "step");
+});
+
 test("a flow that skips a stage marks only the current one, and no stage done", async ({ page }) => {
   // A custom flow may move from A straight to C (flow/loader.py checks an edge's ends, not that they are next to each
   // other), and the record holds no history of the stages passed: B was never visited and must not read as done.
@@ -80,7 +117,8 @@ test("a flow that skips a stage marks only the current one, and no stage done", 
   const stages = [
     { ...flow.stages[0], id: "a", title: "Stage A", phase: "brief" },
     { ...flow.stages[0], id: "b", title: "Stage B", phase: "brief" },
-    { ...flow.stages[0], id: "c", title: "Stage C", phase: "design" },
+    // In one phase, so its row of stages shows: a phase with one stage shows none.
+    { ...flow.stages[0], id: "c", title: "Stage C", phase: "brief" },
   ];
   const skipped = {
     ...flow,
