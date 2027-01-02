@@ -45,38 +45,19 @@ async function open(page: Page, query: string, look: Look = "detail", site: Site
   await expect(canvas(page)).toHaveAttribute("data-look", look);
 }
 
-test("the detailed render is the default: each part in its material, smooth, outlined and edged, over a shadow", async ({
-  page,
-}) => {
+// The scene's invariants (each part's material, smoothing, outline, edges and shadow, in both looks) are tested at the
+// Stage boundary, in Node (tests/unit/stage.test.ts). This is their one WebGL smoke: the page draws the detailed
+// render by default, and its canvas carries what the scene holds.
+test("the detailed render is the default, and its canvas says what its scene holds", async ({ page }) => {
   await open(page, "version=0.2.0&compare=none");
   await expect(page.locator("#preview-toggle")).toHaveAttribute("aria-pressed", "false");
-  // The knob is PETG, the shaft aluminium, the base PLA and the set screw steel (fixtures/knob/api/parts/index.json):
-  // look.ts's colours of those families. The GLB has no material of its own.
   expect(await words(page, "materials")).toEqual([
     "KNB-0001:#6d7b88",
     "KNB-0002:#c3c7cc",
     "KNB-0003:#b3a690",
     "KNB-0101:#9ea3a8",
   ]);
-  // Each part has a curved face, shaded smooth from normals worked out per face.
-  expect(await words(page, "smooth")).toEqual(["KNB-0001", "KNB-0002", "KNB-0003", "KNB-0101"]);
-  // Every opaque part has its silhouette; the set screw, a see-through stand-in, has none, which would show through.
-  expect(await words(page, "outlined")).toEqual(["KNB-0001", "KNB-0002", "KNB-0003"]);
-  expect(await words(page, "edged")).toEqual(["KNB-0001", "KNB-0002", "KNB-0003", "KNB-0101"]);
   expect(await words(page, "casters")).toEqual(["KNB-0001", "KNB-0002", "KNB-0003"]);
-  // A hidden part casts no shadow.
-  await page.locator("#parts-fold-toggle").click();
-  await page.locator('[data-key="fold:hide-all"]').click();
-  await expect.poll(() => words(page, "casters")).toEqual([]);
-});
-
-test("the fast preview draws none of the detailed render's material, outline, smoothing or shadow", async ({
-  page,
-}) => {
-  await open(page, "version=0.2.0&compare=none", "preview");
-  await expect(page.locator("#preview-toggle")).toHaveAttribute("aria-pressed", "true");
-  for (const name of ["smooth", "outlined", "casters"]) expect(await words(page, name), name).toEqual([]);
-  expect(await words(page, "edged")).toEqual(["KNB-0001", "KNB-0002", "KNB-0003", "KNB-0101"]);
 });
 
 for (const look of LOOKS) {

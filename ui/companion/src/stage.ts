@@ -154,11 +154,23 @@ function outlineOf(faces: PartMesh[]): THREE.Mesh | null {
   return hull;
 }
 
-export class View {
-  readonly container: HTMLElement;
-  readonly renderer: THREE.WebGLRenderer;
+/** What a view's scene says it holds (`View` puts it on its canvas): each shown part's own material colour
+ * (`materials`, `PN:#rrggbb`), the parts drawn with a curved face shaded smooth (`smooth`), with a silhouette outline
+ * (`outlined`) and with dark edge lines (`edged`), the parts that cast a shadow on the ground (`casters`), and the
+ * parts drawn in their own material now, with no paint over it (`own`). Each is a sorted, space-separated list. */
+export interface SceneFacts {
+  materials: string;
+  smooth: string;
+  own: string;
+  outlined: string;
+  edged: string;
+  casters: string;
+}
+
+/** One view's scene without a renderer: a version's model, each part dressed in its look with its outline and
+ * edges, the lights and the ground, and the paint over them. `View` draws it; a test reads it in Node. */
+export class Model {
   readonly scene = new THREE.Scene();
-  readonly camera: THREE.PerspectiveCamera;
   root: THREE.Object3D | null = null;
   parts = new Map<string, PartMesh[]>();
   /** Each part's edge lines, which show and hide with its faces. */
@@ -178,65 +190,29 @@ export class View {
    * room, no outline and no shadow). */
   readonly detail: boolean;
   /** The paint materials this view made, by spec and own material: dropped with the view. */
-  private readonly paints = new Map<string, THREE.MeshStandardMaterial>();
+  protected readonly paints = new Map<string, THREE.MeshStandardMaterial>();
 
-  constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string, detail = false) {
-    this.container = container;
-    this.camera = camera;
+  constructor(detail = false) {
     this.detail = detail;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
-    this.renderer.setClearColor(0x000000, 0);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    const el = this.renderer.domElement;
-    el.tabIndex = 0;
-    el.setAttribute("role", "application");
-    el.setAttribute("aria-roledescription", "3D view");
-    // Which look the view draws, so a test can read it without reading pixels.
-    el.dataset.look = detail ? "detail" : "preview";
-    el.setAttribute(
-      "aria-label",
-      `${label}. Arrow keys orbit, Shift with the arrows pans, plus and minus zoom, 0 resets.`,
-    );
-    container.append(el);
     this.key.name = "key";
     this.scene.add(this.key, this.key.target);
-    if (detail) this.light();
-    else {
+    if (detail) {
+      // The key light casts the model's shadow on the ground.
+      this.key.castShadow = true;
+      this.key.shadow.mapSize.set(2048, 2048);
+      this.key.shadow.radius = 4;
+      this.scene.add(this.ground);
+    } else {
       this.key.position.set(1, 2, 1.5);
       this.scene.add(this.fill);
     }
-    new ResizeObserver(() => this.resize()).observe(container);
   }
 
-  /** The detailed render's light: soft light from the room on every side, and the key light from above casting the
-   * model's shadow on the ground. */
-  private light(): void {
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    // The model stands still while the camera moves: its shadow map is drawn again only when a load or a paint asks.
-    this.renderer.shadowMap.autoUpdate = false;
-    this.scene.environment = roomLight(this.renderer);
-    this.key.castShadow = true;
-    this.key.shadow.mapSize.set(2048, 2048);
-    this.key.shadow.radius = 4;
-    this.scene.add(this.ground);
-  }
-
-  resize(): void {
-    const { clientWidth: w, clientHeight: h } = this.container;
-    if (!w || !h) return;
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-  }
-
-  /** Load a GLB into this view, replacing the last one. The detailed render dresses each part in the look of what
-   * `madeOf` says it is made of, and outlines it. The camera is shared and left where it is. */
-  async load(url: string, madeOf: MadeOfPart = () => undefined): Promise<THREE.Object3D> {
-    const gltf = await loadModel(url);
+  /** Take a parsed GLB's scene, replacing the last. The detailed render dresses each part in the look of what `madeOf`
+   * says it is made of, and outlines it. */
+  take(root: THREE.Object3D, madeOf: MadeOfPart = () => undefined): THREE.Object3D {
     if (this.root) this.scene.remove(this.root);
-    this.root = gltf.scene;
+    this.root = root;
     this.parts = new Map();
     this.edges = new Map();
     this.roles = new Map();
@@ -251,10 +227,8 @@ export class View {
     const box = new THREE.Box3();
     for (const meshes of this.parts.values()) for (const m of meshes) box.expandByObject(m);
     placeGround(this.ground, this.key, box);
-    this.renderer.shadowMap.needsUpdate = true;
     return this.root;
   }
-
   /** Take one node of a loaded GLB: its occurrence mark, its edge lines, or a part's face mesh, which is dressed and
    * kept with the other faces of its occurrence in `faces`. */
   private collect(
@@ -301,18 +275,11 @@ export class View {
       const d = this.paintPart(pn, meshes, look(pn));
       if (d) drawn.set(pn, d);
     }
-    // Visibility and shadow casting may have changed: the shadow map is drawn again once, not every frame.
-    this.renderer.shadowMap.needsUpdate = true;
-    this.describe();
     return drawn;
   }
 
-  /** Say on the canvas what the scene holds, so a test reads the look without reading pixels: each shown part's own
-   * material colour (`data-materials`, `PN:#rrggbb`), the parts drawn with a curved face shaded smooth
-   * (`data-smooth`), with a silhouette outline (`data-outlined`) and with dark edge lines (`data-edged`), the parts
-   * that cast a shadow on the ground (`data-casters`), and the parts drawn in their own material now, with no paint
-   * over it (`data-own`). */
-  private describe(): void {
+  /** What the scene holds, so a test reads the look without reading pixels (`SceneFacts`). */
+  facts(): SceneFacts {
     const shown = [...this.parts].filter(([, meshes]) => meshes.some((m) => m.visible));
     const list = (test: (pn: string, meshes: PartMesh[]) => boolean) =>
       shown
@@ -320,8 +287,7 @@ export class View {
         .map(([pn]) => pn)
         .sort()
         .join(" ");
-    const data = this.renderer.domElement.dataset;
-    data.materials = shown
+    const materials = shown
       .map(([pn, meshes]) => {
         const base = meshes[0]?.userData.base as THREE.Material | undefined;
         return base instanceof THREE.MeshStandardMaterial
@@ -331,12 +297,15 @@ export class View {
       .filter(Boolean)
       .sort()
       .join(" ");
-    data.smooth = list((_, meshes) => meshes.some((m) => curvedSmooth(m.geometry)));
-    data.own = list((_, meshes) => meshes.every((m) => m.material === baseOf(m)));
-    data.outlined = list((pn) => (this.outlines.get(pn) ?? []).some((h) => h.visible));
-    data.edged = list((pn) => (this.edges.get(pn) ?? []).some((l) => l.visible));
-    const shadows = this.renderer.shadowMap.enabled && this.key.castShadow && this.ground.parent === this.scene;
-    data.casters = shadows ? list((_, meshes) => meshes.some((m) => m.visible && m.castShadow)) : "";
+    const shadows = this.detail && this.key.castShadow && this.ground.parent === this.scene;
+    return {
+      materials,
+      smooth: list((_, meshes) => meshes.some((m) => curvedSmooth(m.geometry))),
+      own: list((_, meshes) => meshes.every((m) => m.material === baseOf(m))),
+      outlined: list((pn) => (this.outlines.get(pn) ?? []).some((h) => h.visible)),
+      edged: list((pn) => (this.edges.get(pn) ?? []).some((l) => l.visible)),
+      casters: shadows ? list((_, meshes) => meshes.some((m) => m.visible && m.castShadow)) : "",
+    };
   }
 
   private paintPart(pn: string, meshes: PartMesh[], spec: PaintSpec | null | undefined): Drawn | null {
@@ -404,6 +373,70 @@ export class View {
       this.paints.set(key, m);
     }
     return m;
+  }
+}
+
+/** A model drawn in a pane: its canvas, the WebGL renderer and the camera the panes share. */
+export class View extends Model {
+  readonly container: HTMLElement;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly camera: THREE.PerspectiveCamera;
+
+  constructor(container: HTMLElement, camera: THREE.PerspectiveCamera, label: string, detail = false) {
+    super(detail);
+    this.container = container;
+    this.camera = camera;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    this.renderer.setClearColor(0x000000, 0);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const el = this.renderer.domElement;
+    el.tabIndex = 0;
+    el.setAttribute("role", "application");
+    el.setAttribute("aria-roledescription", "3D view");
+    // Which look the view draws, so a test can read it without reading pixels.
+    el.dataset.look = detail ? "detail" : "preview";
+    el.setAttribute(
+      "aria-label",
+      `${label}. Arrow keys orbit, Shift with the arrows pans, plus and minus zoom, 0 resets.`,
+    );
+    container.append(el);
+    if (detail) this.light();
+    new ResizeObserver(() => this.resize()).observe(container);
+  }
+
+  /** The detailed render's light: soft light from the room on every side, and the shadow the key light casts. */
+  private light(): void {
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // The model stands still while the camera moves: its shadow map is drawn again only when a load or a paint asks.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.scene.environment = roomLight(this.renderer);
+  }
+
+  resize(): void {
+    const { clientWidth: w, clientHeight: h } = this.container;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Load a GLB into this view, replacing the last one. The detailed render dresses each part in the look of what
+   * `madeOf` says it is made of, and outlines it. The camera is shared and left where it is. */
+  async load(url: string, madeOf: MadeOfPart = () => undefined): Promise<THREE.Object3D> {
+    const root = this.take((await loadModel(url)).scene, madeOf);
+    this.renderer.shadowMap.needsUpdate = true;
+    return root;
+  }
+
+  /** Paint every mesh (`Model.paint`), draw the shadow map again once, and say on the canvas what the scene holds. */
+  override paint(look: Look): Map<string, Drawn> {
+    const drawn = super.paint(look);
+    // Visibility and shadow casting may have changed: the shadow map is drawn again once, not every frame.
+    this.renderer.shadowMap.needsUpdate = true;
+    Object.assign(this.renderer.domElement.dataset, this.facts());
+    return drawn;
   }
 
   render(): void {
